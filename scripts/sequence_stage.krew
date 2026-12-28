@@ -1,0 +1,255 @@
+// The stage of sequences and sound cues in this game. The timing is the engine's (`Sequence`); here is only what it
+// does to the game: the camera, the people, the lamps, the screen, the speakers and the lines.
+//
+//     Sequences.load("kulig", data)            // the contents of game/sequences/kulig.json
+//     wait for Sequence.play("kulig")          // to the end; E, space or a click skips
+//     Sequence.cue("door")                     // game/cues/door.json
+
+const Sequences = {
+    /// Decoded recordings by name, and the promises of the ones on the way.
+    buffers: {},
+    /// What sounds now: the handle of a playback -> its sources.
+    voices: {},
+    /// Script functions that events may call, by name.
+    calls: {},
+    /// The camera sequence that runs: what to give back afterwards.
+    taken: null,
+    musicGain: null,
+    /// Closes the line the sequence opened.
+    openLine: null,
+
+    // ---------- loading ----------
+    function load(name, data) {
+        Sequence.load(name, data)
+        Sequences.decodeAll(data)
+    },
+    function loadCue(name, data) {
+        Sequence.loadCue(name, data)
+        Sequences.decodeAll(data)
+    },
+    /// Decodes every recording of the file ahead of time, so that its sounds start on time.
+    function decodeAll(data) {
+        for track in data.tracks or [] {
+            for clip in track.clips or [] {
+                if typeof(clip.sound) == "string" { Sequences.buffer(clip.sound) }
+                else { for name in clip.sound or [] { Sequences.buffer(name) } }
+            }
+        }
+    },
+    function buffer(name) {
+        if not Sequences.buffers[name] and Sound.context {
+            Sequences.buffers[name] = { sound: null }
+            let entry = Sequences.buffers[name]
+            entry.coming = packBytes(name).then((bytes) => Sound.context.decodeAudioData(bytes)).then((sound) => {
+                entry.sound = sound
+                return sound
+            }).catch((error) => console.warn("Brak nagrania: " + name, error))
+        }
+        return Sequences.buffers[name]
+    },
+
+    // ---------- time ----------
+    function now() {
+        return Sound.on and Sound.context ? Sound.context.currentTime : performance.now() / 1000
+    },
+    function paused() {
+        return not not (Game.paused or Game.menu)
+    },
+
+    // ---------- sound ----------
+    function output(kind) {
+        if kind != "music" { return Sound.output }
+        if not Sequences.musicGain {
+            Sequences.musicGain = Sound.context.createGain()
+            Sequences.musicGain.connect(Sound.output)
+        }
+        return Sequences.musicGain
+    },
+    /// Lays one sound on the audio clock. A recording that is still being decoded starts when it arrives, as far in as
+    /// it would be by then.
+    function sound(handle, what) {
+        if not Sound.on or not Sound.context { return }
+        let entry = Sequences.buffer(what.name)
+        let list = Sequences.voices[handle] or (Sequences.voices[handle] = [])
+        let voice = { source: null, gain: null, stopped: false }
+        list.push(voice)
+        let start = Sound.context.currentTime + what.delay
+        let begin = () => {
+            if voice.stopped or not entry.sound { return }
+            let context = Sound.context
+            let late = Math.max(0, context.currentTime - start)
+            if late >= what.length { return }
+            let source = context.createBufferSource()
+            source.buffer = entry.sound
+            source.playbackRate.value = what.speed
+            source.loop = what.loop
+            let offset = what.offset + late * what.speed
+            if what.loop {
+                source.loopStart = what.offset
+                source.loopEnd = entry.sound.duration
+            }
+            let gain = context.createGain()
+            Sequences.shape(gain.gain, what.envelope, start, late)
+            let last = source.connect(gain)
+            if what.side {
+                let panner = context.createStereoPanner()
+                panner.pan.value = what.side
+                gain.connect(panner)
+                panner.connect(Sequences.output(what.kind))
+            } else {
+                gain.connect(Sequences.output(what.kind))
+            }
+            source.onended = () => {
+                list.splice(list.indexOf(voice), 1)
+                if not list.length and Sequences.voices[handle] == list { delete Sequences.voices[handle] }
+            }
+            source.start(start + late, offset)
+            source.stop(start + what.length)
+            voice.source = source
+            voice.gain = gain
+        }
+        if entry.sound { begin() } else if entry.coming { entry.coming.then(begin) }
+    },
+    /// The volume line of a sound: points (seconds from its start, volume).
+    function shape(volume, envelope, start, late) {
+        let first = true
+        for point in envelope {
+            let moment = start + point[0]
+            if point[0] < late { continue }
+            if first {
+                volume.setValueAtTime(point[1], start + late)
+                first = false
+            }
+            volume.linearRampToValueAtTime(point[1], moment)
+        }
+    },
+    function silence(handle, fade) {
+        for voice in Sequences.voices[handle] or [] {
+            voice.stopped = true
+            if not voice.source { continue }
+            let moment = Sound.context.currentTime
+            voice.gain.gain.cancelScheduledValues(moment)
+            voice.gain.gain.setTargetAtTime(0, moment, fade / 3)
+            voice.source.stop(moment + fade)
+        }
+        delete Sequences.voices[handle]
+    },
+    /// Music gets out of the way of speech.
+    function duck(level) {
+        if Sequences.musicGain {
+            Sequences.musicGain.gain.setTargetAtTime(level, Sound.context.currentTime, level < 1 ? 0.1 : 0.4)
+        }
+        if level < 1 and Sound.context { Sound.speaks = Math.max(Sound.speaks, Sound.context.currentTime + 0.2) }
+    },
+
+    // ---------- words ----------
+    /// A spoken line: the bubble and the voice at once; it closes by itself when its clip ends.
+    function line(who, content, seconds) {
+        say(who, content)
+        let mine = say.finishUp
+        Sequences.openLine = () => {
+            if say.finishUp == mine and mine { mine() }
+        }
+        delay(seconds).then(Sequences.openLine)
+    },
+    function subtitle(who, content, seconds) {
+        showLabel(content, seconds)
+    },
+
+    // ---------- picture ----------
+    function camera(view) {
+        Game.camera = { ..view, fov: view.fov or 1.02 }
+    },
+    /// Tomek's face, which the camera keeps clear of.
+    function face() {
+        let player = Game.player
+        return [player.x, player.y + 1.22, player.z]
+    },
+    function fade(level) {
+        Game.brightness = 1 - level
+    },
+    /// Moves a person, a lamp or any property of the scene to what the track says.
+    function apply(kind, target, values) {
+        if kind == "person" or kind == "actor" {
+            let person = Game.scene.characters.find((someone) => someone.id == target)
+            if not person { return }
+            if values.at {
+                person.x = values.at[0]
+                person.y = values.at[1]
+                person.z = values.at[2]
+            }
+            if values.turn != none { person.yaw = person.home = values.turn }
+            if values.pose { person.pose = values.pose }
+        } else if kind == "lamp" {
+            let lamp = (Game.scene.flickeringLamps or []).find((one) => one.id == target)
+            if not lamp { return }
+            if values.power != none { lamp.powerOverTime = () => values.power }
+            if values.tint { lamp.color = values.tint }
+        } else if kind == "property" {
+            let steps = target.split(".")
+            let place = Game.scene
+            for i in 0..(steps.length - 1) {
+                if not place { return }
+                place = place[steps[i]]
+            }
+            if place { place[steps[steps.length - 1]] = values.value }
+        }
+    },
+
+    // ---------- beginning and end ----------
+    function call(name, given) {
+        let deed = Sequences.calls[name]
+        if deed { deed(given) } else { console.warn("Sekwencja woła nieznaną funkcję: " + name) }
+    },
+    function wasPlayed(name) {
+        return not not State.flags["sequence_" + name]
+    },
+    function markPlayed(name) {
+        State.flags["sequence_" + name] = 1
+        store()
+    },
+    function began(name, about) {
+        if about.camera {
+            Sequences.taken = { camera: Game.camera, brightness: Game.brightness, yaw: Game.player.yaw, pitch: Game.player.pitch }
+            Game.lock += 1
+            document.body.classList.add("kadr")
+        }
+        Sequences.skippable = about.skippable
+    },
+    function ended(name, about) {
+        if Sequences.skipper and nextLine == Sequences.skipper { nextLine = null }
+        // a skipped sequence takes its line with it
+        if about.skipped and Sequences.openLine { Sequences.openLine() }
+        Sequences.openLine = null
+        if not about.camera or not Sequences.taken { return }
+        let taken = Sequences.taken
+        Sequences.taken = null
+        Game.camera = taken.camera
+        Game.brightness = taken.brightness
+        Game.player.yaw = taken.yaw
+        Game.player.pitch = taken.pitch
+        Game.lock = Math.max(0, Game.lock - 1)
+        document.body.classList.remove("kadr")
+    },
+    /// Each frame, just before the picture. E, space and a click skip when no line waits for them.
+    function frame() {
+        if Sequences.skippable and not nextLine {
+            Sequences.skipper = () => {
+                nextLine = null
+                Sequences.skippable = false
+                Sequence.skip()
+            }
+            nextLine = Sequences.skipper
+        }
+        Sequence.update()
+    },
+}
+
+Sequence.stage(Sequences)
+
+// The game draws every frame with paint(); sequences move just before the picture.
+const paintBeforeSequences = paint
+paint = () => {
+    Sequences.frame()
+    paintBeforeSequences()
+}
