@@ -5,6 +5,9 @@
 /// go the shadows of people and things and here the disc is drawn. On 24 XII 1990 it stood so over Warsaw around seven in the evening.
 const MOON_DIRECTION = [-0.33, 0.63, 0.7]
 
+/// How a lamp shines: a description from BLINK_PERIOD, or a function of a script.
+const lampLife = (life) => life.rhythm ? life : { power: life }
+
 /// All game scenes by id.
 const SceneList = {}
 /// One place of the game: solids, lights, things, people and what can be touched. It is built only at the first
@@ -34,13 +37,14 @@ class Scene {
         if not made { return }
         for problem in made.problems { console.warn("${self.id}: ${problem}") }
         for lamp in made.lights { self.addFileLamp(lamp) }
+        Lamps.ownRhythms(self)
         for thing in made.moving {
-            self.movables[thing.id] = self.prop(
+            self.movables[thing.id] = self.propItem(
                 (mesh) => {
                     mesh.vertices = thing.vertices
                     mesh.transparentOnes = thing.transparentOnes
                 },
-                { x: thing.x, y: thing.y, z: thing.z, ry: thing.ry }
+                { x: thing.x, y: thing.y, z: thing.z, rx: thing.rx, ry: thing.ry, rz: thing.rz }
             )
         }
     }
@@ -50,6 +54,11 @@ class Scene {
         if lamp.shadows != none { options.withShadows = lamp.shadows }
         if lamp.noBeam { options.withoutBeam = 1 }
         if lamp.label { options.title = lamp.label }
+        if lamp.bounce == 0 { options.bounceCount = 0 }
+        // how it blinks, for the engine (engine/world/lamps.blood)
+        for key in ["name", "rhythm", "number", "by", "blinksWith", "crackles", "bare"] {
+            if lamp[key] != none { options[key] = lamp[key] }
+        }
         self.addLamp(lamp.at[0], lamp.at[1], lamp.at[2], lamp.tint, lamp.range, lamp.power == none ? 1 : lamp.power, options)
     }
     /// Puts up the scene and bakes the light in it; the freeOnes build data are thrown away afterwards.
@@ -64,6 +73,7 @@ class Scene {
         self.buildIt(self, builder)
         let later = Geo.scene(builder, self.id, "scripts")
         if later { for problem in later.problems { console.warn("${self.id}: ${problem}") } }
+        self.finishLight(builder)
         if self.isOutdoors { Snowdrifts.strew(self, builder) }
         // The day picture is made from the same as the evening one: only now does everything stand, also what
         // later files added, snowdrifts and writing on walls.
@@ -149,6 +159,12 @@ class Scene {
         }
         self.built = true
         return self
+    }
+    /// The lamp of this name: a blinking one (a script may give it its `power`, from 0 to 1 or a function of the moment),
+    /// else the lamp itself.
+    function lamp(name) {
+        return (self.flickeringLamps or []).find((one) => one.name == name) or
+            self.lights.find((one) => one.name == name)
     }
     /// Adds an ordinary lamp: color, range and power; returns the scene, so the next one can be appended.
     function addLamp(x, y, z, color, range, power = 1, options = {}) {

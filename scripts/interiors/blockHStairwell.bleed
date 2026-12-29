@@ -75,43 +75,11 @@ RadioHam.vertical = (scene, geometry) => {
     }
 }
 /// When the riser starts: a warm glow on the platforms and a bulb on the third floor (Mr Kazik screwed it in).
-function addWarmLightsH(scene, storeyHeight, bulbColor) {
-    for floorNo in [0, 2, 4] {
-        scene.addFlickeringLamp(
-            0.3,
-            storeyHeight(floorNo) + 1.0,
-            1.0,
-            [1, 0.62, 0.34],
-            4.2,
-            floorNo ? 0.8 : 0.5,
-            () => RadioHam.warmth,
-            { mainsPowered: 0, withShadows: 0 }
-        )
-    }
-    for floorNo in [0, 1, 2, 3] {
-        scene.addFlickeringLamp(
-            1.3,
-            storeyHeight(floorNo) + 2.0,
-            4.9,
-            [1, 0.6, 0.32],
-            3.4,
-            0.7,
-            () => RadioHam.warmth,
-            {
-                mainsPowered: 0,
-                withShadows: 0,
-            }
-        )
-    }
-    scene.addFlickeringLamp(
-        1.3,
-        storeyHeight(4) - 0.42,
-        0.95,
-        bulbColor,
-        5.6,
-        1.75,
-        () => State.flags.turnedOnHeating ? 1 : 0
-    )
+function addWarmLightsH(scene, storeyHeight) {
+    // the warmth of the riser on the platforms and a bulb on the third floor
+    for i in 1..4 { scene.lamp("warmthBelow${i}").power = () => RadioHam.warmth }
+    for i in 1..5 { scene.lamp("warmthAbove${i}").power = () => RadioHam.warmth }
+    scene.lamp("landingBulb").power = () => State.flags.turnedOnHeating ? 1 : 0
     scene.propItem(model(
         "addWarmLightsH"
     ), { x: 1.3, y: storeyHeight(4) - 0.16, z: 0.95, condition: () => not not State.flags.turnedOnHeating })
@@ -155,37 +123,14 @@ function hangLightSwitchesH(scene, geometry, storeyHeight) {
 /// switches on the stairs.
 RadioHam.lightList = (scene, geometry) => {
     let storeyHeight = RadioHam.Y
-    let bulbColor = [1, 0.8, 0.48]
     for floorNo in [1, 2, 3, 5] {
         let y = floorNo < 5 ? storeyHeight(floorNo) - 0.16 : storeyHeight(4) + 2.4
         scene.halo(1.3, y - 0.22, 0.95, 0.55, [0.46, 0.36, 0.18], () => scene.lampBrightness > 0.1)
     }
     scene.halo(1.3, 1.05, 5, 0.5, [0.46, 0.36, 0.18], () => scene.lampBrightness > 0.1)
-    for floorNo in 0..4 {
-        let landingFloorY = storeyHeight(floorNo) + 1.4
-        scene.radius(
-            1.3,
-            landingFloorY + 1.62,
-            5.78,
-            1.24,
-            1.34,
-            [floorNo % 2 ? 0.2 : -0.2, -0.7, -0.68],
-            [0.05, 0.078, 0.14],
-            { flr: landingFloorY }
-        )
-    }
-    addWarmLightsH(scene, storeyHeight, bulbColor)
+    addWarmLightsH(scene, storeyHeight)
     // a heater on the second floor
-    scene.addFlickeringLamp(
-        1.3,
-        storeyHeight(2) + 0.42,
-        0.8,
-        [1, 0.45, 0.16],
-        3.6,
-        1.7,
-        (moment) => State.flags.turnedOnHeating ? 0 : 0.9 + 0.1 * Math.sin(moment * 9),
-        { mainsPowered: 0 }
-    )
+    scene.lamp("heater").power = (moment) => State.flags.turnedOnHeating ? 0 : 0.9 + 0.1 * Math.sin(moment * 9)
     hangLightSwitchesH(scene, geometry, storeyHeight)
 }
 /// Frost on windows, radiators and pipe: one big mesh added to the picture, which fades as the

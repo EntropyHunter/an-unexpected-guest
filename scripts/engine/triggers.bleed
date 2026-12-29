@@ -1,0 +1,76 @@
+// Rules of the kind “when Tomek comes near X, do Y”. A scene file describes them under `triggers`, the engine watches
+// the places (`Zones.watch`), and this file does what a trigger says:
+//
+//   "name": { "x": 0, "z": 0, "radius": 1.5,          a circle, or "width", "depth", "rotation" for a box
+//             "y": 0, "height": 2.2,                  heights of Tomek's feet; without "y" any height
+//             "near": "wolga",                        goes along with a person or thing; "x", "z" count from it
+//             "on": "enter" | "leave" | "inside",     "enter" when not given; "every": seconds for "inside"
+//             "when": { … },                          the conditions of talks, checked when the place matches
+//             "once": "flag",                         the story remembers that it has happened
+//             "evenLocked": true,                     also while Tomek can't move
+//             "say": "file.place.key", "seconds": 4, "think": "file.place.key", "sound": "name", "volume": 0.5,
+//             "remember": { "flag": 1 },
+//             "run": "function" }                     a function of `TriggerFunctions` for everything else
+
+/// Functions a trigger can run, by the name in its `run`. One returns false when it can't act yet and is asked again.
+const TriggerFunctions = {}
+/// Values a condition of a trigger can ask for with `check` and `checkNot`.
+const TriggerChecks = {}
+
+const Triggers = {
+    /// What the engine is told every frame; one object, so that a frame makes no garbage.
+    around: {
+        ready: (trigger) => fulfilled(trigger.when, TriggerChecks),
+        fire: (trigger) => Triggers.fire(trigger),
+        find: (trigger) => Triggers.find(trigger.near),
+    },
+    /// The triggers of a scene, each with its own memory of Tomek; made anew with every load of the scene.
+    function of(scene) {
+        if not scene.triggers {
+            let described = (Scenes[scene.id] or {}).triggers or {}
+            scene.triggers = Object.entries(described).map(([name, description]) => ({ name, ..description }))
+        }
+        return scene.triggers
+    },
+    /// Every frame of play.
+    function step(dt) {
+        let scene = Game.scene
+        if not scene or Game.menu { return }
+        let list = self.of(scene)
+        if not list.length { return }
+        let around = self.around
+        around.tomek = Game.player
+        around.dt = dt
+        around.locked = Game.lock > 0
+        around.flags = State.flags
+        Zones.watch(list, around)
+    },
+    /// The thing a trigger is fastened to: a property of the scene (`scene.wolga`) or a person of its file.
+    function find(name) {
+        let scene = Game.scene
+        return scene[name] or (scene.named and scene.named[name])
+    },
+    /// The text at "file.place.key" of the texts.
+    function text(key) {
+        return key.split(".").reduce((found, part) => found[part], Texts)
+    },
+    /// Does what the trigger says; false when its function can't act yet.
+    function fire(trigger) {
+        // set first, so that a function that saves keeps it
+        if trigger.once { State.flags[trigger.once] = 1 }
+        let run = trigger.run and TriggerFunctions[trigger.run]
+        if run {
+            if run(trigger) == false {
+                if trigger.once { delete State.flags[trigger.once] }
+                return false
+            }
+        }
+        if trigger.remember { Object.assign(State.flags, trigger.remember) }
+        if (trigger.once or trigger.remember) and not trigger.run { save() }
+        if trigger.say { subtitle(self.text(trigger.say), trigger.seconds or 4) }
+        if trigger.think { Thoughts.show(self.text(trigger.think)) }
+        if trigger.sound { play(trigger.sound, trigger.volume) }
+        trigger.flash = 1
+        return true
+    },
+}

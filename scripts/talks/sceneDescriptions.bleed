@@ -49,6 +49,13 @@ function optionsFromDescription(description) {
 
 const sceneDescription = (scene) => Scenes[scene.id] or {}
 
+/// The strength of a shaft of light: a number, or rows of [from which stage of the story, strength], latest first.
+function shaftStrength(strength) {
+    if strength == none { return none }
+    if typeof(strength) == "number" { return () => strength }
+    return () => strength.find((row) => State.stage >= row[0])[1]
+}
+
 Object.assign(Scene.prototype, {
     /// A place something can be done with. Name from the scene file or the description itself; without a deed, what is in the description works.
     function spot(title, activity, options = {}) {
@@ -67,11 +74,19 @@ Object.assign(Scene.prototype, {
         let fromFile = {}
         if firstName { fromFile.name = firstName }
         if posture { fromFile.pose = posture }
-        return self.addCharacter(character, x, y, z, degreesToRadians(rotation), { ..fromFile, ..options })
+        let added = self.addCharacter(character, x, y, z, degreesToRadians(rotation), { ..fromFile, ..options })
+        self.named = self.named or {}
+        self.named[title] = added
+        return added
     },
     /// Everything that needs no code: mood, entrances, passages and items to look at.
     function loadDescription() {
         let { atmosphere = {}, entrances = {}, passages = [], things = [] } = sceneDescription(self)
+        let { light = {} } = sceneDescription(self)
+        if atmosphere.tint { self.tint = [..atmosphere.tint] }
+        if light.ambient != none { self.ambientStrength = light.ambient }
+        if light.core { self.core = [..light.core] }
+        if light.lampBeams != none { self.beams = light.lampBeams }
         if atmosphere.fog { self.fog = [atmosphere.fog.from, atmosphere.fog.to] }
         if atmosphere.fogColor { self.fogTint = [..atmosphere.fogColor] }
         if atmosphere.surroundingLight {
@@ -87,5 +102,15 @@ Object.assign(Scene.prototype, {
             self.spawnPoints[title] = [spot.x, spot.y, spot.z, degreesToRadians(spot.rotation)]
         }
         for description in [..passages, ..things] { self.spot(description) }
+    },
+    /// The light the file adds to the finished scene: shafts from windows, and what the engine does to single lamps.
+    function finishLight(builder) {
+        let { shafts = [], lampChanges = [] } = sceneDescription(self)
+        for shaft in shafts {
+            let [x, y, z] = shaft.at
+            self.radius(x, y, z, shaft.width, shaft.height, shaft.direction, shaft.tint,
+                { flr: shaft.floor or 0, power: shaftStrength(shaft.strength) })
+        }
+        Lamps.settle(self, builder, lampChanges)
     },
 })

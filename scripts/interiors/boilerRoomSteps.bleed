@@ -196,14 +196,6 @@ Object.assign(BoilerRoom, {
         // whoever is already past the obstacle must have opened it: that happens after resuming the game inside
         if zone == 4 and not flags.palletMoved { flags.palletMoved = 1 }
         if zone > 1 and flags.stokerKey and not flags.boilerRoomOpen { flags.boilerRoomOpen = 1 }
-        // with the key in hand there is no need to aim at the padlock
-        if flags.stokerKey and
-            not flags.boilerRoomOpen and
-            not self.opening and
-            not Game.lock and
-            distance(player.x - 10.95, player.z - 8.6) < 0.85 {
-            self.openDoor()
-        }
         let opening = clamp(scene.doorOpenAmount + (flags.boilerRoomOpen ? dt : -dt) / 1.6, 0, 1)
         let offset = clamp(scene.palletShift + (flags.palletMoved ? dt : -dt) / 1.5, 0, 1)
         if opening != scene.doorOpenAmount or offset != scene.palletShift {
@@ -247,36 +239,11 @@ Object.assign(BoilerRoom, {
         }
         self.deadGauge(dt, scene, player, zone)
     },
-    /// Steps over the duct. Once the torch goes out, and then someone walks along the gantry and stops when they hear Tomek's breathing
-    /// or running.
+    /// Steps over the duct: someone walks along the gantry and stops when they hear Tomek's breathing or running.
     function stepsOverDuct(dt, scene, player) {
         let flags = State.flags
         let steps = self.steps
-        if not self.fading and player.x < 4.9 and player.x > 2.6 and Game.flash {
-            self.fading = 1
-            Game.blink = 0.25
-            self.darkTime = 1
-            Breath.fear = Math.max(Breath.fear, 0.6)
-            Sound.click()
-        }
-        if not steps.situation {
-            if not flags.boilerRoomSteps and player.x < 12.2 and player.x > 5 and not Game.lock {
-                Object.assign(steps, {
-                    situation: 1,
-                    x: player.x + 5.6,
-                    standing: 0,
-                    count: 0,
-                    toStep: 0.5,
-                    intermission: 0,
-                    time: 0,
-                    leg: 1,
-                    noiseTime: 0,
-                })
-                subtitle(Texts.boilerHouse.stepsOverhead.someoneWalking, 4)
-                Breath.fear = Math.max(Breath.fear, 0.5)
-            }
-            return
-        }
+        if not steps.situation { return }
         // walks above from the hall inwards. Breathing or running below: stops and listens. Silence: passes by
         steps.time += dt
         let stepsDistance = steps.x - player.x
@@ -390,4 +357,41 @@ Object.assign(BoilerRoom, {
 wrap story(dt) {
     next(dt)
     BoilerRoom.frame(dt)
+}
+
+// ---------- what the triggers of the boiler house do ----------
+
+/// With the key in hand there is no need to aim at the padlock.
+TriggerFunctions.openStokerDoor = () => {
+    if BoilerRoom.currentScene != Game.scene or BoilerRoom.opening { return false }
+    BoilerRoom.openDoor()
+}
+
+/// Once, in the duct, the torch goes out for a moment.
+TriggerFunctions.torchFails = () => {
+    if BoilerRoom.currentScene != Game.scene or BoilerRoom.fading or not Game.flash { return false }
+    BoilerRoom.fading = 1
+    Game.blink = 0.25
+    BoilerRoom.darkTime = 1
+    Breath.fear = Math.max(Breath.fear, 0.6)
+    Sound.click()
+}
+
+/// Someone starts to walk above, ahead of Tomek.
+TriggerFunctions.stepsOnGantry = () => {
+    let steps = BoilerRoom.steps
+    if BoilerRoom.currentScene != Game.scene or steps.situation { return false }
+    Object.assign(steps, {
+        situation: 1,
+        x: Game.player.x + 5.6,
+        standing: 0,
+        count: 0,
+        toStep: 0.5,
+        intermission: 0,
+        time: 0,
+        leg: 1,
+        noiseTime: 0,
+    })
+    subtitle(Texts.boilerHouse.stepsOverhead.someoneWalking, 4)
+    Breath.fear = Math.max(Breath.fear, 0.5)
 }

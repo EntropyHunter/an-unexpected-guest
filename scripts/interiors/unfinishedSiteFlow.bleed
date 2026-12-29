@@ -156,65 +156,6 @@ Object.assign(Construction, {
         self.previousX = player.x - self.originX
         self.previousZ = player.z - self.originZ
     },
-    /// Props for the fear: until Tomek knows who is there, only steps can be heard and a moving light can be seen. One sign
-    /// on each floor.
-    function showSignsOfLife(player) {
-        let onSiteX = player.x - self.originX
-        let onSiteZ = player.z - self.originZ
-        if onSiteX < -1 or onSiteX > 31 or onSiteZ < 4 or onSiteZ > 18 { return }
-        if player.y < 0.4 and onSiteX > 14 {
-            self.onlyOnce("p0", () => {
-                self.soundFromFlat(
-                    onSiteX,
-                    onSiteZ,
-                    (start, exit, sound) => {
-                        sound.playBack("kroki_nad", start + 0.2, exit, 1)
-                        sound.playBack("kroki_gora", start + 1.4, exit, 0.8)
-                    },
-                    26
-                )
-                pause(0.9).then(() => {
-                    if Game.scene != self.coloniaScene { return }
-                    Incidents.scatterParticles(player.x +
-                        0.4, 2.7, player.z - 0.8, 8, { momentum: 0.3, gravity: 2, scaling: 0.5 })
-                    subtitle(Texts.unfinishedSite.signsOfLife.stepsOverhead, 5)
-                })
-            })
-        }
-        if player.y > 2.6 and player.y < 3.4 {
-            self.onlyOnce("p1", () => {
-                self.soundFromFlat(
-                    16,
-                    12,
-                    (start, exit, sound) => {
-                        sound.playBack("whisper", start + 0.3, exit, 0.9)
-                        sound.playBack("mebel_gora", start + 1.5, exit, 0.8)
-                    },
-                    30
-                )
-                subtitle(Texts.unfinishedSite.signsOfLife.whisperAndChair, 5)
-            })
-        }
-        if player.y > 5.6 and player.y < 6.4 and onSiteX < 24 {
-            self.onlyOnce("p2", () => {
-                self.hidingMoment = 3.2
-                self.soundFromFlat(
-                    16,
-                    12,
-                    (start, exit, sound) => {
-                        sound.playBack("kroki_nad", start, exit, 1)
-                        sound.playBack("whisper", start + 1.2, exit, 0.8)
-                    },
-                    30
-                )
-                subtitle(Texts.unfinishedSite.signsOfLife.lightInHole, 5)
-            })
-        }
-        if player.y >
-            8.7 {
-            self.onlyOnce("p3", () => subtitle(Texts.unfinishedSite.signsOfLife.threePeopleBehindWall, 6))
-        }
-    },
     /// Successive wind phases. The first gust blows in the face, and the next ones change sides by a fixed list.
     function changeSiteWindPhase(wind, player, longerOnThird) {
         if wind.situation == 0 and wind.time < 0 {
@@ -456,7 +397,6 @@ Object.assign(Construction, {
         self.mrSikoraRound(dt, player, areResidents, onTable)
         if Game.lock or Game.menu { return }
         self.watchChalkWalls(player)
-        if areResidents and not State.flags.buildStage { self.showSignsOfLife(player) }
         if self.flame {
             self.blowAndGuardFlame(dt)
         } else if self.wind.situation { self.wind.situation = 0 }
@@ -841,3 +781,66 @@ Object.assign(Construction, {
         placed("railStation", "bd_plyta")
     )
 }
+
+// ---------- what the triggers of the building site do ----------
+
+// Props for the fear: until Tomek knows who is there, only steps can be heard and a moving light can be seen. One sign
+// on each floor.
+
+/// Runs the sign of this key once; false while it is not the time for signs.
+function signOfLife(key, activity) {
+    if Game.scene != Construction.coloniaScene or Construction.lastState != State or Game.paused or
+        not Construction.areResidents() {
+        return false
+    }
+    Construction.onlyOnce(key, activity)
+}
+
+TriggerFunctions.siteStepsOverhead = () => signOfLife("p0", () => {
+    let player = Game.player
+    Construction.soundFromFlat(
+        player.x - Construction.originX,
+        player.z - Construction.originZ,
+        (start, exit, sound) => {
+            sound.playBack("kroki_nad", start + 0.2, exit, 1)
+            sound.playBack("kroki_gora", start + 1.4, exit, 0.8)
+        },
+        26
+    )
+    pause(0.9).then(() => {
+        if Game.scene != Construction.coloniaScene { return }
+        Incidents.scatterParticles(player.x +
+            0.4, 2.7, player.z - 0.8, 8, { momentum: 0.3, gravity: 2, scaling: 0.5 })
+        subtitle(Texts.unfinishedSite.signsOfLife.stepsOverhead, 5)
+    })
+})
+
+TriggerFunctions.siteWhisperAndChair = () => signOfLife("p1", () => {
+    Construction.soundFromFlat(
+        16,
+        12,
+        (start, exit, sound) => {
+            sound.playBack("whisper", start + 0.3, exit, 0.9)
+            sound.playBack("mebel_gora", start + 1.5, exit, 0.8)
+        },
+        30
+    )
+    subtitle(Texts.unfinishedSite.signsOfLife.whisperAndChair, 5)
+})
+
+TriggerFunctions.siteLightInHole = () => signOfLife("p2", () => {
+    Construction.hidingMoment = 3.2
+    Construction.soundFromFlat(
+        16,
+        12,
+        (start, exit, sound) => {
+            sound.playBack("kroki_nad", start, exit, 1)
+            sound.playBack("whisper", start + 1.2, exit, 0.8)
+        },
+        30
+    )
+    subtitle(Texts.unfinishedSite.signsOfLife.lightInHole, 5)
+})
+
+TriggerFunctions.siteThreeBehindWall = () =>
+    signOfLife("p3", () => subtitle(Texts.unfinishedSite.signsOfLife.threePeopleBehindWall, 6))

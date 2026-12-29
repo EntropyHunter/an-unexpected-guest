@@ -426,24 +426,22 @@ const Parcel = {
         self.laidOutCount = 9
     },
     /// Renia from the ground floor accosts Tomek, once, when she sees him.
-    function callTomek(scene, flags, player, isHere) {
-        if isHere and
-            not flags.parcelStage and
-            not flags.reniaCalled and
-            not Game.lock and
-            Math.abs(player.y) < 1.5 and
-            distance(player.x - 2.36, player.z - 0.5) < 3.6 and
-            not isOccluded(player.x, player.y + 1.2, player.z, 2.36, 1.0, 0.55, scene.builder.occluders) {
-            flags.reniaCalled = 1
-            play("ubranie", 0.3)
-            self.reniaSays(Texts.parcelFromBochum.onStairwell.reniaCalls)
-            pause(4.4).then(() => {
-                if Game.scene == scene and
-                    not State.flags.parcelStage {
-                    Thoughts.show(Texts.parcelFromBochum.onStairwell.smellsOfDetergent)
-                }
-            })
+    /// False when she can't see him or it is not the time.
+    function callTomek(scene, player) {
+        if self.playthroughNo != Game.playthroughNo or
+            not self.isInStairwell() or
+            isOccluded(player.x, player.y + 1.2, player.z, 2.36, 1.0, 0.55, scene.builder.occluders) {
+            return false
         }
+        play("ubranie", 0.3)
+        self.reniaSays(Texts.parcelFromBochum.onStairwell.reniaCalls)
+        pause(4.4).then(() => {
+            if Game.scene == scene and
+                not State.flags.parcelStage {
+                Thoughts.show(Texts.parcelFromBochum.onStairwell.smellsOfDetergent)
+            }
+        })
+        return true
     },
     /// You can trip over the parcel standing on the stairwell; a carried or sliding one isn't in the way.
     function setParcelSolid(isHere) {
@@ -638,7 +636,6 @@ const Parcel = {
             self.leadRenia(dt, scene)
         } else if self.reniasPerson { self.reniasRoute = null }
         self.setParcelSolid(isHere)
-        self.callTomek(scene, flags, player, isHere)
         self.slideDownStairs(dt, scene, flags, player)
         if self.isCarrying {
             let hasStairs = self.tireFingers(dt, scene, flags, player)
@@ -1541,3 +1538,5 @@ const Parcel = {
         }
     },
 }
+
+TriggerFunctions.reniaCalls = () => Parcel.callTomek(Game.scene, Game.player)
