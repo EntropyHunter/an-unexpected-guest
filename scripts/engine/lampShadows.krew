@@ -1,16 +1,11 @@
-// Shadows from lamps. Every nearby lamp casts its own shadow from the true silhouette: of people, animals, Tomek and things.
-// (1) record records the meshes the character is made of in this frame; small things of the scene are picked by
-// pickSmall. (2) lampThings finds which lamps light a thing and what share of the light each gives. The shadow
-// takes that much, so with several lamps there are several weaker shadows and one passes smoothly into another. Where
-// other light also falls on the shadow, e.g. the torch, it fades there. (3)
-// The engine (Draw.shadows) draws the thing through the lamp's eyes onto a shared depth board. What stands still is drawn once. (4)
-// It checks for every pixel of the finished image whether the lamp sees it. So the shadow lies on everything
-// in the way: pavement, kerb, stairs and wall. It doesn't pass through a wall.
+// Which things of a scene can cast shadows of lamps, Tomek's own shadow and the shot with two shadows. The shadows
+// themselves are the engine's work (Shade): it finds people and things near the eye, the lamps that shine on them, draws
+// each as its lamp sees it and darkens every point of the picture that the lamp doesn't see. So a shadow lies on
+// everything in its way, pavement, stairs and wall, and doesn't pass through a wall. With several lamps there are
+// several weaker shadows, and one passes smoothly into another.
 //
-// Tomek's torch is one more lamp (LampShadows.torch). It shines from the left hand, a bit lower and to the side of the eyes,
-// so the shadow sticks out from behind things and flees when Tomek moves. Walls and door frames block it entirely
-// (wallsNearTorch). How many shadows there are is chosen in the pause menu: the setting
-// „cienie” is 2 – all, 1 – only people and animals, 0 – none.
+// Tomek's torch is one more lamp (LampShadows.torch). How many shadows there are is chosen in the pause menu: the
+// setting „cienie” is 2 – all, 1 – only people and animals, 0 – none.
 
 /// Outdoors small things get their own small mesh, because the mesh of the whole yard is too big.
 function makeSmallItemsMesh(scene, vertices, smallItems) {
@@ -28,22 +23,6 @@ function makeSmallItemsMesh(scene, vertices, smallItems) {
     }
     let sampleBuffer = Geo.gather(vertices, ranges)
     Object.assign(sharedMesh, Graphics.mesh(sampleBuffer))
-}
-
-/// Whether the lamp is in the thing itself or right by it, like a candle on a table. Then the thing casts no shadow from it.
-function isLampInThing(thing, lamp, distanceTo) {
-    let outline = thing.outline
-    return (
-        distanceTo < thing.radius * 0.55 or
-        (
-            lamp.x > outline[0] - 0.06 and
-                lamp.x < outline[3] + 0.06 and
-                lamp.z > outline[2] - 0.06 and
-                lamp.z < outline[5] + 0.06 and
-                lamp.y < outline[4] + 0.3 and
-                lamp.y > outline[1]
-        )
-    )
 }
 
 /// Whether something tall and thin stands on one or two legs, like a sign or a board. A wall stands along its whole length.
@@ -154,68 +133,34 @@ function standingOnMesh(groups, vertices) {
     return Geo.standingOnMesh(groups, vertices)
 }
 
-
-/// How bright the torch beam is in this direction. The scene program computes the same (engine/graphics.krew).
-function beamBrightness(cosine) {
-    let smoothOut = (startPoint, end) => {
-        let progress = clamp((cosine - startPoint) / (end - startPoint), 0, 1)
-        return progress * progress * (3 - 2 * progress)
-    }
-    return smoothOut(0.84, 0.95) * 0.9 + smoothOut(0.62, 0.86) * 0.16
-}
-
 const LampShadows = {
-    /// The torch as a lamp. Position changes every frame; power 0 means it's off.
+    /// The torch as a lamp. The engine puts it in Tomek's left hand every frame; power 0 means it's off.
     torch: { isTorch: 1, x: 0, y: 0, z: 0, range: 16, power: 0 },
-    MAX_PAIRS: 256,
-    /// The image is split into cells and each counts only the shadows that reach it, at most this many.
-    CELLS_ACROSS: 12,
-    CELLS_DOWN: 8,
-    MAX_PER_CELL: 40,
-    /// At most this many walls can stop one shadow.
-    MAX_WALLS: 12,
-    /// Walls aren't things and have no tiles, but in torchlight they cast shadows too. This many count at once.
-    MAX_MASONRY: 20,
-    /// What fraction of the usual distance from the eye the torch has now: by a wall Tomek draws his hand in.
-    torchExtension: 1,
-    /// This many brightest lamps lighten other shadows.
-    MAX_LAMPS: 10,
-    SHADOW_COUNT: 230,
-    frameTime: 0.016,
     previousScene: null,
-    steamNoise: [],
 
     /// Sky glow over the estate: shines almost from above and has no sharp edges. Counts like a second moon.
     sky: { isMoon: 1, isSky: 1, magnitude: 9, facing: [0.42, 0.87, 0.26] },
 
     // ---------- what casts a shadow ----------
-    /// Draws a character and remembers its meshes from this frame.
-    function record(thing, paint) {
-        let meshes = []
-        Draw.record(meshes)
+    /// Draws a person and lets the engine remember the shape for the shadow.
+    function record(person, paint) {
+        Shade.record()
         try {
             paint()
         } finally {
-            Draw.record(null)
+            Shade.keep(person, Game.frameNumber)
         }
-        thing.shadowMeshes = meshes
-        thing.shadowFrame = Game.frameNumber
     },
-    /// The same without drawing: for Tomek, who isn't visible in the game.
-    function undrawnMeshes(person) {
-        let meshes = []
-        Draw.record(meshes, true)
+    /// The same without drawing: for Tomek, who isn't visible in the game, and for the adult's shadow in a shot.
+    function recordHidden(person, isPlayer) {
+        Shade.record(1)
         try {
             person.draw(ZERO3, ZERO3)
         } finally {
-            Draw.record(null)
+            Shade.keep(person, Game.frameNumber, isPlayer)
             Visions.armatureAnchor(null)
         }
-        return meshes
-    },
-    /// Sphere that holds the whole thing, and its bottom.
-    function measureThing(thing, meshes) {
-        Shade.measure(thing, meshes)
+        return person
     },
     /// From the scene mesh: everything that stands on the floor and isn't a wall, floor or building. Adjacent pieces
     /// (legs and tabletop) are joined into one thing.
@@ -320,19 +265,6 @@ const LampShadows = {
         for thing in smallItems { delete thing.ranges }
         return smallItems
     },
-    /// Everything from this frame that is close enough to the eye.
-    function nearbyThings(scene) {
-        let eye = Graphics.eye
-        let gazeDirection = Graphics.forward
-        let nearest = scene.isOutdoors ? 24 : 12
-        let result = self.thingsInFrame or (self.thingsInFrame = [])
-        result.length = 0
-        Shade.nearAll(scene.smallItems or [], result, eye, gazeDirection, nearest)
-        Shade.nearDrawn(scene, result, eye, gazeDirection, nearest, Game.frameNumber)
-        let tomek = self.setTomek(scene)
-        if tomek { Shade.addNear(tomek, result, eye, gazeDirection, nearest) }
-        return result
-    },
     /// Tomek: an invisible character at the player's place, who walks, crouches and sits on the sled as he does.
     function setTomek(scene) {
         if Game.camera or DebugMenu.eye or Game.inBathroom or scene.id == "dream" { return null }
@@ -341,11 +273,7 @@ const LampShadows = {
         let person = self.tomekCharacter
         if not person or person.id != appearance {
             person = (
-                self.tomekCharacter = Object.assign(new Person(appearance, player.x, player.y, player.z, 0, {
-                    look: false,
-                }), {
-                    shadowData: { alive: 1, player: 1 },
-                })
+                self.tomekCharacter = new Person(appearance, player.x, player.y, player.z, 0, { look: false })
             )
         }
         let sitsOnSled = Sled.dolly
@@ -364,98 +292,10 @@ const LampShadows = {
                 : Sled.handVisibility > 0.4
                     ? [[0.05, -0.12], [0.35, -0.2]]
                     : none
-        person.shadowData.meshes = self.undrawnMeshes(person)
-        self.measureThing(person.shadowData, person.shadowData.meshes)
-        return person.shadowData
+        return self.recordHidden(person, 1)
     },
 
     // ---------- which lamps ----------
-    /// How much light the lamp gives at this place: on the floor or (isAirborne) on something that faces it.
-    function lightAmount(scene, lamp, x, y, z, isAirborne) {
-        if lamp.isMoon { return lamp.intensity * self.surroundTint * Weather.skyClarity * 0.46 }
-        let dx = lamp.x - x
-        let dy = lamp.y - y
-        let dz = lamp.z - z
-        let distanceTo = distance(dx, dy, dz)
-        if distanceTo >= lamp.range { return 0 }
-        let share = distanceTo / lamp.range
-        let decay = 1 - share
-        let tint = lamp.color or [0.8, 0.8, 0.8]
-        return (
-            ((lamp.intensity or 1) / 3) *
-            dotProduct(tint, lamp.mainsPowered ? self.lampTints : self.ambientTints) *
-            (lamp.lampIndex ? scene.flickeringLamps[lamp.lampIndex - 1].brightness or 0 : 1) *
-            decay *
-            decay *
-            (0.62 + 0.95 * Math.exp(-3.4 * share)) *
-            (isAirborne ? 1 : clamp(0.16 + (0.84 * dy) / distanceTo, 0.1, 1))
-        )
-    },
-    /// Sets the torch in Tomek's left hand: a bit to the side, down and forward from the eyes.
-    function setTorch(surroundings) {
-        let torch = self.torch
-        torch.power = surroundings.torchPower or 0
-        if not torch.power { return }
-        let camera = Graphics.cameraMatrix
-        let eye = Graphics.eye
-        let outside = [
-            0,
-            1,
-            2
-        ].map((os) => Graphics.forward[os] * 0.1 - camera[os * 4] * 0.32 - camera[os * 4 + 1] * 0.24)
-        let { occluders } = Game.scene.builder
-        let onTheWay = (whereFrom, whereTo) => Shade.covered(..whereFrom, ..whereTo, occluders)
-        let arm = (fraction) => [0, 1, 2].map((os) => eye[os] + outside[os] * fraction)
-        let looksAt = [
-            5, 3.5, 2.5, 1.7, 1.1, 0.7, 0.4
-        ].map(
-            (distanceTo) => [0, 1, 2].map((os) => eye[os] + Graphics.forward[os] * distanceTo)
-        ).find((goal) => not onTheWay(eye, goal))
-        // with a margin, so the hand doesn't go into the wall Tomek stands by
-        let parts = [1, 0.75, 0.5, 0.25, 0]
-        let farthest = parts.find((fraction) => not onTheWay(eye, arm(fraction + 0.25))) or 0
-        // when he peeks around a wall or through a door, he moves the torch to his eyes, otherwise he'd light only the wall
-        let comfortably = looksAt ? parts.find((fraction) => not onTheWay(arm(fraction), looksAt)) or 0 : 1
-        let step = (Game.dt or 0.016) * 3
-        let change = clamp(Math.min(farthest, comfortably) - self.torchExtension, -step, step)
-        self.torchExtension = Math.min(farthest, self.torchExtension + change)
-        [torch.x, torch.y, torch.z] = arm(self.torchExtension)
-    },
-    /// Walls that can block the torchlight in what Tomek sees: the nearest, because behind them the shadow is widest.
-    function wallsNearTorch(scene) {
-        let { torch } = self
-        if not torch.power or shadowTotal() < 2 { return [] }
-        return Shade.flashlightWalls(self, scene, Graphics.eye, Graphics.forward)
-    },
-    /// How much light the torch gives at the middle of the thing.
-    function torchLightAmount(thing) {
-        if not self.torch.power or thing.player { return 0 }
-        let toThing = [thing.x - Graphics.eye[0], thing.y - Graphics.eye[1], thing.z - Graphics.eye[2]]
-        let distanceTo = distance(..toThing) or 1
-        let forward = Graphics.forward
-        let cosine =
-            (toThing[0] * forward[0] + toThing[1] * forward[1] + toThing[2] * forward[2]) / distanceTo
-        // a big thing catches light on its side, though its middle is already outside the beam
-        let reserve = Math.min(0.3, (thing.radius / distanceTo) * 0.5)
-        return (
-            (
-                beamBrightness(Math.min(1, cosine + reserve)) *
-                    self.torch.power *
-                    clamp(1.25 - distanceTo / 13, 0, 1)
-            ) /
-            (1.15 + distanceTo * 0.1)
-        )
-    },
-    /// How much light there is in the scene everywhere, also where no lamp reaches.
-    function backgroundBrightness(scene) {
-        let background = scene.ambientLight
-        let backgroundStrength = scene.ambientStrength == none ? 0.6 : scene.ambientStrength
-        let sum = [
-            ..background.lightFromAbove,
-            ..background.lightFromBelow
-        ].reduce((together, amount) => together + amount, 0)
-        return (sum / 6) * backgroundStrength * self.surroundTint
-    },
     /// Scene lamps and the moon: from very far, so its shadows all go one way.
     function lamps(scene) {
         let count = scene.lights.length
@@ -476,7 +316,7 @@ const LampShadows = {
         return (scene.shadowLamps = Object.assign(lamps, { fromList: scene.lights, count }))
     },
 
-    // ---------- stairwell ----------
+    // ---------- frame ----------
     /// All shadows of this frame. Called by TomekShadow: after drawing the scene, and before what is transparent (tracks and
     /// glows).
     function paint(scene) {
@@ -489,89 +329,40 @@ const LampShadows = {
         // a shot with two shadows belongs to the story, so it stays at every setting
         let whichShadows = TomekShadow.secondShadow ? 2 : shadowTotal()
         if not whichShadows {
-            self.forgetShadows()
+            Shade.forget()
             return
         }
         let surroundings = Graphics.surroundings
-        let average = (tint) => (tint[0] + tint[1] + tint[2]) / 3
         if surroundings.stretch and (surroundings.stretch[1] or surroundings.stretch[3]) { return }
-        self.ambientTints = surroundings.surroundTint or [1, 1, 1]
-        self.lampTints = surroundings.lampsTint or [1, 1, 1]
-        self.surroundTint = average(self.ambientTints)
-        self.setTorch(surroundings)
-        let newScene = self.previousScene != scene
-        // Time passes here also in pause: in free camera another character stands in for Tomek and the old shadow must vanish.
-        let dt = Game.dt or 0.016
-        if newScene {
+        let isNewScene = self.previousScene != scene
+        if isNewScene {
             self.previousScene = scene
-            self.steamNoise = []
-            if self.tomekCharacter {
-                // Tomek moves between scenes with his shadow, but the lamps stay in the old scene
-                self.tomekCharacter.shadowData.steamNoise = null
-                self.tomekCharacter.shadowData.candidates = null
-            }
+            Shade.forget()
         }
-        self.frameTime += ((Game.dt or 0.016) - self.frameTime) * (Game.dt or 0.016) * 0.6
-        // Thing–lamp pairs with shadow strength; strength reaches the target slowly.
-        self.passNumber = (self.passNumber or 0) + 1
-        let near = self.nearbyThings(scene)
-        if TomekShadow.secondShadow { near = near.filter((thing) => not self.tomekTwoShadows(scene, thing)) }
-        let toDraw = Shade.choose(
-            self, scene, near, self.lamps(scene), Game, Graphics, Weather.skyClarity, whichShadows < 2, newScene
+        Shade.light(surroundings.lampsTint or [1, 1, 1], surroundings.surroundTint or [1, 1, 1])
+        Shade.gather(scene, self.setTomek(scene), Game.frameNumber)
+        self.castTwoShadows(scene)
+        Shade.paint(
+            scene, self.lamps(scene), Game, self.torch, self.sky, Weather.skyClarity, whichShadows < 2, isNewScene
         )
-        self.walls = self.wallsNearTorch(scene)
-        if toDraw.length or self.walls.length { Draw.shadows(self, scene, toDraw, Game.frameNumber) }
-    },
-    /// After turning shadows off in settings: frees the tiles, to start afresh when turned on.
-    function forgetShadows() {
-        for steam in self.steamNoise {
-            steam.listing = null
-            steam.strength = 0
-            Draw.leaveTile(steam)
-        }
-        self.steamNoise = []
     },
     /// Shot under the street lamp in which two shadows go from the same feet: his and some adult's.
-    function tomekTwoShadows(scene, thing) {
+    function castTwoShadows(scene) {
         let setting = TomekShadow.secondShadow
-        if not setting or not scene.shotTomek or scene.shotTomek.shadowData != thing { return 0 }
-        let steamNoise = self.steamNoise
+        let tomek = scene.shotTomek
+        if not setting or not tomek or not Shade.isNear(tomek) { return }
         let player = Game.player
-        let addPair = (thing, lamp, strength) => {
-            let steam =
-                thing.pairInShot or (thing.pairInShot = { thing, lamp: { range: 40 }, strength, far: 15 })
-            Object.assign(steam.lamp, { x: lamp.x, y: lamp.y, z: lamp.z })
-            steam.goal = (steam.strength = strength)
-            steam.nr = self.passNumber
-            if steam.listing != steamNoise {
-                steam.listing = steamNoise
-                steamNoise.push(steam)
-            }
-        }
         let dad =
             self.dadCharacter or
-            (
-                self.dadCharacter = Object.assign(new Person("dad", player.x, player.y, player.z, 0, {
-                    look: false,
-                }), {
-                    shadowData: { alive: 1 },
-                })
-            )
-        Object.assign(dad, { x: player.x, y: player.y, z: player.z, yaw: scene.shotTomek.yaw })
-        dad.shadowData.meshes = self.undrawnMeshes(dad)
-        self.measureThing(dad.shadowData, dad.shadowData.meshes)
-        dad.shadowData.distanceTo = thing.distanceTo
-        dad.shadowData.proximity = 1
+            (self.dadCharacter = new Person("dad", player.x, player.y, player.z, 0, { look: false }))
+        Object.assign(dad, { x: player.x, y: player.y, z: player.z, yaw: tomek.yaw })
+        self.recordHidden(dad)
         let x = setting.lamp.x - player.x
         let z = setting.lamp.z - player.z
         let cosine = Math.cos(setting.angle)
         let sine = Math.sin(setting.angle)
-        addPair(thing, setting.lamp, setting.strength)
-        addPair(
-            dad.shadowData,
-            { x: player.x + x * cosine + z * sine, y: setting.lamp.y, z: player.z - x * sine + z * cosine },
-            setting.strength * setting.secondShare
-        )
-        return 1
+        let secondLamp = { x: player.x + x * cosine + z * sine, y: setting.lamp.y, z: player.z - x * sine + z * cosine }
+        Shade.stage(dad, secondLamp, setting.strength * setting.secondShare, tomek)
+        Shade.stage(tomek, setting.lamp, setting.strength, tomek)
     },
 }

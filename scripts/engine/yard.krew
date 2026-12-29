@@ -33,74 +33,19 @@ function blockOfFlats(geometry, columnCount, floorCount, options = {}) {
 
 /// Curtain tints; a window's curtain number points to a place in this list.
 const CURTAINS = [[1.05, 0.5, 0.34], [0.6, 0.78, 0.46], [1.1, 0.82, 0.4], [0.5, 0.6, 0.85]]
-/// A worn bulb: shines, stutters, goes out for a moment and returns. Returns brightness 0–1 at a given moment; which tells
-/// one bulb from another.
-const blinking = (moment, whichHour = 0) => {
-    let phase = (moment * (0.06 + (whichHour % 3) * 0.012) + whichHour * 0.37) % 1
-    let vibration = Math.sin(moment * 31 + whichHour) * Math.sin(moment * 47.3 + whichHour * 3)
-    return (
-        phase < 0.6
-            ? Math.sin(moment * 7.1 + whichHour) > 0.985 ? 0.55 : 1
-            : phase < 0.68
-                ? vibration > 0 ? 0.9 : 0.12
-                : phase < 0.9
-                    ? 0.03
-                    : vibration > -0.2
-                        ? 0.75
-                        : 0.06
-    )
-}
-/// Three sines of different tempo, together they look like a live fire.
-const undulation = (moment, slowly, medium, fast) => (
-    Math.sin(moment * slowly) * 0.5 +
-    Math.sin(moment * medium + 1.7) * 0.3 +
-    Math.sin(moment * fast + 0.6) * 0.2
-)
-/// Light rhythms, all 0–1. styk: a loose bulb; kona: barely glows and sometimes tries; slaba: dims
-/// along with the neighbor's fridge; plomien: fire; telewizor; tuba: a fluorescent tube that can't start.
+/// Descriptions of lamps that are not quite healthy; the engine counts how bright they are. contact: a loose bulb; dying: barely
+/// glows and sometimes tries; weak: dims along with the neighbor's fridge; flame: fire, `by` says how much it wavers; television;
+/// tube: a fluorescent tube that can't start. The number tells one lamp from another.
 const BLINK_PERIOD = {
-    contact: (whichHour = 0) => (moment) => blinking(moment, whichHour),
-    dying: (whichHour = 0) => (moment) => {
-        let period = 13 + whichHour * 1.7
-        let inPeriod = (moment + whichHour * 5) % period
-        let vibration = Math.sin(moment * 38) * Math.sin(moment * 53 + whichHour)
-        return (
-            inPeriod < 1.1
-                ? vibration > -0.1 ? 0.62 : 0.1
-                : inPeriod < 2.6
-                    ? 0.62 - (inPeriod - 1.1) * 0.3 + (vibration > 0.7 ? 0.15 : 0)
-                    : 0.34 + 0.05 * Math.sin(moment * 9 + whichHour)
-        )
-    },
-    weak: (whichHour = 0) => (moment) => {
-        let phase = (moment * 0.043 + whichHour * 0.31) % 1
-        return (
-            0.8 +
-            0.04 * Math.sin(moment * 2.1 + whichHour) -
-            (phase < 0.03 ? 0.34 * Math.sin((phase / 0.03) * PI) : 0)
-        )
-    },
-    flame: (
-        which = 0,
-        strength = 0.2
-    ) => (moment) => 1 - strength + strength * undulation(moment + which * 7.3, 6.1, 10.7, 17.3),
-    television: (which = 0) => (moment) => {
-        let shot = Math.floor(moment * 0.55 + which)
-        let shotBrightness = Math.abs(Math.sin(shot * 91.7 + which * 13))
-        let inShot = (moment * 0.55 + which) % 1
-        return 0.45 + 0.5 * shotBrightness + 0.05 * Math.sin(moment * 13) * (inShot < 0.3 ? 1 : 0.3)
-    },
-    hornTube: (whichHour = 0) => (moment) => {
-        let phase = (moment * 0.05 + whichHour * 0.23) % 1
-        return (
-            phase < 0.72
-                ? 0.97 + 0.03 * Math.sin(moment * 60)
-                : Math.sin(moment * 23 + whichHour) * Math.sin(moment * 9.7) > 0.35
-                    ? 1
-                    : 0.07
-        )
-    },
+    contact: (number = 0) => ({ rhythm: "contact", number }),
+    dying: (number = 0) => ({ rhythm: "dying", number }),
+    weak: (number = 0) => ({ rhythm: "weak", number }),
+    flame: (number = 0, by = 0.2) => ({ rhythm: "flame", number, by }),
+    television: (number = 0) => ({ rhythm: "television", number }),
+    hornTube: (number = 0) => ({ rhythm: "tube", number }),
 }
+/// Brightness of a loose bulb at a moment, 0–1.
+const blinking = (moment, number = 0) => World.brightness(BLINK_PERIOD.contact(number), moment)
 
 /// Street lamp kinds: s – sodium, orange; r – old mercury, greenish. There are also m – blinks and x –
 /// hasn't shone since the holidays; both look like mercury.

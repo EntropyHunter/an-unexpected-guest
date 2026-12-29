@@ -908,48 +908,9 @@ function movePlayer(dt) {
 }
 /// Moves a character and pushes it out of obstacles and people. When there is no floor underfoot, returns to the old spot.
 function stepWithCollisions(character, scene, motionX, motionZ) {
-    let radius = 0.24 // this much room Tomek takes
     let priorX = character.x
     let priorZ = character.z
-    character.x += motionX
-    character.z += motionZ
-    for course in 0..2 {
-        for obstacle in scene.builder.obstacles {
-            if obstacle.y1 < character.y + 0.32 or obstacle.y0 > character.y + 1.25 { continue }
-            let nearestX = clamp(character.x, obstacle.x0, obstacle.x1)
-            let nearestZ = clamp(character.z, obstacle.z0, obstacle.z1)
-            let dx = character.x - nearestX
-            let dz = character.z - nearestZ
-            let distanceTo = distance(dx, dz)
-            if distanceTo >= radius { continue }
-            if distanceTo > 1e-5 {
-                character.x = nearestX + (dx / distanceTo) * radius
-                character.z = nearestZ + (dz / distanceTo) * radius
-            } else {
-                // the character's centre is inside an obstacle: leaves by the nearest side [distance, direction x, direction z]
-                let exit =
-                    [
-                        [character.x - obstacle.x0, -1, 0],
-                        [obstacle.x1 - character.x, 1, 0],
-                        [character.z - obstacle.z0, 0, -1],
-                        [obstacle.z1 - character.z, 0, 1]
-                    ].sort((firstThing, secondThing) => firstThing[0] - secondThing[0])[0]
-                character.x += exit[1] * (exit[0] + radius)
-                character.z += exit[2] * (exit[0] + radius)
-            }
-        }
-    }
-    for person in scene.characters {
-        if person.ghost or person.small or (person.condition and not person.condition()) { continue }
-        if Math.abs(person.y - character.y) > 1 { continue }
-        let dx = character.x - person.x
-        let dz = character.z - person.z
-        let distanceTo = distance(dx, dz)
-        if distanceTo < 0.48 and distanceTo > 1e-4 {
-            character.x = person.x + (dx / distanceTo) * 0.48
-            character.z = person.z + (dz / distanceTo) * 0.48
-        }
-    }
+    World.walk(character, scene.builder.obstacles, scene.characters, motionX, motionZ)
     let floorPanel = scene.floorY(character.x, character.z, character.y)
     if not floorPanel or
         floorPanel.y < character.y - 0.7 or
@@ -1096,23 +1057,10 @@ let streakMesh = null
 let beamMesh = null
 let shadowMesh = null
 
-/// Things that only add light, e.g. flames.
-function drawGlowingThings(whiteness, thingMatrix, visibleOnes) {
-    for thing in visibleOnes {
-        if thing.add {
-            Graphics.draw(thing.geometry, thing.motion ? thingMatrix(thing) : null, whiteness, thing.glowing())
-        }
-    }
-}
-
 /// Still part of the scene: all at once or piece by piece, without those too far and behind.
 function drawSceneBuilding(scene, surroundTint, lampsTint, range) {
     if scene.meshPieces {
-        for piece in scene.meshPieces {
-            if Graphics.near(piece.bounds, range) and Graphics.canBeSeen(piece.bounds) {
-                Graphics.draw(piece.geometry, null, surroundTint, lampsTint)
-            }
-        }
+        Draw.pieces(scene.meshPieces, range, surroundTint, lampsTint)
     } else {
         Graphics.draw(scene.mesh, null, surroundTint, lampsTint)
     }
@@ -1177,16 +1125,8 @@ function drawApparitions(whiteness, lightAt, apparitions) {
 /// Brightness of blinking lamps in this frame, packed for the graphics card.
 function computeBlinkingLamps(scene, surroundings) {
     if scene.flickeringLamps {
-        let lampBrightnesses = scene.lampBrightnesses or (scene.lampBrightnesses = new Float32Array(48))
-        scene.flickeringLamps.forEach((lamp, i) => {
-            lamp.brightness = lamp.power(Game.time)
-            let tint = lamp.mainsPowered ? surroundings.lampsTint : surroundings.surroundTint
-            for component in 0..3 {
-                lampBrightnesses[i * 3 + 3 + component] =
-                    lamp.color[component] * lamp.brightness * tint[component]
-            }
-        })
-        surroundings.lampBrightnesses = lampBrightnesses
+        surroundings.lampBrightnesses = scene.lampBrightnesses or (scene.lampBrightnesses = new Float32Array(48))
+        World.blinkLamps(scene, surroundings, Game.time)
     }
 }
 
@@ -1209,26 +1149,6 @@ function drawSceneThings(frameLook, visibleOnes) {
     frameLook.beside = Visions.on ? (thing) => Visions.beside(thing) : none
     Draw.things(visibleOnes, frameLook, Game)
     Visions.armatureAnchor(null)
-}
-
-/// Panes, apparitions of things and other transparencies, after everything opaque.
-function drawTransparentThings(whiteness, lightAt, thingMatrix, visibleOnes) {
-    for thing in visibleOnes {
-        if thing.transparentOnes {
-            let matrix = thingMatrix(thing)
-            let light = lightAt(thing, 0.15).map((component) => component + 0.05)
-            let glowing = thing.glowing ? thing.glowing() : whiteness
-            if thing.phantom {
-                Graphics.phantom(
-                    thing.transparency,
-                    () => Graphics.draw(thing.geometry, matrix, light, glowing)
-                )
-            } else {
-                Draw.cover(thing.transparency or 0.8)
-                Graphics.draw(thing.geometry, matrix, light, glowing)
-            }
-        }
-    }
 }
 
 /// Glints on things to take, the glow of a hallucinated cigarette and the first star.
@@ -1312,51 +1232,17 @@ function prepareThingDrawing(scene, surroundTint, lampsTint, range, frameNumber)
     return {
         frameLook,
         lightAt: (thing, atHeight) => Draw.lightOf(thing, atHeight, frameLook),
-        thingMatrix: (thing) => Draw.placeOf(thing, scene, Game.time),
         behindBack: (thing) => scene.isOutdoors and Draw.isBehind(thing, range),
     }
 }
 
 /// Soft shadow patch under each character.
-function drawShadowsUnderCharacters(scene, whiteness, behindBack) {
+function drawShadowsUnderCharacters(scene, frameLook) {
     if not shadowMesh {
         shadowMesh = meshFrom(model("drawShadowsUnderCharacters")).geometry
     }
     Graphics.blend(1, scene.isOutdoors ? 0.3 : 0.4)
-    for person in scene.characters {
-        if person.ghost or
-            (person.condition and not person.condition()) or
-            person.visible == 0 or
-            person.options.ownLamp or
-            behindBack(person) {
-            continue
-        }
-        let isHuman = person is Person
-        if not isHuman and person.rx { continue } // a cat on a stump has no floor under it
-        let sizing =
-            isHuman
-                ? (person.pose == "sits" or person.pose == "crouches" ? 0.95 : 0.72) *
-                    (PEOPLE[person.id].stature or 1)
-                : person.blot or 0.34
-        Graphics.draw(
-            shadowMesh,
-            Matrix.multiply(
-                Matrix.multiply(
-                    Matrix.offset(
-                        person.x,
-                        person.y +
-                            0.022 +
-                            (scene.deepSnow and person.y < 1 ? Snowdrifts.depth(person.x, person.z) : 0),
-                        person.z
-                    ),
-                    Matrix.rotationY(person.yaw)
-                ),
-                Matrix.scaling(sizing, 1, isHuman ? sizing * 0.85 : sizing * 1.8)
-            ),
-            whiteness,
-            whiteness
-        )
-    }
+    Draw.blots(scene.characters, shadowMesh, frameLook, Person, PEOPLE)
 }
 
 /// Makes the glow meshes and returns them, the eye and a function that draws a glow or smoke always facing the viewer.
@@ -1424,10 +1310,9 @@ function paint() {
     let {
         frameLook,
         lightAt,
-        thingMatrix,
         behindBack
     } = prepareThingDrawing(scene, surroundTint, lampsTint, range, frameNumber)
-    let visibleOnes = scene.props.filter((thing) => not thing.condition or thing.condition())
+    let visibleOnes = Draw.present(scene.props, [])
     drawSceneThings(frameLook, visibleOnes)
     let apparitions = drawSceneCharacters(scene, whiteness, lightAt, behindBack)
     Graphics.driftedOnes(1)
@@ -1435,15 +1320,15 @@ function paint() {
         Tracks.paint(scene, surroundTint, lampsTint, range)
         Graphics.blend(0)
     }
-    drawShadowsUnderCharacters(scene, whiteness, behindBack)
+    drawShadowsUnderCharacters(scene, frameLook)
     Graphics.blend(1, 0.62)
     if scene.glossMesh { Graphics.draw(scene.glossMesh, null, surroundTint, lampsTint) }
-    drawTransparentThings(whiteness, lightAt, thingMatrix, visibleOnes)
+    Draw.seeThrough(visibleOnes, frameLook, Game.time)
     drawApparitions(whiteness, lightAt, apparitions)
     ShadowsInDark.paint()
     WalkerInBlizzard.paint()
     let glows = prepareGlows(scene, surroundings, whiteness, range)
-    drawGlowingThings(whiteness, thingMatrix, visibleOnes)
+    Draw.shining(visibleOnes, frameLook, Game.time)
     if scene.isOutdoors { Graphics.fog(surroundings.fog[0], range) }
     Draw.glows(glows.glowLook, surroundings, Game)
     drawFlashesAndStar(scene, visibleOnes, glows.eye, glows.drawGlow)
@@ -1552,8 +1437,8 @@ function setMenuCamera() {
 }
 
 /// One game frame: time, power and night, motion, all incidents, image and the caption under what is looked at.
-function stairwell(timeNow) {
-    requestAnimationFrame(stairwell)
+function frame(timeNow) {
+    requestAnimationFrame(frame)
     let dt = (Game.dt = Math.min(0.05, (timeNow - previousFrameTime) / 1000 or 0.016))
     previousFrameTime = timeNow
     if not Game.scene { return }
@@ -1729,7 +1614,7 @@ function clearAway() {
     Dangle.dizziness = (Dangle.isManLooking = (Dangle.isManCapless = (Dangle.wereThereIcicles = 0)))
     Procession.moment = none
     Director.abandon(0)
-    Director.phase = "spokoj"
+    Director.phase = "calm"
     Director.lastScene = (Neighbors.scene = null)
     Traders.coatOpening = 0
     WalczakBlock.stepsBehind.lasts = 0
@@ -2002,6 +1887,6 @@ task launchGame() {
     attachSettings()
     attachTouchButtons()
     DebugMenu.plugIn()
-    requestAnimationFrame(stairwell)
+    requestAnimationFrame(frame)
     keepGameOnCodeSwap()
 }

@@ -62,7 +62,7 @@ const LightPreview = {
         let canvasSurface = paperNote.getContext("2d")
         canvasSurface.clearRect(0, 0, self.width, self.height)
         if Game.menu { return }
-        let withShadow = new Set(LampShadows.steamNoise.map((steam) => steam.lamp))
+        let withShadow = new Set(Shade.lamps())
         let eye = Graphics.eye
         let visibleOnes = []
         for source in self.sources(scene) {
@@ -90,9 +90,9 @@ const LightPreview = {
     /// without Tomek there is neither.
     function tomek(scene) {
         let inFrame = scene.shotTomek
-        if inFrame and inFrame.visible { return inFrame.shadowData }
+        if inFrame and inFrame.visible { return Shade.about(inFrame, scene) }
         if Game.camera or DebugMenu.eye or Game.inBathroom or not LampShadows.tomekCharacter { return null }
-        return LampShadows.tomekCharacter.shadowData
+        return Shade.about(LampShadows.tomekCharacter, scene)
     },
     /// Number of the lamp in the scene, the same on the list and by the ring.
     function title(scene, lamp) {
@@ -104,12 +104,11 @@ const LightPreview = {
     },
     /// Lamps in Tomek's range and those from which he still has a shadow, from the strongest shadow.
     function tomekShadowSources(scene, tomek) {
-        let steamNoise = LampShadows.steamNoise.filter((steam) => steam.thing == tomek)
-        let sources = (tomek.candidates or []).map(({ lamp, isVisible }) => {
-            let steam = steamNoise.find((sought) => sought.lamp == lamp)
-            return { lamp, isVisible, strength: steam ? steam.strength : 0, goal: steam ? steam.goal : 0 }
+        let sources = tomek.lamps.map((reached) => {
+            let shadow = tomek.shadows.find((sought) => sought.lamp == reached.lamp)
+            return { ..reached, strength: shadow ? shadow.strength : 0, goal: shadow ? shadow.goal : 0 }
         })
-        for { lamp, strength, goal } in steamNoise {
+        for { lamp, strength, goal } in tomek.shadows {
             if not sources.some(
                 (source) => source.lamp == lamp
             ) { sources.push({ lamp, isVisible: 1, strength, goal }) }
@@ -117,17 +116,16 @@ const LightPreview = {
         return sources.sort((single, secondThing) => secondThing.strength - single.strength)
     },
     /// What happens with the shadow from this lamp: casts it, is coming, fading or why there is none.
-    function shadowState(scene, tomek, { lamp, isVisible, strength, goal }) {
+    function shadowState({ isVisible, holdsLamp, light, strength, goal }) {
         let states = Texts.screens.debug.lightList.states
         if strength >
             0.012 {
             return goal < 0.012 ? states.goesOut : goal > strength + 0.03 ? states.reaches : states.casts
         }
-        let toLamp = () => distance(lamp.x - tomek.x, lamp.y - tomek.y, lamp.z - tomek.z)
         if not isVisible {
-            return isLampInThing(tomek, lamp, toLamp()) ? states.rightByTomek : states.coveredEye
+            return holdsLamp ? states.rightByTomek : states.coveredEye
         }
-        if LampShadows.lightAmount(scene, lamp, tomek.x, tomek.y, tomek.z, 1) < 0.004 { return states.notLit }
+        if light < 0.004 { return states.notLit }
         return goal > 0.012 ? states.offFrame : states.tooWeak
     },
     /// Line from the lamp through Tomek to where on the floor the shadow of his head ends.
@@ -173,7 +171,7 @@ const LightPreview = {
                 let row = insert(texts.shadowRow, {
                     source: self.title(scene, lamp),
                     strength: Math.round(strength * 100),
-                    situation: self.shadowState(scene, tomek, source),
+                    situation: self.shadowState(source),
                 })
                 rows.push([row, strength > 0.012 ? self.color(lamp) : "#8d867c"])
             }
