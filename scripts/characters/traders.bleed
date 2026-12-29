@@ -68,21 +68,6 @@ const Traders = {
     ongoingInPlaythrough: -1,
     coatOpening: 0,
     whichAnswer: 0,
-    /// Calls set(0…1) over the given number of seconds; stops along with the game's pause.
-    task moveSmoothly(seconds, arrange) {
-        let progress = 0
-        let previously = performance.now()
-        while progress < 1 {
-            wait 0.012
-            let timeNow = performance.now()
-            progress = Math.min(
-                1,
-                progress + (Math.min(0.07, (timeNow - previously) / 1000) * Game.tempo) / seconds
-            )
-            previously = timeNow
-            arrange(progress * progress * (3 - 2 * progress))
-        }
-    },
     /// Close-up: the camera moves in, inProgress happens, and then the camera returns to the eyes.
     task moveCameraCloser(whereFrom, forWhat, fieldOfView, inProgress) {
         let episode = Game.playthroughNo
@@ -95,38 +80,16 @@ const Traders = {
                 if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
             }
         }
-        let eyes = {
-            x: player.x,
-            y: player.y + 1.22,
-            z: player.z,
-            yaw: player.yaw,
-            pitch: player.pitch,
-            fov: 1.1,
-            roll: 0,
-        }
+        let eyes = Shots.atEyes(player)
         let camera = (Game.camera = { ..eyes })
-        let closeUp = {
-            x: whereFrom[0],
-            y: whereFrom[1],
-            z: whereFrom[2],
-            ..Shots.angle(whereFrom, forWhat, player.yaw),
-            fov: fieldOfView,
-            roll: 0,
-        }
-        let moveCamera = (progress) => {
-            if Game.camera == camera {
-                for cellArea in Object.keys(eyes ?? {}) {
-                    camera[cellArea] = lerp(eyes[cellArea], closeUp[cellArea], progress)
-                }
-            }
-        }
+        let [x, y, z] = whereFrom
         Game.lock += 1
         try {
-            wait for self.moveSmoothly(0.6, moveCamera)
+            wait for glide(camera, { x, y, z, ..Shots.angle(whereFrom, forWhat), fov: fieldOfView }, 0.6)
             return wait for inProgress()
         } finally {
             if episode == Game.playthroughNo {
-                wait for self.moveSmoothly(0.45, (u) => moveCamera(1 - u))
+                if Game.camera == camera { wait for glide(camera, eyes, 0.45) }
                 if Game.camera == camera { Game.camera = null }
                 Game.lock = Math.max(0, Game.lock - 1)
                 Game.afterTalk = performance.now()
@@ -155,9 +118,7 @@ const Traders = {
     task liftCup(mug, upwards) {
         if (not not mug.under) == (not not upwards) { return }
         if Sound.on and upwards { play("stuk_tepy", 0.16, { tempo: 1.7 }) }
-        wait for self.moveSmoothly(0.3, (u) => {
-            mug.under = upwards ? u : 1 - u
-        })
+        wait for glide(mug, { under: upwards ? 1 : 0 }, 0.3)
         if not upwards and Sound.on { play("glassCup", 0.14, { tempo: 0.7 }) }
     },
     /// Two cups swap places, passing each other in an arc.
@@ -167,7 +128,7 @@ const Traders = {
         let whichSide = Math.random() < 0.5 ? 1 : -1
         self.stall.cupsInHands = whereFrom > whereTo ? [first, second] : [second, first]
         if Sound.on { play("stuk_tepy", 0.1, { tempo: Sound.randomly(1.8, 2.3) }) }
-        wait for self.moveSmoothly(seconds, (progress) => {
+        wait for passage(seconds, (progress) => {
             let sideways = Math.sin(progress * PI) * 0.06 * whichSide
             first.x = lerp(whereFrom, whereTo, progress)
             second.x = lerp(whereTo, whereFrom, progress)
@@ -273,11 +234,10 @@ const Traders = {
             return say(speaker, answers[self.whichAnswer++ % 3])
         }
         let gameRun = (self.ongoingInPlaythrough = Game.playthroughNo)
+        /// 1 opens the coat, 0 buttons it.
         let openCoat = task (shouldOpenCoat) => {
             if Sound.on { play("ubranie", 0.5, { tempo: 0.8 }) }
-            wait for self.moveSmoothly(shouldOpenCoat ? 0.7 : 1.1, (u) => {
-                self.coatOpening = shouldOpenCoat ? u : 1 - u
-            })
+            wait for glide(self, { coatOpening: shouldOpenCoat }, shouldOpenCoat ? 0.7 : 1.1)
         }
         try {
             wait for actOut(Talks.traders.manInLeather.accosts)
@@ -480,10 +440,7 @@ function layPea(scene, areMenThere, cartonHeight, inTint, stall) {
 
 /// A candle in a jar on the corner of the carton: by it you can see the cups and the pea when it gets dark.
 function placeCandle(scene, x, y, z, isStanding) {
-    let candleGlow = () => {
-        let brightness = 1.05 + 0.1 * Math.sin(Game.time * 9) * Math.sin(Game.time * 2.3)
-        return [brightness, brightness * 0.72, brightness * 0.4]
-    }
+    let candleGlow = { tint: [1, 0.72, 0.4], rhythm: "candleInJar" }
     scene.propItem(model("placeCandle"), { x, y, z, condition: isStanding })
     scene.propItem(model(
         "placeCandle-2"

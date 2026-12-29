@@ -25,33 +25,11 @@ function skaterStep(dt, skaters) {
 
 /// Camera and Tomek gently approach the low wall.
 task approachWall(player) {
-    let xAtStart = player.x
-    let fromStart = player.z
-    let startTurn = player.yaw
     let wallZAt = clamp(player.z, 60.5, 88)
-    // shorter side toward the estate
-    let turnToEstate = startTurn + ((-PI / 2 - 0.12 - startTurn + PI * 5) % FULL_TURN) - PI
-    Game.camera = {
-        x: xAtStart,
-        y: player.y + 1.22,
-        z: fromStart,
-        yaw: startTurn,
-        pitch: player.pitch,
-        fov: 1.1,
-    }
-    let tilting = player.pitch
-    for let i = 1; i <= 50; i += 1 {
-        let progress = i / 50
-        let gently = progress * progress * (3 - 2 * progress)
-        Object.assign(Game.camera, {
-            x: lerp(xAtStart, 49.15, gently),
-            z: lerp(fromStart, wallZAt, gently),
-            yaw: lerp(startTurn, turnToEstate, gently),
-            pitch: lerp(tilting, -0.1, gently),
-        })
-        Object.assign(player, { x: Game.camera.x, z: Game.camera.z })
-        wait 0.045
-    }
+    let camera = (Game.camera = Shots.atEyes(player))
+    let toWall = { x: 49.15, z: wallZAt }
+    glide(player, toWall, 2.25)
+    wait for glide(camera, { ..toWall, yaw: -PI / 2 - 0.12, pitch: -0.1 }, 2.25)
     return wallZAt
 }
 
@@ -367,23 +345,12 @@ Object.assign(Morning, {
         }
         person.pose = "standing"
         person.home = -PI / 2
-        let turnBefore = Game.camera.yaw
-        for let i = 1; i <= 36; i += 1 {
-            let progress = i / 36
-            person.yaw += (-PI / 2 - person.yaw) * 0.1
-            let gently = progress * progress * (3 - 2 * progress)
-            Game.camera.yaw = turnBefore + 0.8 * gently
-            Game.camera.pitch = -0.1 + 0.06 * gently
-            wait 0.045
-        }
+        let camera = Game.camera
+        glide(person, { yaw: -PI / 2 }, 0.8, "out")
+        wait for glide(camera, { yaw: camera.yaw + 0.8, pitch: -0.04 }, 1.6)
         wait for actOut(Talks.morning.rooftopTalkWithDad.dadStandsBeside)
         wait 1.4
-        let turnToDad = Game.camera.yaw
-        for let i = 1; i <= 40; i += 1 {
-            let progress = i / 40
-            Game.camera.yaw = turnToDad - 0.66 * progress * progress * (3 - 2 * progress)
-            wait 0.045
-        }
+        wait for glide(camera, { yaw: camera.yaw - 0.66 }, 1.8)
         wait for actOut(Talks.morning.rooftopTalkWithDad.countsWindows)
         wait for fadeOut(1, 0.5)
         Object.assign(tomek, {

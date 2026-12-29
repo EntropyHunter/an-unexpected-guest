@@ -63,29 +63,27 @@ function placeColoniaBLamps(scene, geometry) {
     ])
 }
 
+/// What a person of the colony does when left alone: a movement of data/sequences, put down when Tomek comes up.
+function busyWith(person, movement, reach = 1.9) {
+    person.work = movement
+    person.workReach = reach
+}
+
 /// The driver of the standing tram eats a sandwich and raises it to their mouth every now and then.
 function placeDriverWithSandwich(scene, isBeforeNight, addEachFrame) {
-    let tramDriver = addEachFrame(
-        scene.person("tramDriver", {
-            condition: isBeforeNight,
-            brightness: 1.3,
-            action: inTurn(Talks.coloniaB.midnightScene.driverEats),
-        }),
-        () => {
-            let biteMoment = Game.time % 5.2
-            tramDriver.armPair =
-                tramDriver.talk > 0
-                    ? [[-0.7, -1.0], [-0.5, -1.2]]
-                    : [[-0.6, -1.1], biteMoment < 1.1 ? [-1.35, -1.75] : [-0.75, -1.25]]
-        }
-    )
+    let tramDriver = scene.person("tramDriver", {
+        condition: isBeforeNight,
+        brightness: 1.3,
+        action: inTurn(Talks.coloniaB.midnightScene.driverEats),
+    })
+    addEachFrame(tramDriver, () => {
+        tramDriver.animation = tramDriver.talk > 0 ? "person-holdsSandwich" : "person-eatsSandwich"
+    })
     tramDriver.small = 1
 }
 
 /// Lights in front of the post office and the booth with the working payphone.
 function placePhoneBooth(scene) {
-    scene.halo(1.6, 2.5, -113.2, 0.8, [0.4, 0.3, 0.15], () => 1)
-    scene.halo(9.4, 2.0, -110.2, 1.6, [0.3, 0.28, 0.2], () => 1, 1)
     scene.spot(
         "phoneBooth",
         task () => (
@@ -138,7 +136,7 @@ function placeBoyWithBajtek(scene, isBeforeNight) {
         condition: isBeforeNight,
         action: inTurn(Talks.coloniaB.midnightScene.boyWithBajtek),
     })
-    lad.armPair = [[-0.75, -1.15], [-0.75, -1.15]]
+    lad.pose = "readsPaper"
     let newspaper = scene.propItem(model(
         "placeBoyWithBajtek"
     ), { x: 6, y: 0.7, z: -103.66, ry: PI, rx: 0.5, condition: isBeforeNight })
@@ -146,7 +144,6 @@ function placeBoyWithBajtek(scene, isBeforeNight) {
         thing: newspaper,
         hands: [[0.105, 0.09, 0], [-0.105, 0.09, 0]],
     }
-    lad.headTilt = 0.3
 }
 
 /// A lady in the tram with a poppy seed cake in paper on her lap.
@@ -157,9 +154,7 @@ function seatLadyWithPoppyCake(scene, isBeforeNight, addEachFrame) {
         action: inTurn(Talks.coloniaB.midnightScene.ladyWithPoppyCake),
     })
     ladyWithPoppyCake.small = 1
-    addEachFrame(ladyWithPoppyCake, () => {
-        ladyWithPoppyCake.armPair = [[-0.75, -1.05, -0.12], [-0.75, -1.05, 0.12]]
-    })
+    ladyWithPoppyCake.animation = "person-holdsOnLap"
     scene.propItem(model("seatLadyWithPoppyCake"), { x: 30.88, y: 1.47, z: -74.8, condition: isBeforeNight })
 }
 
@@ -177,36 +172,26 @@ function placeElevenCaretaker(scene, isBeforeNight, addEachFrame) {
     let bucket = scene.propItem(model("placeElevenCaretaker"), { condition: isBeforeNight })
     let whereGoing = 0
     let routeEnds = [62, 36]
+    person.bucket = bucket
     addEachFrame(person, (dt) => {
-        person.tiltIt = none
-        if person.talk > 0 or distance(Game.player.x - person.x, Game.player.z - person.z) < 1.8 {
+        let stands = person.talk > 0 or distance(Game.player.x - person.x, Game.player.z - person.z) < 1.8
+        if stands {
             person.pose = "standing"
         } else if stride(person, routeEnds[whereGoing], -106.2, 0.55, dt) {
             whereGoing ^= 1
-        } else {
-            person.armPair = [
-                none,
-                [-0.55 + Math.sin(Game.time * 2.6) * 0.5, -0.3]
-            ].map((armPose, i) => i ? armPose : [-0.1, -0.1])
         }
-        carries(person, bucket, 0.32, 0.36, 0.1, 0, BUCKET_HANDLE)
+        person.animation = stands ? "person-holdsBucket" : "person-scattersAsh"
     })
 }
 
-/// Flickering flame: two crossed patches of light.
 function lightBrazierFlame(scene) {
     scene.propItem(model("lightBrazierFlame"), {
         x: 3.0,
         y: 0.5,
         z: -99.75,
         add: 1,
-        glowing: () => {
-            let shimmer = 0.6 + Math.sin(Game.time * 9) * 0.12 + Math.sin(Game.time * 23.7) * 0.1
-            return [shimmer, shimmer * 0.3, shimmer * 0.06]
-        },
-        refresh: (thing, moment) => {
-            thing.scaling = 1 + Math.sin(moment * 7.3) * 0.08
-        },
+        glowing: { tint: [1, 0.3, 0.06], rhythm: "brazier" },
+        motion: [{ kind: "sway", field: "size", by: 0.08, speed: 7.3 }],
     })
 }
 
@@ -230,62 +215,27 @@ function layTicketOnFloor(scene, isBeforeNight, ticketState) {
 
 /// The kiosk lady is knitting; the knitting sways along with the needles.
 function placeKioskLady(scene, isBeforeNight) {
-    ColoniaB.occupyWithWork(
-        scene.person("kioskLady", {
-            condition: isBeforeNight,
-            brightness: 1,
-            action: inTurn(Talks.coloniaB.midnightScene.kioskLady),
-        }),
-        (person, moment) => {
-            let needleMotion = Math.sin(moment * 6.5)
-            person.tiltIt = 0.1
-            person.armPair = [
-                [-0.72 + needleMotion * 0.05, -1.18, -0.34],
-                [-0.72 - needleMotion * 0.05, -1.18, 0.34]
-            ]
-        }
-    )
+    busyWith(scene.person("kioskLady", {
+        condition: isBeforeNight,
+        brightness: 1,
+        action: inTurn(Talks.coloniaB.midnightScene.kioskLady),
+    }), "person-knits")
     scene.propItem(model("placeKioskLady"), {
         x: 20.28,
         y: 1.2,
         z: -63.36,
         condition: isBeforeNight,
-        refresh: (thing, moment) => {
-            thing.rz = Math.sin(moment * 6.5) * 0.08
-        },
+        motion: [{ kind: "sway", field: "turnZ", by: 0.08, speed: 6.5 }],
     })
 }
 
 /// Stamps, then writes.
 function placeWindowClerk(scene, isBeforeNight) {
-    ColoniaB.occupyWithWork(
-        scene.person("windowClerk", {
-            condition: isBeforeNight,
-            brightness: 1.15,
-            action: inTurn(Talks.coloniaB.midnightScene.windowClerk),
-        }),
-        (person, moment) => {
-            let cycleMoment = moment % 14
-            if cycleMoment < 7 {
-                let stampMoment = cycleMoment % 1.4
-                person.tiltIt = 0.16
-                person.armPair = [
-                    [-0.95, -0.7, 0.05],
-                    [
-                        stampMoment < 0.35 ? -1.3 : -0.95,
-                        stampMoment < 0.35 ? -0.9 : -0.5,
-                        stampMoment < 0.7 ? 0.05 : -0.25
-                    ]
-                ]
-            } else {
-                person.tiltIt = 0.22
-                person.armPair = [
-                    [-0.9, -0.85, -0.1],
-                    [-0.95 + Math.sin(moment * 7) * 0.03, -0.8, -0.1 + Math.sin(moment * 1.3) * 0.1]
-                ]
-            }
-        }
-    )
+    busyWith(scene.person("windowClerk", {
+        condition: isBeforeNight,
+        brightness: 1.15,
+        action: inTurn(Talks.coloniaB.midnightScene.windowClerk),
+    }), "person-stampsForms")
 }
 
 /// Bulb on a cable between posts and the glow of the embers.
@@ -302,8 +252,6 @@ function hangLampOverTrees(scene, geometry) {
             loopHeight: 0,
         }
     )(0.52)
-    scene.halo(3.2, 2.4, -98.07, 0.8, [0.42, 0.32, 0.14], () => 1)
-    scene.halo(3.0, 0.72, -99.75, 1.5, [0.5, 0.16, 0.04], () => 1, 1)
 }
 
 /// The sixteen goes round and round: stop, bell, screech and doors.
@@ -350,9 +298,10 @@ function placeCarpMan(scene, isBeforeNight) {
         y: 0.72,
         z: -62.95,
         condition: isBeforeNight,
-        refresh: (thing, moment) => {
-            thing.rz = Math.sin(moment * 2) * 0.04 + (moment % 6 < 0.7 ? Math.sin(moment * 26) * 0.16 : 0)
-        },
+        motion: [
+            { kind: "sway", field: "turnZ", by: 0.04, speed: 2 },
+            { kind: "burst", field: "turnZ", by: 0.16, speed: 26, every: 6, lasts: 0.7 },
+        ],
     })
 }
 
@@ -525,9 +474,10 @@ function lightStefaniasWindowCandle(scene) {
         y: y - 0.68,
         z: z + 0.04,
         large: 1,
-        refresh: (thing, moment) => {
-            thing.scaling = 1 + Math.sin(moment * 11) * 0.06 + Math.sin(moment * 5.3) * 0.05
-        },
+        motion: [
+            { kind: "sway", field: "size", by: 0.06, speed: 11 },
+            { kind: "sway", field: "size", by: 0.05, speed: 5.3 },
+        ],
     })
     scene.halo(x + 0.3, y - 0.3, z + 0.12, 1.7, [0.55, 0.36, 0.14], () => 1, 1)
     scene.halo(x - 0.3, y + 0.1, z + 0.1, 3, [0.26, 0.1, 0.15], () => 1, 1)
@@ -542,60 +492,40 @@ function orderTreeSawing(scene, isBeforeNight, treeSeller) {
         ry: PI / 2,
         condition: isBeforeNight,
     })
-    let previousMotion = 0
-    ColoniaB.occupyWithWork(treeSeller, (person, moment) => {
-        let cycleMoment = moment % 17
-        saw.motion = cycleMoment < 9
-        if cycleMoment < 9 {
-            let sawMotion = Math.sin(moment * 5.2)
-            person.home = 0
-            person.tiltIt = 0.34
-            person.armPair = [[-0.95 - sawMotion * 0.28, -0.5 + sawMotion * 0.3, 0.06], [-0.72, -0.42, -0.1]]
-            saw.z = -98.4 + sawMotion * 0.13
-            saw.y = 0.74 - (cycleMoment / 9) * 0.035
-            if previousMotion <= 0.6 and
-                sawMotion > 0.6 and
-                distance(Game.player.x - person.x, Game.player.z - person.z) < 14 {
-                Incidents.dz(
-                    4.6,
-                    0.7,
-                    -98.4,
-                    (start, exit, sounds) => sounds.playBack("skrobanie", start, exit, 0.5, {
-                        tempo: 1.25,
-                        length: 0.5,
-                        decaying: 0.2,
-                    }),
-                    16
-                )
-                Incidents.scatterParticles(4.62, 0.6, -98.4, 3, {
-                    kind: "crumb",
-                    momentum: 0.3,
-                    upwardToss: 0.1,
-                    dz: 0.3,
-                    scatter: 0.1,
-                    scaling: 0.4,
-                    lifetime: 0.5,
-                    gravity: 6,
-                })
-            }
-            previousMotion = sawMotion
-        } else if cycleMoment < 14 {
-            person.home = -2.0
-            person.tiltIt = 0.12
-            person.armPair = [[-1.0, -0.25, 0.1], [-1.0, -0.25, -0.1]]
-        } else {
-            person.home = 0
-            person.tiltIt = none
-            person.armPair = [
-                [-0.58, -1.12, -0.42],
-                [-0.58 - Math.sin(moment * 9) * 0.08, -1.12, 0.42]
-            ]
-        }
-    })
+    treeSeller.saw = saw
+    busyWith(treeSeller, "person-sawsTree")
 }
 
+/// One stroke of the saw, called by the movement of whoever saws: it rasps and crumbs fly.
+afterLoad(() => Object.assign(Sequences.deeds, {
+    sawsStroke: (person) => {
+        if distance(Game.player.x - person.x, Game.player.z - person.z) >= 14 { return }
+        Incidents.dz(
+            4.6,
+            0.7,
+            -98.4,
+            (start, exit, sounds) => sounds.playBack("skrobanie", start, exit, 0.5, {
+                tempo: 1.25,
+                length: 0.5,
+                decaying: 0.2,
+            }),
+            16
+        )
+        Incidents.scatterParticles(4.62, 0.6, -98.4, 3, {
+            kind: "crumb",
+            momentum: 0.3,
+            upwardToss: 0.1,
+            dz: 0.3,
+            scatter: 0.1,
+            scaling: 0.4,
+            lifetime: 0.5,
+            gravity: 6,
+        })
+    },
+}))
+
 /// The off-duty inspector looks at the ticket, if Tomek has one.
-function seatInspector(scene, isBeforeNight, addEachFrame, ticketState) {
+function seatInspector(scene, isBeforeNight, ticketState) {
     let person = scene.person("kontroler", {
         condition: isBeforeNight,
         brightness: 0.5,
@@ -616,21 +546,7 @@ function seatInspector(scene, isBeforeNight, addEachFrame, ticketState) {
         },
     })
     person.small = 1
-    addEachFrame(person, () => {
-        if person.talk > 0 or person.looksAtPlayer > 0 {
-            person.armPair = (person.tiltIt = none)
-            return
-        }
-        let cycleMoment = Game.time % 11
-        person.tiltIt = cycleMoment < 6 ? 0.12 : 0
-        person.armPair =
-            cycleMoment < 6
-                ? [
-                    [-0.9, -0.9, -0.1],
-                    [-0.95, -0.95 - Math.max(0, Math.sin(Game.time * 2)) * 0.2, -0.1]
-                ]
-                : [[-0.55, -0.8, -0.2], [-0.55, -0.8, -0.2]]
-    })
+    busyWith(person, "person-looksAtTicket", 0)
 }
 
 /// Parked cars, trees and bushes.
@@ -658,11 +574,6 @@ function placeColoniaBCarsAndTrees(geometry) {
             car(geometry, carMake, { paintwork: color, snow: isSnowedOver })
         })
     }
-}
-
-/// Loading ramp at the back: steps, canopy, crates and a Żuk van.
-function buildSamRamp(scene) {
-    scene.halo(-48, 3.3, -109.4, 1.1, [0.4, 0.28, 0.12], () => 1)
 }
 
 /// In the morning (stage 7) the stalls stand under tarpaulins.
@@ -844,7 +755,6 @@ function placeKidsOnSlide(scene, addEachFrame) {
 function buildSixteenStop(scene, geometry, place) {
     place("basketU", 17, 0.18, -72.7, 0)
     geometry.at(20, 0, -63.1, 0, (thingsMesh) => EstateProps.kiosk(thingsMesh, scene))
-    scene.halo(20.1, 1.98, -62.55, 0.8, [0.4, 0.28, 0.12], () => 1)
 }
 
 /// Carpet frame, sandpit, benches, rubbish shelter and transformer station.
@@ -859,12 +769,6 @@ function buildPaddlingPoolAndBackyard(scene, geometry) {
     for [x, z, angle] in [[-28, -126.8, PI], [-17.6, -134, -PI / 2]] {
         geometry.at(x, 0, z, angle, (benchMesh) => Props.bench(benchMesh))
     }
-    scene.propItem(model("buildPaddlingPoolAndBackyard"), { x: -25.4, y: 0.05, z: -132.6, ry: 0.8 })
-}
-
-/// Post office building: walls with a niche for the window, grilles, door and a letter box.
-function buildPostOffice(scene) {
-    scene.halo(-3.6, 2.46, -112.1, 0.9, [0.4, 0.28, 0.12], () => 1)
 }
 
 /// Depending on the binocular choice, Tomek looks at Mrs Stefania's window or at the tracks.
@@ -915,81 +819,23 @@ function placeBeyondBugMan(scene, isBeforeNight, addEachFrame) {
             },
         }),
         () => {
-            beyondBugMan.armPair =
-                beyondBugMan.talk > 0
-                    ? none
-                    : Game.time % 13 < 3.6
-                        ? [[-1.45, -1.38, 0.82], [-1.45, -1.38, -0.82]]
-                        : Game.time % 13 < 9
-                            ? [
-                                [-0.58, -1.12 - Math.sin(Game.time * 6) * 0.1, -0.42],
-                                [-0.58, -1.12 + Math.sin(Game.time * 6) * 0.1, 0.42]
-                            ]
-                            : none
+            beyondBugMan.animation = beyondBugMan.talk > 0 ? none : "person-showsBinoculars"
         }
     )
 }
 
 /// Both ladies arrange goods, reach up to the shelves and rub their hands.
 function placeStallLadies(scene, isBeforeNight) {
-    ColoniaB.occupyWithWork(
-        scene.person("detergentLady", {
-            condition: isBeforeNight,
-            brightness: 0.6,
-            action: inTurn(Talks.coloniaB.midnightScene.detergentLady),
-        }),
-        (person, moment) => {
-            let cycleMoment = moment % 19
-            person.home = PI / 2
-            if cycleMoment < 8 {
-                let swing = Math.sin(moment * 1.7)
-                person.tiltIt = 0.16
-                person.home = PI / 2 + swing * 0.4
-                person.armPair = [
-                    [-0.95 - Math.max(0, swing) * 0.25, -0.5],
-                    [-0.95 - Math.max(0, -swing) * 0.25, -0.5]
-                ]
-            } else if cycleMoment < 13 {
-                person.home = -PI / 2
-                let reaching = clamp(Math.sin(((cycleMoment - 8) / 5) * PI) * 2, 0, 1)
-                person.tiltIt = none
-                person.armPair = [[-0.3, -0.4], [-1.1 - reaching * 0.9, -0.5]]
-            } else {
-                person.tiltIt = none
-                let rubbing = Math.sin(moment * 8) * 0.08
-                person.armPair = [[-0.58 + rubbing, -1.12, -0.42], [-0.58 - rubbing, -1.12, 0.42]]
-            }
-        }
-    )
-    ColoniaB.occupyWithWork(
-        scene.person("poppySeedLady", {
-            condition: isBeforeNight,
-            brightness: 0.6,
-            action: inTurn(Talks.coloniaB.midnightScene.poppySeedLady),
-        }),
-        (person, moment) => {
-            let cycleMoment = moment % 16
-            person.home = PI / 2
-            if cycleMoment < 7 {
-                let scooping = Math.max(0, Math.sin(moment * 2.4))
-                person.tiltIt = 0.18
-                person.armPair = [
-                    [-0.95, -0.42, 0.05],
-                    [-1.05 - scooping * 0.2, -0.35 - scooping * 0.5, 0.12]
-                ]
-            } else if cycleMoment < 11 {
-                person.tiltIt = 0.06
-                person.armPair = [
-                    [-0.5, -0.9],
-                    [-1.0, -1.3 - Math.sin(moment * 3) * 0.05, -0.1]
-                ]
-            } else {
-                person.tiltIt = none
-                let rubbing = Math.sin(moment * 7) * 0.1
-                person.armPair = [[-0.58, -1.12 + rubbing, -0.42], [-0.58, -1.12 - rubbing, 0.42]]
-            }
-        }
-    )
+    busyWith(scene.person("detergentLady", {
+        condition: isBeforeNight,
+        brightness: 0.6,
+        action: inTurn(Talks.coloniaB.midnightScene.detergentLady),
+    }), "person-arrangesDetergents")
+    busyWith(scene.person("poppySeedLady", {
+        condition: isBeforeNight,
+        brightness: 0.6,
+        action: inTurn(Talks.coloniaB.midnightScene.poppySeedLady),
+    }), "person-scoopsPoppySeed")
 }
 
 /// The validator lever tilts when used; it punches even with nothing in it.
@@ -1155,15 +1001,7 @@ function placeWindowLady(scene, isBeforeNight) {
     let toNextLine = 3
     let talkNo = 0
     let lineNo = 0
-    ColoniaB.occupyWithWork(windowLady, (person, moment) => {
-        let swaying = Math.sin(moment * 0.8)
-        person.tiltIt = 0.3
-        person.home = -0.35 + swaying * 0.25
-        person.armPair =
-            lineNo and lineNo % 2 == 0
-                ? [[-2.2, -0.5, -0.1], [-2.0, -0.6, 0.1]]
-                : [[-1.0, -0.9, 0.1], [-1.0, -0.9, 0.1]]
-    })
+    busyWith(windowLady, "person-leansOnSill")
     scene.propItem(
         () => {},
         {
@@ -1173,6 +1011,11 @@ function placeWindowLady(scene, isBeforeNight) {
             large: 1,
             condition: isBeforeNight,
             refresh: () => {
+                // at every other line she throws up her hands
+                windowLady.armPair =
+                    lineNo and lineNo % 2 == 0 and not windowLady.talk and not windowLady.looksAtPlayer
+                        ? [[-2.2, -0.5, -0.1], [-2.0, -0.6, 0.1]]
+                        : none
                 toNextLine -= Game.dt
                 if toNextLine > 0 or AdultVoices.someoneSpeaks() { return }
                 if Game.lock or Game.menu or distance(Game.player.x + 16.2, Game.player.z + 37) > 9 {
@@ -1207,11 +1050,6 @@ function placeWindowLady(scene, isBeforeNight) {
             },
         }
     )
-}
-
-/// What's left after the carp is a workshop: tubs, a stump, scales, a landing net and wellingtons.
-function placeCarpSpot(scene) {
-    scene.halo(-18.8, 1.9, -107.05, 0.6, [0.4, 0.28, 0.12], () => 1)
 }
 
 /// Snowdrifts and bushes at the map border, posts at the end of the street, invisible walls and Tomek's thoughts at the edge.
@@ -1252,13 +1090,7 @@ function placeAntennaMan(scene, geometry, place, isBeforeNight, addEachFrame) {
             action: inTurn(Talks.coloniaB.midnightScene.antennaMan),
         }),
         () => {
-            antennaMan.armPair =
-                antennaMan.talk > 0
-                    ? none
-                    : [
-                        [-1.5, -0.5],
-                        [-1.3 + Math.sin(Game.time * 1.1) * 0.1, -0.6]
-                    ]
+            antennaMan.animation = antennaMan.talk > 0 ? none : "person-turnsAntenna"
         }
     )
     antennaMan.small = 1
@@ -1338,7 +1170,7 @@ function buildPlaygroundAndStop(scene, geometry, place, surface, southTrack) {
 function furnishParkedTram(scene, isBeforeNight, addEachFrame) {
     /// Tram ticket: 0 lies on the floor, 1 picked up, 2 validated.
     let ticketState = () => State.flags.tramTicket | 0
-    seatInspector(scene, isBeforeNight, addEachFrame, ticketState)
+    seatInspector(scene, isBeforeNight, ticketState)
     seatLadyWithPoppyCake(scene, isBeforeNight, addEachFrame)
     layTicketOnFloor(scene, isBeforeNight, ticketState)
     mountValidator(scene, ticketState)
@@ -1361,17 +1193,12 @@ function buildSchool9(scene) {
 function buildSam(scene, geometry, place, pickRandom, NO_SPLIT, tintLook) {
     let { leftEnd, rightEnd, faceSide, shopWindows } = buildSamSolid(geometry)
     hangSamNeon(scene, geometry, faceSide)
-    buildSamRamp(scene, geometry, place, pickRandom)
-    placeCarpSpot(scene, geometry, place, NO_SPLIT, tintLook)
 }
 
 /// One stall closed, two open and the man from beyond the Bug with a camp bed.
 function placeStallsBySam(scene) {
-    scene.halo(-18.72, 2.0, -98.3, 0.7, [0.4, 0.29, 0.12], () => 1)
-    scene.halo(-18.22, 1.06, -100.42, 0.6, [0.42, 0.36, 0.2], () => 1, 1)
     // in the morning everything is under tarpaulin: the sellers are at home
     coverStallsForMorning(scene)
-    scene.halo(-13.38, 0.68, -100.5, 0.85, [0.45, 0.36, 0.18], () => 1, 1)
 }
 
 /// All the people of Colonia B; they are here only before night.
@@ -1488,7 +1315,6 @@ scene("north", (scene, geometry) => {
     placeTreeStand(scene, geometry, place, pickRandom, wetPatch, tintLook)
 
     // ---- post office and the booth that works ----
-    buildPostOffice(scene, geometry)
 
     placePhoneBooth(scene, geometry)
 
@@ -1558,15 +1384,9 @@ afterLoad(() => {
             constant: 1,
             loops: [[nr ? "maluch_loop" : "auto_loop", () => 0.4 + 0.05 * SceneList.north.cars[nr].speed]],
         })),
-        placed("north", "tramwaj_stoi"),
-        placed("north", "trafo"),
-        placed("north", "neon"),
         placed("north", "druty", {
             livePosition: (player) => [clamp(player.x, -100, 100), 5.4, -77.4],
         }),
-        placed("north", "foil_wind"),
-        placed("north", "uproar_window"),
-        placed("north", "intercom_ringing"),
         placed("north", "stuk_metal", {
             condition: isBeforeNight,
         }),
@@ -1576,9 +1396,6 @@ afterLoad(() => {
         placed("north", "trzepak_echo", {
             condition: isBeforeNight,
         }),
-        placed("north", "crow"),
-        placed("north", "skrzyp_drewno"),
-        placed("north", "linka_maszt"),
         placed("north", "syrena_dal", {
             livePosition: (player) => [player.x + 60, 6, -190],
         })

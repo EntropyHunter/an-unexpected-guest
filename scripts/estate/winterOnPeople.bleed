@@ -1,0 +1,162 @@
+// The winter on people: snow settles on those who stand still, the wind bends them, their breath steams, and Tomek's
+// clothes collect snow and frost that melt indoors. The engine draws what it is told: `person.cover` (snow on hats and
+// shoulders, 0–1), `person.bend` (a lean nobody else has asked for) and `person.huddles` (arms around oneself).
+
+const WinterOnPeople = {
+    /// Those whose breath isn't seen: they stand in the warmth, or you can tell by their breath that there is none.
+    BREATHLESS: ["hairdresser", "mangleRoom", "cobbler", "winPapil", "pn_telegr", "welder", "grandpa", "eighth"],
+    /// How many people get their turn in one frame.
+    AT_ONCE: 4,
+    turn: 0,
+    isUnderSky: (person) => not (Weather.roofHeight(person.x, person.z) > person.y + 1.5),
+    /// Snow on the shoulders of somebody seen `dt` seconds ago, or for the first time.
+    function gatherSnow(person, isWalking) {
+        let { snowfall } = Weather.situation
+        let isUnderSky = self.isUnderSky(person)
+        let moment = Weather.moment
+        if person == Game.scene.shotPlayer { return Weather.snowOnClothes }
+        if person.snowingOnMoment == none {
+            person.snowingOnMoment = moment
+            return isUnderSky ? clamp(snowfall * 0.9 + 0.1, 0, 0.75) * (isWalking ? 0.5 : 1) : 0
+        }
+        let dt = clamp(moment - person.snowingOnMoment, 0, 2)
+        person.snowingOnMoment = moment
+        if not isUnderSky { return Math.max(0, person.cover - 0.03 * dt) }
+        let most = isWalking ? 0.4 : 1
+        return person.cover < most
+            ? Math.min(most, person.cover + snowfall * 0.03 * dt)
+            : Math.max(most, person.cover - 0.02 * dt)
+    },
+    /// How much the wind bends somebody, 0–1. It leaves in peace those who hold something, sit or talk.
+    function windOn(person) {
+        if person.armPair or person.pose == "sits" or person.pose == "crouches" or person.talk > 0 { return 0 }
+        if person.options.leash or person.grip or (person.carried and [0, 1].some((arm) => Ruch.heldItem(person, arm))) { return 0 }
+        if not self.isUnderSky(person) { return 0 }
+        return clamp((Weather.windPower * (0.35 + 0.65 * Weather.opening(person.x, person.z)) - 0.34) * 2.2, 0, 1)
+    },
+    /// A puff of breath from the mouth of a person.
+    function breathOut(person, isSpeaking) {
+        let look = PEOPLE[person.id] or {}
+        let stature = look.stature or 1
+        let pose = Poses[person.pose] or Poses.standing
+        let lean = person.tiltIt ?? person.bend ?? pose.lean
+        let body = person.yaw
+        let head = body + (person.headTurn or 0)
+        let [aheadX, aheadZ] = [Math.sin(head), Math.cos(head)]
+        let forward = 0.63 * Math.sin(lean) * stature
+        Particles.release(
+            "breath",
+            person.x + Math.sin(body) * forward + aheadX * 0.2,
+            person.y + (person.options.dy or 0) + (pose.hips + 0.63 * Math.cos(lean) + 0.07) * stature,
+            person.z + Math.cos(body) * forward + aheadZ * 0.2,
+            {
+                grows: isSpeaking ? 0.24 : 0.32,
+                brightness: 0.3 + 0.22 * Weather.situation.freeze,
+                motion: [aheadX * 0.28, 0.1, aheadZ * 0.28],
+            }
+        )
+    },
+    function breathe(person, isWalking) {
+        if Game.time < (person.breathesAt or 0) or person.visible == 0 or self.BREATHLESS.includes(person.id) { return }
+        let isSpeaking = person.talk > 0
+        let [soonest, latest] = isSpeaking ? [0.55, 1.1] : isWalking ? [1.7, 2.3] : [2.8, 4.2]
+        let isFirst = person.breathesAt == none
+        person.breathesAt = Game.time + (isFirst ? Math.random() * 3 : Sound.randomly(soonest, latest))
+        let eye = Graphics.eye
+        if isFirst or distance(person.x - eye[0], person.z - eye[2]) > 15 { return }
+        if person.condition and not person.condition() { return }
+        self.breathOut(person, isSpeaking)
+    },
+    /// What the winter does to one person now.
+    function touch(person) {
+        if not person.headHeight or person.ghost or person.options?.ownLamp { return }
+        let isWalking = person.pose == "isWalking"
+        person.cover = self.gatherSnow(person, isWalking)
+        let wind = self.windOn(person)
+        person.bend = wind > 0.02 ? 0.02 + wind * (isWalking ? 0.24 : 0.15) : none
+        let look = PEOPLE[person.id] or {}
+        person.huddles = person.pose == "standing" and wind > 0.3 and not look.cane and not look.withBag ? (wind - 0.3) / 0.7 : 0
+        self.breathe(person, isWalking)
+    },
+    /// When the weather stops, everybody is as usual again.
+    function letGo(scene) {
+        for person in scene.characters { if person.cover != none { person.cover = person.bend = person.snowingOnMoment = none
+            person.huddles = 0 } }
+    },
+    function step(scene) {
+        let people = scene.characters
+        if not people.length { return }
+        // each waits no longer than a quarter of a second, however many there are
+        let count = Math.min(people.length, Math.max(self.AT_ONCE, Math.ceil(people.length / 15)))
+        for i in 0..count {
+            self.turn = (self.turn + 1) % people.length
+            self.touch(people[self.turn])
+        }
+    },
+}
+
+/// Snow on Tomek's sleeves, frost on his eyelashes and drops on the picture, each from 0 to 1.
+const WinterOnTomek = {
+    hasMelted: 0,
+    buryingIn: 0,
+    function outdoors(dt) {
+        let { cover, situation: { snowfall }, windPower } = Weather
+        let speed = Breath.speed or 0
+        let falls = cover.roof < 0.5 ? snowfall : 0
+        let gathers = speed < 0.4 ? 0.02 : speed < 2.6 ? 0.005 : -0.03
+        let shed = cover.roof > 0.5 ? 0.006 : 0
+        let isFreezing = falls > 0.55 and windPower * cover.opening > 0.4
+        Weather.snowOnClothes = clamp(Weather.snowOnClothes + (falls * gathers - shed) * dt, 0, 1)
+        Weather.frost = clamp(Weather.frost + (isFreezing ? dt / 75 : -dt / 45), 0, 1)
+        Weather.drops = Math.max(0, Weather.drops - dt / 10)
+        self.hasMelted = 0
+    },
+    function indoors(dt) {
+        let wet = Math.max(Weather.frost, Weather.snowOnClothes * 0.7)
+        if wet > 0.12 and not self.hasMelted {
+            self.hasMelted = 1
+            Weather.drops = Math.max(Weather.drops, clamp(wet * 1.3, 0.3, 1))
+        }
+        Weather.frost = Math.max(0, Weather.frost - dt / 5)
+        Weather.snowOnClothes = Math.max(0, Weather.snowOnClothes - dt / 22)
+        Weather.drops = Math.max(0, Weather.drops - dt / 26)
+    },
+    /// A blizzard ages the tracks.
+    function buryTracks(dt, scene) {
+        self.buryingIn -= dt
+        if self.buryingIn > 0 { return }
+        self.buryingIn = 0.5
+        let { situation: { snowfall }, windPower } = Weather
+        if snowfall + windPower > 0.5 { Winter.ageTracks(scene, 0.5 * (snowfall * 1.5 + windPower * 1.8)) }
+    },
+    function step(dt, scene) {
+        if Weather.isRunning and not Game.menu {
+            self.outdoors(dt)
+            self.buryTracks(dt, scene)
+        } else if scene.isOutdoors {
+            Weather.snowOnClothes = Weather.frost = Weather.drops = 0
+        } else if dt {
+            self.indoors(dt)
+        }
+        let isFilmed = not not Game.camera
+        let frost = Weather.frost
+        Graphics.frost[0] = not isFilmed and frost > 0.3 ? (frost - 0.3) / 0.85 : 0
+        Graphics.frost[1] = isFilmed or Game.menu ? 0 : Weather.drops
+    },
+}
+Graphics.frost = [0, 0]
+{
+    let hadWeather = false
+    Weather.onEveryFrame.push((dt, scene) => {
+        WinterOnTomek.step(dt, scene)
+        Particles.wind(Weather.snowSpeed[0], 0, Weather.snowSpeed[2])
+        // when it clears one can see far, but from here a person is five points of the picture
+        beingsKit.farthest = Weather.isRunning and not Game.camera ? 64 : none
+        if Weather.isRunning {
+            if dt { WinterOnPeople.step(scene) }
+        } else if hadWeather {
+            WinterOnPeople.letGo(scene)
+        }
+        hadWeather = Weather.isRunning
+    })
+}

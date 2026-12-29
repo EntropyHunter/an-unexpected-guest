@@ -658,62 +658,19 @@ addHandwritingTexture("gf_summer", 72, (canvasSurface) => {
 }
 
 const Walls = {
-    // Texture name: [height ÷ width, width on the gable of a block, whether it fits on a plinth, what Tomek thinks of
-    // it].
-    WRITINGS: {
-        gf_winter: [1, 2.9, 0, Texts.wallsAndBins.writingThoughts.yourWinter],
-        gf_dwarf: [1, 1.9, 0, Texts.wallsAndBins.writingThoughts.dwarf],
-        gf_nobody: [
-            0.72,
-            2.6,
-            1,
-            () => (
-                State.stage >= 3 and State.stage < 7
-                    ? Texts.wallsAndBins.writingThoughts.nobodyForPresidentEvening
-                    : Texts.wallsAndBins.writingThoughts.nobodyForPresident
-            )
-        ],
-        gf_bands: [0.92, 2.3, 0, Texts.wallsAndBins.writingThoughts.bands],
-        gf_metal: [0.58, 2.4, 1, Texts.wallsAndBins.writingThoughts.metalica],
-        gf_wnm: [0.81, 2.2, 1, Texts.wallsAndBins.writingThoughts.agaAndWojtek],
-        gf_ours: [0.66, 2.4, 1, Texts.wallsAndBins.writingThoughts.upWithOurs],
-        gf_tv: [0.75, 2.4, 1, Texts.wallsAndBins.writingThoughts.tvLies],
-        gf_away: [1, 2.1, 0, Texts.wallsAndBins.writingThoughts.downWithZ],
-        gf_room: [0.92, 2.2, 0, Texts.wallsAndBins.writingThoughts.roomWithKitchen],
-        gf_stupid: [0.66, 1.7, 1, Texts.wallsAndBins.writingThoughts.stupidWhoReads],
-        gf_ball: [0.88, 1.7, 0, Texts.wallsAndBins.writingThoughts.dontPlayBall],
-        gf_stood: [0.75, 1.9, 1, Texts.wallsAndBins.writingThoughts.stoodHere],
-        gf_iwona: [0.55, 1.8, 1, Texts.wallsAndBins.writingThoughts.iwonaComeOut],
-        gf_whom: [0.5, 1.8, 1, Texts.wallsAndBins.writingThoughts.whomYouSeek],
-        gf_quick: [0.5, 1.9, 1, Texts.wallsAndBins.writingThoughts.faster],
-        gf_seek: [0.66, 1.9, 1, Texts.wallsAndBins.writingThoughts.oneTwoThreeSeeking],
-        gf_ufo: [0.69, 1.9, 1, Texts.wallsAndBins.writingThoughts.ufoWasHere],
-        gf_notMe: [0.5, 1.9, 1, Texts.wallsAndBins.writingThoughts.itWasNotMe],
-        gf_theBall: [0.63, 1.7, 1, Texts.wallsAndBins.writingThoughts.giveBallBack],
-        gf_ears: [0.81, 1.9, 1, Texts.wallsAndBins.writingThoughts.wallHasEars],
-        gf_club: [0.72, 1.9, 1, Texts.wallsAndBins.writingThoughts.buildersChampion],
-        gf_two: [0.56, 1.8, 1, Texts.wallsAndBins.writingThoughts.sevenTimesEight],
-        gf_summer: [0.56, 1.7, 1, Texts.wallsAndBins.writingThoughts.summerIn179Days],
-    },
-    // Dark paint gets lost on dark sheet metal and brick; these writings go only on blocks.
-    DARK: new Set([
-        "gf_nobody",
-        "gf_ears",
-        "gf_notMe",
-        "gf_club",
-        "gf_whom",
-        "gf_metal",
-        "gf_wnm",
-        "gf_ours"
-    ]),
+    /// Writings by texture name (data/wallsAndBins.json): aspect (height ÷ width), width on the gable of a block, onPlinth
+    /// (whether it fits on a plinth) and what Tomek thinks of it.
+    WRITINGS: WallData.writings,
+    /// Dark paint gets lost on dark sheet metal and brick; these writings go only on blocks.
+    DARK: WallData.onBlocksOnly,
     /// The random seed for each scene. A scene that isn't here gets no writings or bins.
-    SCENE_SEED: { yard: 11, north: 23, railStation: 5, beyondTracks: 3 },
-    // Walls outside the blocks: [x, ground y, z, direction, width, height].
-    LOW_WALLS: {
-        yard: [[28.6, 0, 15.3, "nx", 3, 1.6], [33.4, 0, 15.3, "px", 3, 1.6]],
-        north: [[-46, 0, -21.9, "nz", 5.4, 1.6]],
-        railStation: [],
-        beyondTracks: [],
+    SCENE_SEED: WallData.sceneSeeds,
+    /// Walls outside the blocks, by scene: at (ground), direction it faces, width, height.
+    LOW_WALLS: WallData.lowWalls,
+    /// What Tomek says about a writing; some he reads differently at another time.
+    function thoughtOn(writing) {
+        if not writing.instead { return textOf(writing.thought) }
+        return () => textOf(fulfilled(writing.instead.when) ? writing.instead.thought : writing.thought)
     },
     /// Wall direction: [turn, normal x, normal z, number of the axis on which the wall lies].
     DIRECTIONS: { pz: [0, 0, 1, 2], px: [PI / 2, 1, 0, 0], nz: [PI, 0, -1, 2], nx: [-PI / 2, -1, 0, 0] },
@@ -798,10 +755,10 @@ const Walls = {
     function hangWritings(scene, geometry) {
         let pickRandom = randomDraw(self.SCENE_SEED[scene.id] * 131 + 17)
         let allWalls = [
-            ..(self.LOW_WALLS[scene.id] or []).map(([x, y, z, direction, width, height]) => ({
+            ..(self.LOW_WALLS[scene.id] or []).map(({ at, faces, width, height }) => ({
                 kind: 2,
-                position: [x, y, z],
-                whichSide: direction,
+                position: [..at],
+                whichSide: faces,
                 width,
                 height,
             })),
@@ -831,14 +788,14 @@ const Walls = {
                 (writingFromPool) => (
                     wall.kind == 1 or
                     (
-                        self.WRITINGS[writingFromPool][2] and
-                            (not wall.isLowWall or not self.DARK.has(writingFromPool))
+                        self.WRITINGS[writingFromPool].onPlinth and
+                            (not wall.isLowWall or not self.DARK.includes(writingFromPool))
                     )
                 )
             )
             if which < 0 { continue }
             let title = writingPool[which]
-            let [aspect, widthOnGable] = self.WRITINGS[title]
+            let { aspect, width: widthOnGable } = self.WRITINGS[title]
             let width = Math.min(wall.kind == 1 ? widthOnGable : widthOnGable * 0.72, wall.width)
             let height = width * aspect
             let atMost = wall.kind == 0 ? 0.98 : wall.height ? wall.height - 0.3 : 3
@@ -904,7 +861,7 @@ const Walls = {
                     wall.position[1] + Math.min(y - wall.position[1], 1.5),
                     lookZ,
                     Texts.wallsAndBins.hangWritings.subtitle,
-                    self.WRITINGS[title][3],
+                    self.thoughtOn(self.WRITINGS[title]),
                     { range: 2.2 }
                 )
             }

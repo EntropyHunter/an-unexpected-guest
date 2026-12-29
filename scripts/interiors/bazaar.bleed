@@ -9,44 +9,11 @@
     let beforeEvening = () => State.stage < 4
     /// Options of a solid in one color, without splitting the walls into smaller pieces.
     let painted = tintLook
-    /// Whether the player has come up to this person or is talking to them.
-    let near = (
-        person,
-        player,
-        range = 2.1
-    ) => (
-        distance(player.x - person.x, player.z - person.z) < range or
-        person.looksAtPlayer > 0 or
-        person.talk > 0
-    )
-    /// Gives a person an occupation: moveArms(person, moment) sets the arms every frame. When Tomek comes up, the person puts the work down
-    /// (person.occupation === 0) and afterBreakingOff is called.
-    let giveOccupation = (person, moveArms, afterBreakingOff) => {
-        let usualMotion = person.update.bind(person)
-        person.occupationTime = person.time * 2
-        person.update = (dt, player) => {
-            usualMotion(dt, player)
-            if near(person, player) {
-                if person.occupation {
-                    person.occupation = 0
-                    person.armPair = (person.tiltIt = none)
-                    if afterBreakingOff { afterBreakingOff() }
-                }
-                return
-            }
-            person.occupation = 1
-            person.occupationTime += dt
-            moveArms(person, person.occupationTime)
-        }
+    /// What a trader does when left alone: a movement of data/sequences, put down when Tomek comes up.
+    let busyWith = (person, movement) => {
+        person.work = movement
+        person.workReach = 2.1
     }
-    /// Arms with hands clasped at the waist. The arm doesn't twist at the shoulder, so the hands meet in two ways: low at
-    /// the waist or high by the face. Blowing on hands and stamping are done by engine/peopleMotion.bleed when the arms are free.
-    let handsTogether = (
-        forward = 0,
-        upward = 0
-    ) => [[-0.58, -1.12, -0.42], [-0.58 - forward, -1.12 - upward, 0.42]]
-    /// Hands at the eyes: that's how binoculars are held.
-    let handsByFace = [[-1.45, -1.38, 0.82], [-1.45, -1.38, -0.82]]
 
     /// Light passes through the wares in the shop windows and falls on the snow in a grid.
     function lightSnowBeforeKiosk(scene) {
@@ -60,66 +27,6 @@
             glowing: [0.3, 0.19, 0.085],
             condition: () => State.stage != 4,
         })
-    }
-
-    /// Mr Rysiek reads: now and then he turns a page, sips tea and rubs his hands.
-    function letRysiekReadPaper(rysiek, pageWidth, paperBend, newspaper, turningPage) {
-        let edgeLeft = [pageWidth + 0.006, -0.125, paperBend(1)]
-        let edgeRight = [-pageWidth - 0.006, -0.125, paperBend(1)]
-        giveOccupation(
-            rysiek,
-            (person, moment) => {
-                let phase = moment % 26
-                person.reads = phase < 15
-                person.paperNote = 0
-                person.grip = none
-                if phase < 15 {
-                    newspaper.y = 1.42 + Math.sin(moment * 0.8) * 0.005
-                    person.headTilt = 0.3 + Math.sin(moment * 0.23) * 0.05
-                    person.headTurn = Math.sin(moment * 0.5) * 0.1
-                    person.armPair = none
-                    let progress = clamp((phase - 7) / 1.5, 0, 1)
-                    let pageAngle = PI * (1 - progress * progress * (3 - 2 * progress))
-                    let rightHand = edgeRight
-                    // when turning he moves the newspaper away: the page has to fit in front of the jacket
-                    newspaper.z = 20.81 + Math.sin(progress * PI) * 0.17
-                    turningPage.z = newspaper.z - 0.01
-                    // the right hand carries the page to the left side and returns to its edge
-                    if progress > 0 and progress < 1 {
-                        person.paperNote = 1
-                        turningPage.ry = pageAngle
-                        turningPage.y = newspaper.y
-                        let handAngleOf = Math.max(pageAngle, 1.25)
-                        rightHand = [
-                            Math.cos(handAngleOf) * pageWidth,
-                            -0.125,
-                            -Math.sin(handAngleOf) * pageWidth - 0.02
-                        ]
-                        if pageAngle < 1.25 {
-                            rightHand = [
-                                lerp(rightHand[0], edgeRight[0], 1 - pageAngle / 1.25),
-                                -0.125,
-                                lerp(rightHand[2], edgeRight[2], 1 - pageAngle / 1.25)
-                            ]
-                        }
-                    }
-                    person.grip = { thing: newspaper, hands: [edgeLeft, rightHand] }
-                } else if phase < 20 {
-                    let liftUp = clamp(Math.sin(((phase - 15) / 5) * PI) * 2.2, 0, 1)
-                    person.armPair = [
-                        [-0.5, -1.02],
-                        [lerp(-0.5, -1.25, liftUp), lerp(-1.05, -1.85, liftUp), 0.1]
-                    ]
-                } else {
-                    let motion = Math.sin((phase - 20) * 2.1)
-                    person.armPair = [[-0.75 - motion * 0.12, -0.7], [-0.75 + motion * 0.12, -0.7]]
-                }
-            },
-            () => {
-                rysiek.reads = (rysiek.paperNote = 0)
-                rysiek.grip = none
-            }
-        )
     }
 
     /// Postcards on a revolving stand: the wind turns it, and so does everyone who passes.
@@ -144,12 +51,11 @@
     EstateProps.animateKiosk = (scene) => {
         placePostcardStand(scene)
         lightSnowBeforeKiosk(scene)
-        // the newspaper: two pages outwards, two inwards, one page turns. The hands hold the side edges,
-        // except while turning
+        // the newspaper: two pages outwards, two inwards, one page turns
         let rysiek = scene.characters.find((person) => person.id == "rysiek")
         let pageWidth = 0.27
         let paperBend = (fromSpine) => -0.07 * fromSpine - fromSpine * fromSpine * 0.035
-        let readsNewspaper = () => beforeEvening() and rysiek and rysiek.occupation == 1 and rysiek.reads
+        let readsNewspaper = () => beforeEvening() and newspaper.inHand
         let newspaper = scene.propItem(model(
             "animateKiosk"
         ), { x: -20.72, y: 1.42, z: 20.81, rx: 0.2, condition: readsNewspaper })
@@ -160,7 +66,7 @@
             y: 1.42,
             z: 20.8,
             rx: 0.2,
-            condition: () => readsNewspaper() and rysiek.paperNote > 0,
+            condition: () => beforeEvening() and turningPage.inHand,
         })
         scene.propItem(model(
             "animateKiosk-3"
@@ -172,7 +78,9 @@
             condition: () => beforeEvening() and not readsNewspaper(),
         })
         if rysiek {
-            letRysiekReadPaper(rysiek, pageWidth, paperBend, newspaper, turningPage)
+            rysiek.newspaper = newspaper
+            rysiek.turningPage = turningPage
+            busyWith(rysiek, "person-readsNewspaper")
         }
     }
     /// The kiosk for the night: a roller blind in the hatch and metal sheets on the displays. The place is given by engine/yard.bleed.
@@ -218,20 +126,7 @@
             condition: beforeEvening,
             action: inTurn(Talks.requisites.bazaar.jeansSeller),
         })
-        giveOccupation(jeansSeller, (person, moment) => {
-            let phase = moment % 17
-            if phase < 6 {
-                person.armPair = (person.tiltIt = none)
-            } else if phase < 11 {
-                let motion = Math.sin(moment * 2.6)
-                person.armPair = [[-0.95 - motion * 0.14, -0.45], [-0.95 + motion * 0.14, -0.45]]
-                person.tiltIt = 0.16
-            } else {
-                person.tiltIt = none
-                let tremor = Math.sin(moment * 9) * 0.07
-                person.armPair = handsTogether(tremor, tremor)
-            }
-        })
+        busyWith(jeansSeller, "person-foldsJeans")
     }
 
     /// After packing up: in the snow, what nobody bought and nobody cleared away.
@@ -283,85 +178,32 @@
             x: 31.8,
             y: 1.5,
             z: 81.7,
-            condition: () => (
-                beforeEvening() and binocularsMan.occupation == 1 and binocularsMan.isLookingThroughBinoculars
-            ),
+            condition: () => beforeEvening() and binoculars.inHand,
         })
         let binocularsMan = scene.addCharacter("rk_russian", 32.12, 0, 81.62, -PI / 2 + 0.08, {
             name: "Pan z lornetkami",
             condition: beforeEvening,
             action: inTurn(Talks.requisites.bazaar.binocularsMan),
         })
-        giveOccupation(
-            binocularsMan,
-            (person, moment) => {
-                let phase = moment % 19
-                person.isLookingThroughBinoculars = phase < 9
-                person.tiltIt = none
-                if phase < 9 {
-                    let lookingAround = Math.sin(moment * 0.5) * 0.5
-                    person.home = -PI / 2 + 0.08 + lookingAround
-                    person.look = true
-                    person.armPair = handsByFace
-                    person.headTurn = 0
-                    carries(person, binoculars, 0, 1.555, 0.2)
-                    person.grip =
-                        binocularsMan.binocularsGrip or
-                        (
-                            binocularsMan.binocularsGrip = {
-                                thing: binoculars,
-                                hands: [[0.075, 0.01, 0.02], [-0.075, 0.01, 0.02]],
-                            }
-                        )
-                } else {
-                    person.grip = null
-                    person.armPair = handsTogether(0, Math.sin(moment * 7) * 0.1)
-                    person.tiltIt = 0.08
-                    person.home = -PI / 2 + 0.08
-                }
-            },
-            () => {
-                binocularsMan.isLookingThroughBinoculars = 0
-                binocularsMan.grip = null
-            }
-        )
+        binocularsMan.binoculars = binoculars
+        busyWith(binocularsMan, "person-looksThroughBinoculars")
     }
 
     /// The bauble lady paints a bauble, turning it in her fingers.
     function placeBaubleLady(scene) {
         let bauble = scene.propItem(model(
             "placeBaubleLady"
-        ), { x: 7.4, y: 1, z: 88.4, condition: () => beforeEvening() and baubleLady.occupation == 1 })
+        ), { x: 7.4, y: 1, z: 88.4, condition: () => beforeEvening() and bauble.inHand })
         let baubleLady = scene.addCharacter("rk_bauble", 7.31, 0, 88.78, PI - 0.1, {
             name: "Pani od bombek",
             condition: beforeEvening,
             action: inTurn(Talks.requisites.bazaar.baubleLady),
             pose: "sits",
         })
-        giveOccupation(
-            baubleLady,
-            (person, moment) => {
-                person.armPair = handsTogether(0, Math.sin(moment * 5.5) * 0.09)
-                carries(person, bauble, -0.02, 0.8, 0.4)
-                // the bauble spins, the hands at its sides don't
-                let holder = (
-                    person.grip =
-                        person.baubleGrip or
-                        (
-                            person.baubleGrip = {
-                                thing: {},
-                                hands: [[0.062, -0.012, 0], [-0.062, 0, 0]],
-                            }
-                        )
-                )
-                Object.assign(holder.thing, { x: bauble.x, y: bauble.y, z: bauble.z, ry: person.yaw })
-                holder.hands[1][1] = Math.sin(moment * 5.5) * 0.02
-                bauble.ry = person.yaw + moment * 0.7
-            },
-            () => {
-                baubleLady.grip = none
-            }
-        )
+        baubleLady.bauble = bauble
+        // the bauble spins; the hands hold what does not
+        baubleLady.baubleHolder = {}
+        busyWith(baubleLady, "person-paintsBauble")
     }
 
     /// The cassette seller: half the bazaar listens to whatever he happens to be copying.
@@ -407,39 +249,10 @@
             x: 26.6,
             y: 1.1,
             z: 87.7,
-            condition: () => beforeEvening() and orangeSeller.occupation == 1 and orangeSeller.compute,
+            condition: () => beforeEvening() and banknotes.inHand,
         })
-        giveOccupation(
-            orangeSeller,
-            (person, moment) => {
-                let phase = moment % 21
-                person.compute = phase < 10
-                if phase < 10 {
-                    let shuffling = Math.max(0, Math.sin(moment * 6))
-                    let licksFinger = phase % 3.4 > 2.9 ? 1 : 0
-                    person.armPair = handsTogether(
-                        licksFinger ? 0.98 : 0,
-                        licksFinger ? 0.35 : shuffling * 0.14
-                    )
-                    if licksFinger { person.armPair[1][2] = -0.8 }
-                    carries(person, banknotes, -0.03, 1.13, 0.4)
-                    banknotes.rx = -0.5
-                    person.grip = {
-                        thing: banknotes,
-                        hands: [
-                            [0.085, -0.012, -0.01],
-                            licksFinger ? null : [-0.085 + shuffling * 0.05, 0.004 + shuffling * 0.025, -0.02]
-                        ],
-                    }
-                } else {
-                    person.armPair = (person.grip = none)
-                }
-            },
-            () => {
-                orangeSeller.compute = 0
-                orangeSeller.grip = none
-            }
-        )
+        orangeSeller.banknotes = banknotes
+        busyWith(orangeSeller, "person-countsBanknotes")
     }
 
     /// „Cały świat na jednym łóżku”: a striped roof, sweaters on a rail, figurines and alarm clocks on the bed.
@@ -479,62 +292,13 @@
             x: 17.05,
             y: 1.2,
             z: 78.8,
-            condition: () => (
-                beforeEvening() and
-                cassetteSeller and
-                cassetteSeller.occupation == 1 and
-                cassetteSeller.isWindingTape
-            ),
+            condition: () => beforeEvening() and cassetteOnPencil.inHand,
         })
         if cassetteSeller {
-            giveOccupation(
-                cassetteSeller,
-                (person, moment) => {
-                    let phase = moment % 18
-                    person.isWindingTape = phase < 11
-                    if phase < 11 {
-                        let angle = moment * 9
-                        person.armPair = handsTogether(Math.cos(angle) * 0.035, Math.sin(angle) * 0.05)
-                        carries(person, cassetteOnPencil, -0.02, 1.13, 0.4)
-                        cassetteOnPencil.rz = Math.sin(angle) * 0.12
-                        person.grip = {
-                            thing: cassetteOnPencil,
-                            hands: [
-                                [0.08, -0.01, 0],
-                                [-0.045 + Math.cos(angle) * 0.015, Math.sin(angle) * 0.015, -0.075]
-                            ],
-                        }
-                    } else {
-                        person.grip = none
-                        let motion = Math.sin(moment * 1.9)
-                        person.armPair = [[-0.85 + motion * 0.1, -0.6], [-0.85 - motion * 0.1, -0.6]]
-                        person.tiltIt = 0.1
-                    }
-                },
-                () => {
-                    cassetteSeller.isWindingTape = 0
-                    cassetteSeller.grip = none
-                }
-            )
+            cassetteSeller.cassette = cassetteOnPencil
+            busyWith(cassetteSeller, "person-windsCassette")
         }
-        if tradeswoman {
-            giveOccupation(tradeswoman, (person, moment) => {
-                let phase = moment % 22
-                if phase < 13 {
-                    let motion = Math.sin(moment * 2.1)
-                    let pullOut = Math.max(0, motion)
-                    person.armPair = [
-                        [-0.88 - pullOut * 0.25, -0.42, -0.05],
-                        [-0.88 - Math.max(0, -motion) * 0.25, -0.42, 0.05]
-                    ]
-                    person.tiltIt = 0.2
-                    person.home = 0.1 + Math.sin(moment * 0.35) * 0.5
-                } else {
-                    person.armPair = (person.tiltIt = none)
-                    person.home = 0.1
-                }
-            })
-        }
+        if tradeswoman { busyWith(tradeswoman, "person-arrangesWares") }
     }
 
     /// Two who only look: they walk their routes and stop at the stalls.
@@ -549,7 +313,6 @@
                 usualMotion(dt, player)
                 if person.looksAtPlayer > 0 or person.talk > 0 {
                     person.pose = "standing"
-                    person.armPair = (person.tiltIt = none)
                     return
                 }
                 let goal = route[point]
@@ -558,21 +321,12 @@
                     person.pose = "standing"
                     if goal[2] != none {
                         person.home = goal[2]
-                        let phase = haltTime % 5
-                        if phase > 3.2 {
-                            person.armPair = [[-0.05, -0.12], [-0.95, -0.35, 0.05]]
-                            person.tiltIt = 0.22
-                        } else if phase > 2.4 {
-                            person.armPair = [[-0.05, -0.12], [-0.9, -1.5, 0.1]]
-                            person.tiltIt = none
-                        } else {
-                            person.armPair = (person.tiltIt = none)
-                        }
+                        person.work = "person-choosesWares"
                     }
                     if haltTime < 0 {
                         standing = 0
                         point = (point + 1) % route.length
-                        person.armPair = (person.tiltIt = none)
+                        person.work = none
                     }
                 } else {
                     if distance(player.x - person.x, player.z - person.z) < 0.85 {

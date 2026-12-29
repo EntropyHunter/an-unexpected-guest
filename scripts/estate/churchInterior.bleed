@@ -196,20 +196,22 @@ function placeAltarBoy(scene, day) {
 
 /// The sanctuary lamp on a long chain, Christmas trees with blinking lights and a lectern with a missal.
 function furnishChancel(scene) {
-    scene.halo(7.5, 3.7, 26.95, 0.9, [0.36, 0.04, 0.025], () => 1)
+    let isLit = () => scene.lampBrightness > 0.5
     for [x, z, height] in [[6.55, 29.2, 3.6], [7.1, 28.2, 2.4], [11.5, 28.5, 3.4]] {
         for i in 0..7 {
             let progress = i / 7
             let angle = i * 2.3
             let radius = 0.5 * (1 - progress * 0.8) + 0.04
-            scene.halo(
-                x + Math.cos(angle) * radius,
-                0.55 + progress * height * 0.85,
-                z - Math.abs(Math.sin(angle)) * radius - 0.04,
-                0.22,
-                [[0.5, 0.12, 0.08], [0.12, 0.4, 0.14], [0.45, 0.34, 0.1], [0.12, 0.2, 0.5]][i % 4],
-                () => scene.lampBrightness > 0.5 and Math.sin(Game.time * 1.7 + i * 1.9 + x) > -0.35
-            )
+            scene.halos.push({
+                x: x + Math.cos(angle) * radius,
+                y: 0.55 + progress * height * 0.85,
+                z: z - Math.abs(Math.sin(angle)) * radius - 0.04,
+                sizing: 0.22,
+                color: [[0.5, 0.12, 0.08], [0.12, 0.4, 0.14], [0.45, 0.34, 0.1], [0.12, 0.2, 0.5]][i % 4],
+                rhythm: "fairyLights",
+                number: i * 1.9 + x,
+                condition: isLit,
+            })
         }
     }
 }
@@ -242,9 +244,7 @@ function seatLadyWithRosary(scene, pewZ) {
         y: 1.02,
         z: pewZ(3) - 0.42,
         condition: () => State.stage != 5.5,
-        refresh: (rosary, moment) => {
-            rosary.rz = Math.sin(moment * 1.3) * 0.07
-        },
+        motion: [{ kind: "sway", field: "turnZ", by: 0.07, speed: 1.3 }],
     })
     ladyWithRosary.grip = {
         thing: rosary,
@@ -487,7 +487,6 @@ function hangNaveDecor(scene, geometry, width, naveAxis, pillarsX) {
 
 /// Everything at the back of the church: the porch under the choir loft, the bell rope, the confessional and the votive candle stand.
 function furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY) {
-    scene.halo(11.5, 1.0, 1.95, 0.34, [0.4, 0.24, 0.08], () => 1)
     let bellRope = hangBellRope(scene, geometry, aisleKeystoneY)
     let { candleStand, candleStandAngle } = placeVotiveStand(geometry)
     let grandpasVotive = (
@@ -513,9 +512,10 @@ function furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY) {
         y: grandpasVotive[1] + 0.035,
         z: grandpasVotive[2],
         condition: () => State.flags.candleForGrandpa,
-        refresh: (smallFlame) => {
-            smallFlame.scaling = 1 + Math.sin(Game.time * 13) * 0.1 + Math.sin(Game.time * 7.3) * 0.08
-        },
+        motion: [
+            { kind: "sway", field: "size", by: 0.1, speed: 13 },
+            { kind: "sway", field: "size", by: 0.08, speed: 7.3 },
+        ],
     })
     return { bellRope, candleStand, grandpasVotive }
 }

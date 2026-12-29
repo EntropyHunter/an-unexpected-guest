@@ -1,10 +1,10 @@
 // Camera in talks. A talk of two is seen through Tomek's eyes. The camera goes outside only when at least two
 // people talk next to Tomek, or for a line that has the mark „wazna” in payload/talks. It doesn't show Tomek's face
-// (exception: cemetery in SHOT_PLAN): it stands behind his back or looks at the talker. Nothing here touches
+// (exception: the shots at the cemetery): it stands behind his back or looks at the talker. Nothing here touches
 // Game.camera or locks: the shot exists only while the frame is drawn, so the story, scripts and saves don't know
 // about it. If a camera can't be placed somewhere (cramped, door gap, counter), Tomek's eyes remain.
-// The switch is in pause. The second part of the file is SHOT_PLAN: cuts written out for specific lines in scenes with their own
-// camera.
+// The switch is in pause. The second part of the file reads the cuts that the talk files
+// write out for specific lines in scenes with their own camera.
 
 /// Picks a shot for each line and substitutes the camera while the frame is drawn.
 const TalkCamera = {
@@ -754,24 +754,74 @@ SHOTS.slippers = {
 }
 
 // ==================== SHOTS WRITTEN OUT PER LINE ====================
-// Scenes that have their own camera (Game.camera) get cuts at specific sentences. The key is the beginning of the line:
-// changing the text requires changing the key. Shot fields:
-//   scene, condition – where and when this cut may be shown;
-//   whereFrom, goal, fieldOfView – camera setting; computeShot(gracz) – the same, computed only at the moment of the cut;
+// Scenes that have their own camera (Game.camera) get cuts at specific sentences. A cut is the field "shot" of a line in
+// data/talks/*.json: the shot itself or the name of one in "shots" of the same file; a named shot can also list "lines":
+// paths of texts that are not steps of a talk ("file.place.key"). Shot fields:
+//   scene – where this cut may be shown;
+//   whereFrom, goal, fieldOfView – camera setting; fromPlayer – whereFrom and goal are measured from where Tomek
+//   stands and he is in frame, turned by tomekTurn; compute – a setting of COMPUTES worked out at the moment of the cut;
 //   slideIn – speed of closing in on the target in metres per second;
-//   tomekCharacter – [x, y, z, rotation, pose, hands]: Tomek visible in frame;
-//   afterCut – what is to happen then; hold – don't give the camera back after the dialogue;
+//   tomek – {at, turn, pose, arms}: Tomek visible in frame;
+//   call – what of CALLS is to happen then; keepHold – don't give the camera back after the dialogue;
 //   eyes – this is Tomek's gaze, not a cut (read by talks/longDistanceCall.bleed).
-TalkCamera.SHOT_PLAN = {}
+TalkCamera.written = null
 TalkCamera.shotFromPlan = null
+/// Turns a shot of the data into the one the camera works with.
+TalkCamera.readShot = function (data) {
+    let shot = { ..data }
+    if data.tomek {
+        shot.tomekCharacter = [..data.tomek.at, data.tomek.turn, data.tomek.pose, data.tomek.arms]
+    }
+    if data.call { shot.afterCut = self.CALLS[data.call] }
+    if data.compute { shot.computeShot = self.COMPUTES[data.compute] }
+    if data.fromPlayer {
+        let shifted = (player, point) => [player.x + point[0], player.y + point[1], player.z + point[2]]
+        shot.computeShot = (player) => ({
+            whereFrom: shifted(player, data.whereFrom),
+            goal: shifted(player, data.goal),
+            tomekCharacter: [player.x, player.y, player.z, data.tomekTurn or 0, "standing"],
+        })
+    }
+    return shot
+}
+/// All [text of a line, shot] written in the talk files, longer texts first.
+TalkCamera.collectShots = function () {
+    let found = []
+    for file in Object.values(Talks) {
+        let named = file.shots or {}
+        for data in Object.values(named) {
+            let shot = self.readShot(data)
+            for path in data.lines or [] { found.push([textOf(path), shot]) }
+        }
+        let look = (node) => {
+            if not node or typeof(node) != "object" { return }
+            if node.shot {
+                let texts = [node.text, node.narration, node.question, ..(node.texts or []).map((one) => one.text)]
+                let data = typeof(node.shot) == "string" ? named[node.shot] : node.shot
+                for text in texts {
+                    if typeof(text) == "string" { found.push([text, self.readShot(data)]) }
+                }
+            }
+            Object.values(node).forEach((inside) => look(inside))
+        }
+        look(file)
+    }
+    return found.sort((a, b) => b[0].length - a[0].length)
+}
+/// The shot written for a line that starts so, if any.
+TalkCamera.shotFor = function (text) {
+    if not text { return null }
+    if not self.written { self.written = self.collectShots() }
+    let entry = self.written.find(([line]) => text.startsWith(line))
+    return entry ? entry[1] : null
+}
 /// The shot written for this line or a close-up of the speaker; the camera state before the cut is remembered.
 TalkCamera.fromPlan = function (speaker, text) {
     if not self.isOn() or not Game.camera or Shots.z {
         self.shotFromPlan = null
         return
     }
-    let key = Object.keys(self.SHOT_PLAN).find((startPoint) => text and text.startsWith(startPoint))
-    let entry = key and self.SHOT_PLAN[key]
+    let entry = self.shotFor(text)
     let shot =
         entry and entry.computeShot
             ? { ..entry, ..entry.computeShot(Game.player) }
@@ -811,11 +861,16 @@ TalkCamera.fromPlan = function (speaker, text) {
     self.showTomek(shot.tomekCharacter)
     if shot.afterCut { shot.afterCut() }
 }
-/// Crowded scenes at one table: whoever speaks is seen up close, always from the side Tomek looks from.
-TalkCamera.CROWDED_SCENES = [
-    () => typeof(Cabinet) != "undefined" and Cabinet.game,
-    () => typeof(Construction) != "undefined" and Construction.isVisitOn
-]
+/// Moments of the game named by "closeUpsWhen" of a talk file.
+TalkCamera.CHECKS = {
+    cabinetGame: () => Cabinet.game,
+    constructionVisit: () => Construction.isVisitOn,
+}
+/// Crowded scenes at one table ("closeUpsWhen" of a talk file): whoever speaks is seen up close, always from the side
+/// Tomek looks from.
+TalkCamera.isCrowded = () => Object.values(Talks).some(
+    (file) => file.closeUpsWhen and fulfilled(file.closeUpsWhen, TalkCamera.CHECKS)
+)
 /// Whether the face seen from this place hides behind an object: a wardrobe blocks, a counter and bench don't.
 TalkCamera.behindObject = function (spot, headPart) {
     let obstacles = Game.scene.builder.obstacles.filter(
@@ -850,9 +905,7 @@ TalkCamera.behindObject = function (spot, headPart) {
 }
 /// Close-up of the speaker in crowded scenes: tries several angles until nobody and nothing covers the face.
 TalkCamera.speakerCloseUp = function (speaker) {
-    if not speaker or
-        speaker == "Tomek" or
-        not self.CROWDED_SCENES.some((isOngoing) => isOngoing()) { return null }
+    if not speaker or speaker == "Tomek" or not self.isCrowded() { return null }
     let scene = Game.scene
     let baseOne =
         self.shotFromPlan and self.shotFromPlan.camera == Game.camera
@@ -1012,434 +1065,67 @@ TalkCamera.planStep = function () {
     }
 }
 
-// The plan itself: one Object.assign per story scene, and at the end things added to home for the sake of a frame.
+// What the shots of the data call and compute, and the things added to home for the sake of a frame.
 {
-    let jankaFace = [6.75, 1.52, 2.3]
-    let mumFace = [6.2, 1.44, 2.6]
-    let jankaShot = { scene: "house", whereFrom: [5.92, 1.5, 1.92], goal: jankaFace, fieldOfView: 0.6 }
-    let mumShot = { scene: "house", whereFrom: [6.74, 1.42, 1.9], goal: mumFace, fieldOfView: 0.7 }
-    let receiverShot = {
-        scene: "house",
-        whereFrom: [6.86, 1.3, 2.62],
-        goal: [7.33, 1.17, 1.62],
-        fieldOfView: 0.7,
-        slideIn: 0.03,
-    }
-    let tomekAtTable = [1.85, 0, 5.78, PI, "sits", [[-0.85, -0.95, -0.1], [-0.85, -0.95, 0.1]]]
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Siadamy do rosołu": {
-            scene: "house",
-            whereFrom: [4.12, 1.62, 6.5],
-            goal: [2.2, 0.8, 5.0],
-            fieldOfView: 0.86,
-            tomekCharacter: tomekAtTable,
-        },
-        "Domofon. Trzy razy": {
-            scene: "house",
-            whereFrom: [4.0, 1.22, 2.34],
-            goal: [7.5, 1.28, 2.3],
-            fieldOfView: 0.66,
-            slideIn: 0.07,
-        },
-        "Przecież on nie jest": {
-            scene: "house",
-            whereFrom: [2.42, 1.2, 5.5],
-            goal: [1.85, 1.14, 4.4],
-            fieldOfView: 0.56,
-        },
-        "Wszyscy patrzymy na przedpokój": receiverShot,
-        "Mama wstaje. Nie zdejmuje": {
-            scene: "house",
-            whereFrom: [3.0, 0.26, 2.42],
-            goal: [6.9, 0.62, 2.28],
-            fieldOfView: 0.84,
-            slideIn: 0,
-            afterCut: () => {
-                let scene = Game.scene
-                let person = Morning.houseN[0]
-                let episode = Game.playthroughNo
-                let startPoint = Game.time
-                scene.slipperInHallway = 1
-                Object.assign(person, { x: 3.9, z: 2.3, pose: "isWalking" })
-                (
-                    task () => {
-                        let shot = TalkCamera.shotFromPlan.shot
-                        while episode == Game.playthroughNo and
-                            TalkCamera.shotFromPlan and
-                            TalkCamera.shotFromPlan.shot == shot and
-                            Game.time - startPoint < 6 and
-                            not stride(person, 6.7, 2.3, 1.55, 0.033) {
-                            wait 0.033
-                        }
-                        if episode == Game.playthroughNo and
-                            person.pose == "isWalking" { person.pose = "standing" }
-                    }
-                )()
-            },
-        },
-        "Nikt nie położył palca": {
-            scene: "house",
-            whereFrom: [3.95, 1.5, 6.3],
-            goal: [2.3, 0.78, 4.85],
-            fieldOfView: 0.72,
-            tomekCharacter: tomekAtTable,
-            keepHold: 1,
-        },
-        "Haniu.": jankaShot,
-        "Na szybie w kasie wisiała": jankaShot,
-        "No to przyszedłem i tak": jankaShot,
-        "A tato?": jankaShot,
-        "W drzwiach stoi pan z torbą.": {
-            scene: "house",
-            whereFrom: [4.3, 1.12, 1.95],
-            goal: [6.75, 0.78, 2.38],
-            fieldOfView: 0.95,
-            slideIn: 0.04,
-        },
-        "Mama trzyma go za rękaw": {
-            scene: "house",
-            whereFrom: [5.4, 1.5, 1.82],
-            goal: [6.52, 1.18, 2.46],
-            fieldOfView: 0.86,
-            slideIn: 0.03,
-        },
-        "Nikt nic nie mówi. W dużym pokoju": {
-            scene: "house",
-            whereFrom: [1.72, 1.5, 4.3],
-            goal: [1.72, 1.66, 3.02],
-            fieldOfView: 0.9,
-        },
-        "Od pociągu szedłem.": jankaShot,
-        "Na kolanie ma mokrą plamę.": {
-            scene: "house",
-            whereFrom: [5.95, 0.98, 1.98],
-            goal: [6.75, 0.4, 2.3],
-            fieldOfView: 0.62,
-        },
-        "On wtedy stał za drzwiami": mumShot,
-        "Wiem. Wstrzymał oddech": jankaShot,
-        "Domofon nie jest podłączony": {
-            ..receiverShot,
-            whereFrom: [7.14, 1.36, 2.5],
-            goal: [7.33, 1.24, 1.62],
-            fieldOfView: 0.78,
-        },
-    })
-    // platform after departure: a boy, tracks and nothing; shots measured from where Tomek stands
-    let measuredFromTomek = (options, computeShot) => ({
-        scene: "railStation",
-        ..options,
-        computeShot: (player) => {
-            let shifted = (point) => [player.x + point[0], player.y + point[1], player.z + point[2]]
-            let result = computeShot()
-            return {
-                whereFrom: shifted(result.whereFrom),
-                goal: shifted(result.goal),
-                tomekCharacter: [player.x, player.y, player.z, result.tomekTurn or 0, "standing"],
-            }
-        },
-    })
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Drzwi otworzyły się wszystkie naraz": measuredFromTomek(
-            { fieldOfView: 0.8, slideIn: 0.04 },
-            () => ({
-                whereFrom: [5.2, 1.9, -3.1],
-                goal: [-3.4, 0.7, 1.2],
-            })
-        ),
-        "W ostatnim oknie ktoś": measuredFromTomek(
-            { fieldOfView: 0.7, slideIn: 0.05 },
-            () => ({
-                whereFrom: [1.8, 1.4, 0.95],
-                goal: [-9, 1.1, 0.75],
-                tomekTurn: -PI / 2,
-            })
-        ),
-        "Halo?": measuredFromTomek(
-            { fieldOfView: 0.6 },
-            () => ({
-                whereFrom: [1.55, 1.55, -1.5],
-                goal: [-1.7, 0.62, 1.5],
-                tomekTurn: -0.9,
-            })
-        ),
-        "Pojechał. Na torach zrobiło się": measuredFromTomek(
-            { fieldOfView: 0.8, slideIn: -0.12 },
-            () => ({
-                whereFrom: [-6.5, 3.6, 8.5],
-                goal: [0.4, 0.9, -0.6],
-            })
-        ),
-    })
-    // ordinary dinner: whoever speaks is in frame, and at the end the table alone
-    let dadShot = { scene: "house", whereFrom: [2.42, 1.2, 5.5], goal: [1.85, 1.14, 4.4], fieldOfView: 0.56 }
-    let mumAtDinner = {
-        scene: "house",
-        whereFrom: [2.02, 1.24, 5.42],
-        goal: [2.75, 1.1, 4.4],
-        fieldOfView: 0.62,
-    }
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Buty zdjęte? To jedz.": mumAtDinner,
-        "Rosół jest na cztery osoby": mumAtDinner,
-        "Krzesło się dostawi, panie": mumAtDinner,
-        "Nie przy jedzeniu.": mumAtDinner,
-        "W Hamburgu rosół": dadShot,
-        "A propos ryb.": dadShot,
-        "Ja tylko na rosół.": {
-            scene: "house",
-            whereFrom: [2.2, 1.24, 5.32],
-            goal: [3.5, 1.1, 5.05],
-            fieldOfView: 0.6,
-        },
-        "Zjadł dwa talerze": {
-            scene: "house",
-            whereFrom: [4.12, 1.62, 6.5],
-            goal: [2.2, 0.8, 5.0],
-            fieldOfView: 0.86,
-            tomekCharacter: tomekAtTable,
-        },
-        "Czwarte krzesło": {
-            scene: "house",
-            whereFrom: [4.05, 1.55, 6.6],
-            goal: [2.6, 0.52, 5.4],
-            fieldOfView: 0.92,
-            tomekCharacter: tomekAtTable,
-            slideIn: 0.05,
-        },
-        "Słońce idzie po obrusie": {
-            scene: "house",
-            whereFrom: [1.3, 1.16, 5.95],
-            goal: [2.5, 0.86, 4.95],
-            fieldOfView: 0.94,
-            slideIn: 0.05,
-            keepHold: 1,
-        },
-    })
-    // Wigilia supper
-    let mumAtWigiliaSupper = {
-        scene: "house",
-        whereFrom: [2.05, 1.2, 5.45],
-        goal: [2.75, 1.1, 4.4],
-        fieldOfView: 0.62,
-        slideIn: 0.03,
-    }
-    let overShoulderAtSupper = {
-        scene: "house",
-        whereFrom: [1.72, 1.5, 6.55],
-        goal: [2.5, 0.92, 4.7],
-        fieldOfView: 0.7,
-        tomekCharacter: tomekAtTable,
-        slideIn: 0.03,
-    }
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Siadamy. Mama, ja i dwa": {
-            scene: "house",
-            whereFrom: [4.12, 1.6, 6.5],
-            goal: [2.2, 0.8, 5.0],
-            fieldOfView: 0.86,
-            tomekCharacter: tomekAtTable,
-            slideIn: 0.05,
-        },
-        "No to... zdrowia": mumAtWigiliaSupper,
-        "Skąd ty miałeś pieniądze?": mumAtWigiliaSupper,
-        "Mama odkłada łyżkę.": mumAtWigiliaSupper,
-        "To idź razem z krzesłem.": mumAtWigiliaSupper,
-        "Otwórz.": mumAtWigiliaSupper,
-        "Mamo. To od Mikołaja.": overShoulderAtSupper,
-        "Z butelek.": overShoulderAtSupper,
-        "Nie wolno wstawać.": overShoulderAtSupper,
-        "Opłatek jest cienki": {
-            scene: "house",
-            whereFrom: [2.0, 1.2, 5.72],
-            goal: [2.2, 0.78, 5.2],
-            fieldOfView: 0.56,
-            slideIn: 0.04,
-        },
-        "Na talerzyku leży jeszcze": {
-            scene: "house",
-            whereFrom: [1.92, 1.1, 5.5],
-            goal: [2.2, 0.78, 5.2],
-            fieldOfView: 0.5,
-            slideIn: 0.04,
-        },
-        "Mama rozwija gazetę": {
-            scene: "house",
-            whereFrom: [2.12, 1.12, 5.18],
-            goal: [2.5, 0.84, 4.72],
-            fieldOfView: 0.58,
-            slideIn: 0.04,
-            afterCut: () => {
-                Game.scene.figurineOnTable = 1
-            },
-        },
-        "Mama śmieje się, a potem": {
-            scene: "house",
-            whereFrom: [1.72, 1.5, 6.55],
-            goal: [2.5, 0.92, 4.7],
-            fieldOfView: 0.7,
-            tomekCharacter: tomekAtTable,
-            slideIn: 0.05,
-        },
-        "Patrzymy na siebie. Nikt nie": {
-            scene: "house",
-            whereFrom: [4.12, 1.6, 6.5],
-            goal: [2.2, 0.8, 5.0],
-            fieldOfView: 0.8,
-            tomekCharacter: tomekAtTable,
-        },
-        "Mama patrzy na drzwi.": {
-            scene: "house",
-            whereFrom: [1.72, 1.5, 6.55],
-            goal: [2.5, 0.92, 4.7],
-            fieldOfView: 0.7,
-            tomekCharacter: tomekAtTable,
-        },
-    })
-    // night talk: we look where Tomek looks
-    let windowAtNight = {
-        scene: "house",
-        whereFrom: [2.4, 1.3, 5.5],
-        goal: [2.4, 1.52, 7.2],
-        fieldOfView: 0.8,
-        slideIn: 0.05,
-    }
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Na zegarze w pokoju jest po": {
-            scene: "house",
-            whereFrom: [1.72, 1.5, 4.4],
-            goal: [1.5, 1.66, 3.02],
-            fieldOfView: 0.7,
-            slideIn: 0.04,
-        },
-        "Patrzę w dół. Gumolit": {
-            scene: "house",
-            whereFrom: [6.72, 1.2, 2.32],
-            goal: [6.45, 0, 2.3],
-            fieldOfView: 0.8,
-            slideIn: 0,
-            eyes: 1,
-        },
-        "Jesionka dziadka wisi": {
-            scene: "house",
-            whereFrom: [6.72, 1.2, 2.4],
-            goal: [5.72, 1.4, 1.67],
-            fieldOfView: 0.7,
-            slideIn: 0.02,
-            eyes: 1,
-        },
-        "Trzask. Nie wiem, co u nich": windowAtNight,
-        "Zimno ci tam?": windowAtNight,
-        "Wesołych świąt, tato. My zjemy": {
-            scene: "house",
-            whereFrom: [1.6, 1.3, 6.2],
-            goal: [2.75, 0.8, 5.25],
-            fieldOfView: 0.66,
-            slideIn: 0.04,
-        },
-    })
-    // breakfast after Wigilia: who asks, who denies and whom nobody will believe
-    let mumAtBreakfast = {
-        scene: "house",
-        whereFrom: [2.12, 1.3, 5.3],
-        goal: [2.75, 1.42, 3.98],
-        fieldOfView: 0.62,
-        slideIn: 0.02,
-    }
-    let dadAtBreakfast = {
-        scene: "house",
-        whereFrom: [2.46, 1.22, 5.62],
-        goal: [1.85, 1.16, 4.4],
-        fieldOfView: 0.64,
-        slideIn: 0.02,
-    }
-    let overShoulderAtBreakfast = {
-        scene: "house",
-        whereFrom: [1.72, 1.55, 6.62],
-        goal: [2.5, 1.12, 4.7],
-        fieldOfView: 0.9,
-        slideIn: 0.02,
-        tomekCharacter: tomekAtTable,
-    }
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Kto wypił kompot z czwartego": {
-            scene: "house",
-            whereFrom: [2.35, 1.08, 5.95],
-            goal: [2.98, 0.84, 5.4],
-            fieldOfView: 0.5,
-            slideIn: 0.03,
-        },
-        "Nie ja.": dadAtBreakfast,
-        "Ja też nie.": overShoulderAtBreakfast,
-        "O brakującego papierosa mama": mumAtBreakfast,
-        "Mama wyciera czwarty talerz": {
-            scene: "house",
-            whereFrom: [2.3, 1.45, 5.55],
-            goal: [2.75, 1.24, 4.1],
-            fieldOfView: 0.86,
-            slideIn: 0.03,
-        },
-        "A pociąg? Miał być": overShoulderAtBreakfast,
-        "Byłem na stacji. Nie": dadAtBreakfast,
-        "Kartka wisi. Trafi.": mumAtBreakfast,
-        "Idę odkopać malucha.": dadAtBreakfast,
-        "A ty na dwór, póki": mumAtBreakfast,
-        "I czapkę!": {
-            scene: "house",
-            whereFrom: [4.12, 1.62, 6.5],
-            goal: [2.2, 0.8, 5.0],
-            fieldOfView: 0.86,
-            tomekCharacter: tomekAtTable,
-            keepHold: 1,
-        },
-    })
-    // church pew
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Stawał przy filarze.": {
-            scene: "church",
-            whereFrom: [6.1, 2.05, 15.6],
-            goal: [5.0, 1.1, 21.2],
-            fieldOfView: 0.7,
-            slideIn: 0.1,
-        },
-    })
-    // black Volga: once the window from the pavement side, once over the boy's shoulder
     let wolga = () => SceneList.yard.wolga
     /// Which way of the world the car faces (1 = east) and on which side of it Tomek is (1 = from the yard).
     let volgaDirection = () => Math.sign(Math.sin(wolga().ry))
-    let volgaGlass = {
-        scene: "yard",
-        fieldOfView: 0.5,
-        slideIn: 0.05,
-        afterCut: () => {
-            let glassPane = SceneList.yard.volgaGlass
-            let car = wolga()
-            Object.assign(glassPane, { x: car.x, z: car.z, ry: car.ry })
-        },
-        computeShot: () => ({
+    TalkCamera.COMPUTES = {
+        volgaWindow: () => ({
             whereFrom: [wolga().x + 0.9 * volgaDirection(), 1.36, wolga().z - 2.3 * volgaDirection()],
             goal: [wolga().x + 0.42 * volgaDirection(), 1.17, wolga().z - 0.85 * volgaDirection()],
         }),
-    }
-    let overTomekShoulder = {
-        scene: "yard",
-        fieldOfView: 0.8,
-        slideIn: 0.04,
-        computeShot: (player) => ({
+        overShoulderAtCar: (player) => ({
             whereFrom: [player.x + 0.75, 1.75, player.z - 1.35 * volgaDirection()],
             goal: [wolga().x + 0.3 * volgaDirection(), 1.05, wolga().z - 0.6 * volgaDirection()],
             tomekCharacter: [player.x, player.y, player.z, volgaDirection() < 0 ? PI : 0, "standing"],
         }),
     }
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "Szyba zjeżdża do połowy.": volgaGlass,
-        "Chłopcze. Która godzina?": overTomekShoulder,
-        "Za kwadrans piąta. Dziękuję.": volgaGlass,
-        "Przez chwilę nic.": overTomekShoulder,
-        "Dawno tego nie słyszałem.": volgaGlass,
-        "Patrzymy na siebie. To znaczy": overTomekShoulder,
-        "No nic. Wesołych": volgaGlass,
-    })
+    TalkCamera.CALLS = {
+        // Mum walks to the door while the camera looks at the hallway.
+        mumOpensDoor: () => {
+            let scene = Game.scene
+            let person = Morning.houseN[0]
+            let episode = Game.playthroughNo
+            let startPoint = Game.time
+            scene.slipperInHallway = 1
+            Object.assign(person, { x: 3.9, z: 2.3, pose: "isWalking" })
+            (
+                task () => {
+                    let shot = TalkCamera.shotFromPlan.shot
+                    while episode == Game.playthroughNo and
+                        TalkCamera.shotFromPlan and
+                        TalkCamera.shotFromPlan.shot == shot and
+                        Game.time - startPoint < 6 and
+                        not stride(person, 6.7, 2.3, 1.55, 0.033) {
+                        wait 0.033
+                    }
+                    if episode == Game.playthroughNo and
+                        person.pose == "isWalking" { person.pose = "standing" }
+                }
+            )()
+        },
+        figurineOnTable: () => {
+            Game.scene.figurineOnTable = 1
+        },
+        placeVolgaGlass: () => {
+            let glassPane = SceneList.yard.volgaGlass
+            let car = wolga()
+            Object.assign(glassPane, { x: car.x, z: car.z, ry: car.ry })
+        },
+        // Parents step closer to the grave so as to fit in frame.
+        parentsStepCloser: () => {
+            for person in Game.scene.characters {
+                if person.id == "mumP" {
+                    person.x = -12.25
+                    person.z = -28.15
+                } else if person.id == "dadP" {
+                    person.x = -10.4
+                    person.z = -28.1
+                }
+            }
+        },
+    }
     // window half lowered on the driver's side: blackness, a bit of the ivory steering wheel and a glove
     appendToScene("yard", (scene) => {
         scene.volgaGlass = scene.propItem(model(
@@ -1450,68 +1136,6 @@ TalkCamera.planStep = function () {
             condition: () => not not (TalkCamera.shotFromPlan and scene.wolga.visible and scene.volgaGlass.x),
         })
     })
-    // grave: three people seen from grandpa's side
-    let tomekAtGrave = [-11.3, 0, -28.1, PI]
-    /// Parents step closer to the grave so as to fit in frame.
-    let bringParentsCloser = () => {
-        for person in Game.scene.characters {
-            if person.id == "mumP" {
-                person.x = -12.25
-                person.z = -28.15
-            } else if person.id == "dadP" {
-                person.x = -10.4
-                person.z = -28.1
-            }
-        }
-    }
-    Object.assign(TalkCamera.SHOT_PLAN, {
-        "No. Jesteśmy, tato.": {
-            scene: "cemetery",
-            whereFrom: [-9.4, 1.7, -32.3],
-            goal: [-11.4, 0.9, -28.4],
-            fieldOfView: 0.8,
-            tomekCharacter: tomekAtGrave,
-            afterCut: bringParentsCloser,
-        },
-        "Śnieg na dziadku jest nowy": {
-            scene: "cemetery",
-            whereFrom: [-13.0, 0.62, -28.9],
-            goal: [-11.2, 0.1, -30.6],
-            fieldOfView: 0.8,
-        },
-        "A skąd to wszystko?": {
-            scene: "cemetery",
-            whereFrom: [-11.5, 1.35, -29.7],
-            goal: [-12.25, 1.38, -28.15],
-            fieldOfView: 0.56,
-        },
-        "Ktoś był przed nami.": {
-            scene: "cemetery",
-            whereFrom: [-11.2, 1.4, -29.6],
-            goal: [-10.4, 1.5, -28.1],
-            fieldOfView: 0.56,
-        },
-        "Dużo ktosiów.": {
-            scene: "cemetery",
-            whereFrom: [-11.55, 1.0, -29.5],
-            goal: [-11.3, 1.12, -28.1],
-            fieldOfView: 0.56,
-            tomekCharacter: tomekAtGrave,
-        },
-        "Stoimy. Nikt nic nie mówi": {
-            scene: "cemetery",
-            whereFrom: [-11.3, 4.3, -23.9],
-            goal: [-11.3, 0.3, -30.4],
-            fieldOfView: 0.8,
-            slideIn: -0.09,
-            tomekCharacter: tomekAtGrave,
-        },
-    })
-    /// Intercom handset by the door: two wires and nothing further.
-    function hangHandsetWithoutIntercom(scene) {
-        scene.propItem(model("hangHandsetWithoutIntercom"), { x: 7.33, y: 1.4, z: 1.645 })
-    }
-
     /// Two bowls of borscht with uszka, two empty plates, opłatek on hay, and then the shepherdess on newspaper. Before one sits down,
     /// four stand empty; after the supper only the fourth stays for the night.
     function setWigiliaTable(scene) {
@@ -1553,7 +1177,6 @@ TalkCamera.planStep = function () {
     }
 
     appendToScene("house", (scene) => {
-        hangHandsetWithoutIntercom(scene)
         setWigiliaTable(scene)
         scene.propItem(model("placeAuntTrudasThings"), {
             x: 4.25,

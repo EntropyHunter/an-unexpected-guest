@@ -66,20 +66,18 @@ const Dangle = {
     /// The camera turns upside down and moves up under the pipe.
     task turnUpsideDown(player, tubeX, tubeZ, droop) {
         play("skrobanie", 0.2, { tempo: 1.5 })
-        let startAngle = player.yaw
-        let rotation = ((droop.yaw - startAngle + PI * 3) % FULL_TURN) - PI
         self.currentOne = droop
-        wait for self.smoothly(0.95, (progress) => {
-            let smoothed = progress * progress * (3 - 2 * progress)
-            Game.camera = {
-                x: lerp(droop.start.x, tubeX + droop.frontX * 0.12, smoothed),
-                y: lerp(1.22, 0.46, smoothed) + Math.sin(smoothed * PI) * 0.25,
-                z: lerp(droop.start.z, tubeZ + droop.frontZ * 0.12, smoothed),
-                yaw: startAngle + rotation * smoothed,
-                pitch: 0.06 * smoothed,
-                roll: PI * smoothed,
-                fov: 1.05,
-            }
+        Game.camera = { ..Shots.atEyes(player), x: droop.start.x, y: 1.22, z: droop.start.z, pitch: 0, fov: 1.05 }
+        let fromBelow = {
+            x: tubeX + droop.frontX * 0.12,
+            z: tubeZ + droop.frontZ * 0.12,
+            yaw: droop.yaw,
+            pitch: 0.06,
+            roll: PI,
+        }
+        glide(Game.camera, fromBelow, 0.95)
+        wait for passage(0.95, (progress) => {
+            Game.camera.y = lerp(1.22, 0.46, progress) + Math.sin(progress * PI) * 0.25
         })
     },
     /// Turning back onto the feet. Returns the direction Tomek was looking.
@@ -89,7 +87,7 @@ const Dangle = {
         let endAngle = droop.yaw
         play("stuk_metal", 0.25, { tempo: 1.1 })
         let hasTapped = 0
-        wait for self.smoothly(0.7, (progress) => {
+        wait for passage(0.7, (progress) => {
             let camera = Game.camera
             if not camera { return }
             camera.roll = initialTilt + PI * progress
@@ -101,7 +99,7 @@ const Dangle = {
                 hasTapped = 1
                 play("puk_drewno", 0.35, { tempo: 0.6 })
             }
-        })
+        }, "line")
         return endAngle
     },
     /// Sets the dangle state and hooks up controls: mouse, touch and keys.
@@ -281,18 +279,6 @@ const Dangle = {
     },
     /// Waits one picture frame.
     nextFrame: () => new Promise((further) => requestAnimationFrame(further)),
-    /// For the given time calls the function every frame with a fraction 0–1. Pause stops time.
-    task smoothly(seconds, everyFrame) {
-        let playthroughNo = Game.playthroughNo
-        let time = 0
-        while time < seconds {
-            wait for self.nextFrame()
-            if playthroughNo != Game.playthroughNo { return }
-            if Game.paused { continue }
-            time += Game.dt
-            everyFrame(Math.min(1, time / seconds))
-        }
-    },
     /// Every frame, from story(): dizziness after the dangle, camera sway, loss of strength and looking for the queue.
     function refresh(dt) {
         if self.dizziness > 0 {
@@ -586,9 +572,7 @@ function addNetBagAndNote(carpetFrame, scene, cosine, sine, x, z) {
             x,
             y: 1.13,
             z,
-            refresh: (thing, moment) => {
-                thing.rz = Math.sin(moment * 1.3) * 0.08
-            },
+            motion: [{ kind: "sway", field: "turnZ", by: 0.08, speed: 1.3 }],
         }
         scene.propItem(model("addNetBagAndNote"), { ..position, condition: isNetBagWaiting })
         scene.propItem(model(

@@ -425,7 +425,7 @@ const LongDistanceGame = {
         self.time = 0
         refreshSheet()
         wait for self.summon(task () => {
-            Sound.click()
+            Sequence.cue("click")
             play("stuk_metal", 0.16, { tempo: 1.5 })
             wait 0.25
             wait for self[doorbell.kind]()
@@ -607,7 +607,7 @@ const LongDistanceGame = {
                 ..Texts.longDistanceCall.lad.heRan
             )
         }
-        Sound.click()
+        Sequence.cue("click")
         flags.songBoy = 1
         self.eveningTime = 40
         save()
@@ -629,7 +629,7 @@ const LongDistanceGame = {
         wait for actOut(Talks.longDistanceCall.son.cordCutsOut)
         let { understoodSentences, helloCount } = wait for self.three(orderRequest)
         wait for say(..self.exchangeLine(Texts.longDistanceCall.son.wereFinishing))
-        Sound.click()
+        Sequence.cue("click")
         self.eveningMemory.isReceiver = 0
         lady.armPair = none
         lady.look = true
@@ -784,16 +784,10 @@ const LongDistanceGame = {
         )
         return (self.phoneLine = textLine)
     },
-    /// Cities on the way: name, recording of someone's call, its tempo and caption.
-    CITIES: [
-        [Texts.longDistanceCall.towns.czestochowa, "m2", 1, Texts.longDistanceCall.towns.callCzestochowa],
-        [Texts.longDistanceCall.towns.lodz, "m1", 1.05, Texts.longDistanceCall.towns.callLodz],
-        [Texts.longDistanceCall.towns.kutno, "carol", 1, Texts.longDistanceCall.towns.callKutno],
-        [Texts.longDistanceCall.towns.torun, "m3", 0.95, Texts.longDistanceCall.towns.callTorun],
-        [Texts.longDistanceCall.towns.grudziadz, "", 1, Texts.longDistanceCall.towns.callGrudziadz],
-        [Texts.longDistanceCall.towns.malbork, "m4", 1, Texts.longDistanceCall.towns.callMalbork],
-        ["", "", 1, Texts.longDistanceCall.towns.noiseContinues]
-    ],
+    /// Cities on the way (data/longDistanceCall.json): name, recording of someone's call, its tempo and caption.
+    CITIES: CallData.cities.map(
+        (city) => [city.name ? textOf(city.name) : "", city.recording, city.tempo, textOf(city.caption)]
+    ),
     /// Full-screen overlay with a canvas and caption; the mode picks the style.
     function prepareOverlay(currentMode, width, height) {
         let overlay = element("longDistance")
@@ -1000,39 +994,16 @@ const LongDistanceGame = {
         let irek = (text) => [Texts.longDistanceCall.night.irek, text]
         let tomek = (text) => [Texts.longDistanceCall.night.tomek, text]
         let narration = (text) => ["", text]
-        let initialX = player.x
-        let initialZ = player.z
-        let initialRotation = player.yaw
-        let initialLean = player.pitch
-        let xAtPhone = 6.72
-        let zAtPhone = 2.32
-        let rotationToPhone = initialRotation + ((-PI / 2 - 0.1 - initialRotation + PI * 5) % FULL_TURN) - PI
         let textLine = null
         let disconnect = () => {
             if textLine { textLine.stop() }
         }
         self.handset = { playthroughNo: Game.playthroughNo, raise: 0, isPutDown: 0, knocking: 0 }
-        Game.camera = {
-            x: initialX,
-            y: player.y + 1.22,
-            z: initialZ,
-            yaw: initialRotation,
-            pitch: initialLean,
-            fov: 1.15,
-        }
-        for let i = 1; i <= 26; i += 1 {
-            let motion = i / 26
-            let progress = motion * motion * (3 - 2 * motion)
-            Object.assign(Game.camera, {
-                x: lerp(initialX, xAtPhone, progress),
-                z: lerp(initialZ, zAtPhone, progress),
-                yaw: lerp(initialRotation, rotationToPhone, progress),
-                pitch: lerp(initialLean, -0.05, progress),
-            })
-            self.handset.raise = progress
-            wait 0.032
-        }
-        Object.assign(player, { x: xAtPhone, z: zAtPhone, yaw: rotationToPhone, pitch: 0 })
+        let atPhone = { x: 6.72, z: 2.32, yaw: -PI / 2 - 0.1 }
+        Game.camera = { ..Shots.atEyes(player), fov: 1.15 }
+        glide(self.handset, { raise: 1 }, 0.83)
+        wait for glide(Game.camera, { ..atPhone, pitch: -0.05 }, 0.83)
+        Object.assign(player, { ..atPhone, pitch: 0 })
         textLine = self.textLine()
         textLine.noiseFill(0.2)
         wait for dialog(
@@ -1062,7 +1033,7 @@ const LongDistanceGame = {
             self.handset.isPutDown = 1
             wait 0.3
             disconnect()
-            Sound.click()
+            Sequence.cue("click")
             play("stuk_metal", 0.2)
             self.handset = null
             wait for dialog(narration(Texts.longDistanceCall.night.puttingItBack))
@@ -1211,8 +1182,7 @@ const LongDistanceGame = {
                 situation.tapCount += 1
                 situation.lastKnock = situation.time
                 if self.handset { self.handset.knocking = 1 }
-                play("stuk_metal", 0.26, { tempo: 1.7 })
-                play("puk_drewno", 0.16, { tempo: 1.7 })
+                Sequence.cue("handsetTap")
             }
         )
     },
@@ -1425,8 +1395,7 @@ const LongDistanceGame = {
             self.handset = null
             return
         }
-        if typeof(TalkCamera) != "undefined" and
-            TalkCamera.shotFromPlan and
+        if             TalkCamera.shotFromPlan and
             not TalkCamera.shotFromPlan.shot.eyes {
             return
         }

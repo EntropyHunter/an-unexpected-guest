@@ -12,48 +12,12 @@ const Atari = {
     CREAKY_BOARDS: [[0.8, 1.95], [0.55, 3.75], [2.25, 2.75], [3.15, 1.35], [3.05, 3.35], [4.55, 1.1]],
     openOnes: () => State.stage >= 1 and State.stage < 4,
     // ---------- loading ----------
-    /// What makes noise during loading: moment = in which second it starts, length = how much time I have, co and no = the caption
-    /// at the start and when I'm too late, who = 0 when instead of a caption someone calls through the wall, sound = [sound, volume, options,
-    /// every how many seconds].
-    OBSTACLES: [
-        {
-            id: "tap",
-            moment: 11,
-            length: 13,
-            what: Texts.atari.obstacles.tapStarts,
-            not: Texts.atari.obstacles.tapNotSilenced,
-            who: 0,
-            sound: ["woda_kran", 0.8, { length: 3.4, fadeInTime: 0.1, decaying: 0.5 }, 3],
-            position: [0.75, 1.2, 0.1],
-        },
-        {
-            id: "tel",
-            moment: 26,
-            length: 11,
-            what: Texts.atari.obstacles.phoneStarts,
-            not: Texts.atari.obstacles.phoneNotSilenced,
-            sound: ["telefon_dzwon", 0.8, {}, 3.2],
-            position: [1.3, 0.8, 1.2],
-        },
-        {
-            id: "dog",
-            moment: 42,
-            length: 11,
-            what: Texts.atari.obstacles.dogStarts,
-            not: Texts.atari.obstacles.dogNotSilenced,
-            sound: ["dog_d", 0.35, {}, 2.3],
-            dog: 1,
-        },
-        {
-            id: "dzw",
-            moment: 56,
-            length: 12,
-            what: Texts.atari.obstacles.bellStarts,
-            not: Texts.atari.obstacles.bellNotSilenced,
-            sound: ["dzwonek_drzwi", 0.8, {}, 3],
-            position: [0.1, 1.6, 3.05],
-        }
-    ],
+    /// What can stop the loading (data/atari.json): moment and length in seconds, what = what is heard, not = what Tomek
+    /// says at the start and when I'm too late, who = 0 when instead of a caption someone calls through the wall, sound =
+    /// [sound, volume, options, every how many seconds].
+    OBSTACLES: AtariData.obstacles.map(
+        (obstacle) => ({ ..obstacle, what: textOf(obstacle.what), not: textOf(obstacle.not) })
+    ),
     /// Starts loading. A receiver put down earlier means the phone won't ring any more.
     function startLoading() {
         self.loading = {
@@ -106,10 +70,7 @@ const Atari = {
         situation.noiseLevel = 0
         situation.rewinding = 2.6
         situation.obstacle = null
-        if Sound.on {
-            play("click", 0.8)
-            play("skrobanie", 0.4, { length: 2, tempo: 2.2, fadeInTime: 0.1, decaying: 0.3 })
-        }
+        Sequence.cue("loadingError")
         Incidents.speaks(
             "Piotrek",
             takeText(Texts.atari.loadingError.piotrekShouts, "ataB"),
@@ -804,12 +765,6 @@ const PiotrekRoom = {
 }
 
 // ---------- flat ----------
-/// Lamps, the glow of the television and the Christmas tree.
-function lightFlatTwelve(scene) {
-    scene.halo(5.45, 0.78, 2.27, 1.1, [0.1, 0.26, 0.4], () => 1, 1)
-    scene.halo(5.75, 0.9, 0.55, 0.7, [0.4, 0.28, 0.1], () => 1)
-}
-
 /// The dog lies, and gets up when it is to bark.
 function layBajt(scene) {
     let person = (scene.bajt = addAnimal(scene, "szarik", 2.55, 0, 1.75, 1.1, { pose: "isLying" }))
@@ -864,7 +819,6 @@ scene("atari", (scene, geometry) => {
     let HEIGHT = 2.5
     raiseTwelveWalls(scene, geometry, WIDTH, DEPTH, HEIGHT)
     furnishTwelveHall(scene, geometry, DEPTH)
-    lightFlatTwelve(scene, geometry, HEIGHT)
 
     // people and dog
     scene.person("piotrek", { action: () => Atari.talkWithPiotrek() })
@@ -906,7 +860,6 @@ SOURCES.atari = [
     placed("atari", "ata_pisk", {
         condition: () => not not Atari.loading and Atari.loading.rewinding <= 0,
     }),
-    placed("atari", "trafo"),
     placed("atari", "splash", {
         condition: () => State.flags.turonStage != 2 and not Atari.loading,
     }),

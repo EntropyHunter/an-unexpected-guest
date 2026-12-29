@@ -39,40 +39,15 @@ const Cemetery = {
     function graveItemCount() {
         return self.ITEMS_FROM_PEOPLE.filter(([_pomin, isThere]) => isThere()).length
     },
-    /// Who put what on the grave: key (model in layItemsOnGrave and name in the texts) and condition.
-    ITEMS_FROM_PEOPLE: [
-        ["popularSmoke", () => State.flags.cigarettesForGrandpa],
-        ["feather", () => State.flags.sA],
-        ["twig", () => State.flags.sB],
-        ["zajac", () => State.flags.sC],
-        ["bishop", () => State.flags.sD],
-        ["bottleCap", () => State.flags.sE],
-        ["gingerbread", () => State.flags.invitedWanda],
-        ["slipOfPaper", () => State.flags.hostelCompleted],
-        ["smallHouse", () => State.flags.siteCompleted],
-        ["dots", () => State.flags.radioCompleted],
-        ["drawing", () => State.flags.wardrobeCompleted],
-        ["bolt", () => State.flags.mentionedThirteen],
-        ["bottle", () => State.flags.invitedMietek],
-        ["pit", () => State.flags.glassViewsCompleted],
-        ["oplatekWafer", () => State.flags.toldMumAboutJanek]
-    ],
+    /// Who put what on the grave (data/cemetery.json): key (model in layItemsOnGrave and name in the texts) and the
+    /// condition, a flag of the story.
+    ITEMS_FROM_PEOPLE: CemeteryData.itemsFromPeople.map((gift) => [gift.item, () => State.flags[gift.flag]]),
     task walkThroughGate() {
         wait for actOut(Talks.cemetery.walkThroughGate)
     },
     /// The camera slowly leans over the grave candle.
-    task moveCameraToGraveCandle(camera) {
-        for let i = 1; i <= 20; i += 1 {
-            let progress = i / 20
-            let smoothed = progress * progress * (3 - 2 * progress)
-            Object.assign(camera, {
-                y: lerp(1.22, 0.74, smoothed),
-                z: lerp(self.grandpaGrave[1] + 2.5, self.grandpaGrave[1] + 1.95, smoothed),
-                pitch: lerp(-0.3, -0.34, smoothed),
-                fov: lerp(1, 0.82, smoothed),
-            })
-            wait 0.03
-        }
+    function moveCameraToGraveCandle(camera) {
+        return glide(camera, { y: 0.74, z: self.grandpaGrave[1] + 1.95, pitch: -0.34, fov: 0.82 }, 0.6)
     },
     /// The camera follows the invisible passerby: the grave candles go out and light up one after another, all the way to the gate.
     task watchUntilGate(camera) {
@@ -1019,11 +994,9 @@ Sound.PLACE_AMBIENCES.cemetery = { wind: [0.2, 900] }
 Sound.PLACE_REVERBS.cemetery = ["outdoors", 0.3]
 Sound.PLACE_PRELOADS.cemetery = ["step_snow", "step_packed", "matchstick", "wind", "breath"]
 SOURCES.cemetery = [
-    placed("cemetery", "fire"),
     placed("cemetery", "cmZn", {
         livePosition: () => [Cemetery.grandpaGrave[0], 0.4, Cemetery.grandpaGrave[1]],
     }),
-    placed("cemetery", "skrzyp_drewno"),
     placed("cemetery", "distantChoir", {
         function what(moment, source, tools) {
             return (
@@ -1032,6 +1005,5 @@ SOURCES.cemetery = [
             )
         },
     }),
-    placed("cemetery", "pociag_gwizd")
 ]
 Epilogue.PANELS.unshift(["cemeteryCompleted", () => Texts.cemetery.gravestoneCaptions.epilogueMonument])

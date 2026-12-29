@@ -95,15 +95,12 @@ const pause = (seconds) => new Promise((readyOnes) => {
     }
     setTimeout(check, (seconds * 1000) / Game.tempo)
 })
+/// glide(thing, goal, seconds): takes the numbers of a camera, a person or a thing smoothly to those of `goal`.
+const glide = Glides.glide
+/// passage(seconds, each): calls each(share) every frame with a share growing softly from 0 to 1.
+const passage = Glides.passage
 /// Darkens the screen (1) or brightens it (0) in the given time.
-const fadeOut = task (isDark, seconds = 0.45) => {
-    let initialBrightness = Game.brightness
-    let steps = 14
-    for let i = 1; i <= steps; i += 1 {
-        Game.brightness = lerp(initialBrightness, isDark ? 0 : 1, i / steps)
-        wait seconds / steps
-    }
-}
+const fadeOut = (isDark, seconds = 0.45) => glide(Game, { brightness: isDark ? 0 : 1 }, seconds, "line")
 let labelTime = 0
 /// Short caption at the bottom of the screen. Key names, e.g. „E:” or „(F)”, are shown in bold.
 function subtitle(content, seconds = 4) {
@@ -530,7 +527,7 @@ task goToScene(sceneId, whereFrom, doorSound) {
     Game.lock += 1
     if doorSound {
         if doorSound == "bigGate" {
-            Sound.bigGate()
+            Sequence.cue("bigGate")
         } else {
             Sound.door(Game.scene and Game.scene.id, sceneId)
         }
@@ -549,7 +546,7 @@ task goToScene(sceneId, whereFrom, doorSound) {
         pitch: 0,
     })
     entrance(scene)
-    if doorSound == "bigGate" { Sound.bang() }
+    if doorSound == "bigGate" { Sequence.cue("bang") }
     scene.characters.forEach((person) => {
         person.headTurn = (person.headTilt = 0)
     })
@@ -1133,6 +1130,21 @@ function prepareGlows(scene, surroundings, whiteness, range) {
     return glowLook
 }
 
+/// The glow of a hallucinated cigarette and the first star; fog hides neither.
+function drawEmberAndStar(scene) {
+    Graphics.nofog(1)
+    if glimpse and glimpse.id == "ember" {
+        let glow = 0.5 + 0.5 * Math.sin(glimpse.time * 2.8)
+        Draw.sprite(squareMesh, glimpse.x, glimpse.y, glimpse.z, 0.1 + glow * 0.05, [0.7 * glow, 0.2 * glow, 0.04])
+    }
+    if scene.isOutdoors and State.stage == 4 {
+        let place = Graphics.eye.map((v, i) => v + STAR_DIRECTION[i] * 200)
+        let pulse = 0.8 + 0.2 * Math.sin(Game.time * 5)
+        Draw.sprite(squareMesh, ..place, 15 * pulse, [1, 0.98, 0.85])
+        Draw.sprite(squareMesh, ..place, 5, [1, 1, 1])
+    }
+}
+
 /// People and animals; gives back apparitions, which are drawn see-through at the end.
 function drawCharacters(characters, frameLook, whiteness) {
     return Beings.drawAll(characters, frameLook, whiteness, beingsKit)
@@ -1195,6 +1207,7 @@ function paint() {
     // people and animals; apparitions come back, to be drawn see-through at the end
     let apparitions = drawCharacters(scene.characters, frameLook, whiteness)
     Graphics.driftedOnes(1)
+    Particles.paint("blocks", frameLook)
     if scene.tracks {
         Tracks.paint(scene, surroundTint, lampsTint, range)
         Graphics.blend(0)
@@ -1210,13 +1223,11 @@ function paint() {
     Draw.shining(visibleOnes, frameLook, Game.time)
     if scene.isOutdoors { Graphics.fog(surroundings.fog[0], range) }
     Draw.glows(glowLook, surroundings, Game)
-    // glints on things to take, the glow of a hallucinated cigarette and the first star
-    Winter.glints(glowLook, surroundings, {
-        things: visibleOnes,
-        game: Game,
-        ember: glimpse,
-        star: scene.isOutdoors and State.stage == 4 ? STAR_DIRECTION : null,
-    })
+    // in a power cut there is less light to see smoke by
+    Particles.paint("squares", frameLook, scene.isOutdoors ? 0.5 + 0.5 * Game.electricity : 1)
+    Graphics.blend(2)
+    if not Game.lock { Draw.glints(glowLook, surroundings, { things: visibleOnes, time: Game.time, color: [0.3, 0.28, 0.16] }) }
+    drawEmberAndStar(scene)
     Graphics.blend(0)
     Graphics.nofog(0)
     if not Game.freeEye { Arms.paint(scene, surroundTint, lampsTint, surroundings) }
@@ -1334,7 +1345,10 @@ function frame(timeNow) {
     let dt = (Game.dt = Math.min(0.05, (timeNow - previousFrameTime) / 1000 or 0.016))
     previousFrameTime = timeNow
     if not Game.scene { return }
-    if not Game.paused { Game.time += dt }
+    if not Game.paused {
+        Game.time += dt
+        Glides.step(dt * Game.tempo)
+    }
     Game.blink = Math.max(0, Game.blink - dt)
     if Game.menu {
         setMenuCamera()
@@ -1535,6 +1549,7 @@ function clearAway() {
 /// Interrupts everything going on and shows the menu against the yard.
 function toMenu() {
     Game.playthroughNo += 1
+    Glides.stop()
     Game.withoutSaving = (Game.intro = false)
     clearAway()
     Dread.clearAll()

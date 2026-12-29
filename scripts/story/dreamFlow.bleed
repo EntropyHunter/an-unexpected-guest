@@ -21,21 +21,12 @@ SOURCES.dream = [
     placed("dream", "fire", {
         condition: () => Dream.lightsBrightness.coke > 0.3,
     }),
-    placed("dream", "fire_2"),
-    placed("dream", "druty"),
     placed("dream", "quietNightChoir", {
         condition: () => (
             (Dream.stageNo() >= 5 and Dream.stageNo() < 9) or (Dream.stageNo() == 4 and Game.player.y > 2.6)
         ),
         noises: [(t, e, n) => n.choir(t, e.exit, n.NIGHT_SILENCE, 0.58, 57, 0.9, [0, 0, -1, -1])],
     }),
-    // building site after hours: rarely and from afar, so you can hear how empty it is
-    placed("dream", "skrzyp_metal"),
-    placed("dream", "ubranie"),
-    placed("dream", "snieg_spada"),
-    placed("dream", "skrzyp_drewno"),
-    placed("dream", "train"),
-    placed("dream", "dog_d"),
     // grandpa's clock ticks behind the door that stands in the field
     placed("dream", "zegar_tik", {
         function what(moment, source) {
@@ -61,6 +52,21 @@ Dream.playInDream = (title, volume, options) => Sound.on ? play(title, volume, o
 Dream.playFromSpot = (title, point, volume, range, options) => (
     Sound.on ? SoundSources.where(title, point, volume, range, options) : 0
 )
+
+/// Plays keyframes of the dream (data/sequences/dream-*.json).
+Dream.plays = (name) => Sequence.play(name, { skippable: false })
+/// Puts things where the keyframes begin, before the picture shows them.
+Dream.arrange = (name) => {
+    Sequence.play(name, { skippable: false })
+    Sequence.stop(name)
+}
+afterLoad(() => {
+    Sequences.owners.Dream = Dream
+    Sequences.calls.hollow = (given) => {
+        Dream.playFromSpot("stuk_tepy", Dream.lathSpot, 0.9, 8, { tempo: 0.74 })
+        Dream.hollowCount = given.which
+    }
+})
 
 // =================== STATE ===================
 /// Removes from the scene everything that happened during a shot; only the stage number stays. The fields below live at most
@@ -263,36 +269,14 @@ Dream.setCamera = (x, y, z, tx, ty, tz, fieldOfView = 1.05, tiltSideways = 0) =>
     return Game.camera
 }
 /// Smooth camera push from the current shot to (x, y, z), from which it looks at (tx, ty, tz).
-Dream.cameraPushIn = task (x, y, z, tx, ty, tz, time, fieldOfView, tiltSideways = 0) => {
-    let pushInNo = (Dream.pushInNo = (Dream.pushInNo or 0) + 1)
-    let camera = Game.camera
-    let startPoint = { ..camera }
-    let dx = tx - x
-    let dy = ty - y
-    let dz = tz - z
-    let rotation = Math.atan2(dx, -dz)
-    rotation =
-        startPoint.yaw + (((((rotation - startPoint.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI)
-    let end = {
-        x,
-        y,
-        z,
-        yaw: rotation,
-        pitch: Math.atan2(dy, distance(dx, dz)),
-        fov: fieldOfView or startPoint.fov,
-        roll: tiltSideways,
-    }
-    let frameCount = Math.ceil(time / 0.02)
-    startPoint.roll = startPoint.roll or 0
-    for let i = 1; i <= frameCount and Game.camera == camera and pushInNo == Dream.pushInNo; i += 1 {
-        let progress = i / frameCount
-        let gentle = progress * progress * (3 - 2 * progress)
-        for cellArea in Object.keys(end ?? {}) {
-            camera[cellArea] = lerp(startPoint[cellArea], end[cellArea], gentle)
-        }
-        wait 0.02
-    }
-}
+Dream.cameraPushIn = (x, y, z, tx, ty, tz, time, fieldOfView, tiltSideways = 0) => glide(Game.camera, {
+    x,
+    y,
+    z,
+    ..Shots.angle([x, y, z], [tx, ty, tz]),
+    fov: fieldOfView or Game.camera.fov,
+    roll: tiltSideways,
+}, time)
 /// Runs a little scene with the player locked; only one plays at a time.
 Dream.skit = task (course) => {
     if Dream.sceneInRun == Game.playthroughNo { return }
@@ -452,23 +436,7 @@ Dream.lightCoke = () => Dream.skit(task () => {
     let matchstick = scene.matchStick
     wait for fadeOut(1, 0.25)
     Dream.setCamera(brazierX + 0.34, 1.42, brazierZ + 0.82, brazierX, 0.93, brazierZ, 0.95)
-    let setMatch = (x, y, z, tiltSideways) => {
-        Object.assign(matchstick, { x, y, z, rx: -0.5, rz: tiltSideways })
-        Object.assign(scene.matchFlame, { x: x - Math.sin(tiltSideways) * 0.045, y: y + 0.052, z: z - 0.02 })
-        for armPart in [scene.rightHandOnLath, scene.rightSleeveOnLath] {
-            Object.assign(armPart, {
-                x: x + 0.012,
-                y: y - 0.012,
-                z: z + 0.085,
-                ry: 0.25,
-                rx: 0.38,
-                rz: 0,
-                sx: 0,
-            })
-        }
-        Object.assign(scene.matchGlow, { x, y: y + 0.06, z })
-    }
-    setMatch(brazierX + 0.1, 1.02, brazierZ + 0.36, 0.1)
+    Dream.arrange("dream-lightsCoke")
     matchstick.visible = 1
     Dream.handVisible = 1
     Dream.goalBrightness.matchstick = 0
@@ -487,16 +455,7 @@ Dream.lightCoke = () => Dream.skit(task () => {
     wait for actOut(Talks.dream.lightCoke.flameDims)
     Dream.goalBrightness.matchstick = 1
     wait 0.5
-    for let i = 1; i <= 16; i += 1 {
-        let progress = i / 16
-        setMatch(
-            lerp(brazierX + 0.1, brazierX + 0.04, progress),
-            lerp(1.02, 0.93, progress),
-            lerp(brazierZ + 0.36, brazierZ + 0.19, progress),
-            lerp(0.1, 0.5, progress)
-        )
-        wait 0.035
-    }
+    wait for Dream.plays("dream-lightsCoke")
     Dream.goalBrightness.coke = 1
     Dream.playFromSpot("fire", [brazierX, 0.9, brazierZ], 0.7, 8, { length: 3, fadeInTime: 0.5, decaying: 1 })
     wait 0.7
@@ -525,7 +484,7 @@ Dream.takeLevel = () => Dream.skit(task () => {
     let x = 0.55
     Dream.setCamera(0.42, 6.86, 9.55, x, 6.4, 9.9, 0.8)
     wait for actOut(Talks.dream.takeLevel.examinesLevel)
-    Sound.takeIt()
+    Sequence.cue("takeIt")
     State.flags.dreamStage = 5
     Dream.goalBrightness.windowPane = 0
     wait 0.5
@@ -566,16 +525,11 @@ Dream.knockingLesson = () => Dream.skit(task () => {
         Dream.setCamera(-1.55, 1.5, 12.9, -3, 1.25, 10, 0.95)
     })
     wait for Dream.talkWithMan([MAN_IN_FLAT_CAP, Texts.dream.knockingLesson.knocksAndSilence])
-    for i in 0..3 {
-        pan.knocks = 1
-        Dream.playFromSpot("stuk_tepy", [-3, 1.3, 10], 1, 12, { tempo: 0.72 })
-        wait 0.52
-    }
-    wait 1.1
-    for i in 0..3 {
-        Dream.playFromSpot("stuk_tepy", [-3, 1.3, 6], 0.55, 14, { tempo: 0.56, masonry: 700 })
-        wait 0.55
-    }
+    pan.knocks = 1
+    Sequence.cue("slabKnocksNear", { at: [-3, 1.3, 10], range: 12 })
+    wait 2.66
+    Sequence.cue("slabKnocksWall", { at: [-3, 1.3, 6], range: 14, masonry: 700 })
+    wait 1.65
     wait for Dream.talkWithMan(
         Texts.dream.knockingLesson.wallKnockedBack,
         Texts.dream.knockingLesson.someoneIsThere,
@@ -607,10 +561,8 @@ Dream.tapSlab = (i) => Dream.skit(task () => {
     }
     wait 0.9
     if not isDull {
-        for knocking in 0..3 {
-            Dream.playFromSpot("stuk_tepy", [x, 1.3, 11], 0.7, 16, { tempo: 0.58, masonry: 760 })
-            wait 0.5
-        }
+        Sequence.cue("slabAnswer", { at: [x, 1.3, 11], range: 16, masonry: 760 })
+        wait 1.5
     } else {
         wait 1.3
     }
@@ -670,14 +622,8 @@ Dream.pourThreshold = () => Dream.skit(task () => {
     scene.frameCount.visible = 0
     wait for Dream.talkWithMan([MAN_IN_FLAT_CAP, Texts.dream.pourThreshold.even])
     Dream.capInThreshold = 1
-    let bottleCap = scene.sceneCap
     Dream.setCamera(0.98, 0.8, 11.72, 0.98, 0.1, 10.98, 0.8)
-    for let i = 0; i <= 10; i += 1 {
-        bottleCap.y = lerp(0.62, 0.098, (i / 10) ** 2)
-        bottleCap.rx = (1 - i / 10) * 5
-        wait 0.025
-    }
-    bottleCap.rx = 0
+    wait for Dream.plays("dream-capFalls")
     Dream.playInDream("splash", 0.22, { tempo: 1.7 })
     wait for Dream.talkWithMan(Texts.dream.pourThreshold.capDropsOut, Texts.dream.pourThreshold.iTakeOut, [
         MAN_IN_FLAT_CAP,
@@ -828,40 +774,14 @@ Dream.pressHandprint = () => Dream.skit(task () => {
     let pan = scene.pan
     wait for fadeOut(1, 0.25)
     Dream.setCamera(lathX - 0.2, lathY + 0.2, lathZ + 0.74, lathX, lathY - 0.02, lathZ, 0.86)
-    let bringHandCloser = (progress) => {
-        let z = lerp(lathZ + 0.3, lathZ + 0.042, progress)
-        let slope = lerp(PI / 2 - 0.55, PI / 2, progress)
-        Object.assign(palm, {
-            x: lathX,
-            y: lathY - (1 - progress) * 0.07,
-            z,
-            rx: slope,
-            ry: 0,
-            rz: 0,
-            scaling: 1,
-        })
-        Object.assign(scene.handSleeve, {
-            x: lathX,
-            y: palm.y - 0.005,
-            z: z + 0.012,
-            rx: lerp(0.5, 0.85, progress),
-            ry: 0,
-        })
-    }
-    bringHandCloser(0)
+    Dream.arrange("dream-pressesHand")
     palm.visible = 1
     wait for actOut(Talks.dream.pressHandprint.takesOffGlove)
-    for let i = 1; i <= 22; i += 1 {
-        bringHandCloser(1 - (1 - i / 22) ** 2)
-        wait 0.026
-    }
+    wait for Dream.plays("dream-pressesHand")
     Dream.playInDream("splash", 0.18, { tempo: 0.6 })
     Dream.handImprinted = 1
     wait for actOut(Talks.dream.pressHandprint.armInConcrete)
-    for let i = 16; i >= 0; i -= 1 {
-        bringHandCloser(i / 16)
-        wait 0.026
-    }
+    wait for Dream.plays("dream-takesHandBack")
     palm.visible = 0
     wait for Dream.cameraPushIn(
         lathX - 0.05,
@@ -875,28 +795,7 @@ Dream.pressHandprint = () => Dream.skit(task () => {
     )
     wait 0.7
     scene.forearm2.visible = 1
-    for whichHollow in 0..3 {
-        let x = lathX + (whichHollow - 1) * 0.028
-        for let i = 0; i <= 7; i += 1 {
-            Object.assign(scene.forearm2, {
-                x,
-                y: lathY - 0.143,
-                z: lathZ + 0.165 + Math.cos((i / 7) * PI) * 0.03,
-                ry: 0,
-                rx: 0,
-                rz: 0,
-            })
-            wait 0.026
-        }
-        Dream.playFromSpot("stuk_tepy", [x, lathY, lathZ], 0.9, 8, { tempo: 0.74 })
-        Dream.hollowCount = whichHollow + 1
-        wait 0.2
-    }
-    for let i = 0; i <= 10; i += 1 {
-        scene.forearm2.z += 0.03
-        scene.forearm2.x += 0.02
-        wait 0.025
-    }
+    wait for Dream.plays("dream-makesHollows")
     scene.forearm2.visible = 0
     wait for Dream.talkWithMan(Texts.dream.pressHandprint.threeHollows, [
         MAN_IN_FLAT_CAP,
@@ -1001,39 +900,15 @@ Dream.goBackHome = () => {
         wait for actOut(Talks.dream.goBackHome.keyDoesntFit)
         wait for Dream.cameraPushIn(..beforeDoor(0.95, 1.56, 0.04), ..beforeDoor(0, 1.42, 0.04), 0.8, 0.95)
         Dream.handVisible = 1
-        for knockKnock in 0..3 {
-            for let i = 0; i <= 8; i += 1 {
-                let [x, y, z] = beforeDoor(0.18 + Math.abs(Math.cos((i / 8) * PI)) * 0.1, 1.34, 0.16)
-                for armPart in [scene.rightHandOnLath, scene.rightSleeveOnLath] {
-                    Object.assign(armPart, { x, y, z, ry: doorAngle + 0.35, rx: 0.6, rz: 0, sx: 0 })
-                }
-                wait 0.02
-                if i == 4 {
-                    if Sound.on { play("puk_drewno", 0.9, { tempo: 0.84 }) }
-                }
-            }
-            wait 0.3
-        }
+        wait for Dream.plays("dream-knocks")
         Dream.handVisible = 0
         wait for Dream.cameraPushIn(..beforeDoor(1.75, 1.5, 0.12), ..beforeDoor(0, 1.32), 1.1, 0.95)
         wait for actOut(Talks.dream.goBackHome.clockBehindDoor)
-        Sound.bong()
+        Sequence.cue("bong")
         Dream.playInDream("drzwi_otw", 0.5)
-        for let i = 1; i <= 40; i += 1 {
-            let progress = i / 40
-            let gentle = progress * progress * (3 - 2 * progress)
-            Dream.doorOpenAmount = progress
-            scene.door.ry = doorAngle + gentle * 1.75
-            Dream.lightsBrightness.door = 1 + gentle * 0.25
-            let [
-                x,
-                y,
-                z
-            ] = beforeDoor(1.75 - progress * progress * 1.35, 1.5 - progress * 0.1, 0.12 * (1 - progress))
-            Object.assign(Game.camera, { x, y, z })
-            if i > 24 { Game.brightness = 1 - (i - 24) / 16 }
-            wait 0.04
-        }
+        let [x, y, z] = beforeDoor(0.4, 1.4)
+        glide(Game.camera, { x, y, z }, 1.6, "in")
+        wait for Dream.plays("dream-doorOpens")
         Dream.goalBrightness.door = (Dream.lightsBrightness.door = 1)
         Game.brightness = 0
         wait for Dream.wakeTomek()
@@ -1056,36 +931,12 @@ Dream.wakeTomek = task () => {
     wait for actOut(Talks.dream.wakeTomek.strikesTwelve)
     wait for Dream.cameraPushIn(3.95, 1.12, 5.5, 1.55, 1.7, 3.1, 1.6, 1.05, 0)
     wait for actOut(Talks.dream.wakeTomek.someoneCoveredWithBlanket)
-    let camera = Game.camera
     let palm = homeScene.handAfterWaking
-    let sleeveTexture = homeScene.sleeveAfterWaking
-    let raiseHand = (progress) => {
-        let fromCamera = 0.42
-        let angle = camera.yaw
-        let forward = [Math.sin(angle), -Math.cos(angle)]
-        let side = [Math.cos(angle), Math.sin(angle)]
-        let y = camera.y - 0.06 - (1 - progress) * 0.34
-        Object.assign(palm, {
-            x: camera.x + forward[0] * fromCamera + side[0] * 0.05,
-            y,
-            z: camera.z + forward[1] * fromCamera + side[1] * 0.05,
-            ry: PI - angle,
-            rx: PI / 2 - 0.12,
-            visible: 1,
-        })
-        Object.assign(sleeveTexture, { x: palm.x, y: y, z: palm.z, ry: PI - angle, rx: PI / 2 - 0.3 })
-    }
-    raiseHand(0)
-    for let i = 1; i <= 18; i += 1 {
-        raiseHand(1 - (1 - i / 18) ** 2)
-        camera.pitch = lerp(camera.pitch, -0.04, 0.1)
-        wait 0.026
-    }
+    palm.visible = 1
+    glide(Game.camera, { pitch: -0.01 }, 0.47)
+    wait for Dream.plays("dream-looksAtHand")
     wait for actOut(Talks.dream.wakeTomek.whiteOnHand)
-    for let i = 14; i >= 0; i -= 1 {
-        raiseHand(i / 14)
-        wait 0.022
-    }
+    wait for Dream.plays("dream-lowersHand")
     palm.visible = 0
     wait for actOut(Talks.dream.wakeTomek.tracksOnDoormat)
     save()
@@ -1151,7 +1002,7 @@ Actions.afterPasterka = task (resume) => {
         Dream.sceneInRun = -1
         Game.lock -= 1
         for i in 0..3 {
-            Sound.bong()
+            Sequence.cue("bong")
             wait 1.1
         }
         wait for actOut(Talks.dream.afterPasterka.midnightWithoutDream)
@@ -1161,11 +1012,7 @@ Actions.afterPasterka = task (resume) => {
     Sound.backdrop("k_sen", { volume: 0.8, fadeInTime: 4 })
     Dream.cameraPushIn(4.12, 0.72, 5.75, 1.5, 1.7, 3.2, 4.2, 1.05, 1.1)
     for [brightness, time] in [[0.55, 0.5], [0.95, 0.5], [0.25, 0.6], [0.7, 0.5], [0, 1]] {
-        let previousBrightness = Game.brightness
-        for let i = 1; i <= 12; i += 1 {
-            Game.brightness = lerp(previousBrightness, brightness, i / 12)
-            wait time / 12
-        }
+        wait for glide(Game, { brightness }, time, "line")
         Sound.tickSound(0)
     }
     for i in 0..4 {

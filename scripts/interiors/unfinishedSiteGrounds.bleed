@@ -42,12 +42,17 @@ function placeJarWithCandle(scene, structure) {
     scene.propItem(model("placeJarWithCandle"), {
         large: 1,
         condition: () => structure.candleBrightness > 0.1,
-        refresh: (thing, moment) => {
+        sx: 1.35,
+        sy: 1.2,
+        // the two waves of the height are 0.4 · sin 9t · sin 5.1t written as a sum
+        motion: [
+            { kind: "sway", field: "height", by: 0.2, speed: 3.9, phase: PI / 2 },
+            { kind: "sway", field: "height", by: -0.2, speed: 14.1, phase: PI / 2 },
+            { kind: "spin", field: "turnY", speed: 1 },
+        ],
+        refresh: (thing) => {
             Object.assign(thing, structure.jar)
             thing.y += 0.06
-            thing.sx = 1.35
-            thing.sy = 1.2 + 0.4 * Math.sin(moment * 9) * Math.sin(moment * 5.1)
-            thing.ry = moment
         },
     })
 }
@@ -119,15 +124,11 @@ function hangSiteFoil(scene) {
                     y,
                     z,
                     large: 1,
-                    refresh: (thing, moment) => {
-                        thing.rx =
-                            (
-                                Math.sin(moment * 2.1 + phaseShift) * 0.5 +
-                                    Math.sin(moment * 5.3 + phaseShift * 2) * 0.28
-                            ) *
-                                (0.1 + stripNumber * 0.1) +
-                            0.12 * stripNumber
-                    },
+                    rx: 0.12 * stripNumber,
+                    motion: [
+                        { kind: "sway", field: "turnX", by: 0.5 * (0.1 + stripNumber * 0.1), speed: 2.1, phase: phaseShift },
+                        { kind: "sway", field: "turnX", by: 0.28 * (0.1 + stripNumber * 0.1), speed: 5.3, phase: phaseShift * 2 },
+                    ],
                 }
             )
         }
@@ -148,31 +149,13 @@ function lightSiteBrazier(scene) {
             return [k * 0.95, k * 0.72, k * 0.6]
         },
     })
-    scene.halo(266, 0.92, 31, 2.1, [0.6, 0.24, 0.07], () => 1, 1)
     scene.propItem(model("placeBrazierUnderHill"), {
         x: 266,
         y: 0.74,
         z: 31,
-        refresh: (smallFlame, moment) => {
-            smallFlame.sx = 0.85 + Math.sin(moment * 11) * 0.12
-            smallFlame.sy = 0.8 + Math.sin(moment * 7.3) * 0.16 + Math.sin(moment * 17) * 0.08
-            smallFlame.ry = Math.sin(moment * 2.3) * 0.5
-        },
-    })
-}
-
-/// The wall with the window has hung on the crane for nine years and slowly turns.
-function hangWallOnCraneHook(scene) {
-    scene.propItem(model("hangWallOnCraneHook"), {
-        x: 283.2,
-        y: 25.3,
-        z: 26,
-        large: 1,
-        refresh: (thing, moment) => {
-            thing.ry = Math.sin(moment * 0.13) * 0.7
-            thing.rx = Math.sin(moment * 0.47) * 0.022
-            thing.rz = Math.sin(moment * 0.39 + 2) * 0.02
-        },
+        sx: 0.85,
+        sy: 0.8,
+        motion: FLAME_MOTION,
     })
 }
 
@@ -350,10 +333,13 @@ Object.assign(Construction, {
             y: 6.1,
             z: self.originZ + 16.74,
             large: 1,
-            refresh: (thing, moment) => {
-                thing.ry = -0.22 + Math.sin(moment * 1.3) * 0.16 + Math.sin(moment * 4.1) * 0.07
-                thing.rz = -0.05 + Math.sin(moment * 2.3) * 0.03
-            },
+            ry: -0.22,
+            rz: -0.05,
+            motion: [
+                { kind: "sway", field: "turnY", by: 0.16, speed: 1.3 },
+                { kind: "sway", field: "turnY", by: 0.07, speed: 4.1 },
+                { kind: "sway", field: "turnZ", by: 0.03, speed: 2.3 },
+            ],
         })
     },
     /// The gate wings on hinges and a chain with a padlock. The wings open by themselves when the site is open; then
@@ -414,7 +400,6 @@ Object.assign(Construction, {
         let structure = Construction
         self.coloniaScene = scene
 
-        hangWallOnCraneHook(scene)
         hangSiteFoil(scene)
         self.hangTornBanner(scene)
 

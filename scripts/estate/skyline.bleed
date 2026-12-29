@@ -246,33 +246,16 @@ const Horizon = {
         return (
             not self.isVisible(scene) or
                 State.stage >= 7 or
-                (typeof(Morning) != "undefined" and Morning.day())
+                Morning.day()
                 ? 0
                 : scene.id == "beyondTracks"
                     ? 0.22
                     : 0.32
         )
     },
-    // [x0, z0, x1, z1, height, the scene in which the block really stands]
-    OUR_BLOCKS: [
-        [-37.5, -11, 37.5, 0, 16, "yard"],
-        [-107, -11, -71, 0, 16, "yard"],
-        [60, -11, 105, 0, 16, "yard"],
-        [-39, 58, -3, 69, 16, "yard"],
-        [3, 58, 39, 69, 16, "yard"],
-        [48, 52, 59.4, 94, 32.8, "yard"],
-        [-70.4, 53, -62, 95, 32.8, "yard"],
-        [-137, 5, -126, 44, 32.8, "yard"],
-        [-137, 56, -126, 98, 32.8, "yard"],
-        [-66.4, -52, -60, 2, 32.8, "north"],
-        [-40, -51, 35, -40, 16, "north"],
-        [20, -121, 80, -110, 32.8, "north"],
-        [-50, -161, 10, -150, 16, "north"],
-        [84, -118, 97, -96, 32.8, "north"],
-        [28, -161, 88, -150, 16, "north"],
-        [128.5, 9, 188.5, 20, 16, "railStation"],
-        [204, 9, 234, 20, 16, "railStation"]
-    ],
+    /// The blocks that stand in the scenes of the game, as seen from the others (data/skyline.json):
+    /// [x0, z0, x1, z1, height, the scene in which the block really stands]
+    OUR_BLOCKS: SkylineData.ourBlocks.map((block) => [..block.from, ..block.to, block.height, block.scene]),
     /// Other estates: rows, just as they were designed, that is, with a ruler. An entry looks like one in OUR_BLOCKS, and a seventh number
     /// means a house.
     function computeOtherEstates() {
@@ -310,18 +293,7 @@ const Horizon = {
         return (self.otherEstates = blocks)
     },
     // streetlamps of other streets: rows of glowing dots: from where, to where and whether mercury (cold)
-    STREETS: [
-        [-108, 8.3, -340, 8.3, 0],
-        [-108, 48, -340, 48, 0],
-        [-108, 102, -340, 102, 1],
-        [-340, -78, 440, -78, 0],
-        [322, 48, 440, 48, 0],
-        [322, 102, 440, 102, 1],
-        [-150, -200, 330, -200, 1],
-        [336, -170, 336, 130, 0],
-        [-148, -170, -148, 130, 1],
-        [-90, 176, 260, 190, 0]
-    ],
+    STREETS: SkylineData.streets.map((street) => [..street.from, ..street.to, street.mercury or 0]),
     /// Streetlamps every thirty-two metres; in the real part of the scene there are already real ones, so there are none there.
     function placeOtherStreetlamps(geometry, sceneId, randomFn) {
         for [x0, z0, x1, z1, isMercury] in self.STREETS {
@@ -523,28 +495,28 @@ const Horizon = {
     },
     /// Red warning lights on the chimneys and smoke drifting with the wind.
     function drawSmokeAndChimneys(eye) {
+        let { chimneys, light } = SkylineData
         if not self.afterglow {
             self.afterglow = buildGlowQuad("halo")
-            self.smokePuff = buildGlowQuad("smoke")
+            self.smokingChimneys = chimneys.map(
+                ({ at: [x, y, z], lift, smoke }) => ({
+                    effect: "factorySmoke",
+                    x: x * 0.985,
+                    y: y + lift,
+                    z: z * 0.985,
+                    brightness: ParticleData.factorySmoke.brightness * smoke,
+                })
+            )
         }
-        let { chimneys, light, smoke } = SkylineData
-        let density = 0.085 - 0.035 * Game.night
         for i in 0..chimneys.length {
             let chimney = chimneys[i]
             let [x, y, z] = chimney.at
             if chimney.light and Math.sin(Game.time * 2.2 + i * 1.9) > -0.1 {
                 Draw.sprite(self.afterglow, eye[0] + x * 0.98, y, eye[2] + z * 0.98, light.size, light.color)
             }
-            Draw.stream(
-                smoke,
-                self.smokePuff,
-                eye[0] + x * 0.985,
-                y + chimney.lift,
-                eye[2] + z * 0.985,
-                Game.time + (i * 0.13) / smoke.tempo,
-                density * chimney.smoke
-            )
         }
+        Particles.run(self.smokingChimneys)
+        Particles.paint("far", null, 1 - 0.41 * Game.night)
     },
     /// Draws the whole background: first the distance without fog, then the smoke and lights on the chimneys, and last the other blocks and cars.
     function paint(scene, steadyLight, lampLight, surroundings) {

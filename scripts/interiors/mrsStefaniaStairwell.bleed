@@ -71,26 +71,10 @@ function buildBlock11PramRoom(geometry) {
     geometry.at(8.85, 0.5, 3.9, -PI / 2, (geometry) => Props.sled(geometry))
 }
 
-/// Two fluorescent tubes (one alive, the other hanging on one hook), a bulb in the porch and light in the pram room.
-function lightBlock11GroundFloor(scene) {
-    scene.lamp("porchTube").power = (t) => {
-        let moment = t % 13.7
-        return moment < 0.5 ? Math.sin(t * 61) > 0 ? 0.95 : 0.35 : 0.93 + 0.05 * Math.sin(t * 47)
-    }
-    scene.halo(2.9, 2.5, 4.3, 1.3, [0.16, 0.21, 0.23])
-    scene.halo(2.5, 2.48, 0.9, 0.5, [0.3, 0.2, 0.08])
-}
-
 // ---------- ground floor: porch z 0–1.8, hall z 1.8–7 ----------
 StefaniaBlock.buildGroundFloor = (scene, geometry, place, height) => {
     buildBlock11PramRoom(geometry, place)
-    lightBlock11GroundFloor(scene, geometry)
     place("basketU", 0.4, 0, 2.15, 0)
-}
-
-/// Doors 33 and 35 on the south side (Mrs Stefania's window shines there), 34 and 36 on the north; under 35 a strip of warm light.
-function placeEighthFloorDoors(scene) {
-    scene.halo(52.2, 0.05, 5.32, 0.8, [0.2, 0.11, 0.04])
 }
 
 /// Timer lamps and red switches that can be seen in the dark.
@@ -121,7 +105,6 @@ function placeEighthTenantsThings(geometry, place) {
 
 // ---------- floor VIII: corridor x 38.2–54, z 5.2–7; stairs in the south bay ----------
 StefaniaBlock.buildEighthFloor = (scene, geometry, place, height) => {
-    placeEighthFloorDoors(scene, geometry)
     placeEighthTenantsThings(geometry, place)
     lightEighthFloor(scene, geometry, height)
 }
@@ -132,7 +115,7 @@ function fadeTimerLight(scene, dt) {
     let brightness = scene.time > 0 ? 1 : 0
     if scene.time > 0 and scene.time < 1.2 { brightness = Math.random() < 0.5 ? 1 : 0.2 }
     if scene.time > 24.2 { brightness = Math.random() < 0.45 ? 0.25 : 1 }
-    if not brightness and scene.lampBrightness > 0.1 and Game.player.x > 20 { Sound.click() }
+    if not brightness and scene.lampBrightness > 0.1 and Game.player.x > 20 { Sequence.cue("click") }
     scene.lampBrightness = brightness
 }
 
@@ -246,7 +229,7 @@ StefaniaBlock.callLift = (scene, floorNo) => (task () => {
         return
     }
     lift.dolly = 1
-    Sound.click()
+    Sequence.cue("click")
     lift.goal = 0
     SoundSources.hit("lift", "drives", 4.2)
     if not scene.liftAlreadyCalled {
@@ -319,31 +302,11 @@ StefaniaBlock.rideLift = (scene, floorNo) => (task () => {
     if lift.dolly or lift.where == floorNo { return }
     lift.dolly = 1
     Game.lock += 1
-    Sound.click()
+    Sequence.cue("click")
     let offset = player.x > 20 ? 40 : 0
-    let startPoint = { x: player.x, z: player.z, y: player.yaw, tilting: player.pitch }
-    let rotation = ((0 - player.yaw + PI * 5) % FULL_TURN) - PI
-    let motionStart = Game.time
-    let progress = 0
     StefaniaBlock.closeLift(scene)
-    Game.camera = {
-        x: player.x,
-        y: player.y + StefaniaBlock.EYE_HEIGHT,
-        z: player.z,
-        yaw: player.yaw,
-        pitch: player.pitch,
-        fov: 1.1,
-    }
-    let camera = Game.camera
-    while progress < 1 {
-        progress = Math.min(1, (Game.time - motionStart) / 1.5)
-        let smoothly = progress * progress * (3 - 2 * progress)
-        camera.x = lerp(startPoint.x, offset + 1.68, smoothly)
-        camera.z = lerp(startPoint.z, 8.18, smoothly)
-        camera.yaw = startPoint.y + rotation * smoothly
-        camera.pitch = startPoint.tilting * (1 - smoothly)
-        wait 0.016
-    }
+    let camera = (Game.camera = { ..Shots.atEyes(player), y: player.y + StefaniaBlock.EYE_HEIGHT })
+    wait for glide(camera, { x: offset + 1.68, z: 8.18, yaw: 0, pitch: 0 }, 1.5)
     if floorNo and not State.flags.doorlessLift {
         wait for actOut(Talks.mrsStefaniaBlock.rideLift.cabinHasNoDoor)
     }
@@ -485,7 +448,7 @@ StefaniaBlock.eighthFloorInteractions = (scene) => {
                 if Pr.recipes.stair_switch {
                     play("stair_switch", 0.6)
                 } else {
-                    Sound.click()
+                    Sequence.cue("click")
                 }
                 if scene.time <= 0 and
                     Pr.recipes.fluorescent_start { play("fluorescent_start", 0.3, { length: 1 }) }

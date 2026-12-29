@@ -1,59 +1,26 @@
 // What came of it. The threads from other people's frames do not end at the door: on Christmas Day someone mentions them
 // in the yard, and in the end credits they get one panel each. There are at most eight panels, so that the broth does not
 // go cold.
+/// What an end card says: its text, and for some a second one that depends on what Tomek did (`then`).
+function cardText(panel) {
+    let then = panel.then
+    if not then { return textOf(panel.text) }
+    return [textOf(panel.text), textOf(fulfilled(then.when) ? then.text : then.otherwise)]
+}
 const Epilogue = {
     MAX_PANELS: 8,
-    /// Panels: [flag of the completed thread, text]. They are shown at the end in this order. Later files (e.g. turon,
-    /// sleighRide, cemetery) add theirs here.
-    PANELS: [
-        ["hostelCompleted", () => Texts.epilogue.titleCards.hotel],
-        ["siteCompleted", () => Texts.epilogue.titleCards.structure],
-        ["radioCompleted", () => Texts.epilogue.titleCards.radio],
-        ["wardrobeCompleted", () => Texts.epilogue.titleCards.wardrobe],
-        ["glassViewsCompleted", () => Texts.epilogue.titleCards.glassViews],
-        [
-            "cinemaCompleted",
-            () => [
-                Texts.epilogue.titleCards.cinema,
-                State.flags.putOutCinemaNeon
-                    ? Texts.epilogue.titleCards.cinemaNeonOff
-                    : Texts.epilogue.titleCards.cinemaUsual
-            ]
-        ],
-        ["schoolCompleted", () => Texts.epilogue.titleCards.school]
-    ],
-    /// Sentences for Christmas Day: [flag, who says it (key from Morning.lines), sentence].
-    MORNING_SENTENCES: [
-        ["someoneCalledSilently", "caretaker", Texts.epilogue.inMorning.someoneCalled],
-        ["someoneFollowedTomek", "mietek", Texts.epilogue.inMorning.someoneWalked],
-        ["lostFollower", "halina", Texts.epilogue.inMorning.lostFollower],
-        ["hostelCompleted", "caretaker", Texts.epilogue.inMorning.hotel],
-        ["siteCompleted", "mietek", Texts.epilogue.inMorning.structure],
-        ["radioCompleted", "halina", Texts.epilogue.inMorning.radio],
-        ["wardrobeCompleted", "aneta", Texts.epilogue.inMorning.wardrobe],
-        ["glassViewsCompleted", "kasia", Texts.epilogue.inMorning.glassViews],
-        ["cinemaCompleted", "mietek", Texts.epilogue.inMorning.cinema],
-        ["cemeteryCompleted", "halina", Texts.epilogue.inMorning.cemetery],
-        ["schoolCompleted", "beata", Texts.epilogue.inMorning.school]
-    ],
+    /// Panels: [flag of the completed thread, text]. They are shown at the end in this order. The first ones are in
+    /// data/story.json (`panels`); later files (e.g. turon, sleighRide, cemetery) add theirs here.
+    PANELS: Story.panels.map((panel) => [panel.flag, () => cardText(panel)]),
+    /// Sentences for Christmas Day (data/story.json): [flag, who says it (key from Morning.lines), sentence].
+    MORNING_SENTENCES: Story.morningSentences.map((line) => [line.flag, line.who, textOf(line.text)]),
     /// How many threads from the panel list Tomek has brought to the end.
     function completedCount() {
         return self.PANELS.filter((card) => State.flags[card[0]]).length
     },
     /// When there are too many completed threads, the most important ones stay, but in the usual order.
     function choosePanels() {
-        let byImportance = [
-            "hostelCompleted",
-            "radioCompleted",
-            "cinemaCompleted",
-            "schoolCompleted",
-            "tramCompleted",
-            "clinicCompleted",
-            "siteCompleted",
-            "wardrobeCompleted",
-            "cemeteryCompleted",
-            "glassViewsCompleted"
-        ]
+        let byImportance = Story.panelsByImportance
         let placeInList = (card) => byImportance.indexOf(card[0]) + 1 or 99
         let finished = self.PANELS.filter((card) => State.flags[card[0]])
         let mostImportant = [

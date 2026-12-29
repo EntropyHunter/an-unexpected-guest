@@ -43,8 +43,14 @@ function optionsFromDescription(description) {
     if description.range != none { options.range = description.range }
     if description.fromAfar != none { options.fromAfar = description.fromAfar }
     if description.precedence != none { options.priority = description.precedence }
-    if description.when { options.condition = () => fulfilled(description.when) }
-    return options
+    return { ..options, ..conditionFrom(description.when) }
+}
+
+/// The `condition` of a place, person, lamp, glow or thing for which its scene file says `when`; checks of scripts are
+/// named there as `{ "check": … }`, as in triggers.
+function conditionFrom(when) {
+    if not when { return {} }
+    return { condition: () => fulfilled(when, TriggerChecks) }
 }
 
 const sceneDescription = (scene) => Scenes[scene.id] or {}
@@ -70,8 +76,8 @@ Object.assign(Scene.prototype, {
     },
     /// A person from the scene file. Options from code (e.g. a deed) complete the description.
     function person(title, options = {}) {
-        let { character, firstName, x, y, z, rotation, posture } = sceneDescription(self).persons[title]
-        let fromFile = {}
+        let { character, firstName, x, y, z, rotation, posture, when } = sceneDescription(self).persons[title]
+        let fromFile = conditionFrom(when)
         if firstName { fromFile.name = firstName }
         if posture { fromFile.pose = posture }
         let added = self.addCharacter(character, x, y, z, degreesToRadians(rotation), { ..fromFile, ..options })
@@ -103,9 +109,23 @@ Object.assign(Scene.prototype, {
         }
         for description in [..passages, ..things] { self.spot(description) }
     },
-    /// The light the file adds to the finished scene: shafts from windows, and what the engine does to single lamps.
+    /// A glow of the file's `halos`: `follows` names lamps it shines with, `fadesNear` is [gone, full] in metres from
+    /// the player, `ownPower` keeps it lit without the mains, `alwaysOn` also far away.
+    function addFileHalo(glow) {
+        let { at, size, tint, follows, fadesNear, rhythm, number, by, when, ownPower, alwaysOn } = glow
+        let lamps = typeof(follows) == "string" ? [follows] : follows
+        let extra = conditionFrom(when)
+        if lamps { extra.follows = lamps.map((name) => self.lamp(name)) }
+        if fadesNear { extra.fadesNear = fadesNear }
+        if rhythm { Object.assign(extra, { rhythm, number: number or 0 }) }
+        if by != none { extra.by = by }
+        if alwaysOn { extra.alwaysOn = alwaysOn }
+        self.halos.push({ x: at[0], y: at[1], z: at[2], sizing: size, color: [..tint], w: ownPower, ..extra })
+    },
+    /// The light the file adds to the finished scene: glows, shafts from windows, and what the engine does to single lamps.
     function finishLight(builder) {
-        let { shafts = [], lampChanges = [] } = sceneDescription(self)
+        let { halos = [], shafts = [], lampChanges = [] } = sceneDescription(self)
+        for glow in halos { self.addFileHalo(glow) }
         for shaft in shafts {
             let [x, y, z] = shaft.at
             self.radius(x, y, z, shaft.width, shaft.height, shaft.direction, shaft.tint,

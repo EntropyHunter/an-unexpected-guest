@@ -3,7 +3,8 @@
 //
 //     Sequences.load("kulig", data)            // the contents of data/talks/kulig.json
 //     wait for Sequence.play("kulig")          // to the end; E, space or a click skips
-//     Sequence.cue("door")                     // game/cues/door.json
+//     Sequence.cue("click")                    // data/cues/click.json, at once; gives how long it lasts
+//     Sequence.cue("drip", { output: source.exit, moment })
 
 const Sequences = {
     /// Decoded recordings by name, and the promises of the ones on the way.
@@ -45,10 +46,6 @@ const Sequences = {
         Sequences.options[name] = data.shot
         Sequences.endWhen[name] = data.endWhen
         Sequence.load(name, data)
-        Sequences.decodeAll(data)
-    },
-    function loadCue(name, data) {
-        Sequence.loadCue(name, data)
         Sequences.decodeAll(data)
     },
     /// Decodes every recording of the file ahead of time, so that its sounds start on time.
@@ -135,6 +132,36 @@ const Sequences = {
             voice.gain = gain
         }
         if entry.sound { begin() } else if entry.coming { entry.coming.then(begin) }
+    },
+    /// One sound of a cue, `what.delay` seconds from its start; gives back how long it lasts. A name is a sound of the
+    /// game (the names `play` takes) or an entry of the packs. Options of the call: volume and tempo (multiplied in),
+    /// moment (when the cue begins), output (a node), at (a point [x, y, z] or a thing to be heard from, with range,
+    /// masonry and reverbStrength as SoundSources.where takes them).
+    function voice(what, options = {}) {
+        if not Sound.on { return 0 }
+        let moment = (options.moment or Sound.context.currentTime + 0.005) + what.delay
+        let volume = what.volume * (options.volume == none ? 1 : options.volume)
+        let tempo = what.speed * (options.tempo or 1)
+        if not Pr.recipes[what.name] {
+            let length = what.length or 60
+            Sequences.sound("cue", {
+                name: what.name, kind: "sound", delay: moment - Sound.context.currentTime, offset: what.offset or 0,
+                length, speed: tempo, side: what.side, loop: what.loop, envelope: [[0, volume], [length, volume]],
+            })
+            let entry = Sequences.buffer(what.name)
+            return what.length or (entry.sound ? entry.sound.duration / tempo : 0)
+        }
+        let played = {
+            moment, volume, tempo, pan: what.side, from: what.offset, length: what.length, fadeInTime: what.fadeIn,
+            decaying: what.fadeOut, variant: what.variant, exit: options.output,
+        }
+        let at = options.at
+        if not at { return SoundPlayer.playSound(what.name, played) }
+        let spot = Array.isArray(at) ? at : [at.x, at.y, at.z]
+        let { exit, ..heard } = played
+        return SoundSources.where(what.name, spot, volume, options.range, {
+            ..heard, masonry: options.masonry, reverbStrength: options.reverbStrength,
+        })
     },
     /// The volume line of a sound: points (seconds from its start, volume).
     function shape(volume, envelope, start, late) {
@@ -223,14 +250,20 @@ const Sequences = {
         } else if kind == "lamp" {
             Sequences.setLamp(target, values)
         } else if kind == "property" {
-            let steps = target.split(".")
-            let place = Game.scene
-            for i in 0..(steps.length - 1) {
-                if not place { return }
-                place = place[steps[i]]
-            }
-            if place { place[steps[steps.length - 1]] = values.value }
+            let [place, name] = Sequences.property(target)
+            if place { place[name] = values.value }
         }
+    },
+    /// What property tracks may move besides the scene: their paths begin with one of these names.
+    owners: { Game },
+    /// The object a path like "Game.forcedPower" or "shadow.visible" leads to, and the name of its last step.
+    function property(path) {
+        let steps = path.split(".")
+        let name = steps.pop()
+        let place = Sequences.owners[steps[0]]
+        if place { steps.shift() } else { place = Game.scene }
+        for step in steps { place = place?.[step] }
+        return [place, name]
     },
     /// The player's own body as an animation moves it, seen from their eyes: how far the eyes are from where they usually are,
     /// where the hands are in front of them, and how the legs slide apart.
@@ -321,6 +354,20 @@ const Sequences = {
         }
         if values.pitch != none { thing.rx = values.pitch }
         if values.roll != none { thing.rz = values.roll }
+        if values.visible != none { thing.visible = values.visible }
+    },
+    /// How a moved thing is now: the value of a key {of: "now"}, from which a move can start. Angles in degrees.
+    function present(kind, target, channel) {
+        if kind == "property" {
+            let [place, name] = Sequences.property(target)
+            return [place?.[name] or 0]
+        }
+        if kind == "fade" { return [1 - Game.brightness] }
+        let thing = Sequences.thing(target)
+        if not thing { return none }
+        if channel == "at" { return [thing.x, thing.y, thing.z] }
+        let angles = { turn: thing.ry ?? thing.yaw, pitch: thing.rx, roll: thing.rz }
+        return [(angles[channel] or 0) * 180 / PI]
     },
     /// A lamp of the scene: a blinking lamp by name, or any lamp by where it stands (the scene file numbers only its
     /// own lamps, so a number says nothing here).
@@ -341,11 +388,16 @@ const Sequences = {
     },
 
     // ---------- the game ----------
-    /// A place of a key that only the game knows, as numbers: {of: a name, add}, {first: [places], sees: place}.
-    function place(spot) {
+    /// A place of a key that only the game knows, as numbers: {of: a name, add}, {first: [places], sees: place};
+    /// {of: "now", add} is how the thing of the track is when the move starts.
+    function place(spot, kind, target, channel) {
         if Array.isArray(spot) { return spot }
+        if spot.of == "now" {
+            let now = Sequences.present(kind, target, channel)
+            return spot.add ? now?.map((value, i) => value + (spot.add[i] ?? 0)) : now
+        }
         if spot.first {
-            let chosen = Shots.freeFrame(spot.first.map(Sequences.place), Sequences.place(spot.sees))
+            let chosen = Shots.freeFrame(spot.first.map((one) => Sequences.place(one)), Sequences.place(spot.sees))
             return spot.add ? chosen.map((value, i) => value + spot.add[i]) : chosen
         }
         let player = Game.player
@@ -413,8 +465,8 @@ const Sequences = {
     function shot(name, given = {}) {
         // a file made after the game was built is not on the list of the ones read at the start
         if not Sequences.loaded[name] {
-            return fetch("data/sequences/${name}.json").then((reply) => reply.text()).then((text) => {
-                Sequences.load(name, JSON.parse(text))
+            return fetch("data/sequences/${name}.json").then((reply) => reply.arrayBuffer()).then((file) => {
+                Sequences.load(name, JSON.parse(file))
                 return Sequences.shot(name, given)
             }).catch((failure) => console.error("Sekwencja " + name + ": " + failure.message))
         }

@@ -5,13 +5,19 @@
 // Each source has its own output, and distance, muffling by walls and side are recomputed every moment. Volume 1
 // means: as loud as talk; older sources (without freshScale, loops and noises) have their own scale and a factor from
 // SoundSources.power. Source fields:
-//   position [x, y, z] or positionFn(listener) – where it is; range in meters; volume;
-//   wall – from how many hertz a wall muffles; reverbStrength; condition; mainsPowered – goes quiet with the power;
+//   position [x, y, z]; range in meters; volume;
+//   near: [[x, y, z]] – at the point nearest to the listener; areas: [{ x: [from, to], z: [from, to], position }] – elsewhere
+//   while the listener is there; follow: { x, y, z } – goes after the listener: a number added to the listener's place,
+//   { add, min, max } or { add, step: [from, rise, lowest, highest] } by floors; livePosition(listener) – what only code says;
+//   masonry – from how many hertz a wall muffles; reverbStrength; mainsPowered – goes quiet with the power;
+//   when – a condition as of a trigger of a scene; condition – a function of code;
 //   loops: [[name, volume, options]] – what plays nonstop; cycle: [[plays from, to], [silent from, to]] in seconds;
-//   noises: [name or [name, volume, { timesCount: [from, to], from: [gap from, to], tempo: [from, to] }]];
+//   noises: [name or [name, volume, { timesCount: [from, to], from: [gap from, to], tempo: [from, to] }] or
+//   { cue: name } – a chain of sounds (data/cues) – or a function];
 //   what: [break from, to] or a function (moment, source, SoundSources) that plays and returns in how many seconds to ask again;
 //   constant: 1 – own rhythm outside the queue (clock, TV); onlyFromAfar: 1 – always in the background;
-//   key and whenHit – the source sounds on a signal from the game (SoundSources.hit).
+//   key and whenHit – the source sounds on a signal from the game (SoundSources.hit);
+//   plays: a program of code (SOURCE_PROGRAMS), lag: how late it runs; scripted: 1 – a script lists it (`placed`).
 const SoundSources = {
     id: null,
     sources: [],
@@ -458,7 +464,9 @@ const SoundSources = {
             inHowLong =
                 typeof(noise) == "function"
                     ? noise(moment, source, self)
-                    : self.burst(moment, source.exit, noise)
+                    : noise.cue
+                        ? Sequence.cue(noise.cue, { moment, output: source.exit })
+                        : self.burst(moment, source.exit, noise)
         }
         let end = Math.max(SoundPlayer.lastOneEnd, moment + 0.05)
         source.noiseEnd = end
@@ -517,12 +525,27 @@ const near = (points, y) => (listener) => {
     }
     return [nearest[0], y, nearest[1]]
 }
+/// The values a `when` of a source can ask for, besides those of triggers.
+TriggerChecks.locked = () => Game.lock
+TriggerChecks.liftStill = () => {
+    let lift = Game.scene.lift
+    return not lift or (lift.opening < 0.05 and not lift.dolly)
+}
+/// What the `plays` of a source can name: each makes the source's `what` from the source.
+const SOURCE_PROGRAMS = {}
 /// A source whose place, loudness, reach and recordings stand in the file of its scene ("sounds"); `more` adds what only
-/// a script can say: the conditions of the story and what the source does.
-const placed = (sceneId, name, more) => Object.assign(
-    JSON.parse(JSON.stringify(Scenes[sceneId].sounds[name])),
-    more or {}
-)
+/// a script can say: what the source does. Its `when` is a condition as of a trigger; `near`, `areas` and `follow` move
+/// it with the listener (the engine does that) and `plays` names a program.
+function placed(sceneId, name, more) {
+    let source = Object.assign(JSON.parse(JSON.stringify(Scenes[sceneId].sounds[name])), more or {})
+    if source.when {
+        let own = source.condition
+        source.condition = () => fulfilled(source.when, TriggerChecks) and (not own or own())
+    }
+    if source.near or source.areas or source.follow { source.livePosition = (ear) => Hearing.spot(source, ear) }
+    if source.plays { source.what = SOURCE_PROGRAMS[source.plays](source) }
+    return source
+}
 /// A source behind a flat door: `door` of the description is [x, floor, z].
 const fromBehindDoor = (flat, options) => {
     let { door, program, machine, ..own } = flat

@@ -5,6 +5,7 @@ const SledRunData = {}
 const TumbleData = {}
 /// Far away: smoke over the chimneys and cars on other streets, see data/skyline.json.
 const SkylineData = {}
+const ParticleData = {}
 const NeonData = {}
 /// How rooms answer sounds: `data/rooms.json`.
 const RoomData = {}
@@ -12,6 +13,8 @@ const RoomData = {}
 const Poses = {}
 /// Animals: species, coats and what each of them does, see data/animals.json.
 const AnimalData = {}
+/// How lamps that are not quite healthy blink, by name: data/lampRhythms.json.
+const LampRhythms = {}
 // Game boot: first all the data from JSON files (the data folder), then the code in the order given in spis.json, and at the end
 // launchGame(). The code files are plain scripts that see each other's objects, so the order matters.
 
@@ -68,6 +71,34 @@ const GrandpaRadioData = {}
 const HangData = {}
 /// The kindergarten at night: badges of the cots, creaky floorboards, toys and the round of the lady on duty: data/kindergarten.json.
 const KindergartenData = {}
+/// Shadows seen in the dark that belong to a place: where they can show up ([x, y, z], or [x, z] on the ground), who, in
+/// what pose, how long; "wall" is the axis of a wall they lie flat on: data/visions.json.
+const VisionData = {}
+/// Candle signs on the walls: data/waxSigns.json.
+const WaxData = {}
+/// The way to pasterka: paths from the stairwells and who walks: data/processionToPasterka.json.
+const ProcessionData = {}
+/// Writings on the walls: which there are, the walls outside the blocks and the seed of each scene: data/wallsAndBins.json.
+const WallData = {}
+/// Bottles for deposit lying around: data/chainLetter.json.
+const ChainData = {}
+/// The dream: snowdrifts, trodden paths and where the man in the flat cap walks off: data/dream.json.
+const DreamData = {}
+/// Phone numbers Tomek can know: data/rotaryPhone.json.
+const PhoneData = {}
+/// The towns on the way of the long distance call: data/longDistanceCall.json.
+const CallData = {}
+/// What people put on the grave: data/cemetery.json.
+const CemeteryData = {}
+/// Life of the yard: how often which skit plays and how many times at all, the pavement points and links people walk,
+/// names of people without a caption: data/incidents.json.
+const IncidentData = {}
+/// Tomek's map of the estate: data/townMap.json.
+const MapData = {}
+/// Handwritten letters as strokes: data/handwriting.json.
+const HandData = {}
+/// Loading a game on Piotrek's Atari: data/atari.json.
+const AtariData = {}
 
 /// Files of the data folder and the objects that get what is in them.
 const DATA_FILES = [
@@ -78,6 +109,7 @@ const DATA_FILES = [
     ["sled_run", SledRunData],
     ["tumble", TumbleData],
     ["skyline", SkylineData],
+    ["effects", ParticleData],
     ["neon", NeonData],
     ["rooms", RoomData],
     ["poses", Poses],
@@ -88,6 +120,19 @@ const DATA_FILES = [
     ["posters", InteriorPosters],
     ["looks", PEOPLE],
     ["speakers", Speakers],
+    ["townMap", MapData],
+    ["handwriting", HandData],
+    ["atari", AtariData],
+    ["incidents", IncidentData],
+    ["visions", VisionData],
+    ["waxSigns", WaxData],
+    ["processionToPasterka", ProcessionData],
+    ["wallsAndBins", WallData],
+    ["chainLetter", ChainData],
+    ["dream", DreamData],
+    ["rotaryPhone", PhoneData],
+    ["longDistanceCall", CallData],
+    ["cemetery", CemeteryData],
     ["arcade", ArcadeData],
     ["turboPictures", TurboData],
     ["tapeRecorder", TapeData],
@@ -96,6 +141,7 @@ const DATA_FILES = [
     ["grandpaRadio", GrandpaRadioData],
     ["hangOnCarpetFrame", HangData],
     ["kindergarten", KindergartenData],
+    ["lampRhythms", LampRhythms],
 ]
 
 /// Puts values into the {nazwa} places in the text.
@@ -118,13 +164,13 @@ function shareOutSpeakers() {
     }
 }
 
-/// Reads one JSON file from the data folder.
+/// Reads one file from the data folder.
 task loadFile(filePath) {
     let reply = wait for fetch("data/${filePath}.json")
     if not reply.ok {
         throw new Error("Nie ma pliku dane/${filePath}.json (${reply.status})")
     }
-    return reply.json()
+    return JSON.parse(wait for reply.arrayBuffer())
 }
 
 /// A model of the library as the building function of a prop.
@@ -134,14 +180,14 @@ function model(title) {
 
 /// Reads scene and model files. The engine keeps solids and lamps; scripts get what is left of a file.
 task loadLevel(directory, titles, goal) {
-    let texts = wait for Promise.all(
+    let files = wait for Promise.all(
         titles.map((title) => fetch("data/${directory}/${title}.json").then((reply) => {
             if not reply.ok { throw new Error("Nie ma pliku ${directory}/${title}.json (${reply.status})") }
-            return reply.text()
+            return reply.arrayBuffer()
         }))
     )
     titles.forEach((title, i) => {
-        goal[title] = Geo.load("${directory}/${title}", texts[i])
+        goal[title] = Geo.load("${directory}/${title}", files[i])
     })
 }
 
@@ -172,6 +218,8 @@ function loadCode(paths) {
             ])
             shareOutSpeakers()
             wait for loadCode(registry.codeList)
+            wait for Promise.all(CUES.map((name) => loadFile("cues/${name}").then((data) => Sequence.loadCue(name, data))))
+            World.learnRhythms(LampRhythms)
             fillInScreenTexts()
             launchGame()
             afterLoadActions.forEach((activity) => activity())

@@ -281,6 +281,19 @@ function makeWindowProps() {
     return propMeshes
 }
 
+/// The movement of data/sequences for what a person does at the window; any other activity is just standing there.
+const ACTIVITY_MOVEMENTS = {
+    tea: "person-drinksTea",
+    cigarette: "person-smokes",
+    waves: "person-wavesFromWindow",
+    binoculars: "person-holdsBinocularsUp",
+    flowers: "person-watersFlowers",
+    phone: "person-talksOnPhone",
+    breathesOn: "person-breathesOnPane",
+    curtainRail: "person-hangsCurtain",
+    dresses: "person-trimsTree",
+}
+
 const FlatWindows = {
     vignettes: [],
     untilNextSkit: 5,
@@ -522,7 +535,7 @@ const FlatWindows = {
         if skit.person {
             skit.person.visible = 0
             skit.person.y = -50
-            skit.person.armPair = (skit.person.tiltIt = none)
+            skit.person.armPair = (skit.person.tiltIt = (skit.person.animation = none))
         }
         self.vignettes = self.vignettes.filter((otherOne) => otherOne != skit)
     },
@@ -632,50 +645,14 @@ const FlatWindows = {
     },
     /// What the person in the window does until they feel eyes on them or their time runs out.
     function lookThroughWindow(skit, dt, person, windowPane, phaseTime, goTo) {
-        let swaying = Math.sin(phaseTime * 2.1)
         let activity = skit.type
-        if skit.candle {
-            person.armPair = [[-0.05, -0.15], [-1.05, -0.75]]
-        } else if activity == "tea" {
-            let liftUp = Math.max(0, Math.sin(phaseTime * 0.9))
-            person.armPair = [[-0.1, -0.2], [-0.55 - liftUp * 0.75, -1.35 - liftUp * 0.35]]
-            skit.armRaise = liftUp
-        } else if activity == "cigarette" {
-            let liftUp = Math.max(0, Math.sin(phaseTime * 0.8))
-            person.armPair = [[-0.2, -0.5], [-0.5 - liftUp * 0.85, -1.2 - liftUp * 0.5]]
-            skit.armRaise = liftUp
-        } else if activity == "waves" {
-            let isWavingNow = phaseTime > 1.2 and phaseTime % 5 < 3
-            person.armPair = [
-                [-0.1, -0.2],
-                isWavingNow ? [-2.7, -0.3, 0.25 + Math.sin(phaseTime * 9) * 0.35] : [-0.7, -1.2]
-            ]
-        } else if activity == "binoculars" {
-            person.armPair = [[-1.35, -1.35], [-1.35, -1.35]]
-            person.targetHeadTurn = clamp(person.targetHeadTurn, -0.6, 0.6)
-        } else if activity == "flowers" {
-            person.armPair = [[-0.1, -0.2], [-1.2 + swaying * 0.08, -0.5]]
-        } else if activity == "phone" {
-            person.armPair = [
-                [-0.4 - Math.abs(swaying) * 0.4, -0.8, -0.3 * Math.max(0, swaying)],
-                [-1.2, -2.1]
-            ]
-            if phaseTime % 4 < 2.6 { person.talk = 0.02 }
-        } else if activity == "breathesOn" {
-            person.armPair =
-                phaseTime % 5 > 1.8 and phaseTime % 5 < 4
-                    ? [
-                        [-0.1, -0.2],
-                        [-1.75, -0.6, Math.sin(phaseTime * 7) * 0.3]
-                    ]
-                    : [[-0.1, -0.2], [-0.1, -0.2]]
-        } else if activity == "curtainRail" {
-            person.armPair = [[-2.5, -0.5 + swaying * 0.2], [-2.5, -0.5 - swaying * 0.2]]
-        } else if activity == "dresses" {
-            person.armPair = [[-0.3, -0.6], [-1.5 + swaying * 0.5, -0.6]]
-        } else {
-            person.armPair = phaseTime % 9 < 5 ? [[-0.7, -1.0, 0.2], [-0.7, -1.0, -0.2]] : none
-        }
+        // the movement starts together with the looking and stops with it
+        person.animation = skit.candle ? "person-holdsCandle" : ACTIVITY_MOVEMENTS[activity] or "person-standsAtWindow"
+        // the glass or the cigarette goes up with the hand
+        if activity == "tea" { skit.armRaise = Math.max(0, Math.sin(phaseTime * 0.9)) }
+        if activity == "cigarette" { skit.armRaise = Math.max(0, Math.sin(phaseTime * 0.8)) }
+        if activity == "binoculars" { person.targetHeadTurn = clamp(person.targetHeadTurn, -0.6, 0.6) }
+        if activity == "phone" and phaseTime % 4 < 2.6 { person.talk = 0.02 }
         skit.sideways += (Math.sin(phaseTime * 0.35 + windowPane.x) * 0.14 - skit.sideways) * dt * 0.8
         let noticed = skit.timeWatched > (activity == "waves" ? 4 : 1.1) and phaseTime > 1.4
         if noticed or phaseTime > skit.count {
@@ -701,6 +678,7 @@ const FlatWindows = {
         let goTo = (newPhase) => {
             skit.phase = newPhase
             skit.phaseTime = 0
+            if person { person.animation = none }
         }
         if phase == "entersNow" {
             approachWindow(skit, person, windowPane, phaseTime, goTo)

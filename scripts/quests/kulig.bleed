@@ -402,7 +402,6 @@ const SleighRide = {
             scatter: 0.5,
         })
         // Tomek rolls onto the snow beside the sled, so he is seen from the side, not from inside
-        let ahead = { x: camera.x, y: camera.y, z: camera.z, yaw: camera.yaw, pitch: camera.pitch }
         let { x, z, direction } = self.mySledSpot
         let nextTo = 1.25 * whichSide
         let isLying = {
@@ -412,22 +411,16 @@ const SleighRide = {
         // looks at the child on the sled ahead and the maluch's lights
         let sledAheadOf = self.pointOnRoute(self.travelled - SleighData.behindCar[2])
         let toSleighRide = Shots.angle([isLying.x, 0.34, isLying.z], [sledAheadOf.x, 0.4, sledAheadOf.z])
-        let rotation = Math.atan2(
-            Math.sin(toSleighRide.yaw - ahead.yaw),
-            Math.cos(toSleighRide.yaw - ahead.yaw)
-        )
         self.stuff.legsPair.visible = 0
-        for let i = 1; i <= 16; i += 1 {
-            let progress = i / 16
-            camera.roll = progress * 0.6 * whichSide
-            camera.yaw = ahead.yaw + rotation * progress
-            camera.x = lerp(ahead.x, isLying.x, progress)
-            camera.z = lerp(ahead.z, isLying.z, progress)
-            camera.y = lerp(ahead.y, 0.34, progress * progress)
-            camera.pitch = lerp(ahead.pitch, toSleighRide.pitch - 0.1, progress)
-            wait 0.022
-            if episode != Game.playthroughNo or not self.lasts { return }
-        }
+        glide(camera, { y: 0.34 }, 0.36, "in")
+        wait for glide(camera, {
+            x: isLying.x,
+            z: isLying.z,
+            yaw: toSleighRide.yaw,
+            pitch: toSleighRide.pitch - 0.1,
+            roll: 0.6 * whichSide,
+        }, 0.36, "line")
+        if episode != Game.playthroughNo or not self.lasts { return }
         wait 0.4
         let whichFall = State.flags.fallsOnRide - self.fallsBeforeStart
         wait for actOut(Talks.kulig.fall.tailFellOff, { firstFall: whichFall == 1 })
@@ -486,16 +479,8 @@ const SleighRide = {
         if Sound.on { play("sub", 0.3) }
         stuff.ropes[4].isSlack = 1
         self.setEverything()
-        let angleBefore = camera.yaw
-        for let i = 1; i <= 40; i += 1 {
-            let ratio = i / 40
-            let progress = ratio * ratio * (3 - 2 * ratio)
-            camera.yaw = angleBefore - PI * progress
-            camera.pitch = lerp(-0.04, -0.7, progress)
-            camera.fov = lerp(1.1, 0.95, progress)
-            wait 0.03
-            if episode != Game.playthroughNo { return }
-        }
+        wait for glide(camera, { yaw: camera.yaw - PI, pitch: -0.7, fov: 0.95 }, 1.2)
+        if episode != Game.playthroughNo { return }
         wait 1.3
         wait for dialog(
             [

@@ -543,22 +543,13 @@ Object.assign(Actions, {
 
 // ---------- bottles and a present for mum ----------
 
-const BOTTLES_FOR_DEPOSIT = {
-    b1: ["yard", -7.75, 0, 18.3],
-    b2: ["yard", -28.6, 0, 27.0],
-    b3: ["yard", -2.55, 0, 66.6],
-    b4: ["yard", 14.9, 0, 97.4],
-    b5: ["stairwell", 2.3, 7.0, 5.6],
-    b6: ["basement", 1.2, 0, 1.0],
-    b7: ["beyondTracks", -8.9, 0, 15.4],
-    b8: ["beyondTracks", -19.2, 0, 13.2],
-    b9: ["beyondTracks", 31.4, 0.12, 25.6],
-    b10: ["highRise", 0.5, 0, 1.3],
-}
+const BOTTLES_FOR_DEPOSIT = ChainData.bottles
 const BOTTLE_PRICE = 600
 const FIGURINE_PRICE = 4000
 const BOTTLE_COLORS = [[0.35, 0.55, 0.35], [0.6, 0.42, 0.25], [0.72, 0.8, 0.78], [0.35, 0.55, 0.35]]
-for [whichBottle, [sceneName, x, y, z]] in Object.entries(BOTTLES_FOR_DEPOSIT) {
+for [whichBottle, bottle] in Object.entries(BOTTLES_FOR_DEPOSIT) {
+    let sceneName = bottle.scene
+    let [x, y, z] = bottle.at
     appendToScene(sceneName, (scene) => {
         let liesHere = () => (
             not (State.bottles or []).includes(whichBottle) and State.stage >= 1 and State.stage < 2
@@ -593,7 +584,7 @@ Object.assign(Actions, {
         State.bottles = State.bottles or []
         State.bottles.push(whichBottle)
         play("bottle", 0.6)
-        Sound.takeIt()
+        Sequence.cue("takeIt")
         let foundCount = State.bottles.length
         let toReturn = foundCount - (State.flags.returnedBottles or 0)
         badge("Butelki: ${toReturn}")
@@ -869,21 +860,9 @@ Object.assign(Actions, {
         })
     },
     /// Smoothly turns the camera toward the given side, and when a field of view is given, also zooms in.
-    task turnCamera(goalYaw, goalPitch, seconds, fieldOfView) {
+    function turnCamera(yaw, pitch, seconds, fieldOfView) {
         let camera = Game.camera
-        let startYaw = camera.yaw
-        let startPitch = camera.pitch
-        let startFov = camera.fov
-        let stepCount = Math.ceil(seconds / 0.02)
-        let episode = Game.playthroughNo
-        for let i = 1; i <= stepCount and episode == Game.playthroughNo and Game.camera; i += 1 {
-            let progress = i / stepCount
-            let smoothed = progress * progress * (3 - 2 * progress)
-            camera.yaw = lerp(startYaw, goalYaw, smoothed)
-            camera.pitch = lerp(startPitch, goalPitch, smoothed)
-            if fieldOfView { camera.fov = lerp(startFov, fieldOfView, smoothed) }
-            wait 0.02
-        }
+        return glide(camera, { yaw, pitch, fov: fieldOfView or camera.fov }, seconds)
     },
     task afterPasterka() {
         let apartment = SceneList.house
@@ -898,7 +877,7 @@ Object.assign(Actions, {
             },
             clockStrikes: task () => {
                 for i in 0..3 {
-                    Sound.bong()
+                    Sequence.cue("bong")
                     wait 1.1
                 }
             },
@@ -918,28 +897,8 @@ Object.assign(Actions, {
 }
 /// Neighbors in the pews: who, at what x and in which row.
 function seatWorshippers(scene, isPasterka, spotInRow) {
-    let inPews = [
-        ["mumP", 6.68, 6],
-        ["dadP", 7.94, 6],
-        ["halinaP", 6.8, 4],
-        ["jadziaP", 7.6, 3],
-        ["rysiekP", 10.4, 5],
-        ["stefan", 11.2, 6],
-        ["kasia", 10.5, 7],
-        ["marek", 11.2, 7],
-        ["neighborWoman", 6.8, 7],
-        ["neighbor", 7.6, 8],
-        ["mother", 10.4, 3],
-        ["small", 11.1, 3],
-        ["sheepskinCoat", 11.2, 4],
-        ["sister", 7.6, 9],
-        ["aneta", 10.5, 9],
-        ["fatOne", 11.2, 9],
-        ["zbych", 7.6, 2],
-        ["ewka", 6.8, 2],
-        ["leon", 11.1, 2]
-    ]
-    scene.participants = inPews.map(([whoIsIt, x, rowNo], number) => {
+    let inPews = ChainData.pews
+    scene.participants = inPews.map(({ who: whoIsIt, x, row: rowNo }, number) => {
         let person = scene.addCharacter(whoIsIt, x, 0, spotInRow(rowNo) + 0.02, 0, {
             name: "",
             pose: "sits",

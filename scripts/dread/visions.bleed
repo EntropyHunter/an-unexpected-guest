@@ -1,3 +1,28 @@
+/// How things wave in fear. Outdoors far buildings do, the higher the more; the ground, people and what is near stand still.
+/// `from`, `rise` and `most`: how the movement grows with height above the eyes; `near`, `far`: with distance (and `grows`
+/// with every metre); `waves`: metres, speed, and how the wave runs along x, y and z.
+const WAVING = {
+    outdoors: {
+        from: 1,
+        rise: 1 / 9,
+        most: 1.3,
+        near: 7,
+        far: 20,
+        grows: 0.022,
+        waves: [
+            { metres: 0.3, speed: 1.1, x: 0.05, y: 0.3, z: 0.04 },
+            { metres: 0.135, speed: 1.9, x: 0.09, y: -0.19, z: 0 }
+        ],
+    },
+    indoors: {
+        from: -1.05,
+        rise: 1.1,
+        most: 1,
+        near: 1.4,
+        far: 4.5,
+        waves: [{ metres: 0.03, speed: 1.3, x: 0.45, y: 0.9, z: 0.45 }],
+    },
+}
 /// When Tomek is afraid, he sees and hears things. Every few seconds the world rolls a die, and fear says how many pips
 /// are enough. With little fear almost nothing happens, with a lot the buildings ripple, the room narrows or widens, someone
 /// whispers, something slams, someone stands to the side. It doesn't matter what he is afraid of: the dark, doctors or the director. When
@@ -298,18 +323,13 @@ const Visions = {
     /// Every frame passes the wave and the wall shift to the graphics.
     function image(surroundings) {
         let isOutdoors = Game.scene.isOutdoors
-        surroundings.wave =
-            self.waveStrength > 0.01 and not Game.menu
-                ? [
-                    self.waveStrength *
-                        self.waveStrength *
-                        (3 - 2 * self.waveStrength) *
-                        (isOutdoors ? 0.3 : 0.03),
-                    self.time,
-                    isOutdoors ? 1 : 0,
-                    0
-                ]
-                : null
+        let isWaving = self.waveStrength > 0.01 and not Game.menu
+        surroundings.wave = isWaving ? WAVING[isOutdoors ? "outdoors" : "indoors"] : null
+        if isWaving {
+            let strength = self.waveStrength * self.waveStrength * (3 - 2 * self.waveStrength)
+            surroundings.wave.time = self.time
+            for wave in surroundings.wave.waves { wave.size = wave.metres * strength }
+        }
         let offset = self.offset
         self.on =
             not isOutdoors and not Game.menu and not Game.camera and (offset[0] or offset[1] or offset[2])
@@ -317,9 +337,9 @@ const Visions = {
                 : 0
         if self.on {
             let breath = 1 + Math.sin(self.time * 1.1) * 0.035
-            surroundings.room = [offset[0] * breath, offset[1] * breath, offset[2] * breath, 1]
+            surroundings.squeeze = [offset[0] * breath, offset[1] * breath, offset[2] * breath, 1]
         } else {
-            surroundings.room = null
+            surroundings.squeeze = null
         }
     },
     /// The point with which a figure moves as a whole, instead of stretching along with the walls.
@@ -340,7 +360,7 @@ const Visions = {
                     let distanceTo = distance(person.x - thing.x, person.z - thing.z)
                     if distanceTo < nearest and
                         Math.abs(thing.y - person.y - 0.9) < 1.2 and
-                        (thing.refresh or (person.grip and person.grip.thing == thing)) {
+                        (thing.refresh or thing.motion or (person.grip and person.grip.thing == thing)) {
                         nearest = distanceTo
                         thing.personByThing = person
                     }
@@ -353,136 +373,18 @@ const Visions = {
 /// Shadows that belong to a place: where they can show up [x, y, z], who, in what pose and for how long. "wall" is the axis
 /// to which the shadow is pressed, "step" – metres per second. Each comes from something Tomek has seen or heard in that
 /// place, and happens once. What he thinks afterwards: data/texts/visions.json, afterShadow.
-const PLACE_SHADOWS = {
-    basement: [
-        {
-            // grandpa walked this way from lamp to lamp and counted the bulbs
-            title: "liczyZarowki",
-            where: [[0.8, 0, 9], [5.6, 0, 5.7], [5.6, 0, 11.3], [10.3, 0, 8.2], [10.3, 0, 3]],
-            posture: { pose: "points" },
-            seconds: [0.3, 0.42],
-        },
-        {
-            // the bucket under the pipe is never full, and nobody has seen who empties it
-            title: "przyWiadrze",
-            where: [[10.3, 0, 7]],
-            rotation: PI / 2,
-            posture: { pose: "crouches" },
-            seconds: [0.28, 0.4],
-        }
-    ],
-    dryingRoom: [
-        {
-            title: "naPrzescieradle",
-            where: [3.8, 6.8, 2.3].map((x) => [x, 0, 1.44]).concat([3.8, 6.8, 5.2].map((x) => [x, 0, 2.84])),
-            rotation: 0,
-            wall: "z",
-            withoutLegs: 1,
-            posture: { pose: "standing" },
-            seconds: [0.28, 0.4],
-        }
-    ],
-    stairwell: [
-        {
-            // at number eight, facing the door
-            title: "podOsemka",
-            where: [[1.3, 5.6, 0.55]],
-            rotation: PI,
-            posture: { pose: "standing" },
-            seconds: [0.3, 0.42],
-        }
-    ],
-    school: [
-        {
-            title: "dutyPupil",
-            where: [[1.6, 0, -1.2], [9.4, 0, -1.2], [30.5, 0, -7.4], [20, 0, -7.6]],
-            posture: { pose: "standing" },
-            seconds: [0.3, 0.42],
-        },
-        {
-            // between the slipper bags, Tomek's height
-            title: "miedzyWorkami",
-            where: [[26.1, 0, -1.3], [26.1, 0, -4.8], [21.9, 0, -1.3], [21.9, 0, -4.8]],
-            who: "tomekD",
-            posture: { pose: "standing" },
-            seconds: [0.24, 0.36],
-        }
-    ],
-    highRise: [
-        {
-            // a bebok from the notebook of fears: floor X, the rubbish chute, has a sack
-            title: "przyZsypie",
-            where: [[38.1, 0, 5.2]],
-            rotation: 0,
-            posture: { pose: "standing", tiltIt: 0.6 },
-            seconds: [0.3, 0.42],
-        }
-    ],
-    boilerHouse: [
-        {
-            // grandpa came here backwards and wiped out his tracks
-            title: "tylemMiedzyKotlami",
-            where: [[4, 0, 21], [7, 0, 21], [11, 0, 21]],
-            rotation: -PI / 2,
-            step: [2.4, 0],
-            posture: {
-                pose: "standing",
-                tiltIt: 0.35,
-                legsPair: [[-0.4, 0.4], [0.12, 0.5]],
-                lowerDown: 0.03,
-            },
-            seconds: [0.34, 0.46],
-        }
-    ],
-    tunnel: [
-        {
-            // next to the writing „Baba cię widzi”
-            title: "babaPrzyNapisie",
-            where: [[0.62, 0, 13.3]],
-            who: "woman1",
-            posture: { pose: "standing", tiltIt: 0.12 },
-            seconds: [0.3, 0.42],
-        }
-    ],
-    yard: [
-        {
-            title: "poWoldze",
-            where: [[41, 0, 40.5]],
-            posture: { pose: "standing" },
-            seconds: [0.3, 0.42],
-        },
-        {
-            // at the carpet frame by the nursery school, in the evening, without a rug
-            title: "przyTrzepaku",
-            where: [[-83.8, 0, 96], [66.2, 0, 75.6]],
-            posture: { pose: "standing" },
-            seconds: [0.3, 0.42],
-        }
-    ],
-    railStation: [
-        {
-            title: "naPeronie",
-            where: [[240, 0.48, 132.4], [221, 0.48, 132.4], [208, 0.48, 132.4]],
-            posture: { pose: "standing" },
-            seconds: [0.3, 0.42],
-        }
-    ],
-    beyondTracks: [
-        {
-            title: "uphillName",
-            where: [[3, 24], [-7, 31], [9, 34], [2, 47]].map(([x, z]) => [x, terrainHeight(x, z), z]),
-            rotation: 0,
-            step: [0, 1.4],
-            posture: {
-                pose: "standing",
-                tiltIt: 0.35,
-                legsPair: [[-0.4, 0.4], [0.12, 0.5]],
-                lowerDown: 0.03,
-            },
-            seconds: [0.34, 0.46],
-        }
-    ],
-}
+const PLACE_SHADOWS = Object.fromEntries(
+    Object.entries(VisionData.placeShadows).map(([scene, shadows]) => [
+        scene,
+        shadows.map((shadow) => ({
+            ..shadow,
+            // a spot of two numbers [x, z] stands on the ground
+            where: shadow.where.map(
+                (spot) => spot.length == 2 ? [spot[0], terrainHeight(spot[0], spot[1]), spot[1]] : spot
+            ),
+        })),
+    ])
+)
 /// Black silhouettes that Tomek sees in the dark for a split second: someone stands in a corner, someone crouches, a shadow runs along
 /// a wall or across the way.
 /// They are visible only in the dark: a lit torch removes them at once, and when it goes out, the same shadow rarely flickers

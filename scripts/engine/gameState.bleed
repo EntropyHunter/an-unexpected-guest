@@ -69,7 +69,7 @@ const setStage = (stage) => {
 }
 const receiveThing = (thing, badgeLabel) => {
     State.stuff[thing] = 1
-    Sound.takeIt()
+    Sequence.cue("takeIt")
     if badgeLabel { badge(badgeLabel) }
     save()
     refreshSheet()
@@ -156,7 +156,7 @@ const Actions = {
     },
     task carp() {
         if State.stage < 6 {
-            Sound.splash()
+            Sequence.cue("splash")
             Game.carpTimeNo = (Game.carpTimeNo or 0) + 1
             wait for say("", Texts.gameState.carp.linesInTurn[(Game.carpTimeNo - 1) % 3])
             return
@@ -168,7 +168,7 @@ const Actions = {
     },
     // stairwell
     task machine() {
-        Sound.click()
+        Sequence.cue("click")
         SceneList.stairwell.time = 45
     },
     task toHome() {
@@ -356,14 +356,8 @@ const Actions = {
                 let angle = (alphabet.indexOf(sign) / alphabet.length) * FULL_TURN - PI / 2
                 let letterX = 6.6 + Math.cos(angle) * 0.29
                 let letterZ = 5.4 + Math.sin(angle) * 0.29
-                let originX = saucer.x
-                let originZ = saucer.z
                 play("skrobanie", 0.25, { tempo: 1.5, length: 0.55, decaying: 0.2 })
-                for let progress = 0; progress < 1; progress += 0.05 {
-                    saucer.x = lerp(originX, letterX, progress * progress * (3 - 2 * progress))
-                    saucer.z = lerp(originZ, letterZ, progress * progress * (3 - 2 * progress))
-                    wait 0.026
-                }
+                wait for glide(saucer, { x: letterX, z: letterZ }, 0.52)
                 letter(sign)
                 wait 0.42
             }
@@ -428,15 +422,7 @@ const Actions = {
         let tomekEyes = { x: player.x, y: player.y + 1.22, z: player.z, yaw: 0, pitch: 0, herring: wolga }
         Game.camera = tomekEyes
         // from far off only the lights are visible, the last metres are seen from behind Tomek's back
-        let pullUp = task (whereFrom, whereTo, seconds, braking) => {
-            let start = Game.time
-            for let progress = 0; progress < 1; {
-                wait 0.016
-                progress = Math.min(1, (Game.time - start) / seconds)
-                wolga.x = haltX - direction * lerp(whereFrom, whereTo, 1 - Math.pow(1 - progress, braking))
-            }
-        }
-        wait for pullUp(46, 15, 2.6, 1)
+        wait for glide(wolga, { x: haltX - direction * 15 }, 2.6, "line")
         Object.assign(player, { x: goalX, z: goalZ })
         let whichSide = isFromYard ? 1 : -1
         wait for ((beforeTomek, whereFrom) => Sequences.shot("gameState-wolga", {
@@ -460,9 +446,7 @@ const Actions = {
                                         beforeTomek
                                     )
                 },
-                step2: task () => {
-                    wait for pullUp(15, 0, 2.9, 2)
-                },
+                step2: () => glide(wolga, { x: haltX }, 2.9, "out"),
             },
         }))()
         wolga.x = haltX
@@ -487,10 +471,7 @@ const Actions = {
         Sound.engine(5)
         // the farther the Volga, the quieter; the power will go out in complete silence
         Sound.backdrop(null, { tail: 2.5 })
-        for let progress = 0; progress < 1; progress += 0.012 {
-            wolga.x = haltX + direction * progress * progress * 58
-            wait 0.016
-        }
+        wait for glide(wolga, { x: haltX + direction * 58 }, 1.35, "in")
         wolga.visible = false
         Game.camera = null
         player.yaw = 0
@@ -518,20 +499,8 @@ const Actions = {
                 let yard = SceneList.yard
                 let player = Game.player
                 let shadow = yard.shadow
-                let startPitch = player.pitch
-                Game.camera = {
-                    x: player.x,
-                    y: player.y + 1.22,
-                    z: player.z,
-                    yaw: player.yaw,
-                    pitch: startPitch,
-                    fov: 1.1,
-                }
-                for let i = 1; i <= 24; i += 1 {
-                    let progress = i / 24
-                    Game.camera.pitch = lerp(startPitch, 0.02, progress * progress * (3 - 2 * progress))
-                    wait 0.05
-                }
+                Game.camera = Shots.atEyes(player)
+                wait for glide(Game.camera, { pitch: 0.02 }, 1.2)
                 let streetLamp = findStreetlampInRange(yard, player)
                 setStage(5)
                 Sound.electricity(0)
@@ -546,20 +515,10 @@ const Actions = {
                     })
                     State.hallucinations.t = State.time
                 }
-                for [tension, howLongItLasts, whoStands] in [
-                    [0.4, 0.07, 0],
-                    [0.04, 0.3, 0],
-                    [0.7, 0.06, 0],
-                    [0.08, 0.16, 0],
-                    [1, 0.62, 3],
-                    [0.06, 0.16, 3],
-                    [0.5, 0.07, 0],
-                    [0.2, 0.1, 0]
-                ] {
-                    Game.forcedPower = tension
-                    if streetLamp { shadow.visible = whoStands }
-                    wait howLongItLasts
-                }
+                // without a lamp nearby the shadow stays where nobody sees it
+                if not streetLamp { shadow.y = -50 }
+                wait for Sequence.play("gameState-powerReturns", { skippable: false })
+                shadow.y = 0
             },
             powerSteadyNow: () => {
                 Game.forcedPower = none
@@ -582,7 +541,7 @@ const Actions = {
         wait for Sequences.shot("gameState-finale", {
             calls: {
                 step1: () => {
-                    Sound.knockKnock()
+                    Sequence.cue("knockKnock")
                 },
                 step2: task () => {
                     if Shots.cameraMoves.skipped { wait 1.6 }
@@ -646,7 +605,7 @@ const Actions = {
             if choice == 1 { wait for actOut(Talks.gameState.end.coversEars) }
         }
         Game.lock += 1
-        Sound.click()
+        Sequence.cue("click")
         Game.inBathroom = 1
         wait for actOut(Talks.gameState.end.carpSwimsUp)
         house.carpSpeaks = 1
@@ -710,7 +669,7 @@ function watchClockAndPhoneAtHome(dt, scene, player, flags) {
             Game.isRinging = (Game.isRinging == none ? 0 : Game.isRinging) - dt
             if Game.isRinging <= 0 {
                 Game.isRinging = 5
-                Sound.doorbell()
+                Sequence.cue("doorbell")
             }
         }
     }
@@ -723,7 +682,7 @@ function watchStairwellLight(dt, scene) {
         let brightness = scene.time > 0 ? 1 : 0
         if scene.time > 0 and scene.time < 1.2 { brightness = Math.random() < 0.5 ? 1 : 0.2 }
         if brightness == 0 and scene.lampBrightness > 0.1 {
-            Sound.click()
+            Sequence.cue("click")
             glimpseSomewhere("halfLanding")
             if not State.flags.timerTurnedOffLight and not Game.menu {
                 State.flags.timerTurnedOffLight = 1

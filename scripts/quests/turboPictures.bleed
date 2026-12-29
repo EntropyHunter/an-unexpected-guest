@@ -3409,41 +3409,23 @@ const TurboPictures = {
     }
 
     /// The camera returns to Tomek's eyes.
-    task restoreCameraFromBoard(viewBefore, animate, turnBefore) {
-        let cameraOverBoard = { ..Game.camera }
-        wait for animate(0.5, (progress) => {
-            let smooth = smoothStep(progress)
-            Game.camera = {
-                x: lerp(cameraOverBoard.x, viewBefore.x, smooth),
-                y: lerp(cameraOverBoard.y, 1.22, smooth),
-                z: lerp(cameraOverBoard.z, viewBefore.z, smooth),
-                yaw: lerp(cameraOverBoard.yaw, turnBefore, smooth),
-                pitch: lerp(cameraOverBoard.pitch, 0, smooth),
-                fov: lerp(cameraOverBoard.fov, 1.1, smooth),
-            }
-        })
+    function restoreCameraFromBoard({ x, z, yaw }) {
+        return glide(Game.camera, { x, y: 1.22, z, yaw, pitch: 0, fov: 1.1 }, 0.5)
     }
 
-    /// The camera moves smoothly from Tomek's eyes over the pile; returns the earlier turn.
-    task zoomCameraOnBoard(viewBefore, animate) {
-        let overBoard = { x: PLYWOOD_X, y: 1.5, z: PLYWOOD_Z - 0.78 }
-        let cameraAngle = Shots.angle([overBoard.x, overBoard.y, overBoard.z], pointOnPlywood(0, -0.03, 0))
-        let isPortraitScreen = () => innerWidth < innerHeight
-        let turnBefore = viewBefore.yaw
-        let turnChange =
-            ((((cameraAngle.yaw - turnBefore + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
-        wait for animate(0.8, (progress) => {
-            let smooth = smoothStep(progress)
-            Game.camera = {
-                x: lerp(viewBefore.x, overBoard.x, smooth),
-                y: lerp(1.22, overBoard.y, smooth),
-                z: lerp(viewBefore.z, overBoard.z, smooth),
-                yaw: turnBefore + turnChange * smooth,
-                pitch: lerp(viewBefore.pitch, cameraAngle.pitch, smooth),
-                fov: lerp(1.1, isPortraitScreen() ? 1.14 : 0.62, smooth),
-            }
-        })
-        return turnBefore
+    /// The camera moves smoothly from Tomek's eyes over the pile.
+    function zoomCameraOnBoard(viewBefore) {
+        let overBoard = [PLYWOOD_X, 1.5, PLYWOOD_Z - 0.78]
+        let [x, y, z] = overBoard
+        let isPortraitScreen = innerWidth < innerHeight
+        Game.camera = { ..viewBefore, y: 1.22, fov: 1.1 }
+        return glide(Game.camera, {
+            x,
+            y,
+            z,
+            ..Shots.angle(overBoard, pointOnPlywood(0, -0.03, 0)),
+            fov: isPortraitScreen ? 1.14 : 0.62,
+        }, 0.8)
     }
 
     /// Key, mouse and touch slap; removing the handlers stays in the game state.
@@ -3908,7 +3890,7 @@ const TurboPictures = {
                 game.showResult()
                 setBarZones(game.overlayPart, situation)
                 game.showText("", 1)
-                let turnBefore = wait for zoomCameraOnBoard(viewBefore, animate)
+                wait for zoomCameraOnBoard(viewBefore)
                 if not isOngoing() { return }
                 let isHandWet = 0
                 if State.flags.slapGameCount == 1 and not State.flags.grzesiekWetHand {
@@ -3958,7 +3940,7 @@ const TurboPictures = {
                     me: situation.tomekPile.map((picture) => picture.carMake),
                     on: situation.grzesiekPile.map((picture) => picture.carMake),
                 }
-                wait for restoreCameraFromBoard(viewBefore, animate, turnBefore)
+                wait for restoreCameraFromBoard(viewBefore)
                 if not isOngoing() { return }
                 Game.camera = null
                 Object.assign(Game.player, { yaw: viewBefore.yaw, pitch: 0 })
