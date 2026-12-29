@@ -12,6 +12,14 @@ const Sequences = {
     voices: {},
     /// Script functions that events may call, by name.
     calls: {},
+    /// People whose head a sequence turns.
+    stared: [],
+    /// What each sequence was given by its script: points, calls and talk options.
+    given: {},
+    /// The playbacks that wait for a talk or a task of the game.
+    busy: {},
+    /// The camera of the track as it was last set.
+    still: null,
     /// The camera sequence that runs: what to give back afterwards.
     taken: null,
     musicGain: null,
@@ -20,6 +28,7 @@ const Sequences = {
 
     // ---------- loading ----------
     function load(name, data) {
+        Sequences.options[name] = data.shot
         Sequence.load(name, data)
         Sequences.decodeAll(data)
     },
@@ -50,6 +59,8 @@ const Sequences = {
 
     // ---------- time ----------
     function now() {
+        // a shot counts the game's own time, slowed and stopped with it
+        if Shots.z { return Shots.z.time }
         return Sound.on and Sound.context ? Sound.context.currentTime : performance.now() / 1000
     },
     function paused() {
@@ -157,34 +168,31 @@ const Sequences = {
     },
 
     // ---------- picture ----------
+    /// The camera is set only when the track moves it: while it stands, the shot's own creeping closer (and a move a
+    /// talk asks for) goes on.
     function camera(view) {
+        let now = [view.x, view.y, view.z, view.yaw, view.pitch, view.roll, view.fov].join()
+        if now == Sequences.still { return }
+        Sequences.still = now
         Game.camera = { ..view, fov: view.fov or 1.02 }
     },
     /// Tomek's face, which the camera keeps clear of.
     function face() {
+        // a shot places its camera itself
+        if Shots.z { return none }
         let player = Game.player
         return [player.x, player.y + 1.22, player.z]
     },
     function fade(level) {
         Game.brightness = 1 - level
     },
-    /// Moves a person, a lamp or any property of the scene to what the track says.
+    /// Moves a person, a lamp, a thing or any property of the scene to what the track says.
     function apply(kind, target, values) {
         if kind == "person" or kind == "actor" {
-            let person = Game.scene.characters.find((someone) => someone.id == target)
-            if not person { return }
-            if values.at {
-                person.x = values.at[0]
-                person.y = values.at[1]
-                person.z = values.at[2]
-            }
-            if values.turn != none { person.yaw = person.home = values.turn }
-            if values.pose { person.pose = values.pose }
+            let person = Sequences.personNamed(target)
+            if person { Sequences.movePerson(person, values) } else { Sequences.moveThing(Game.scene.movables?.[target] or Game.scene[target], values) }
         } else if kind == "lamp" {
-            let lamp = (Game.scene.flickeringLamps or []).find((one) => one.id == target)
-            if not lamp { return }
-            if values.power != none { lamp.powerOverTime = () => values.power }
-            if values.tint { lamp.color = values.tint }
+            Sequences.setLamp(target, values)
         } else if kind == "property" {
             let steps = target.split(".")
             let place = Game.scene
@@ -195,12 +203,138 @@ const Sequences = {
             if place { place[steps[steps.length - 1]] = values.value }
         }
     },
+    /// By the name the scene file gives them, else by their character.
+    function personNamed(target) {
+        let people = Game.scene.characters
+        return people.find((someone) => someone.key == target) or people.find((someone) => someone.id == target)
+    },
+    function movePerson(person, values) {
+        if values.at {
+            person.x = values.at[0]
+            person.y = values.at[1]
+            person.z = values.at[2]
+        }
+        if values.turn != none { person.yaw = person.home = values.turn }
+        if values.pose { person.pose = values.pose }
+        if values.lookAt { Sequences.lookAt(person, values.lookAt) }
+    },
+    /// Turns the head to a point; their own glances stay away until the sequence ends.
+    function lookAt(person, point) {
+        if person.look and not Sequences.stared.includes(person) {
+            Sequences.stared.push(person)
+            person.look = false
+        }
+        let dx = point[0] - person.x
+        let dz = point[2] - person.z
+        let across = Math.atan2(dx, dz) - person.yaw
+        person.headTurn = clamp(Math.atan2(Math.sin(across), Math.cos(across)), -1.1, 1.1)
+        let drop = person.y + person.headHeight() - point[1]
+        person.headTilt = clamp(drop / Math.max(Math.sqrt(dx * dx + dz * dz), 0.5) * 0.8, -0.5, 0.6)
+    },
+    /// A thing the scene keeps under a name (a car, a sled, a door): place and turn.
+    function moveThing(thing, values) {
+        if not thing { return }
+        if values.at {
+            thing.x = values.at[0]
+            thing.y = values.at[1]
+            thing.z = values.at[2]
+        }
+        if values.turn != none {
+            if thing.ry != none { thing.ry = values.turn } else { thing.yaw = values.turn }
+        }
+    },
+    /// A lamp of the scene: a flickering lamp by id, or any lamp by where it stands (the scene file numbers only its
+    /// own lamps, so a number says nothing here).
+    function setLamp(target, values) {
+        let flickering = (Game.scene.flickeringLamps or []).find((one) => one.id == target)
+        if flickering {
+            if values.power != none { flickering.powerOverTime = () => values.power }
+            if values.tint { flickering.color = values.tint }
+            return
+        }
+        let near = values.near
+        if not near { return }
+        let lamp = Game.scene.lights.find((one) => Math.abs(one.x - near[0]) + Math.abs(one.y - near[1]) +
+            Math.abs(one.z - near[2]) < 0.05)
+        if not lamp { return }
+        if values.power != none { lamp.intensity = values.power }
+        if values.tint { lamp.color = values.tint }
+    },
+
+    // ---------- the game ----------
+    /// A place of a key that only the game knows, as numbers: {of: a name, add}, {first: [places], sees: place}.
+    function place(spot) {
+        if Array.isArray(spot) { return spot }
+        if spot.first { return Shots.freeFrame(spot.first.map(Sequences.place), Sequences.place(spot.sees)) }
+        let player = Game.player
+        let camera = Game.camera
+        if spot.of == "fov" { return [camera.fov * 180 / PI] }
+        let base = null
+        if spot.of == "eyes" { base = [player.x, player.y + 1.22, player.z] }
+        else if spot.of == "camera" { base = [camera.x, camera.y, camera.z] }
+        else if spot.of == "ahead" {
+            // as far ahead as what will be looked at next, so that the gaze turns evenly
+            let next = spot.toward ? Sequences.place(spot.toward) : none
+            let far = next ? Math.hypot(next[0] - camera.x, next[1] - camera.y, next[2] - camera.z) : 4
+            let reach = far * Math.cos(camera.pitch)
+            base = [camera.x + Math.sin(camera.yaw) * reach, camera.y + Math.sin(camera.pitch) * far, camera.z - Math.cos(camera.yaw) * reach]
+        } else {
+            let named = (Sequences.current.points or {})[spot.of]
+            if typeof(named) == "function" { named = named() }
+            if not named { return none }
+            base = Array.isArray(named) ? named : [named.x, named.y, named.z]
+        }
+        let found = spot.add ? base.map((value, i) => value + spot.add[i]) : base
+        if spot.height != none { found = [found[0], spot.height, found[2]] }
+        return found
+    },
+    /// A talk of the talk files by its id, e.g. "turon.sceneWithBolek.applause". Time waits for its end.
+    function talk(handle, id) {
+        let talk = Talks
+        for part in id.split(".") { talk = talk[part] }
+        Sequences.waitFor(handle, actOut(talk, (Sequences.current.talks or {})[id]))
+    },
+    function waitFor(handle, done) {
+        Sequences.busy[handle] = true
+        Promise.resolve(done).then(() => delete Sequences.busy[handle]).catch((failure) => {
+            console.error(failure)
+            delete Sequences.busy[handle]
+        })
+    },
+    function waiting(handle) {
+        return not not Sequences.busy[handle]
+    },
+    function call(name, given, handle, waits) {
+        if name == "sound" {
+            if Sound.on { play(given.name, given.volume, given.options) }
+            return
+        }
+        if name == "subtitle" { return subtitle(given.text(), given.seconds) }
+        let deed = (Sequences.current.calls or {})[name] or Sequences.calls[name]
+        if not deed { return console.warn("Sekwencja woła nieznaną funkcję: " + name) }
+        let done = deed(given)
+        if waits { Sequences.waitFor(handle, done) }
+    },
+    /// A shot of the game driven by a sequence: the bars, skipping, Tomek seen from outside and the way back to his
+    /// eyes stay with Shots; the sequence moves the camera and says when the game does its own things.
+    function shot(name, given = {}) {
+        if Shots.z and not (Sequences.options[name] or {}).takeOver { return Promise.resolve(false) }
+        return Shots.scene(task (operator) => {
+            Sequences.current = given
+            Sequences.current.operator = operator
+            Sequences.still = null
+            Sequences.inShot = { name, shot: Shots.z }
+            wait for Sequence.play(name)
+        }, { ..Sequences.options[name], ..given.options })
+    },
+    /// The sequence a shot is running, and that shot.
+    inShot: null,
+    /// The shot options of each sequence file.
+    options: {},
+    /// What the running sequence was given.
+    current: {},
 
     // ---------- beginning and end ----------
-    function call(name, given) {
-        let deed = Sequences.calls[name]
-        if deed { deed(given) } else { console.warn("Sekwencja woła nieznaną funkcję: " + name) }
-    },
     function wasPlayed(name) {
         return not not State.flags["sequence_" + name]
     },
@@ -209,7 +343,7 @@ const Sequences = {
         store()
     },
     function began(name, about) {
-        if about.camera {
+        if about.camera and not Shots.z {
             Sequences.taken = { camera: Game.camera, brightness: Game.brightness, yaw: Game.player.yaw, pitch: Game.player.pitch }
             Game.lock += 1
             document.body.classList.add("kadr")
@@ -217,10 +351,14 @@ const Sequences = {
         Sequences.skippable = about.skippable
     },
     function ended(name, about) {
+        if Sequences.inShot?.name == name { Sequences.inShot = null }
         if Sequences.skipper and nextLine == Sequences.skipper { nextLine = null }
         // a skipped sequence takes its line with it
         if about.skipped and Sequences.openLine { Sequences.openLine() }
         Sequences.openLine = null
+        for person in Sequences.stared { person.look = true }
+        Sequences.stared = []
+        if Shots.z { Sequences.current = {} }
         if not about.camera or not Sequences.taken { return }
         let taken = Sequences.taken
         Sequences.taken = null
@@ -233,19 +371,38 @@ const Sequences = {
     },
     /// Each frame, just before the picture. E, space and a click skip when no line waits for them.
     function frame() {
-        if Sequences.skippable and not nextLine {
+        // a shot thrown away by the game (another scene, a loaded save) takes its sequence with it
+        if Sequences.inShot and Shots.z != Sequences.inShot.shot {
+            let name = Sequences.inShot.name
+            Sequences.inShot = null
+            Sequences.busy = {}
+            Sequence.stop(name)
+        }
+        let shot = Shots.z
+        // a shot offers skipping only after a moment, and never while a talk holds the sequence
+        if Sequences.skippable and not nextLine and not Object.keys(Sequences.busy).length and (not shot or shot.time > 0.5) {
             Sequences.skipper = () => {
                 nextLine = null
                 Sequences.skippable = false
+                if Shots.z { Shots.z.skip = 1 }
                 Sequence.skip()
             }
             nextLine = Sequences.skipper
+            if shot { shot.skipping = Sequences.skipper }
         }
         Sequence.update()
     },
 }
 
 Sequence.stage(Sequences)
+
+// People placed from a scene file remember their name there, which sequences use.
+const personFromScene = Scene.prototype.person
+Scene.prototype.person = function(title, options = {}) {
+    let person = personFromScene.call(self, title, options)
+    person.key = title
+    return person
+}
 
 // The game draws every frame with paint(); sequences move just before the picture.
 const paintBeforeSequences = paint
