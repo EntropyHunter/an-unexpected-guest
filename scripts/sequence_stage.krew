@@ -14,14 +14,23 @@ const Sequences = {
     calls: {},
     /// People whose head a sequence turns.
     stared: [],
+    /// People a track is walking, with the pose they had before.
+    walkers: new Map(),
     /// The name of the function that says a sequence is over before its end, by sequence.
     endWhen: {},
     /// What each sequence was given by its script: points, calls and talk options.
     given: {},
+    /// The sequences whose files have been read.
+    loaded: {},
     /// The playbacks that wait for a talk or a task of the game.
     busy: {},
     /// The camera of the track as it was last set.
     still: null,
+    /// Since when (seconds of the shot) the camera track has been standing, where it last put the camera, and
+    /// whether something else has taken the camera from it (a move that a talk asks for).
+    since: 0,
+    wrote: null,
+    yielded: false,
     /// The camera sequence that runs: what to give back afterwards.
     taken: null,
     musicGain: null,
@@ -30,6 +39,7 @@ const Sequences = {
 
     // ---------- loading ----------
     function load(name, data) {
+        Sequences.loaded[name] = true
         Sequences.options[name] = data.shot
         Sequences.endWhen[name] = data.endWhen
         Sequence.load(name, data)
@@ -175,9 +185,22 @@ const Sequences = {
     /// talk asks for) goes on.
     function camera(view) {
         let now = [view.x, view.y, view.z, view.yaw, view.pitch, view.roll, view.fov].join()
-        if now == Sequences.still { return }
+        let time = Shots.z ? Shots.z.time : 0
+        if now == Sequences.still {
+            // after a real pause the next move of the track takes the camera back
+            if time - Sequences.since > 0.2 { Sequences.yielded = false }
+            return
+        }
         Sequences.still = now
-        Game.camera = { ..view, fov: view.fov or 1.02 }
+        Sequences.since = time
+        let wrote = Sequences.wrote
+        let moved = wrote and Math.hypot(Game.camera.x - wrote[0], Game.camera.z - wrote[1]) > 0.3
+        if Shots.z and (Shots.z.ongoingMove or moved) { Sequences.yielded = true }
+        if Sequences.yielded { return }
+        Sequences.wrote = [view.x, view.z]
+        let seen = { ..view, fov: view.fov or 1.02 }
+        // a shot keeps its camera object, which may follow something (the Volga)
+        if Shots.z and Game.camera { Object.assign(Game.camera, seen) } else { Game.camera = seen }
     },
     /// Tomek's face, which the camera keeps clear of.
     function face() {
@@ -212,6 +235,7 @@ const Sequences = {
         return people.find((someone) => someone.key == target) or people.find((someone) => someone.id == target)
     },
     function movePerson(person, values) {
+        if values.at and not values.pose { Sequences.stepping(person, values.at) }
         if values.at {
             person.x = values.at[0]
             person.y = values.at[1]
@@ -221,6 +245,19 @@ const Sequences = {
         if values.pose { person.pose = values.pose }
         if values.visible != none { person.visible = values.visible }
         if values.lookAt { Sequences.lookAt(person, values.lookAt) }
+    },
+    /// A person whom the track only moves walks on their legs while moving and stands again when there.
+    function stepping(person, to) {
+        let moving = Math.hypot(to[0] - person.x, to[2] - person.z) > 0.002
+        if moving {
+            if person.pose != "isWalking" {
+                Sequences.walkers.set(person, person.pose)
+                person.pose = "isWalking"
+            }
+        } else if Sequences.walkers.has(person) {
+            person.pose = Sequences.walkers.get(person)
+            Sequences.walkers.delete(person)
+        }
     },
     /// Turns the head to a point; their own glances stay away until the sequence ends.
     function lookAt(person, point) {
@@ -330,11 +367,20 @@ const Sequences = {
     /// A shot of the game driven by a sequence: the bars, skipping, Tomek seen from outside and the way back to his
     /// eyes stay with Shots; the sequence moves the camera and says when the game does its own things.
     function shot(name, given = {}) {
+        // a file made after the game was built is not on the list of the ones read at the start
+        if not Sequences.loaded[name] {
+            return fetch("data/sequences/${name}.json").then((reply) => reply.text()).then((text) => {
+                Sequences.load(name, JSON.parse(text))
+                return Sequences.shot(name, given)
+            }).catch((failure) => console.error("Sekwencja " + name + ": " + failure.message))
+        }
         if Shots.z and not (Sequences.options[name] or {}).takeOver { return Promise.resolve(false) }
         return Shots.scene(task (operator) => {
             Sequences.current = given
             Sequences.current.operator = operator
             Sequences.still = null
+            Sequences.wrote = null
+            Sequences.yielded = false
             Sequences.inShot = { name, shot: Shots.z }
             wait for Sequence.play(name)
         }, { ..Sequences.options[name], ..given.options })
@@ -368,6 +414,8 @@ const Sequences = {
         // a skipped sequence takes its line with it
         if about.skipped and Sequences.openLine { Sequences.openLine() }
         Sequences.openLine = null
+        for [person, pose] in Sequences.walkers { person.pose = pose }
+        Sequences.walkers.clear()
         for person in Sequences.stared { person.look = true }
         Sequences.stared = []
         if Shots.z { Sequences.current = {} }
