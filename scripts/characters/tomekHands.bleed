@@ -5,26 +5,6 @@ overcoat("sweterT", "#7a4a2f", {
     stripes: [[34, 7, "#d8c79a"], [48, 7, "#3f5a4a"], [62, 7, "#d8c79a"]],
     grain: 40,
 })
-Object.assign(PEOPLE, {
-    tomek: {
-        face: "gJacek",
-        coat: "kurtkaT",
-        legs: "dzins",
-        skirt: 0.16,
-        sleeve: "#3d5a7c",
-        stature: 0.78,
-        shoe: "#c9ccd4",
-    },
-    tomekD: {
-        face: "gJacek",
-        coat: "sweterT",
-        legs: "dzins",
-        skirt: 0.08,
-        sleeve: "#7a4a2f",
-        stature: 0.78,
-        shoe: "#7a2f2a",
-    },
-})
 
 /// A solid of cross-sections along -z: fingers, hand, sleeve.
 function solidFromSections(geometry, sections, sideCount, textureName, options = {}) {
@@ -711,15 +691,10 @@ const Arms = {
                 if Sound.on { play("breath", 0.9, { moment: Sound.timeNow + 0.7 }) }
             }
         } else if self.speed > 0.1 { self.untilHandBlow = Math.max(self.untilHandBlow, 14) }
-        // skid and tumble: characters/tumble.bleed
-        let newTilt = Tumble.tiltSideways
-        let newLowering = (Sled.dolly ? 0.4 : 0) + Tumble.lowering
-        if self.action and self.action.type == "waves" {
-            let moment = self.action.time
-            let strength = Math.sin(clamp(moment / 1.25, 0, 1) * PI)
-            newTilt = self.action.whichSide * (0.11 * strength + Math.sin(moment * 13) * 0.025 * strength)
-            newLowering = 0.2 * strength
-        }
+        // a skid and a tumble are animations: data/sequences/player-*.json
+        let eyes = Sequences.body.eyes
+        let newTilt = eyes.rz
+        let newLowering = (Sled.dolly ? 0.4 : 0) - eyes.y
         self.tiltSideways += (newTilt - self.tiltSideways) * Math.min(1, dt * 14)
         self.lower += (newLowering - self.lower) * Math.min(1, dt * 10)
         self.exhaleBreathCloud(dt)
@@ -796,20 +771,15 @@ const Arms = {
             [0, Game.time * 2, PI]
         )
     },
-    /// The arms catch balance during a skid.
-    function drawArmWaving(lampsTint, indoors, light, moment, between) {
-        for whichSide in [1, -1] {
+    /// Hands where an animation of the body has put them.
+    function drawAnimatedHands(lampsTint, indoors, light) {
+        for [whichSide, hand] in [[1, Sequences.body.rightHand], [-1, Sequences.body.leftHand]] {
+            // the animation has not put this hand anywhere yet
+            if hand.z == 0 { continue }
             self.palm(
                 whichSide,
-                between(
-                    whichSide > 0 ? self.rightHandStart([0.34, -0.42, -0.3]) : [-0.34, -0.42, -0.3],
-                    [
-                        whichSide * (0.3 + Math.sin(moment * 15 + whichSide) * 0.05),
-                        -0.02 + Math.sin(moment * 13 + whichSide * 1.4) * 0.11,
-                        -0.42
-                    ]
-                ),
-                [0.5 + Math.sin(moment * 14 + whichSide) * 0.4, -0.6, 0.5],
+                [hand.x, hand.y, hand.z],
+                [hand.rx, hand.ry, hand.rz],
                 "openHand",
                 indoors,
                 light,
@@ -1011,10 +981,8 @@ const Arms = {
             self.drawSnowballThrow(lampsTint, indoors, meshes, light, moment, between)
         } else if motion.type == "breathesOn" {
             self.drawHandBlowing(lampsTint, indoors, light, moment, between)
-        } else if motion.type == "pad" {
-            Tumble.drawArms(self, motion, indoors, light, lampsTint)
-        } else if motion.type == "waves" {
-            self.drawArmWaving(lampsTint, indoors, light, moment, between)
+        } else if motion.type == "animated" {
+            self.drawAnimatedHands(lampsTint, indoors, light)
         }
     },
     /// A frame attached to the eyes: x to the right, y up, -z ahead.
@@ -1192,7 +1160,7 @@ const Arms = {
         let torsoTurn = PI - player.yaw - self.torsoTwist * 0.35
         let step = Math.sin(Game.swaying * 0.5)
         let amplitude = self.amplitude
-        let sliding = self.action and self.action.type == "waves" ? Math.sin(self.action.time * 11) * 0.4 : 0
+        let sliding = Sequences.body.legs.ry
         let mincing = Math.sin(Game.time * 10) * self.shuffling
         // one axis for torso and legs, just behind the eyes
         let x = player.x - Math.sin(torsoTurn) * 0.1

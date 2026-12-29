@@ -12,6 +12,8 @@ const Sequences = {
     voices: {},
     /// Script functions that events may call, by name.
     calls: {},
+    /// What animations of people may call, by name: each gets the person and what the event gives.
+    deeds: {},
     /// People whose head a sequence turns.
     stared: [],
     /// People a track is walking, with the pose they had before.
@@ -214,6 +216,7 @@ const Sequences = {
     },
     /// Moves a person, a lamp, a thing or any property of the scene to what the track says.
     function apply(kind, target, values) {
+        if Sequences.body[target] { return Sequences.moveBody(target, values) }
         if kind == "person" or kind == "actor" {
             let person = Sequences.personNamed(target)
             if person { Sequences.movePerson(person, values) } else { Sequences.moveThing(Game.scene.movables?.[target] or Game.scene[target], values) }
@@ -228,6 +231,39 @@ const Sequences = {
             }
             if place { place[steps[steps.length - 1]] = values.value }
         }
+    },
+    /// The player's own body as an animation moves it, seen from their eyes: how far the eyes are from where they usually are,
+    /// where the hands are in front of them, and how the legs slide apart.
+    body: { eyes: {}, rightHand: {}, leftHand: {}, legs: {} },
+    /// The animation of the body that plays, and -1 when it goes to the other side.
+    motion: null,
+    mirror: 1,
+    /// Plays an animation of the player's body (data/sequences/player-*.json) and waits for its end.
+    function animate(name, whichSide = 1) {
+        Sequences.endAnimation()
+        Sequences.motion = name
+        Sequences.mirror = whichSide
+        // the hands are drawn from the animation for as long as it plays
+        Arms.gesture("animated", Infinity, {})
+        return Sequence.play(name, { skippable: false })
+    },
+    function endAnimation() {
+        let name = Sequences.motion
+        Sequences.motion = null
+        if name { Sequence.stop(name) }
+        if Arms.action?.type == "animated" { Arms.action = null }
+        for part in Object.values(Sequences.body) { Object.assign(part, { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 }) }
+    },
+    function moveBody(target, values) {
+        Sequences.moveThing(Sequences.body[target], values)
+        if target != "eyes" { return }
+        if values.roll != none { Sequences.body.eyes.rz = values.roll * Sequences.mirror }
+        if values.pitch != none { Game.player.pitch = values.pitch }
+    },
+    /// Places that an animation of the body starts from or returns to; angles in degrees.
+    startsFrom: {
+        pitchBefore: () => [(Tumble.ongoingFall ? Tumble.ongoingFall.pitchBefore : Game.player.pitch) * 180 / PI],
+        rightHandStart: () => Arms.rightHandStart([0.34, -0.42, -0.3]),
     },
     /// By the name the scene file gives them, else by their character.
     function personNamed(target) {
@@ -325,7 +361,7 @@ const Sequences = {
             let reach = far * Math.cos(camera.pitch)
             base = [camera.x + Math.sin(camera.yaw) * reach, camera.y + Math.sin(camera.pitch) * far, camera.z - Math.cos(camera.yaw) * reach]
         } else {
-            let named = (Sequences.current.points or {})[spot.of] or Sequences.thing(spot.of)
+            let named = (Sequences.current.points or {})[spot.of] or Sequences.startsFrom[spot.of] or Sequences.thing(spot.of)
             if typeof(named) == "function" { named = named() }
             if not named { return none }
             base = Array.isArray(named) ? named : [named.x, named.y, named.z]
@@ -366,6 +402,12 @@ const Sequences = {
         let done = deed(given)
         if waits { Sequences.waitFor(handle, done) }
     },
+    /// An event of a person's animation.
+    function does(person, name, given) {
+        let deed = Sequences.deeds[name]
+        if not deed { return console.warn("Animation calls an unknown function: " + name) }
+        deed(person, given)
+    },
     /// A shot of the game driven by a sequence: the bars, skipping, Tomek seen from outside and the way back to his
     /// eyes stay with Shots; the sequence moves the camera and says when the game does its own things.
     function shot(name, given = {}) {
@@ -403,6 +445,7 @@ const Sequences = {
         store()
     },
     function began(name, about) {
+        if name == Sequences.motion { return }
         if about.camera and not Shots.z {
             Sequences.taken = { camera: Game.camera, brightness: Game.brightness, yaw: Game.player.yaw, pitch: Game.player.pitch }
             Game.lock += 1
@@ -411,6 +454,11 @@ const Sequences = {
         Sequences.skippable = about.skippable
     },
     function ended(name, about) {
+        // an animation of the body takes nothing away from a shot
+        if name.startsWith("player-") {
+            if name == Sequences.motion { Sequences.endAnimation() }
+            return
+        }
         if Sequences.inShot?.name == name { Sequences.inShot = null }
         if Sequences.skipper and nextLine == Sequences.skipper { nextLine = null }
         // a skipped sequence takes its line with it
@@ -466,6 +514,7 @@ const Sequences = {
 }
 
 Sequence.stage(Sequences)
+Sequences.endAnimation()
 
 // People placed from a scene file remember their name there, which sequences use.
 const personFromScene = Scene.prototype.person

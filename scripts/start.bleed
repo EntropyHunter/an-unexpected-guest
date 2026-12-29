@@ -32,6 +32,71 @@ const ArmMotion = {}
 const Texts = {}
 /// Variants of texts that appear in several places: { "tekst": ["inna wersja", …] }.
 const TextVariants = {}
+/// The text (or list of texts) a data file names as "file.place.key" of the texts.
+const textOf = (path) => path.split(".").reduce((found, part) => found[part], Texts)
+/// How every character looks, by id: face, coat and legs (textures), skirt or coat-tail length (skirt), hair (colour and style),
+/// sleeve and shoe colours, hat, height (stature) and girth (1 is normal), isWoman, old (leans when standing): data/looks.json.
+const PEOPLE = {}
+/// Who speaks: by the name in a conversation, `look` (whose face is by the bubble, a name of PEOPLE) and `pitch` (of the
+/// mumbling under captions, in hertz): data/speakers.json.
+const Speakers = {}
+/// Speakers' looks and voices by name; some scripts change a look as the story goes.
+const FACES = {}
+const VOICE_PITCH = {}
+/// Posters hanging indoors, by scene: data/posters.json.
+const InteriorPosters = {}
+/// Arcade: dot letters (width and five rows of bits) and marks of Polish letters, the palette and pictures of the games,
+/// and the tapes mr Waldek plays: data/arcade.json.
+const ArcadeData = {}
+/// Turbo pictures: the series (number in it = slot in the album, speed in km/h and power in HP), pictures lying around,
+/// what the boys hold and how they haggle: data/turboPictures.json.
+const TurboData = {}
+/// Places to record with the cassette recorder: data/tapeRecorder.json.
+const TapeData = {}
+/// Bottle caps: what each flag can do (multipliers, 1 = normal; resistance and iceDrag are friction, uphill and
+/// downhill the effect of slope, bounciness the rebound, fickleness chance in the rebound, radius in metres, momentum
+/// strength, firstStrength the first flick of a stage, railGrip how hard it is to fall off, aimRange how far the dots
+/// reach, deviation the spread, gaugeTempo the gauge) and the three routes (knots: x, z and what changes there: y,
+/// yBeyondPoint, halfWidth, surface 0 snow 1 ice 2 ruler 3 gutter, rails l and p; obstacles: metre of the route and
+/// metres sideways): data/bottleCaps.json.
+const CapData = {}
+/// Hide and seek: Tomek's hideouts and where the children hide in each round: data/hideAndSeek.json.
+const HideData = {}
+/// The carol on grandpa's radio: [note pitch, how long it lasts]: data/grandpaRadio.json.
+const GrandpaRadioData = {}
+/// Hanging from carpet frames: the frames, who stands in the queue and where: data/hangOnCarpetFrame.json.
+const HangData = {}
+/// The kindergarten at night: badges of the cots, creaky floorboards, toys and the round of the lady on duty: data/kindergarten.json.
+const KindergartenData = {}
+
+/// Files of the data folder and the objects that get what is in them.
+const DATA_FILES = [
+    ["story", Story],
+    ["oldSaves", OldSaves],
+    ["armMotion", ArmMotion],
+    ["sleigh_ride", SleighData],
+    ["sled_run", SledRunData],
+    ["tumble", TumbleData],
+    ["skyline", SkylineData],
+    ["neon", NeonData],
+    ["rooms", RoomData],
+    ["poses", Poses],
+    ["animals", AnimalData],
+    ["tracks", TrackData],
+    ["weather", WeatherData],
+    ["variants", TextVariants],
+    ["posters", InteriorPosters],
+    ["looks", PEOPLE],
+    ["speakers", Speakers],
+    ["arcade", ArcadeData],
+    ["turboPictures", TurboData],
+    ["tapeRecorder", TapeData],
+    ["bottleCaps", CapData],
+    ["hideAndSeek", HideData],
+    ["grandpaRadio", GrandpaRadioData],
+    ["hangOnCarpetFrame", HangData],
+    ["kindergarten", KindergartenData],
+]
 
 /// Puts values into the {nazwa} places in the text.
 const insert = (text, values = {}) => text.replace(regex(r"\{(\w+)\}", "g"), (entire, title) => {
@@ -44,6 +109,14 @@ const afterLoadActions = []
 
 /// Registers a deed for the moment when all the code is loaded and the game is just starting.
 const afterLoad = (activity) => afterLoadActions.push(activity)
+
+/// Fills FACES and VOICE_PITCH from the file of speakers.
+function shareOutSpeakers() {
+    for [name, speaker] in Object.entries(Speakers) {
+        if speaker.look { FACES[name] = speaker.look }
+        if speaker.pitch { VOICE_PITCH[name] = speaker.pitch }
+    }
+}
 
 /// Reads one JSON file from the data folder.
 task loadFile(filePath) {
@@ -91,25 +164,13 @@ function loadCode(paths) {
         try {
             let registry = wait for (wait for fetch("scripts.json")).json()
             wait for Promise.all([
-                loadFile("story").then((story) => Object.assign(Story, story)),
-                loadFile("oldSaves").then((oldNames) => Object.assign(OldSaves, oldNames)),
-                loadFile("armMotion").then((captions) => Object.assign(ArmMotion, captions)),
-                loadFile("sleigh_ride").then((data) => Object.assign(SleighData, data)),
-                loadFile("sled_run").then((data) => Object.assign(SledRunData, data)),
-                loadFile("tumble").then((data) => Object.assign(TumbleData, data)),
-                loadFile("skyline").then((data) => Object.assign(SkylineData, data)),
-                loadFile("neon").then((data) => Object.assign(NeonData, data)),
-                loadFile("rooms").then((rooms) => Object.assign(RoomData, rooms)),
-                loadFile("poses").then((poses) => Object.assign(Poses, poses)),
-                loadFile("animals").then((animals) => Object.assign(AnimalData, animals)),
-                loadFile("tracks").then((tracks) => Object.assign(TrackData, tracks)),
-                loadFile("weather").then((weather) => Object.assign(WeatherData, weather)),
+                ..DATA_FILES.map(([name, goal]) => loadFile(name).then((data) => Object.assign(goal, data))),
                 loadData("talks", registry.talks, Talks),
                 loadLevel("scenes", registry.scenes, Scenes),
                 loadLevel("models", registry.models, {}),
                 loadData("texts", registry.texts, Texts),
-                loadFile("variants").then((variants) => Object.assign(TextVariants, variants))
             ])
+            shareOutSpeakers()
             wait for loadCode(registry.codeList)
             fillInScreenTexts()
             launchGame()

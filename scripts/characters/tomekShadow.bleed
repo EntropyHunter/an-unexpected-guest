@@ -189,11 +189,39 @@ const TomekShadow = {
         }
         return spot.strength * (1 - (howFar / range) * 0.6)
     },
+    nextLook: 0,
+    /// Whoever stands with their back to Tomek while his shadow passes in front of them looks at the shadow first, then
+    /// turns round to him, and doesn't do it again for a while.
+    function letPeopleNotice(scene, player) {
+        if Math.abs(Game.time - self.nextLook) < 0.12 or Game.lock or Game.menu { return }
+        self.nextLook = Game.time
+        for person in scene.characters {
+            if person.stopsGazing {
+                if Game.time < person.stopsGazing {
+                    person.gazeAt = self.spot
+                    continue
+                }
+                person.gazeAt = null
+                person.stopsGazing = 0
+                person.noticesAgain = Game.time + 25 + Math.random() * 20
+                if person.pose == "standing" { person.looksAtPlayer = Math.max(person.looksAtPlayer or 0, 2.6) }
+                continue
+            }
+            if not person.look or person.ghost or person.pose == "isWalking" or Game.time < (person.noticesAgain or 0) { continue }
+            let away = distance(player.x - person.x, player.z - person.z)
+            if away > 7 or away < 0.7 { continue }
+            let toTomek = ((Math.atan2(player.x - person.x, player.z - person.z) - person.yaw + PI * 5) % FULL_TURN) - PI
+            if Math.abs(toTomek) < 1.25 or self.seenAmount(person, 5) < 0.16 { continue }
+            person.gazeAt = self.spot
+            person.stopsGazing = Game.time + 1.25
+        }
+    },
 }
 {
     wrap Arms.step(dt) {
         next(dt)
         TomekShadow.step(dt)
+        TomekShadow.letPeopleNotice(Game.scene, Game.player)
     }
     // the first transparent pass of the frame is the place for shadows: after the scene, before tracks and halos
     let lastFrame = -1
@@ -205,5 +233,3 @@ const TomekShadow = {
         return next(currentMode, transparency)
     }
 }
-/// The engine makes people look at the shadow before they turn round, see Beings.
-beingsKit.shadow = TomekShadow

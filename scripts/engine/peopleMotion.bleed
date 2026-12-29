@@ -5,119 +5,6 @@
 const Ruch = {
     /// From 0 (Tomek walks) to 1 (runs).
     runAmount: 0,
-    // Gestures of those standing: [time, only in frost, only in warmth, function(progress 0..1, seconds, hand, side) → [shoulder,
-    // elbow, abduction], options, function(seconds, hand, side, look) → palm spot].
-    GESTURES: {
-        breathesOn: [
-            3.4,
-            1,
-            0,
-            null,
-            { headTilt: 0.16 },
-            (seconds, arm, whichSide) => [whichSide * 0.034, 0.655 + Math.sin(seconds * 15) * 0.004, 0.225]
-        ],
-        rubs: [
-            2.8,
-            1,
-            0,
-            null,
-            { headTilt: 0.1 },
-            (seconds, arm, whichSide, appearance) => {
-                let friction = Math.sin(seconds * 17)
-                return [
-                    whichSide * 0.026,
-                    0.33 + whichSide * friction * 0.02,
-                    Ruch.torsoFront(appearance, 0, 0.33) + 0.15 + whichSide * friction * 0.035
-                ]
-            }
-        ],
-        stomps: [
-            2.6,
-            1,
-            0,
-            (progress, seconds, arm, whichSide) => [-0.12, -0.5, whichSide * 0.16],
-            { isStomping: 1 }
-        ],
-        slapsArms: [
-            2.4,
-            1,
-            0,
-            null,
-            {},
-            (seconds, arm, whichSide, appearance) => {
-                let spread = 0.5 + 0.5 * Math.sin(seconds * 9)
-                return [
-                    whichSide * lerp(-0.04, 0.46, spread),
-                    lerp(0.37 - arm * 0.07, 0.4, spread),
-                    lerp(Ruch.torsoFront(appearance, 0, 0.37) + 0.1 + arm * 0.02, 0.3, spread)
-                ]
-            }
-        ],
-        wristwatch: [
-            2.7,
-            0,
-            0,
-            null,
-            { headTilt: 0.34, headTurn: 0.18 },
-            (seconds, arm, whichSide, appearance) => (
-                arm
-                    ? [0.045, 0.325, Ruch.torsoFront(appearance, 0, 0.36) + 0.14]
-                    : [0.02, 0.4, Ruch.torsoFront(appearance, 0, 0.36) + 0.15]
-            )
-        ],
-        hat: [
-            2.1,
-            0,
-            0,
-            null,
-            { headTilt: 0.08 },
-            (seconds, arm) => arm ? [-0.135, 0.85 + Math.sin(seconds * 9) * 0.012, 0.07] : null
-        ],
-        scratches: [
-            2.3,
-            0,
-            1,
-            null,
-            { headTilt: -0.05, headTurn: -0.2 },
-            (seconds, arm) => arm ? [-0.135, 0.77 + Math.sin(seconds * 19) * 0.014, -0.045] : null
-        ],
-        sides: [
-            5.5,
-            0,
-            1,
-            null,
-            {},
-            (seconds, arm, whichSide, appearance) => [
-                whichSide * (Ruch.torsoOutline(appearance, 0.07)[0] + 0.035),
-                0.07,
-                0.045
-            ]
-        ],
-        foldArms: [
-            6.5,
-            0,
-            0,
-            null,
-            {},
-            (seconds, arm, whichSide, appearance) => Ruch.foldedHand(appearance, arm, whichSide)
-        ],
-        glancesAround: [3.6, 0, 0, null, { isLookingAround: 1 }],
-        stretches: [
-            2.8,
-            0,
-            1,
-            (progress, seconds, arm, whichSide) => [0.25, -0.35, whichSide * 0.35],
-            { lean: -0.12, headTilt: -0.14 }
-        ],
-    },
-    /// Picks a gesture fitting the place: in frost rubbing hands, in warmth scratching the head.
-    function pickGesture(cold) {
-        let matching = Object.keys(self.GESTURES).filter((title) => {
-            let gesture = self.GESTURES[title]
-            return not (gesture[1] and not cold) and not (gesture[2] and cold)
-        })
-        return matching[(Math.random() * matching.length) | 0]
-    },
     // ---------- Tomek: head ----------
     /// Tomek's eyes in this frame: step sway, lean when running and turning, breathing stronger the more
     /// tired he is.
@@ -306,7 +193,6 @@ Ruch.SEATS = {
 Person.prototype.draw = function (surroundTint, lampsTint) {
     Beings.draw(self, surroundTint, lampsTint, beingsKit)
 }
-Ruch.POSES = Poses
 // A person whose `draw` is this one is drawn together with all the others, without asking a script.
 Object.assign(beingsKit, {
     personDraw: Person.prototype.draw,
@@ -348,12 +234,6 @@ Ruch.torsoFront = (appearance, fromCenter, height) => {
     let outline = Ruch.torsoOutline(appearance, height)
     return outline ? outline[1] * Math.sqrt(Math.max(0.05, 1 - (fromCenter / outline[0]) ** 2)) : 0.1
 }
-/// Folded arms: forearms lie on the chest one on the other, palms at the opposite elbows.
-Ruch.foldedHand = (appearance, arm, whichSide) => [
-    -whichSide * Math.max(0.02, 0.1 - Math.abs((appearance.girth or 1) - 1) * 0.3),
-    arm ? 0.33 : 0.27,
-    Ruch.torsoFront(appearance, 0, 0.3) + (arm ? 0.115 : 0.062)
-]
 /// What this hand holds on to: { thing, point } or undefined. person.grip = { thing, hands: [left point, right point] }
 /// is set once, for example for a shovel; person.carried is written by carries(), and the hand lets go when the thing vanishes, someone
 /// puts it down or the character walks away from it.
@@ -369,31 +249,31 @@ Ruch.heldItem = (person, arm) => {
     if isPutDown or hasLeft or (thing.condition and not thing.condition()) { return none }
     return holder
 }
-/// Sweeping: the head goes over the ground side to side, the top of the handle stays at the chest (in front of the jacket, not in it);
-/// during talk the broom stands upright and can be leaned on. A shorter one grips lower. Returns a function called every frame.
-/// Options: hands [[left x, y, z], [right x, y, z]] on the broom, angle of the head, y of the head, tempo.
-Ruch.sweep = (person, broom, options) => {
-    let appearance = PEOPLE[person.id]
-    let shorter = Math.min(1, appearance.stature or 1)
-    person.grip = {
-        thing: broom,
-        hands: [
-            options.hands[0],
-            options.hands[1].map((component, j) => lerp(component, options.hands[0][j], 0.22))
-        ].map((point) => point.map((component) => component * shorter)),
+/// Gives a tool with a long handle into both hands: `upper` and `lower` are places on the handle, in the frame of the tool,
+/// and `y` lifts the tool above the ground. Where the tool goes is said by the person's animation.
+Ruch.holdTool = (person, tool, upper, lower, y = 0) => {
+    // a short person grips lower
+    let shorter = Math.min(1, PEOPLE[person.id].stature or 1)
+    person.grip = { thing: tool, hands: [upper, lower].map((point) => point.map((component) => component * shorter)), y }
+}
+
+/// What people who stand about do with their hands from time to time.
+const FROST_GESTURES = ["person-breathesOnHands", "person-rubsHands", "person-stomps", "person-slapsArms"]
+const INDOOR_GESTURES = ["person-scratchesHead", "person-handsOnHips", "person-stretches"]
+const GESTURES = ["person-looksAtWatch", "person-adjustsHat", "person-foldsArms", "person-looksAround"]
+
+/// Now and then somebody who stands about makes a gesture. Who is busy is left alone by the engine: these animations give way.
+Ruch.fidget = (scene) => {
+    if Game.time < Ruch.nextLookForFidgets and Game.time > Ruch.nextLookForFidgets - 1 { return }
+    Ruch.nextLookForFidgets = Game.time + 0.4
+    for person in scene.characters {
+        if person.pose != "standing" or not person.id or person.animation or person.grip or person.armPair { continue }
+        if not person.gestureAt { person.gestureAt = Game.time + 3 + Math.random() * 14 }
+        if Game.time < person.gestureAt { continue }
+        person.gestureAt = Game.time + 9 + Math.random() * 18
+        let gestures = [..GESTURES, ..(scene.isOutdoors ? FROST_GESTURES : INDOOR_GESTURES)]
+        person.animation = gestures[Math.floor(Math.random() * gestures.length)]
     }
-    let how = {
-        stature: appearance.stature or 1,
-        shorter,
-        beforeJacket: Ruch.torsoFront(appearance, 0, 0.3) * (appearance.stature or 1),
-        handX: options.hands[0][0],
-        y: options.y,
-        angle: options.angle,
-        tempo: options.tempo or 2.4,
-        standingFor: 0,
-        phase: 0,
-    }
-    return (dt, isStanding) => Beings.sweep(person, broom, how, dt, isStanding)
 }
 /// Snow slides off the shovel; seen from nearby only.
 function tossSnowFromShovel(person) {
@@ -415,27 +295,14 @@ function tossSnowFromShovel(person) {
         )
     }
 }
-
-/// Clearing snow: the shovel slides over the ground ahead, lifts, dumps the snow aside and comes back. The lower hand holds
-/// halfway up the handle, the upper one near the end; during talk the shovel stands leaning on the ground. The prop is Furnishings.shovel:
-/// handle from (0, 0.3, 0.06) to (0, 1.35, -0.1). Returns a function called every frame.
-Ruch.shovelAway = (person, shovel) => {
-    let grip = (person.grip = { thing: shovel, hands: [shovelHandlePoint(0.68), shovelHandlePoint(0.93)] })
-    let appearance = PEOPLE[person.id]
-    let how = { stature: appearance.stature or 1, girth: appearance.girth or 1, standingFor: 0, phase: 0 }
-    return (dt, isStanding) => {
-        let heard = Beings.shovel(person, shovel, how, dt, isStanding)
-        grip.hands[0] = shovelHandlePoint(how.lowHand)
-        if heard == 1 {
-            Incidents.dz(
-                person.x,
-                person.y + 0.1,
-                person.z,
-                (moment, volume, recordings) => recordings.playBack("shovel", moment, volume, 0.6),
-                20
-            )
-        } else if heard == 2 {
-            tossSnowFromShovel(person)
-        }
-    }
-}
+/// What the animation of clearing snow calls: the blade scrapes the ground, the snow slides off it.
+afterLoad(() => Object.assign(Sequences.deeds, {
+    scrapesSnow: (person) => Incidents.dz(
+        person.x,
+        person.y + 0.1,
+        person.z,
+        (moment, volume, recordings) => recordings.playBack("shovel", moment, volume, 0.6),
+        20
+    ),
+    tossesSnow: tossSnowFromShovel,
+}))

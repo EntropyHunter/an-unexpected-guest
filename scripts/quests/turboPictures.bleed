@@ -7,41 +7,22 @@
 // wipe it, 2 no), showedVolgaToBoys, thirdPanel (what was in it), seenPanel, viewedVolga and
 // reportedVolga (what I have already seen), picturesInEpilogue (the end card), haggleNo (order of haggling).
 const TurboPictures = {
-    /// The series: [make, name, km/h, HP]. Number in the series = slot in the album; performance as in the „Motor” magazine.
-    CARS: [
-        ["p911", Texts.turboPictures.carNames.porsche911, 260, 300],
-        ["testa", Texts.turboPictures.carNames.testarossa, 290, 390],
-        ["count", Texts.turboPictures.carNames.countach, 295, 455],
-        ["delta", Texts.turboPictures.carNames.lanciaDelta, 215, 200],
-        ["m3", Texts.turboPictures.carNames.bmwM3, 235, 200],
-        ["m190", Texts.turboPictures.carNames.mercedes190e, 250, 235],
-        ["quat", Texts.turboPictures.carNames.audiQuattro, 222, 200],
-        ["sierra", Texts.turboPictures.carNames.sierraCosworth, 240, 204],
-        ["golf", Texts.turboPictures.carNames.golfGti, 191, 112],
-        ["rx7", Texts.turboPictures.carNames.mazdaRx7, 240, 200],
-        ["vette", Texts.turboPictures.carNames.corvette, 245, 245],
-        ["must", Texts.turboPictures.carNames.mustang, 200, 325],
-        ["p205", Texts.turboPictures.carNames.peugeot205Gti, 206, 130],
-        ["r5", Texts.turboPictures.carNames.renault5Turbo, 204, 120],
-        ["xjs", Texts.turboPictures.carNames.jaguarXjS, 240, 295],
-        ["alfa", Texts.turboPictures.carNames.alfa75, 220, 188]
-    ],
-    /// Only Grzesiek has these.
-    RARE: ["p911", "testa", "count"],
     /// The car's number in the series counted from zero; –1 when the picture isn't from the series (volga, comic).
-    carNo: (carMake) => TurboPictures.CARS.findIndex((car) => car[0] == carMake),
+    carNo: (carMake) => TurboData.cars.findIndex((car) => car.make == carMake),
     /// The car's name to show to the player.
     title: (carMake) => (
         carMake == "wolga"
             ? Texts.turboPictures.nameWithoutNo.oneWithoutNo
-            : (TurboPictures.CARS[TurboPictures.carNo(carMake)] or [])[1]
+            : TurboPictures.nameOf(TurboData.cars[TurboPictures.carNo(carMake)])
     ),
+    /// The name of a car of the series, if there is such a car.
+    nameOf: (car) => car ? textOf(car.name) : none,
     /// How many copies of the given picture Tomek has.
     howManyIHave: (carMake) => (State.flags.tomekPictures or {})[carMake] or 0,
     /// How many different cars of the series Tomek has (0–16).
     function fromSeriesCount() {
         let mine = State.flags.tomekPictures
-        return mine ? self.CARS.filter((car) => mine[car[0]]).length : 0
+        return mine ? TurboData.cars.filter((car) => mine[car.make]).length : 0
     },
     /// As above, with the volga picture.
     function totalWithVolga() {
@@ -1034,7 +1015,7 @@ const TurboPictures = {
         let gpu = TurboPictures.newCanvas(144, 100)
         let canvasSurface = gpu.getContext("2d")
         let i = TurboPictures.carNo(carMake)
-        let car = TurboPictures.CARS[i]
+        let car = TurboData.cars[i]
         let scaling = 124 / Math.max(SILHOUETTES[carMake].length, 400)
         paper(canvasSurface, 144, 100)
         canvasSurface.save()
@@ -1055,10 +1036,10 @@ const TurboPictures = {
         rectangle(canvasSurface, SILHOUETTES[carMake].paintwork, 5, 77, 21, 18)
         rectangle(canvasSurface, "rgba(0,0,0,.35)", 5, 77, 21, 18)
         Machines.write(canvasSurface, i + 1, 16, 81, "#ffffff", 2, "c")
-        Machines.write(canvasSurface, car[1], 30, 79, "#f8e07a", 1)
+        Machines.write(canvasSurface, TurboPictures.nameOf(car), 30, 79, "#f8e07a", 1)
         Machines.write(
             canvasSurface,
-            insert(Texts.turboPictures.statsOnCard.speed, { x: car[2] }),
+            insert(Texts.turboPictures.statsOnCard.speed, { x: car.speed }),
             30,
             88,
             "#f0ece0",
@@ -1066,7 +1047,7 @@ const TurboPictures = {
         )
         Machines.write(
             canvasSurface,
-            insert(Texts.turboPictures.statsOnCard.power, { x: car[3] }),
+            insert(Texts.turboPictures.statsOnCard.power, { x: car.power }),
             136,
             88,
             "#f0ece0",
@@ -2435,7 +2416,7 @@ const TurboPictures = {
         let flags = State.flags
         let episode = Game.playthroughNo
         // album pages: sixteen makes, and after them the comic („kom”) and the volga, if Tomek has them
-        let sidesList = TurboPictures.CARS.map((car) => car[0])
+        let sidesList = TurboData.cars.map((car) => car.make)
         if flags.foundComic { sidesList.push("kom") }
         if flags.volgaPicture { sidesList.push("wolga") }
         let firstOwned = sidesList.find((carMake) => TurboPictures.howManyIHave(carMake))
@@ -2567,101 +2548,11 @@ const TurboPictures = {
     }
 
     // ---------- what lies where ----------
-    /// Spot: [car, scene, x, y, z, turn, tilt, caption, sentence].
-    let LYING = {
-        gar: [
-            "golf",
-            "yard",
-            40.3,
-            1.105,
-            35.835,
-            PI,
-            PI / 2,
-            Texts.turboPictures.golfBehindLatch.caption,
-            Texts.turboPictures.golfBehindLatch.sentence
-        ],
-        kla: [
-            "p205",
-            "stairwell",
-            1.62,
-            7.956,
-            5.715,
-            PI + 0.3,
-            0,
-            Texts.turboPictures.peugeotOnSill.caption,
-            Texts.turboPictures.peugeotOnSill.sentence
-        ],
-        piw: [
-            "xjs",
-            "basement",
-            6.685,
-            1.02,
-            4.99,
-            PI - 0.85,
-            PI / 2,
-            Texts.turboPictures.jaguarBetweenPlanks.caption,
-            Texts.turboPictures.jaguarBetweenPlanks.sentence
-        ],
-        skl: [
-            "r5",
-            "shop",
-            4.02,
-            0.804,
-            5.62,
-            PI - 0.25,
-            0,
-            Texts.turboPictures.renaultOnTable.caption,
-            Texts.turboPictures.renaultOnTable.sentence
-        ],
-        knows: [
-            "rx7",
-            "highRise",
-            4.86,
-            0.824,
-            2.1,
-            -PI / 2 + 0.2,
-            0,
-            Texts.turboPictures.mazdaOnRadiator.caption,
-            Texts.turboPictures.mazdaOnRadiator.sentence
-        ],
-        startPos: [
-            "quat",
-            "waitingRoom",
-            4.55,
-            0.464,
-            2.86,
-            PI + 0.35,
-            0,
-            Texts.turboPictures.audiOnBench.caption,
-            Texts.turboPictures.audiOnBench.sentence
-        ],
-        bud: [
-            "sierra",
-            "north",
-            9.28,
-            0.904,
-            -110.7,
-            0.2,
-            0,
-            Texts.turboPictures.sierraInBooth.caption,
-            Texts.turboPictures.sierraInBooth.sentence
-        ],
-        zukVan: [
-            "must",
-            "beyondTracks",
-            -20.231,
-            1.363,
-            16.147,
-            0.6,
-            0.773,
-            Texts.turboPictures.mustangOnPane.caption,
-            Texts.turboPictures.mustangOnPane.sentence
-        ],
-    }
     /// Picking up a lying picture: Tomek's sentence, the picture before the eyes and the counter.
     let pickUpPicture = task (spot) => {
         let flags = State.flags
-        let [carMake, _pomin, _pomin2, _pomin3, _pomin4, _pomin5, _pomin6, _pomin7, sentence] = LYING[spot]
+        let carMake = TurboData.lying[spot].make
+        let sentence = textOf(TurboData.lying[spot].thought)
         wait for actOut(Talks.turboPictures.pickUpPicture, {
             giveTomekPicture: () => {
                 (flags.pickedUpPictures or (flags.pickedUpPictures = {}))[spot] = 1
@@ -2675,7 +2566,10 @@ const TurboPictures = {
             fromSeriesCount: () => TurboPictures.fromSeriesCount(),
         })
     }
-    for [spot, [carMake, sceneName, x, y, z, rotation, tilting, caption]] in Object.entries(LYING) {
+    for [spot, picture] in Object.entries(TurboData.lying) {
+        let { make: carMake, scene: sceneName, turn: rotation, tilt: tilting } = picture
+        let [x, y, z] = picture.at
+        let caption = textOf(picture.caption)
         appendToScene(sceneName, (scene) => {
             let exists = () => (
                 State.stage >= 1 and State.stage < 5 and not (State.flags.pickedUpPictures or {})[spot]
@@ -2893,46 +2787,9 @@ const TurboPictures = {
         freckles: 1,
     })
     personFace("ob_gM", { hairColor: "#d0a860", blush: 0.95, fringe: 48, eyes: 4.8, nose: 1 })
-    Object.assign(PEOPLE, {
-        ob_grzes: {
-            face: "ob_gG",
-            coat: "kurtkar",
-            legs: "dzins",
-            hat: "uszanka",
-            sleeve: "#a83a34",
-            stature: 0.84,
-        },
-        ob_mac: {
-            face: "ob_gM",
-            coat: "kurtkaj",
-            legs: "trousers2",
-            hat: "pompon",
-            hatColor: "#d8b43a",
-            sleeve: "#4f7a3a",
-            stature: 0.64,
-            headScale: 1.18,
-            girth: 1.12,
-        },
-    })
-    Object.assign(VOICE_PITCH, { Grzesiek: 262, Maciuś: 341 })
-    Object.assign(FACES, { Grzesiek: "ob_grzes", Maciuś: "ob_mac" })
     let GRZESIEK = Texts.turboPictures.grzesiekName.grzesiek
     let MACIUS = Texts.turboPictures.maciusName.macius
-    /// The boys' pictures at the start of the game: make and number of copies.
-    let SPARE = {
-        count: 1,
-        testa: 1,
-        p911: 1,
-        golf: 2,
-        r5: 1,
-        p205: 1,
-        delta: 1,
-        m3: 1,
-        m190: 1,
-        vette: 1,
-        alfa: 1,
-    }
-    TurboPictures.boysPictures = () => State.flags.boysPictures or (State.flags.boysPictures = { ..SPARE })
+    TurboPictures.boysPictures = () => State.flags.boysPictures or (State.flags.boysPictures = { ..TurboData.boysStock })
     TurboPictures.boysHoldCount = () => Object.values(
         TurboPictures.boysPictures()
     ).reduce((sum, count) => sum + count, 0)
@@ -2972,76 +2829,10 @@ const TurboPictures = {
         return {
             duplicates,
             only: only.sort(
-                (first, second) => TurboPictures.RARE.includes(first) - TurboPictures.RARE.includes(second)
+                (first, second) => TurboData.rare.includes(first) - TurboData.rare.includes(second)
             ),
         }
     }
-    /// The talk about each of the three rare cars: lines and the price demanded.
-    let RARE_HAGGLE = {
-        count: [
-            [
-                [GRZESIEK, Texts.turboPictures.haggleCountach.wantsThree],
-                [MACIUS, Texts.turboPictures.haggleCountach.wantedOneYesterday],
-                [GRZESIEK, Texts.turboPictures.haggleCountach.wasDirtyYesterday]
-            ],
-            Texts.turboPictures.haggleCountach.twoAndIWipe
-        ],
-        testa: [
-            [
-                Texts.turboPictures.haggleTestarossa.isBent,
-                [GRZESIEK, Texts.turboPictures.haggleTestarossa.thatIsSideline],
-                [MACIUS, Texts.turboPictures.haggleTestarossa.iSatOnIt]
-            ],
-            Texts.turboPictures.haggleTestarossa.twoForLine
-        ],
-        p911: [
-            [
-                [MACIUS, Texts.turboPictures.hagglePorsche.sisterKissedIt],
-                [GRZESIEK, Texts.turboPictures.hagglePorsche.thatRaisesPrice],
-                Texts.turboPictures.hagglePorsche.probablyLowersIt
-            ],
-            Texts.turboPictures.hagglePorsche.twoDespiteMark
-        ],
-    }
-    /// Ordinary haggles, in turn at each trade: lines and the question what Tomek gives.
-    let HAGGLES = [
-        [
-            [
-                Texts.turboPictures.plainHaggles.oneForOne,
-                [GRZESIEK, Texts.turboPictures.plainHaggles.mineHasMoreHorsepower],
-                Texts.turboPictures.plainHaggles.mineHasFewerCreases
-            ],
-            Texts.turboPictures.plainHaggles.okWhatYouGive
-        ],
-        [
-            [
-                [GRZESIEK, Texts.turboPictures.plainHaggles.thisOneIsRare],
-                [MACIUS, Texts.turboPictures.plainHaggles.allWereOurs]
-            ],
-            Texts.turboPictures.plainHaggles.quietWhatYouGive
-        ],
-        [
-            [
-                [GRZESIEK, Texts.turboPictures.plainHaggles.smellSurcharge],
-                Texts.turboPictures.plainHaggles.noLongerSmells
-            ],
-            Texts.turboPictures.plainHaggles.owesSmell
-        ],
-        [
-            [
-                Texts.turboPictures.plainHaggles.youSaidYouHadNone,
-                [GRZESIEK, Texts.turboPictures.plainHaggles.didNotLikeThen]
-            ],
-            Texts.turboPictures.plainHaggles.likeNow
-        ],
-        [
-            [
-                [GRZESIEK, Texts.turboPictures.plainHaggles.givesWithPain],
-                [MACIUS, Texts.turboPictures.plainHaggles.saysThatOfEach]
-            ],
-            Texts.turboPictures.plainHaggles.eachHurts
-        ]
-    ]
     /// „obrazek”, „obrazki” or „obrazków”.
     let inflectPictures = (count) => (
         count == 1
@@ -3095,7 +2886,7 @@ const TurboPictures = {
                 .filter((carMake) => not self.howManyIHave(carMake))
                 .sort(
                     (first, second) => (
-                        self.RARE.includes(second) - self.RARE.includes(first) or
+                        TurboData.rare.includes(second) - TurboData.rare.includes(first) or
                         self.carNo(first) - self.carNo(second)
                     )
                 )
@@ -3130,24 +2921,30 @@ const TurboPictures = {
                     return
                 }
             }
-            let isRare = self.RARE.includes(chosen)
+            let isRare = TurboData.rare.includes(chosen)
             let wantedCount = isRare ? 2 : 1
             let haggle =
                 isRare
-                    ? RARE_HAGGLE[chosen]
-                    : HAGGLES[(flags.haggleNo = (flags.haggleNo or 0) + 1; flags.haggleNo - 1) %
-                        HAGGLES.length]
+                    ? TurboData.rareHaggles[chosen]
+                    : TurboData.haggles[(flags.haggleNo = (flags.haggleNo or 0) + 1; flags.haggleNo - 1) %
+                        TurboData.haggles.length]
+            let lines = haggle.lines.map(
+                (line) => typeof(line) == "string"
+                    ? textOf(line)
+                    : [line[0] == "grzesiek" ? GRZESIEK : MACIUS, textOf(line[1])]
+            )
+            let question = textOf(haggle.question)
             if self.totalCount() < wantedCount {
-                return dialog(..haggle[0], [
+                return dialog(..lines, [
                     GRZESIEK,
                     insert(Texts.turboPictures.exchangeSwap.andYouHaveTooFew, {
-                        x: haggle[1].split(".")[0],
+                        x: question.split(".")[0],
                         x2: self.totalCount() ? "jeden" : Texts.turboPictures.exchangeSwap.emptyHands,
                     })
                 ])
             }
-            wait for dialog(..haggle[0])
-            let givenAway = wait for chooseMine(wantedCount, haggle[1])
+            wait for dialog(..lines)
+            let givenAway = wait for chooseMine(wantedCount, question)
             if not givenAway {
                 return say(GRZESIEK, takeText(Texts.turboPictures.exchangeSwap.sinceMindChange, "obRoz"))
             }
@@ -4007,7 +3804,7 @@ const TurboPictures = {
             let isLayingRare = (flags.slapGamesWon or 0) >= 2
             let usually = expandToPieces(
                 self.boysPictures(),
-                (carMake) => isLayingRare or not self.RARE.includes(carMake)
+                (carMake) => isLayingRare or not TurboData.rare.includes(carMake)
             )
             let pool = usually.length >= count ? usually : expandToPieces(self.boysPictures())
             let stake = []
@@ -4064,9 +3861,9 @@ const TurboPictures = {
             let its = self.grzesiekStake(mine.length)
             wait for dialog([
                 GRZESIEK,
-                its.some((carMake) => self.RARE.includes(carMake))
+                its.some((carMake) => TurboData.rare.includes(carMake))
                     ? insert(Texts.turboPictures.slapGame.laysRare, {
-                        title: self.title(its.find((carMake) => self.RARE.includes(carMake))),
+                        title: self.title(its.find((carMake) => TurboData.rare.includes(carMake))),
                     })
                     : its.length > 1
                         ? insert(Texts.turboPictures.slapGame.laysSeveral, {

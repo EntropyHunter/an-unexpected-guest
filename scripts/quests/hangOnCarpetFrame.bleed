@@ -3,18 +3,6 @@
 // Flags: clearedCarpetFrames ({ 'trzepak:etap': 1 }), queueStageFromHang (how many times the queue has moved),
 // manHoldsPlace, iciclesUnderFrame (how many icicles under which balcony), hangRecord, collectedNetBag.
 
-PEOPLE.hang_man = {
-    face: "gKosc",
-    coat: "jesionka",
-    legs: "trousers2",
-    skirt: 0.5,
-    hat: "uszanka",
-    sleeve: "#4a4238",
-    stature: 0.98,
-    withBag: 1,
-}
-Object.assign(FACES, { "Ostatni w kolejce": "hang_man" })
-VOICE_PITCH["Ostatni w kolejce"] = 110
 
 /// A new second of dangling: a number on the screen, and after the eighth a heartbeat and ever faster breathing.
 function countSecond(droop, screenView, previousSecond) {
@@ -32,8 +20,8 @@ function countSecond(droop, screenView, previousSecond) {
 
 /// Tomek hangs facing the side of the pipe where the balcony is.
 function turnToBalcony(carpetFrame, tubeX, tubeZ, balconyX, balconyZ, droop) {
-    let forwardX = Math.sin(carpetFrame[3])
-    let forwardZ = Math.cos(carpetFrame[3])
+    let forwardX = Math.sin(carpetFrame.turn)
+    let forwardZ = Math.cos(carpetFrame.turn)
     let whichSide = (balconyX - tubeX) * forwardX + (balconyZ - tubeZ) * forwardZ > 0 ? 1 : -1
     droop.yaw = Math.atan2(forwardX * whichSide, -forwardZ * whichSide)
     droop.initialYaw = droop.yaw
@@ -42,29 +30,18 @@ function turnToBalcony(carpetFrame, tubeX, tubeZ, balconyX, balconyZ, droop) {
 }
 
 const Dangle = {
-    /// [scene, carpet frame: x, z, rotation, center of the first floor balcony: x, z, rotation]
-    CARPET_FRAMES: [
-        ["yard", 8, 22, 0.15, 3, 0.62, 0],
-        ["yard", 65, 74.6, PI / 2, 60.02, 77.5, PI / 2],
-        ["railStation", 151, 37, 0.1, 151, 20.62, 0],
-        ["north", -14, -19, 0.12, -15, -11.77, PI],
-        ["north", 50, -140, PI, 50.5, -149.38, 0]
-    ],
+    /// Carpet frames with a balcony above them (data/hangOnCarpetFrame.json): scene, at [x, z] and turn of the frame,
+    /// balcony [x, z] (the center of the first floor balcony) and balconyTurn.
+    CARPET_FRAMES: HangData.frames,
     currentOne: null,
     /// Height of the underside of the balcony on which the queue stands.
     CEILING: 4.09,
     /// The number of the playthrough in which a dangle is going on; does not allow starting a second one.
     busyPlaythrough: -1,
     /// Who stands at which dangle; hang_man keeps to the queue until he reaches the counter.
-    WHO_STANDS: [
-        [],
-        ["woman1", "fellow", "woman2", "hang_man"],
-        ["fellow", "woman2", "hang_man", "sleepyhead"],
-        ["woman2", "hang_man", "sleepyhead"],
-        ["hang_man", "sleepyhead"]
-    ],
+    WHO_STANDS: HangData.whoStands,
     /// How far from the center of the balcony the successive people stand.
-    QUEUE_SPOTS: [-0.5, 0.06, 0.62, 1.16],
+    QUEUE_SPOTS: HangData.queueSpots,
     /// Dangle key: carpet frame number and game stage.
     hangKey: (i) => i + ":" + Math.floor(State.stage),
     /// Dangle overlay: reddening edges, a seconds counter and a hint. Created at the first dangle.
@@ -79,7 +56,9 @@ const Dangle = {
     },
     /// A spot under the balcony: how many metres along the wall and how many out from it.
     function spotUnderBalcony(which, along, inward) {
-        let [_pomin, _pomin2, _pomin3, _pomin4, x, z, angle] = self.CARPET_FRAMES[which]
+        let frame = self.CARPET_FRAMES[which]
+        let [x, z] = frame.balcony
+        let angle = frame.balconyTurn
         let cosine = Math.cos(angle)
         let sine = Math.sin(angle)
         return [x + cosine * along + sine * inward, z - sine * along + cosine * inward]
@@ -127,12 +106,12 @@ const Dangle = {
     },
     /// Sets the dangle state and hooks up controls: mouse, touch and keys.
     function prepareHang(which, freshOne, playthroughNo, flags, carpetFrame, player) {
-        let cosine = Math.cos(carpetFrame[3])
-        let sine = Math.sin(carpetFrame[3])
+        let cosine = Math.cos(carpetFrame.turn)
+        let sine = Math.sin(carpetFrame.turn)
         Game.lock += 1
         let screenView = self.prepareScreen()
-        let tubeX = carpetFrame[1] + cosine * 0.65
-        let tubeZ = carpetFrame[2] - sine * 0.65
+        let tubeX = carpetFrame.at[0] + cosine * 0.65
+        let tubeZ = carpetFrame.at[1] - sine * 0.65
         let touchX = 0
         let touchY = 0
         let fingerPath = 0
@@ -628,9 +607,9 @@ function addNetBagAndNote(carpetFrame, scene, cosine, sine, x, z) {
         }
     )
     scene.look(
-        carpetFrame[1] - cosine * 0.5,
+        carpetFrame.at[0] - cosine * 0.5,
         1.6,
-        carpetFrame[2] + sine * 0.5,
+        carpetFrame.at[1] + sine * 0.5,
         Texts.hangOnCarpetFrame.onCarpetFrame.noteOnCarpetFrame,
         () => [
             Texts.hangOnCarpetFrame.onCarpetFrame.outOfStock,
@@ -644,11 +623,11 @@ function addNetBagAndNote(carpetFrame, scene, cosine, sine, x, z) {
 
 // By each carpet frame: a spot for dangling, and under the balcony a hidden queue, counter and icicles.
 Dangle.CARPET_FRAMES.forEach(
-    (carpetFrame, which) => appendToScene(carpetFrame[0], (scene) => {
-        let cosine = Math.cos(carpetFrame[3])
-        let sine = Math.sin(carpetFrame[3])
-        let x = carpetFrame[1] + cosine * 0.75
-        let z = carpetFrame[2] - sine * 0.75
+    (carpetFrame, which) => appendToScene(carpetFrame.scene, (scene) => {
+        let cosine = Math.cos(carpetFrame.turn)
+        let sine = Math.sin(carpetFrame.turn)
+        let x = carpetFrame.at[0] + cosine * 0.75
+        let z = carpetFrame.at[1] - sine * 0.75
         let isHangingHere = () => (
             Dangle.currentOne and Dangle.currentOne.number == which and Dangle.currentOne.isThereQueue
         )
@@ -676,7 +655,7 @@ Dangle.CARPET_FRAMES.forEach(
                 ),
             }
         )
-        let facingCounter = Math.atan2(-Math.cos(carpetFrame[6]), Math.sin(carpetFrame[6]))
+        let facingCounter = Math.atan2(-Math.cos(carpetFrame.balconyTurn), Math.sin(carpetFrame.balconyTurn))
         let addHanger = (who, along, inward, rotation, isVisible) => {
             let [personX, personZ] = Dangle.spotUnderBalcony(which, along, inward)
             return scene.addCharacter(who, personX, Dangle.CEILING, personZ, rotation, {
@@ -699,7 +678,7 @@ Dangle.CARPET_FRAMES.forEach(
             x: counterX,
             y: Dangle.CEILING,
             z: counterZ,
-            ry: carpetFrame[6],
+            ry: carpetFrame.balconyTurn,
             rz: PI,
             glowing: light,
             large: 1,

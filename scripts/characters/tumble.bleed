@@ -1,34 +1,33 @@
 // A tumble: whoever runs on ice, on a slippery street or downhill will fall over in the end. Fairly: first
 // a skid (arms up, side slips away), only then the ground. Whoever slows to a walk won't fall. Where it is gritted,
-// it isn't slippery. Wywrotka.legSplay = how much the legs splay (0..1).
+// it isn't slippery. How the skid and the falls look: data/sequences/player-*.json; when they come: data/tumble.json.
 
 /// The moment of impact: a jolt, snow in the air and a sound; the director's cat hears it too.
-function hitGround(fall, player, moment) {
-    if moment > 0.36 and not fall.hasHit {
-        fall.hasHit = 1
-        Incidents.jolted(0.3)
-        Incidents.scatterParticles(player.x, player.y + 0.1, player.z, fall.onSlippery ? 9 : 18, {
-            momentum: 1.5,
-            upwardToss: 0.9,
-            scaling: 0.8,
-            dx: fall.vx * 0.4,
-            dz: fall.vz * 0.4,
-        })
-        if Sound.on {
-            play("stuk_tepy", 0.9, { tempo: 0.9 })
-            play(fall.onSlippery ? "step_ice" : "step_snow", 1, { tempo: 0.6 })
-        }
-        if Director.someone {
-            Director.someone.goal = [player.x, player.z]
-            Director.someone.doesKnow = 1
-        }
+function hitGround() {
+    let fall = Tumble.ongoingFall
+    let player = Game.player
+    if not fall { return }
+    Incidents.jolted(0.3)
+    Incidents.scatterParticles(player.x, player.y + 0.1, player.z, fall.onSlippery ? 9 : 18, {
+        momentum: 1.5,
+        upwardToss: 0.9,
+        scaling: 0.8,
+        dx: fall.vx * 0.4,
+        dz: fall.vz * 0.4,
+    })
+    if Sound.on {
+        play("stuk_tepy", 0.9, { tempo: 0.9 })
+        play(fall.onSlippery ? "step_ice" : "step_snow", 1, { tempo: 0.6 })
+    }
+    if Director.someone {
+        Director.someone.goal = [player.x, player.z]
+        Director.someone.doesKnow = 1
     }
 }
 
 const Tumble = {
+    /// How much the legs splay, 0 to 1.
     legSplay: 0,
-    tiltSideways: 0,
-    lowering: 0,
     ongoingFall: null,
     didSlip: 0,
     previousTurn: 0,
@@ -66,14 +65,52 @@ const Tumble = {
             return
         }
         let onSlippery = self.isSlippery(player)
-        let stumble = Ride.balance(self, Game, Arms.speed, onSlippery, dt, TumbleData)
-        if stumble == 1 { self.slipOver(onSlippery) } else if stumble == 2 { self.startFall(onSlippery, self.drop) }
+        let drop = self.dropAhead()
+        self.splayLegs(onSlippery, drop, dt)
+        if self.legSplay >= 1 { return self.startFall(onSlippery, drop) }
+        if self.legSplay < TumbleData.steady { self.didSlip = 0 }
+        if self.legSplay > TumbleData.slipAt and not self.didSlip {
+            self.didSlip = 1
+            self.slipOver(onSlippery)
+        }
+    },
+    /// How steeply down it is just ahead, in the direction of the run.
+    function dropAhead() {
+        let player = Game.player
+        let speed = distance(Game.speedX or 0, Game.speedZ or 0)
+        if speed < 0.5 { return 0 }
+        let reach = 0.7
+        let ground = Game.scene.floorY(
+            player.x + (Game.speedX / speed) * reach,
+            player.z + (Game.speedZ / speed) * reach,
+            player.y
+        )
+        return ground ? clamp((player.y - ground.y) / reach, 0, 0.6) : 0
+    },
+    /// Running on ice, downhill and turning sharply splays the legs; walking and firm ground gather them.
+    function splayLegs(onSlippery, drop, dt) {
+        let how = TumbleData
+        let turned = Math.abs(((Game.player.yaw - self.previousTurn + PI * 5) % FULL_TURN) - PI) / dt
+        self.previousTurn = Game.player.yaw
+        let more
+        if Arms.speed < how.slowest {
+            more = -how.recoverSlow
+        } else if not onSlippery and drop < how.gentle {
+            more = -how.recoverFirm
+        } else {
+            more = Math.max(0, drop - how.slopeFrom) * (onSlippery ? how.slopeOnIce : how.slope)
+            if onSlippery { more += how.onIce }
+            if onSlippery or drop > how.steep { more += Math.min(how.hardestTurn, turned) * how.turning }
+            if self.didSlip { more *= how.afterSlip }
+            if Game.time - self.fallMoment < how.wary { more *= how.afterFall }
+        }
+        self.legSplay = clamp(self.legSplay + more * dt, 0, 1)
     },
     /// A warning before the fall: arms up, side slips away, and Tomek says something.
     function slipOver(onSlippery) {
         let player = Game.player
         let whichSide = Math.random() < 0.5 ? -1 : 1
-        if not Arms.action { Arms.gesture("waves", 1.25, { whichSide: whichSide }) }
+        if not Arms.action { Sequences.animate("player-skids", whichSide) }
         Game.speedX += Math.cos(player.yaw) * whichSide * 1.3
         Game.speedZ += Math.sin(player.yaw) * whichSide * 1.3
         Incidents.jolted(0.12)
@@ -102,64 +139,58 @@ const Tumble = {
         self.fallMoment = Game.time
         Game.lock += 1
         Arms.action = null
-        self.ongoingFall = {
+        let forward = not onSlippery or drop > 0.15
+        let fall = (self.ongoingFall = {
             time: 0,
-            lastingTime: TumbleData.lastingTime,
-            forward: not onSlippery or drop > 0.15,
-            whichSide: Math.random() < 0.5 ? -1 : 1,
             vx: Game.speedX or 0,
             vz: Game.speedZ or 0,
-            initialLean: player.pitch,
+            pitchBefore: player.pitch,
             onSlippery: onSlippery,
             scene: Game.scene,
-        }
-        Arms.gesture("pad", 2.2, { forward: self.ongoingFall.forward })
+        })
+        Sequences.animate(forward ? "player-fallsForward" : "player-fallsBackward", Math.random() < 0.5 ? -1 : 1).then(
+            () => self.getUp(fall)
+        )
         State.flags.tumbleCount = (State.flags.tumbleCount or 0) + 1
         State.flags.lastTumbleTime = State.time or 1
         if Sound.on { play("skrobanie", 0.7, { tempo: onSlippery ? 1.35 : 1, length: 0.5, decaying: 0.2 }) }
     },
-    /// The course of the fall: the camera flies down, the body slides on with momentum, then Tomek gets up and regains control.
+    /// During the fall the body slides on with its momentum; the animation does the rest.
     function keepTumbling(dt) {
         let fall = self.ongoingFall
         let player = Game.player
-        let scene = Game.scene
-        if fall.scene != scene {
-            self.ongoingFall = null
-            self.tiltSideways = (self.lowering = 0)
-            Game.lock = Math.max(0, Game.lock - 1)
-            return
+        if fall.scene != Game.scene {
+            Sequences.endAnimation()
+            return self.getUp(fall)
         }
-        Ride.fall(self, player, dt, TumbleData, stepWithCollisions)
-        let moment = fall.time
-        if distance(fall.vx, fall.vz) > 0.15 {
-            if moment > 0.4 and Math.random() < dt * 22 {
-                Incidents.scatterParticles(player.x, player.y + 0.08, player.z, 2, {
-                    momentum: 0.7,
-                    upwardToss: 0.7,
-                    lifetime: 0.7,
-                    scaling: 0.6,
-                    dx: fall.vx * 0.3,
-                    dz: fall.vz * 0.3,
-                })
-            }
+        fall.time += dt
+        let isLying = fall.time > TumbleData.down
+        let friction = not isLying ? TumbleData.slideInAir : fall.onSlippery ? TumbleData.slideOnIce : TumbleData.slide
+        fall.vx *= Math.exp(-dt * friction)
+        fall.vz *= Math.exp(-dt * friction)
+        if distance(fall.vx, fall.vz) < 0.15 { return }
+        stepWithCollisions(player, fall.scene, fall.vx * dt, fall.vz * dt)
+        if isLying and Math.random() < dt * 22 {
+            Incidents.scatterParticles(player.x, player.y + 0.08, player.z, 2, {
+                momentum: 0.7,
+                upwardToss: 0.7,
+                lifetime: 0.7,
+                scaling: 0.6,
+                dx: fall.vx * 0.3,
+                dz: fall.vz * 0.3,
+            })
         }
-        hitGround(fall, player, moment)
-        if moment > 1.6 and not fall.isGettingUp {
-            fall.isGettingUp = 1
-            if Sound.on {
-                play("ubranie", 0.5)
-                play("step_snow", 0.5, { moment: Sound.timeNow + 0.5, tempo: 1.2 })
-            }
-        }
-        if moment >= fall.lastingTime {
-            self.ongoingFall = null
-            self.tiltSideways = (self.lowering = 0)
-            player.pitch = clamp(fall.initialLean, -0.6, 0.4)
-            Game.speedX = (Game.speedZ = 0)
-            Game.lock = Math.max(0, Game.lock - 1)
-            self.remarkOnFall(fall)
-            save()
-        }
+    },
+    /// The end of the fall: Tomek gets control back.
+    function getUp(fall) {
+        if self.ongoingFall != fall { return }
+        self.ongoingFall = null
+        Game.lock = Math.max(0, Game.lock - 1)
+        if fall.scene != Game.scene { return }
+        Game.player.pitch = clamp(fall.pitchBefore, -0.6, 0.4)
+        Game.speedX = (Game.speedZ = 0)
+        self.remarkOnFall(fall)
+        save()
     },
     // With witnesses one has to say something.
     function remarkOnFall(fall) {
@@ -198,52 +229,17 @@ const Tumble = {
             )
         }
     },
-    // The arms when you're falling: forward onto the snow or sideways, looking for a railing.
-    function drawArms(armPair, motion, indoors, light, lampsTint) {
-        let moment = motion.time
-        let pullOut = clamp(moment / 0.3, 0, 1) * (1 - clamp((moment - 1.5) / 0.6, 0, 1))
-        let tremor = Math.sin(moment * 19) * 0.02 * (moment < 0.4 ? 1 : 0)
-        for whichSide in [1, -1] {
-            if motion.forward {
-                armPair.palm(
-                    whichSide,
-                    [
-                        whichSide * lerp(0.34, 0.17, pullOut),
-                        lerp(-0.5, -0.2, pullOut) + tremor,
-                        lerp(-0.25, -0.42, pullOut)
-                    ],
-                    [1.0, whichSide * 0.15, 0],
-                    "openHand",
-                    indoors,
-                    light,
-                    lampsTint
-                )
-            } else {
-                armPair.palm(
-                    whichSide,
-                    [
-                        whichSide * lerp(0.34, 0.3, pullOut),
-                        lerp(-0.5, -0.12, pullOut) + tremor * whichSide,
-                        lerp(-0.25, -0.36, pullOut)
-                    ],
-                    [0.5, -whichSide * 0.5, whichSide * 0.5],
-                    "openHand",
-                    indoors,
-                    light,
-                    lampsTint
-                )
-            }
-        }
-    },
 }
 wrap story(dt) {
     next(dt)
     Tumble.step(dt)
 }
 afterLoad(() => {
+    Sequences.calls.hitsGround = hitGround
     wrap toMenu(..args) {
         Tumble.ongoingFall = null
-        Tumble.legSplay = (Tumble.lowering = (Tumble.tiltSideways = 0))
+        Tumble.legSplay = 0
+        Sequences.endAnimation()
         Tumble.fallMoment = -99
         return next(..args)
     }

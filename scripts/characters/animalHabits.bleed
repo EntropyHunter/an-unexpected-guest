@@ -1,0 +1,260 @@
+// What animals do by themselves: a mouse that dashes along a wall, a rat that runs off its food, cats, a dog waiting by
+// a shop and a dog out for a walk. Each function gives an animal its `thought`, put together from the steps of the engine:
+// `animal.to` (walk to a point), `animal.steer` (turn) and `animal.lookAt`. `cry(what)` is told what is heard.
+
+/// Counts `state[name]` down; true when the time is up.
+function runsOut(state, name, dt) {
+    state[name] -= dt
+    return state[name] < 0
+}
+/// The heading from one point to another.
+const headingTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z)
+/// Moves a value towards a goal, the quicker the bigger the tempo.
+const drawnTo = (value, goal, dt, tempo) => value + (goal - value) * Math.min(1, dt * tempo)
+
+const AnimalHabits = {
+    /// Waits in a hole until Tomek comes near one of its ways, and then dashes along it. settings: `routes` with
+    /// playerSpot [x, z, radius] and points [x, z, y]; chance, speed, hold (how often it stops), pause (seconds in the hole).
+    function runs(animal, settings, { condition, started, ended, cry }) {
+        let { chance = 1.4, speed = 1.9, hold = 0.4, pause = [22, 60], routes } = settings
+        let state = { hidden: Sound.randomly(1, 6), still: 0, patter: 0, point: 0 }
+        let way = null
+        let setOff = (route) => {
+            way = route.points
+            let [first, second] = way
+            state.point = 1
+            state.still = 0
+            animal.x = first[0]
+            animal.z = first[1]
+            animal.y = first[2] or 0
+            animal.yaw = Math.atan2(second[0] - first[0], second[1] - first[1])
+            animal.visible = 1
+            if Math.random() < 0.55 { setTimeout(() => cry("squeal"), 60) }
+            started?.()
+        }
+        animal.thought = (dt, player) => {
+            if not way {
+                if not runsOut(state, "hidden", dt) or (condition and not condition()) { return }
+                let route = routes.find(({ playerSpot: [x, z, near] }) => (
+                    distance(player.x - x, player.z - z) < near and Math.random() < dt * chance
+                ))
+                if route { setOff(route) }
+                return
+            }
+            let away = animal.dist(player)
+            if state.still > 0 {
+                state.still -= dt
+                animal.pose = "standing"
+                if away < 1.6 { state.still = 0 }
+                return
+            }
+            animal.pose = settings.cat ? "isRunning" : "isWalking"
+            if runsOut(state, "patter", dt) {
+                state.patter = 0.26
+                cry("patter")
+            }
+            let goal = way[state.point]
+            if not animal.to(goal[0], goal[1], speed * (away < 1.4 ? 1.35 : 1), dt, 14) { return }
+            animal.y = goal[2] or animal.y
+            state.point += 1
+            if state.point < way.length {
+                if Math.random() < hold { state.still = Sound.randomly(0.3, 1.3) }
+                return
+            }
+            animal.visible = 0
+            way = null
+            state.hidden = Sound.randomly(pause[0], pause[1])
+            ended?.()
+        }
+    },
+    /// Eats at `spot` [x, z, y], runs off along `way` when Tomek comes within `range` and comes back when he has gone.
+    function eats(animal, settings, { started, cry }) {
+        let { spot, way, range = 2.4 } = settings
+        let state = { hidden: 0, patter: 0 }
+        let doing = "eating"
+        let point = 0
+        let run = (goal, speed, dt, turnRate) => {
+            animal.pose = "isWalking"
+            if runsOut(state, "patter", dt) {
+                state.patter = 0.24
+                cry("patter")
+            }
+            if not animal.to(goal[0], goal[1], speed, dt, turnRate) { return false }
+            animal.y = goal[2] or 0
+            return true
+        }
+        animal.thought = (dt, player) => {
+            if doing == "eating" {
+                if animal.dist(player) > range { return }
+                doing = "fleeing"
+                point = 0
+                cry("squeal")
+                started?.()
+            } else if doing == "fleeing" {
+                if not run(way[point], 2.5, dt, 16) { return }
+                point += 1
+                if point < way.length { return }
+                animal.visible = 0
+                doing = "hiding"
+                state.hidden = Sound.randomly(25, 50)
+            } else if doing == "hiding" {
+                if not runsOut(state, "hidden", dt) or distance(player.x - spot[0], player.z - spot[1]) < range + 2.4 { return }
+                animal.visible = 1
+                doing = "returning"
+                point = way.length - 1
+            } else if run(point > 0 ? way[point - 1] : spot, 1.1, dt, 12) {
+                point -= 1
+                if point < 0 {
+                    animal.pose = "eats"
+                    doing = "eating"
+                }
+            }
+        }
+    },
+    /// A cat that sits or sleeps, looks at whoever comes near and sometimes meows. While `state.purr` lasts it purrs with
+    /// its eyes shut.
+    function rests(animal, state, cry) {
+        let isAsleep = animal.pose == "isLying"
+        state.untilMeow = Sound.randomly(5, 20)
+        animal.thought = (dt, player) => {
+            let away = animal.lookAt(player, dt, 3.2)
+            let isPurring = state.purr > 0
+            animal.blinkEye = not isPurring and (not isAsleep or away < 2.6) ? 1 : 0
+            if isPurring {
+                state.purr -= dt
+                animal.headTilt = Math.sin(animal.time * 3) * 0.14 - 0.1
+            }
+            if runsOut(state, "untilMeow", dt) {
+                state.untilMeow = Sound.randomly(16, 45)
+                if not isAsleep and away < 7 { cry("meow") }
+            }
+        }
+    },
+    /// Sleeps and opens an eye when somebody comes near.
+    function dozes(animal) {
+        animal.thought = (dt, player) => {
+            animal.blinkEye = animal.lookAt(player, dt, 3) < 2.4 ? 1 : 0
+        }
+    },
+    /// Sits on a wall and moves to its other end when somebody comes too close. settings: `ends` along x, `middle` and `z`.
+    function perches(animal, settings, cry) {
+        let [left, right] = settings.ends
+        let state = { untilMove: 5 }
+        let goal = animal.x
+        animal.thought = (dt, player) => {
+            let away = animal.lookAt(player, dt, 7)
+            let isTimeUp = runsOut(state, "untilMove", dt)
+            if animal.pose != "sits" {
+                if animal.to(goal, settings.z, animal.pose == "isRunning" ? 2.6 : 0.7, dt, 9) {
+                    animal.pose = "sits"
+                    state.untilMove = Sound.randomly(8, 22)
+                }
+            } else if isTimeUp or (away < 3.4 and state.untilMove < 4) {
+                goal = away >= 6 ? Sound.randomly(left, right) : player.x > settings.middle ? left : right
+                animal.pose = away < 3.4 ? "isRunning" : "isWalking"
+                if Math.random() < 0.5 { cry("meow") }
+            } else {
+                animal.steer(away < 7 ? headingTo(animal, player) : 0, dt, 2)
+            }
+        }
+    },
+    /// Waits for its master: sits, gets up and wags when somebody stands by it.
+    function waits(animal, cry) {
+        let state = { untilVoice: 4 }
+        let company = 0
+        animal.thought = (dt, player) => {
+            let away = animal.lookAt(player, dt, 4.5)
+            animal.wagging = drawnTo(animal.wagging, away < 3 ? 1 : 0, dt, 3)
+            company = away < 2 ? company + dt : 0
+            animal.pose = company > 0.5 ? "standing" : "sits"
+            animal.steer(away < 3 ? headingTo(animal, player) : animal.house, dt, 2)
+            if runsOut(state, "untilVoice", dt) {
+                state.untilVoice = Sound.randomly(9, 26)
+                if away < 15 { cry(Math.random() < 0.4 ? "whimper" : "bark") }
+            }
+        }
+    },
+    /// Out for a walk with its owner round `route`: runs ahead, stops at `posts`, and both stop when Tomek comes.
+    function walks(dog, owner, route, posts, cry) {
+        const REACH = 1.9
+        let state = { untilChange: 6, untilBark: 0 }
+        let point = 1
+        let business = null
+        // a taut leash keeps the dog near
+        let isHeldBack = () => {
+            let away = dog.dist(owner)
+            if away < REACH { return false }
+            dog.x = owner.x + ((dog.x - owner.x) / away) * REACH
+            dog.z = owner.z + ((dog.z - owner.z) / away) * REACH
+            return true
+        }
+        let findBusiness = () => {
+            let post = posts.find((p) => distance(p[0] - dog.x, p[1] - dog.z) < 2.6)
+            state.untilChange = Sound.randomly(2.6, 5)
+            if post {
+                let side = dog.x > post[0] ? 0.42 : -0.42
+                business = { x: post[0] + side, z: post[1] + 0.1, turn: side > 0 ? PI : 0 }
+            } else {
+                let angle = dog.yaw + Sound.randomly(-1, 1)
+                business = { x: dog.x + Math.sin(angle) * 0.5, z: dog.z + Math.cos(angle) * 0.5 }
+            }
+            business.pose = post and Math.random() < 0.7 ? "liftsLeg" : "sniffs"
+            if business.pose == "sniffs" { cry("sniff") }
+        }
+        let ownerStands = (heading) => {
+            owner.pose = "standing"
+            owner.home = heading
+        }
+        let goAlong = (dt) => {
+            let [x, z] = route[point]
+            if Beings.stride(owner, x, z, 0.92, dt, 3) { point = (point + 1) % route.length }
+            owner.home = owner.yaw
+            owner.pose = "isWalking"
+            // ahead of its owner, a bit now on the left, now on the right
+            let aside = Math.sin(dog.time * 0.5) * 0.5 + 0.15
+            let [c, s] = [Math.cos(owner.yaw), Math.sin(owner.yaw)]
+            let ahead = { x: owner.x + s * 1.35 + c * aside, z: owner.z + c * 1.35 - s * aside }
+            let behind = dog.dist(ahead)
+            dog.pose = behind > 0.12 ? "isWalking" : "standing"
+            if behind > 0.12 {
+                dog.to(ahead.x, ahead.z, Math.min(2.2, 0.55 + behind * 1.4), dt, 5)
+                isHeldBack()
+            }
+        }
+        dog.thought = (dt, player) => {
+            let away = dog.dist(player)
+            let fromOwner = distance(player.x - owner.x, player.z - owner.z)
+            let hasCompany = fromOwner < 1.7 or away < 1.1 or owner.looksAtPlayer > 0 or (Game.lock and fromOwner < 4)
+            dog.wagging = drawnTo(dog.wagging, away < 3.4 ? 1 : 0, dt, 3)
+            if runsOut(state, "untilBark", dt) and away < 5 {
+                state.untilBark = Sound.randomly(25, 60)
+                cry("bark")
+            }
+            if runsOut(state, "untilChange", dt) {
+                if business {
+                    business = null
+                    state.untilChange = Sound.randomly(7, 16)
+                } else if not hasCompany {
+                    findBusiness()
+                }
+            }
+            if hasCompany {
+                ownerStands(owner.yaw)
+                dog.pose = away < 1.5 ? "sits" : "standing"
+                dog.steer(headingTo(dog, player), dt, 3)
+                dog.lookAt(player, dt, 4)
+                state.untilChange = Math.max(state.untilChange, 1)
+                return
+            }
+            dog.lookAt(player, dt, 0)
+            if not business { return goAlong(dt) }
+            ownerStands(headingTo(owner, dog))
+            if dog.to(business.x, business.z, 0.9, dt, 9) or isHeldBack() {
+                dog.pose = business.pose
+                if business.pose == "liftsLeg" { dog.steer(business.turn, dt, 5) }
+            } else {
+                dog.pose = "isWalking"
+            }
+        }
+    },
+}
