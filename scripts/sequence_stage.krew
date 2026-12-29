@@ -14,6 +14,8 @@ const Sequences = {
     calls: {},
     /// People whose head a sequence turns.
     stared: [],
+    /// The name of the function that says a sequence is over before its end, by sequence.
+    endWhen: {},
     /// What each sequence was given by its script: points, calls and talk options.
     given: {},
     /// The playbacks that wait for a talk or a task of the game.
@@ -29,6 +31,7 @@ const Sequences = {
     // ---------- loading ----------
     function load(name, data) {
         Sequences.options[name] = data.shot
+        Sequences.endWhen[name] = data.endWhen
         Sequence.load(name, data)
         Sequences.decodeAll(data)
     },
@@ -69,10 +72,10 @@ const Sequences = {
 
     // ---------- sound ----------
     function output(kind) {
-        if kind != "music" { return Sound.output }
+        if kind != "music" { return Sound.exit }
         if not Sequences.musicGain {
             Sequences.musicGain = Sound.context.createGain()
-            Sequences.musicGain.connect(Sound.output)
+            Sequences.musicGain.connect(Sound.musicBus)
         }
         return Sequences.musicGain
     },
@@ -216,6 +219,7 @@ const Sequences = {
         }
         if values.turn != none { person.yaw = person.home = values.turn }
         if values.pose { person.pose = values.pose }
+        if values.visible != none { person.visible = values.visible }
         if values.lookAt { Sequences.lookAt(person, values.lookAt) }
     },
     /// Turns the head to a point; their own glances stay away until the sequence ends.
@@ -265,7 +269,10 @@ const Sequences = {
     /// A place of a key that only the game knows, as numbers: {of: a name, add}, {first: [places], sees: place}.
     function place(spot) {
         if Array.isArray(spot) { return spot }
-        if spot.first { return Shots.freeFrame(spot.first.map(Sequences.place), Sequences.place(spot.sees)) }
+        if spot.first {
+            let chosen = Shots.freeFrame(spot.first.map(Sequences.place), Sequences.place(spot.sees))
+            return spot.add ? chosen.map((value, i) => value + spot.add[i]) : chosen
+        }
         let player = Game.player
         let camera = Game.camera
         if spot.of == "fov" { return [camera.fov * 180 / PI] }
@@ -279,7 +286,7 @@ const Sequences = {
             let reach = far * Math.cos(camera.pitch)
             base = [camera.x + Math.sin(camera.yaw) * reach, camera.y + Math.sin(camera.pitch) * far, camera.z - Math.cos(camera.yaw) * reach]
         } else {
-            let named = (Sequences.current.points or {})[spot.of]
+            let named = (Sequences.current.points or {})[spot.of] or Sequences.thing(spot.of)
             if typeof(named) == "function" { named = named() }
             if not named { return none }
             base = Array.isArray(named) ? named : [named.x, named.y, named.z]
@@ -287,6 +294,11 @@ const Sequences = {
         let found = spot.add ? base.map((value, i) => value + spot.add[i]) : base
         if spot.height != none { found = [found[0], spot.height, found[2]] }
         return found
+    },
+    /// A reference picked in the editor that the script does not give: Tomek, a person or a thing of the scene.
+    function thing(name) {
+        if name == "tomek" { return Game.player }
+        return Sequences.personNamed(name) or Game.scene.movables?.[name] or Game.scene[name]
     },
     /// A talk of the talk files by its id, e.g. "turon.sceneWithBolek.applause". Time waits for its end.
     function talk(handle, id) {
@@ -369,6 +381,14 @@ const Sequences = {
         Game.lock = Math.max(0, Game.lock - 1)
         document.body.classList.remove("kadr")
     },
+    /// Ends the running shot when the script says it is over.
+    function askOver(name) {
+        let over = (Sequences.current.calls or {})[Sequences.endWhen[name]]
+        if not over or not over() { return }
+        Sequences.inShot = null
+        Sequences.busy = {}
+        Sequence.stop(name)
+    },
     /// Each frame, just before the picture. E, space and a click skip when no line waits for them.
     function frame() {
         // a shot thrown away by the game (another scene, a loaded save) takes its sequence with it
@@ -378,6 +398,7 @@ const Sequences = {
             Sequences.busy = {}
             Sequence.stop(name)
         }
+        if Sequences.inShot { Sequences.askOver(Sequences.inShot.name) }
         let shot = Shots.z
         // a shot offers skipping only after a moment, and never while a talk holds the sequence
         if Sequences.skippable and not nextLine and not Object.keys(Sequences.busy).length and (not shot or shot.time > 0.5) {
