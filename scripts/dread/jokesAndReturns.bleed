@@ -38,10 +38,7 @@ SCENES.adamName = {
         let tookCheesecake = 0
         let near = 0
         let disappointment = 0
-        let carriesCheesecake = () => {
-            carries(mrAdam, cheesecake, 0.1, 1.09, 0.36, 0, [[0.085, -0.005, 0], null])
-        }
-        mrAdam.armPair = [[-0.7, -0.95, -0.05], [-0.02, -0.1]]
+        Object.assign(mrAdam, { cake: cheesecake, animation: "person-offersCake" })
         mrAdam.tiltIt = 0.16
         Humor.door("n3", 1.7)
         // straightens up at every step, and then sees it's a child
@@ -56,7 +53,7 @@ SCENES.adamName = {
                         tookCheesecake = 1
                         cheesecake.visible = 0
                         door.what = [mrAdam]
-                        mrAdam.armPair = none
+                        mrAdam.animation = none
                     },
                 })
             },
@@ -70,11 +67,8 @@ SCENES.adamName = {
                     let targetLean = disappointment ? 0.13 : hearsSteps ? -0.05 : 0.17
                     mrAdam.tiltIt += clamp(targetLean - mrAdam.tiltIt, -dt * 0.5, dt * 0.5)
                     if not tookCheesecake {
-                        mrAdam.armPair = [
-                            [-0.7 - (hearsSteps and not disappointment ? 0.22 : 0), -0.95, -0.05],
-                            [-0.02, -0.1]
-                        ]
-                        carriesCheesecake()
+                        mrAdam.animation =
+                            hearsSteps and not disappointment ? "person-offersCakeEagerly" : "person-offersCake"
                     }
                     if distanceTo < 2.9 and dy < 1 { near = 1 }
                     return (near and (distanceTo > 4.4 or dy > 1.3)) or dy > 5
@@ -95,7 +89,7 @@ SCENES.adamName = {
             yield ..self.pause(1.6)
         }
         mrAdam.tiltIt = 0.05
-        if tookCheesecake { mrAdam.armPair = none }
+        if tookCheesecake { mrAdam.animation = none }
         Humor.game("dog_m", door.point(0, -1.5)[0], 0.4, door.point(0, -1.5)[1], 0.7, { tempo: 1.25 }, 12)
         self.speaks(
             "Żona pana Adama",
@@ -143,7 +137,7 @@ SCENES.slippers = {
                 neighborWoman.look = true
                 neighborWoman.pose = "standing"
                 neighborWoman.tiltIt = none
-                neighborWoman.armPair = none
+                neighborWoman.animation = none
                 neighborWoman.looksAtPlayer = 3
                 return actOut(Talks.mood.slippers.sevenPairs)
             },
@@ -184,11 +178,7 @@ SCENES.slippers = {
                         ) *
                         Math.min(1, dt * 5)
                     neighborWoman.home = neighborWoman.yaw
-                    neighborWoman.tiltIt = 0.3 + Math.sin(progress * PI) * 0.22
-                    neighborWoman.armPair = [
-                        [-0.75 - Math.sin(progress * PI) * 0.3, -0.25],
-                        [-0.95, -0.2]
-                    ]
+                    neighborWoman.animation = "person-setsOutSlippers"
                     Humor.raisedSlipper = progress < 0.5 ? whichPair : -1
                     return dy > 6
                 },
@@ -210,17 +200,17 @@ SCENES.slippers = {
             }
             yield ..self.pause(0.9)
             neighborWoman.pose = "crouches"
-            neighborWoman.armPair = [[-1.1, -0.3], [-1.1, -0.3]]
-            neighborWoman.tiltIt = 0.5
+            neighborWoman.tiltIt = none
+            neighborWoman.animation = "person-gathersSlippers"
             yield ..self.pause(0.6)
             Humor.slippersPutOut = 0
             Humor.game("ubranie", neighborWoman.x, door.y + 0.5, neighborWoman.z, 0.7, { tempo: 1.2 }, 8)
             neighborWoman.pose = "standing"
-            neighborWoman.tiltIt = 0.1
+            neighborWoman.animation = "person-straightensWithSlippers"
             yield ..self.pause(0.5)
         }
         neighborWoman.pose = "standing"
-        neighborWoman.armPair = none
+        neighborWoman.animation = none
         neighborWoman.yaw = (neighborWoman.home = door.direction + PI)
         neighborWoman.tiltIt = 0.05
         for let progress = 0; progress < 1; progress += ((yield)) * 1.8 {
@@ -242,7 +232,7 @@ generator manExitsWithTree(pan, placeTree) {
 
 /// Tomek and the man turn to the lift door.
 function turnAllToDoor(player, pan, atStart, turnToDoor, progress) {
-    player.yaw = atStart.yaw + turnToDoor * progress * progress * (3 - 2 * progress)
+    player.yaw = atStart.yaw + turnToDoor * smoothStep(0, 1, progress)
     player.pitch *= 0.94
     pan.yaw = lerp(0, PI, progress)
     pan.home = pan.yaw
@@ -320,14 +310,12 @@ SCENES.lift = {
         occupyLift(skit, scene, lift)
         Sequence.cue("click")
         let atStart = { x: player.x, z: player.z, yaw: player.yaw }
-        let turnToDoor = ((-atStart.yaw + PI * 5) % FULL_TURN) - PI
+        let turnToDoor = shortWay(atStart.yaw, 0)
         let setDoor = liftDoorSwitch(lift)
         let isTreeStanding = 0
         let placeTree = () => {
             if not isTreeStanding {
-                pan.armPair = [[-1.15, -0.7, -0.2], [-1.35, -0.55, 0.1]]
-                carries(pan, christmasTree, 0.08, 0.98, 0.34, 0, [[0, -0.12, 0], [0, 0.02, 0]])
-                christmasTree.rx = -0.12
+                Object.assign(pan, { tree: christmasTree, animation: "person-holdsChristmasTree" })
             } else {
                 Object.assign(christmasTree, {
                     x: pan.x - 0.42,
@@ -348,15 +336,15 @@ SCENES.lift = {
             placeTree()
         }
         pan.yaw = (pan.home = PI)
-        pan.armPair = [[-0.05, -0.12], [-0.75, -0.5, -0.5]]
+        pan.animation = "person-reachesToButtons"
         placeTree()
         setDoor(0)
         yield ..self.pause(1.3)
         let drive = prepareLiftRide(player)
         subtitle(Texts.mood.lift.twoButtons, 4.5)
-        pan.armPair = [[-0.05, -0.12], [-1.5, -0.4]]
+        pan.animation = "person-pressesButton"
         yield ..self.pause(0.7)
-        pan.armPair = [[-0.05, -0.12], [-0.05, -0.12]]
+        pan.animation = "person-standsStill"
         yield ..drive(4.6)
         for rider in [player, pan, christmasTree] { rider.x += 40 }
         lift.where = 1
@@ -367,9 +355,9 @@ SCENES.lift = {
         // Fourth floor. Nobody. We wait politely.
         yield ..self.pause(2.2)
         pan.targetHeadTurn = 0
-        for let progress = 0; progress <
-            1; progress += ((yield)) * 0.8 { pan.tiltIt = 0.2 * Math.sin(progress * PI) }
-        pan.tiltIt = none
+        pan.animation = "person-peeksOut"
+        yield ..self.pause(1.25)
+        pan.animation = "person-standsStill"
         yield ..self.pause(1.8)
         setDoor(0)
         yield ..self.pause(1.7)
@@ -416,14 +404,9 @@ function slapOnBack(player) {
 /// Gruby froze on one leg and wobbles.
 generator fattyCannotStandStill(fatOne) {
     let time = 0
-    while time < 2.9 {
-        let dt = yield
-        time += dt
-        fatOne.armPair = [
-            [-0.3, -0.3, 1.25 + Math.sin(time * 9) * 0.25],
-            [-0.3, -0.3, -1.25 + Math.sin(time * 9) * 0.25]
-        ]
-    }
+    fatOne.animation = "person-wobbles"
+    while time < 2.9 { time += yield }
+    fatOne.animation = none
 }
 
 /// The third time the steps are heavier and slower than children's steps.
@@ -434,7 +417,7 @@ generator strangeStepsBehind(player) {
         let dt = yield
         time += dt
         toStep -= dt
-        player.yaw = PI + clamp(((player.yaw - PI + PI * 5) % FULL_TURN) - PI, -0.5, 0.5)
+        player.yaw = PI + clamp(shortWay(PI, player.yaw), -0.5, 0.5)
         if toStep <= 0 {
             toStep = 0.62
             Humor.game(
@@ -459,12 +442,12 @@ function prepareTomekTurning(player, counterX, counterZ) {
     }
     let turnTomek = generator (targetAngle, seconds) {
         let initialAngle = player.yaw
-        let byHowMuch = ((targetAngle - initialAngle + PI * 5) % FULL_TURN) - PI
+        let byHowMuch = shortWay(initialAngle, targetAngle)
         let startPitch = player.pitch
         for let progress = 0; progress < 1; {
             let dt = yield
             progress = Math.min(1, progress + dt / seconds)
-            player.yaw = initialAngle + byHowMuch * progress * progress * (3 - 2 * progress)
+            player.yaw = initialAngle + byHowMuch * smoothStep(0, 1, progress)
             player.pitch = startPitch * (1 - progress)
             holdTomek(dt)
         }
@@ -491,7 +474,7 @@ function prepareCounting(player, kids, holdTomek, straighten) {
                 person.z = lerp(since[i], whereTo + (i % 2) * 0.35, progress)
                 person.pose = progress < 1 ? "isWalking" : "standing"
             })
-            player.yaw = PI + clamp(((player.yaw - PI + PI * 5) % FULL_TURN) - PI, -0.5, 0.5)
+            player.yaw = PI + clamp(shortWay(PI, player.yaw), -0.5, 0.5)
             if toStep <= 0 and progress < 1 {
                 toStep = Sound.randomly(0.16, 0.34)
                 let person = kids[(Math.random() * 4) | 0]
@@ -518,44 +501,18 @@ function prepareCounting(player, kids, holdTomek, straighten) {
 /// The poses the children freeze in the first and the second time.
 function prepareCronePoses() {
     let firstPoses = [
-        (person) => {
-            person.legsPair = [[-1.25, 0], [1.7, 0]]
-            person.armPair = [[-0.3, -0.3, 1.25], [-0.3, -0.3, -1.25]]
-        },
-        (person) => {
-            person.tiltIt = 0.55
-            person.armPair = [[0.9, -0.15, 0.3], [0.9, -0.15, -0.3]]
-            person.legsPair = [[-0.75, 0.25], [0.5, 0.3]]
-        },
-        (person) => {
-            person.armPair = [[-0.05, -0.12], [-1.72, -1.72, 0.42]]
-        },
-        (person) => {
-            person.armPair = [[-2.9, -0.15, 0.5], [-2.9, -0.15, -0.5]]
-        }
+        (person) => (person.animation = "person-freezes1"),
+        (person) => (person.animation = "person-freezes2"),
+        (person) => (person.animation = "person-freezes3"),
+        (person) => (person.animation = "person-freezes4")
     ]
     let secondPoses = [
-        (person) => {
-            person.armPair = [[-1.5, -0.1, 0.2], [0.8, -0.2]]
-            person.legsPair = [[-0.9, 0.3], [1.0, 0.5]]
-            person.tiltIt = 0.2
-        },
-        (person) => {
-            person.legsPair = [[0, -1.2], [0, 1.6]]
-            person.armPair = [[-0.4, -1.9, 0.8], [-0.4, -1.9, -0.8]]
-        },
-        (person) => {
-            person.armPair = [[-1.72, -1.72, -0.42], [-1.72, -1.72, 0.42]]
-            person.tiltIt = -0.1
-        },
-        (person) => {
-            person.tiltIt = 0.8
-            person.armPair = [[-0.6, -0.2], [-0.6, -0.2]]
-        }
+        (person) => (person.animation = "person-freezes5"),
+        (person) => (person.animation = "person-freezes6"),
+        (person) => (person.animation = "person-freezes7"),
+        (person) => (person.animation = "person-freezes8")
     ]
-    let straighten = (person) => {
-        person.legsPair = (person.armPair = (person.tiltIt = none))
-    }
+    let straighten = (person) => (person.animation = none)
     return { firstPoses, secondPoses, straighten }
 }
 

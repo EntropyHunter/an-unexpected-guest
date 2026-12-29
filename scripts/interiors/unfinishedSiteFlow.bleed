@@ -10,18 +10,12 @@ function carrySnowWithWind(dt, wind, player, dx, dz) {
             let sideways = Sound.randomly(-1.6, 1.6)
             let y = player.y + Sound.randomly(0.5, 1.9)
             let againstWind = Sound.randomly(2, 3.6)
-            Incidents.releaseSmoke(
+            Particles.release(
+                "windBlownSnow",
                 player.x - dx * againstWind - dz * sideways,
                 y,
                 player.z - dz * againstWind + dx * sideways,
-                {
-                    sizing: 0.07,
-                    increment: 0.12,
-                    brightness: wind.situation == 1 ? 0.22 : 0.34,
-                    lifetime: 0.62,
-                    motion: [dx * 8, -0.2, dz * 8],
-                    color: [0.85, 0.9, 1],
-                }
+                { brightness: wind.situation == 1 ? 0.22 : 0.34, motion: [dx * 8, -0.2, dz * 8] }
             )
         }
     }
@@ -254,13 +248,7 @@ Object.assign(Construction, {
                 Arms.speed < 0.3 and (wind.situation != 2 or backToWind) ? flame.shieldingTime + dt : 0
             if Math.random() < dt * 5 {
                 let wickPoint = self.pointBeforeTomek(0.44, 0.09, 0.98)
-                Incidents.releaseSmoke(..wickPoint, {
-                    sizing: 0.03,
-                    increment: 0.14,
-                    brightness: 0.12,
-                    lifetime: 1,
-                    motion: [dx * 0.2, 0.3, dz * 0.2],
-                })
+                Particles.release("matchSmoke", ..wickPoint, { motion: [dx * 0.2, 0.3, dz * 0.2] })
             }
             if flame.shieldingTime > 1.4 {
                 flame.power = 0.45
@@ -281,7 +269,7 @@ Object.assign(Construction, {
     },
     /// Wind direction relative to where Tomek is looking, in words for the caption.
     function windFrom(windAngle, gazeAngle) {
-        let difference = ((windAngle + PI - gazeAngle + PI * 5) % FULL_TURN) - PI
+        let difference = shortWay(gazeAngle, windAngle + PI)
         return (
             Math.abs(difference) < 0.8
                 ? Texts.unfinishedSite.windFrom.fromFront
@@ -351,7 +339,7 @@ Object.assign(Construction, {
                 person.home = dadGoal[0] == 14.6 ? 0 : PI
             }
             let isWalking = player.y <= 7 and roundMoment >= 13 and roundMoment < 27
-            person.armPair = isWalking ? [[0.05, -0.12], [-0.7, -1.1]] : none
+            person.animation = isWalking ? "person-carriesJar" : none
             let jarSpot =
                 isWalking
                     ? [person.x + Math.sin(person.yaw) * 0.34, 10.08, person.z + Math.cos(person.yaw) * 0.34]
@@ -363,7 +351,7 @@ Object.assign(Construction, {
         } else if not self.isVisitOn {
             Object.assign(self.jar, { x: onTable[0], y: onTable[1], z: onTable[2] })
             if areResidents and not self.motion {
-                self.dad.armPair = none
+                self.dad.animation = none
                 self.dad.pose = "standing"
                 Object.assign(self.dad, ((point) => ({ x: point[0], z: point[1] }))(self.onMap(16.8, 13.7)))
                 self.dad.home = PI
@@ -807,8 +795,7 @@ TriggerFunctions.siteStepsOverhead = () => signOfLife("p0", () => {
     )
     pause(0.9).then(() => {
         if Game.scene != Construction.coloniaScene { return }
-        Incidents.scatterParticles(player.x +
-            0.4, 2.7, player.z - 0.8, 8, { momentum: 0.3, gravity: 2, scaling: 0.5 })
+        Particles.release("snowFromStepsOverhead", player.x + 0.4, 2.7, player.z - 0.8)
         subtitle(Texts.unfinishedSite.signsOfLife.stepsOverhead, 5)
     })
 })

@@ -1,5 +1,5 @@
 // Sounds and props of incidents: sound sources of new places (added to SOURCES), speakers for skits, car engine and
-// train, and below IncidentThings (models of things from skits) and helpers: slideSled, sledRope, carries, underArm,
+// train, and below IncidentThings (models of things from skits) and helpers: slideSled, sledRope, carries,
 // takeText. The skits themselves are in dread/incidentSkits.bleed.
 // voices of new places: bazaar, ice rink, pigeon loft, club, church building site, hill and lift
 {
@@ -303,41 +303,20 @@ SOURCES.yard.push(placed("yard", "zdpoc", {
 }))
 
 // ---------- skit props ----------
-/// Other people's sleds on a string have the same inertia as Tomek's sled: they start when the string tautens, and glide up
-/// when someone stops.
-const slideSled = (sled, x, z, dt, stringLength = 1.5, mass = 1.5) => {
+/// Other people's sleds on a string move like Tomek's: they start when the string tautens, and glide up when someone stops.
+/// `x`, `z` is where the hand is now.
+const slideSled = (sled, x, z, dt) => {
     if not dt { return }
-    let stepCount = Math.ceil(dt / 0.02)
-    let step = dt / stepCount
-    sled.vx = sled.vx or 0
-    sled.vz = sled.vz or 0
-    for i in 0..stepCount {
-        let dx = x - sled.x
-        let dz = z - sled.z
-        let distanceTo = distance(dx, dz) or 1
-        let penStroke = ((Math.max(0, distanceTo - stringLength) * 60) / mass) * step
-        let speed = distance(sled.vx, sled.vz)
-        let friction = Math.min(speed, 2.2 * step) / (speed or 1)
-        sled.vx += (dx / distanceTo) * penStroke - sled.vx * friction
-        sled.vz += (dz / distanceTo) * penStroke - sled.vz * friction
-        if distanceTo > stringLength {
-            sled.vx *= 1 - (3 * step) / mass
-            sled.vz *= 1 - (3 * step) / mass
-            let direction = Math.atan2(dx, dz)
-            sled.ry +=
-                (((((direction - sled.ry + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI) *
-                Math.min(1, step * 5 * Math.min(1, speed * 1.6))
-        }
-        sled.x += sled.vx * step
-        sled.z += sled.vz * step
-        let newDistance = distance(x - sled.x, z - sled.z)
-        if newDistance > stringLength + 0.3 {
-            sled.x += (dx / distanceTo) * (newDistance - stringLength - 0.3)
-            sled.z += (dz / distanceTo) * (newDistance - stringLength - 0.3)
-        } else if newDistance < stringLength * 0.6 {
-            sled.vx = (sled.vz = 0)
-        }
-    }
+    let hand = sled.hand or (sled.hand = { x, z, vx: 0, vz: 0 })
+    hand.vx = (x - hand.x) / dt
+    hand.vz = (z - hand.z) / dt
+    hand.x = x
+    hand.z = z
+    sled.matter = MatterData.pulledSled
+    // Whoever pulls it lays it on the ground.
+    let y = sled.y
+    Bodies.step(sled, none, dt, { ground: y, boxes: null, cord: MatterData.pulledSled.cord, holder: hand })
+    sled.y = y
 }
 /// String from both runners to the hand that holds it (Person.palmPosition).
 const sledRope = (sled, leftString, rightString, palm) => {
@@ -677,15 +656,5 @@ const carries = (person, thing, sideways, upward, forward, rotation = 0, hands =
 /// Grip points of a bucket with the handle up: carried at the side and held with both hands when emptying.
 const BUCKET_HANDLE = [[0, 0.41, 0], null]
 const BUCKET_SIDES = [[0.13, 0.12, 0], [-0.13, 0.12, 0]]
-// long bundle under the arm: trunk in front in the hand, the tip stays behind and lower; the other arm swings in step
-const underArm = (person, bundle) => {
-    let isWalking = person.pose == "isWalking"
-    let swing = isWalking ? Math.sin(person.time) : 0
-    person.armPair = [[-swing * 0.4 + 0.04, -0.22, -0.12], [0.06 + swing * 0.03, -1.32, 0.4]]
-    carries(person, bundle, 0.41, 0.985, 0.33, 0, [[0, -0.05, 0], null])
-    bundle.y += isWalking ? Math.abs(Math.cos(person.time)) * 0.02 : 0
-    bundle.rx = -1.76 - swing * 0.025
-    bundle.rz = 0
-}
 /// Next text from the list, without repeats until the rest have come out.
 const takeText = (texts, key) => texts[Sound.rng(key, texts.length)]

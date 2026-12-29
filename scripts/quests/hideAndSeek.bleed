@@ -539,7 +539,7 @@ const HideAndSeek = {
                     }),
                     12
                 )
-                Incidents.scatterParticles(x, 0.15, z, 2, { momentum: 0.5, scaling: 0.35 })
+                Particles.release("snowFromHidingPlace", x, 0.15, z)
             }
             self.branchReserve -= 0.46
             if self.branchReserve <= 0 {
@@ -646,7 +646,7 @@ const HideAndSeek = {
         let dx = pointX - danka.x
         let dz = pointZ - danka.z
         let distanceFromDanka = distance(dx, dz)
-        let angleFromGaze = Math.abs(((Math.atan2(dx, dz) - danka.yaw + PI * 5) % FULL_TURN) - PI)
+        let angleFromGaze = Math.abs(shortWay(danka.yaw, Math.atan2(dx, dz)))
         let looksAtFeet = gameRun.gazeDirection == "down"
         if distanceFromDanka > (looksAtFeet ? 7.5 : 13) * (0.5 + 0.5 * gameRun.brightness) or
             angleFromGaze > (looksAtFeet ? 0.7 : 1.1) {
@@ -744,7 +744,7 @@ const HideAndSeek = {
         self.cutscene = null
         gameRun.certainty = 1
         gameRun.followsTrack = 0
-        danka.armPair = (danka.tiltIt = none)
+        danka.animation = (danka.tiltIt = none)
         danka.yaw = (danka.home = Math.atan2(Game.player.x - danka.x, Game.player.z - danka.z))
         let whereIsTomek =
             self.hidingPlace
@@ -797,7 +797,7 @@ const HideAndSeek = {
         let person = self.characters.D
         person.pose = "standing"
         let startAngle = person.yaw
-        let turnAmount = ((angle - startAngle + PI * 5) % FULL_TURN) - PI
+        let turnAmount = shortWay(startAngle, angle)
         let progress = 0
         while progress < 1 {
             progress = Math.min(1, progress + (yield) / duration)
@@ -824,7 +824,7 @@ const HideAndSeek = {
         let gameRun = self.gameRun
         let danka = self.characters.D
         let plan = self.ROUNDS[gameRun.gameRound].plan.slice()
-        danka.armPair = (danka.tiltIt = none)
+        danka.animation = (danka.tiltIt = none)
         self.sayAloud(
             "D",
             [
@@ -866,20 +866,20 @@ const HideAndSeek = {
     generator runToTag() {
         let gameRun = self.gameRun
         let danka = self.characters.D
-        danka.armPair = [[0.05, -0.12], [-1.5, -0.1]]
+        danka.animation = "person-pointsAhead"
         yield ..self.hold(0.7)
-        danka.armPair = none
+        danka.animation = none
         gameRun.gazeDirection = "down"
         let carpetFrameSide = danka.z < self.CARPET_FRAME[1] ? -0.62 : 0.62
         let x = clamp(danka.x, -15.0, -13)
         yield ..self.walkUpTo(x, self.CARPET_FRAME[1] + carpetFrameSide, 3.55)
         yield ..self.spinRound(carpetFrameSide < 0 ? 0 : PI, 0.12)
-        danka.armPair = [[-1.35, -0.2], [-1.35, -0.2]]
+        danka.animation = "person-tagsPost"
         play("stuk_metal", 0.5)
         self.sayAloud("D", Texts.hideAndSeek.runToTag.tagsTomek)
         self.endRound("dankaPierwsza")
         yield ..self.hold(1)
-        danka.armPair = none
+        danka.animation = none
     },
     /// Goes to check where the snowball fell: if something flies into the snow, someone is there.
     generator followSnowball(x, z) {
@@ -1311,7 +1311,7 @@ const HideAndSeek = {
                     dt
                 )
             }
-            walkAngle += (((bestAngle - walkAngle + PI * 5) % FULL_TURN) - PI) * 0.3
+            walkAngle += shortWay(walkAngle, bestAngle) * 0.3
             walked += 1.1
             found = searchForStepOff(2.3)
             if found >= 0 {
@@ -1413,13 +1413,13 @@ const HideAndSeek = {
             }[placeKind]
         if placeKind == "carton" {
             let danka = self.characters.D
-            danka.armPair = [[0.05, -0.12], [-1.25, -0.35]]
+            danka.animation = "person-knocksOnBox"
             for i in 0..2 {
                 play("puk_drewno", 0.35, { tempo: 0.7 })
                 self.knockingOnBox = 1
                 yield ..self.hold(0.35)
             }
-            danka.armPair = none
+            danka.animation = none
             for [
                 whoSpeaks,
                 text
@@ -1476,7 +1476,7 @@ const HideAndSeek = {
     function sendToCarpetFrame(whose) {
         let child = self.characters[whose]
         let [x, z] = self.PLACES_AT_CARPET_FRAME[whose]
-        child.armPair = (child.tiltIt = none)
+        child.animation = (child.tiltIt = none)
         child.alwaysOn = "isReturning"
         let [bootsX, bootsZ] = self.BOOTS
         child.route =
@@ -1523,7 +1523,7 @@ const HideAndSeek = {
                     child.pose = spot.posture
                     child.yaw = (child.home = spot.yaw or 0)
                     if spot.kind == "eyes" {
-                        child.armPair = [[-2.0, -1.55, 0.52], [-2.0, -1.55, -0.52]]
+                        child.animation = "person-coversEyes"
                     }
                     if spot.kind == "carton" {
                         self.boxOpening = 0
@@ -1560,7 +1560,7 @@ const HideAndSeek = {
                 child.x += (toX - child.x) * turnSpeed
                 child.z += (toZ - child.z) * turnSpeed
                 child.yaw = (child.home = angleFromDanka + PI)
-                child.armPair = [[0.05, 0.05, 0.02], [0.05, 0.05, -0.02]]
+                child.animation = "person-keepsArmsStraight"
             } else if child.alwaysOn == "za" {
                 let route = gameRun.dankaRoute
                 let distanceToDanka = distance(child.x - danka.x, child.z - danka.z)
@@ -1574,11 +1574,11 @@ const HideAndSeek = {
                     distanceToDanka > 1.12 and
                     distance(point[0] - child.x, point[1] - child.z) > 0.08 {
                     stride(child, point[0], point[1], Math.min(4, 1.2 + distanceToDanka * 1.1), dt, 9)
-                    child.armPair = [[-1.05, -1.5, 0.1], [-1.05, -1.5, -0.1]]
+                    child.animation = "person-creepsBehind"
                 } else {
                     child.pose = "standing"
                     child.home = (child.yaw = Math.atan2(danka.x - child.x, danka.z - child.z))
-                    child.armPair = none
+                    child.animation = none
                 }
                 if route.length > 160 { route.splice(0, 80) }
             } else if child.alwaysOn == "kryty" and child.hidingPlace.kind == "eyes" {
@@ -1829,11 +1829,7 @@ const HideAndSeek = {
                 self.jumpHeight = 0
                 gameRun.jump = null
                 play("upadek_snieg", 0.5)
-                Incidents.scatterParticles(player.x, 0.2, player.z, 8, {
-                    momentum: 1.2,
-                    gravity: 6,
-                    scaling: 0.6,
-                })
+                Particles.release("snowFromJumpLanding", player.x, 0.2, player.z)
                 let scene = self.scene
                 let tomekFoot = {}
                 let angle = player.yaw
@@ -1872,17 +1868,11 @@ const HideAndSeek = {
         }
         if not Breath.isHeld and (self.timeToBreath = (self.timeToBreath or 0) - dt) < 0 {
             self.timeToBreath = 2.1
-            Incidents.releaseSmoke(
+            Particles.release(
+                "hiderBreath",
                 player.x + Math.sin(player.yaw) * 0.3,
                 (hidingPlace.y or 0.78) + 0.12,
-                player.z - Math.cos(player.yaw) * 0.3,
-                {
-                    brightness: 0.1,
-                    sizing: 0.08,
-                    increment: 0.4,
-                    lifetime: 1.6,
-                    motion: [0, 0.35, 0],
-                }
+                player.z - Math.cos(player.yaw) * 0.3
             )
         }
     },
@@ -1927,7 +1917,7 @@ const HideAndSeek = {
                     countdown: 0,
                     look: true,
                 })
-                person.armPair = (person.tiltIt = none)
+                person.animation = (person.tiltIt = none)
                 if whose == "N" { person.id = "cho_norbert" }
             }
         }
@@ -2000,8 +1990,7 @@ const HideAndSeek = {
         let danka = characters.D
         let [x, z, angle] = self.PLACES_AT_CARPET_FRAME.D
         Object.assign(danka, { x, z, yaw: angle, home: angle, pose: "standing", look: false, route: null })
-        danka.armPair = [[-1.75, -1.75, 0.95], [-1.75, -1.75, -0.95]]
-        danka.tiltIt = 0.16
+        danka.animation = "person-countsAtPost"
         self.toggleBar(1)
         refreshSheet(true)
         Shots.lastOneEnd = State.time or 0
@@ -2191,7 +2180,7 @@ const HideAndSeek = {
         self.dankaBehavior = null
         if gameRun.gameRound < 3 { self.passRound(gameRun) }
         let person = self.characters.D
-        person.armPair = (person.tiltIt = none)
+        person.animation = (person.tiltIt = none)
         person.pose = "standing"
         person.alwaysOn = "isReturning"
         let [x, z] = self.PLACES_AT_CARPET_FRAME.D

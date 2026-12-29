@@ -76,7 +76,7 @@ function placeSledWithFatty(scene, isMorning, LINES, place, trackPerson) {
     ].map(() => scene.propItem(model("string"), { x: 7, y: 0, z: 14, condition: isMorning }))
     Ruch.onSled(aneta, sled)
     fatOne.palmPosition = []
-    fatOne.armPair = [none, [0.5, -0.12]]
+    fatOne.animation = "person-pointsBack"
     Morning.fattySled = [fatOne, aneta, sled, strings]
 }
 
@@ -163,7 +163,7 @@ function placeKidsOnIce(scene, isMorning, LINES, place, trackPerson) {
         condition: isMorning,
     })
     kaska.legsPair = [[0.25, -0.3], [0.1, 0.5]]
-    kaska.armPair = [[0.1, -0.3, 1.0], [0.1, -0.3, -1.0]]
+    kaska.animation = "person-skatesArmsOut"
     let hockeyStick = scene.propItem(model("placeKidsOnIce-2"), {
         x: -33.15,
         y: 0.8,
@@ -293,42 +293,31 @@ function placeDadWithBrush(scene, isMorning, LINES, place, trackPerson) {
     let previousChange = person.update.bind(person)
     person.update = (dt, player) => {
         previousChange(dt, player)
-        let motion = Math.sin(Game.time * 3.1)
         let stroll = Math.sin(Game.time * 0.23)
         person.z = 7.4 + stroll * 0.75
         if person.talk > 0 or person.looksAtPlayer > 0 {
-            person.armPair = null
             person.yaw +=
                 (Math.atan2(player.x - person.x, player.z - person.z) - person.yaw) * Math.min(1, dt * 4)
-            carries(person, brush, 0.3, 0.72, 0.1)
-            brush.rx = 0.8
-            brush.rz = 0
-            person.grip = { thing: brush, hands: [[0, 0, -0.06], null] }
-            person.armPair = [[-0.1, -0.2], [-0.1, -0.2]]
-            person.tiltIt = none
+            person.animation = "person-holdsBrush"
             return
         }
         person.yaw = -PI / 2
-        person.tiltIt = 0.16 + motion * 0.05
-        person.armPair = [[-1.15 - motion * 0.16, -0.35, 0.1], [-1.0 - motion * 0.2, -0.45, -0.1]]
-        brush.x = person.x - 0.42
-        brush.z = person.z + motion * 0.16
-        brush.y = 1.02
-        brush.rx = 0.12
-        brush.ry = -PI / 2 + motion * 0.3
-        person.grip = {
-            thing: brush,
-            hands: [[0, 0, -0.11], [0, 0, 0.04]],
-        }
-        if motion > 0.97 and
-            Math.random() < 0.3 and
-            Morning.exists() and
-            distance(Game.player.x - person.x, Game.player.z - person.z) < 26 {
-            Incidents.scatterParticles(person.x - 0.9, 0.95, person.z, 3)
-        }
+        person.animation = "person-brushesCoat"
     }
+    person.brush = brush
     trackPerson(person)
 }
+
+/// One stroke of the father's brush, called by the movement: now and then snow flies off.
+afterLoad(() => Object.assign(Sequences.deeds, {
+    brushesSnow: (person) => {
+        if Math.random() < 0.9 and
+            Morning.exists() and
+            distance(Game.player.x - person.x, Game.player.z - person.z) < 26 {
+            Particles.release("snowBrushedOff", person.x - 0.9, 0.95, person.z)
+        }
+    },
+}))
 
 /// Aśka and Beata listen to one walkman, each with one ear.
 function placeGirlsWithWalkman(scene, isMorning, LINES, place) {
@@ -359,19 +348,8 @@ function placeGirlsWithWalkman(scene, isMorning, LINES, place) {
             look: false,
         }
     )
-    aska.headTurn = -0.35
-    beata.headTurn = 0.35
-    beata.armPair = [[0.05, -0.12], [-0.75, -1.0, -0.25]]
-    for girl in [aska, beata] {
-        let previousChange = girl.update.bind(girl)
-        let headTilt = girl.headTurn
-        girl.update = (dt, player) => {
-            previousChange(dt, player)
-            girl.headTurn = headTilt * 0.6
-            girl.headTilt = 0.12 + Math.sin(Game.time * 5.2) * 0.05
-            if girl.talk <= 0 { girl.tiltIt = Math.sin(Game.time * 2.6) * 0.02 }
-        }
-    }
+    aska.animation = "person-sharesWalkman"
+    beata.animation = "person-holdsWalkman"
     scene.propItem(model("placeGirlsWithWalkman"), { x: 0, y: 0, z: 0, condition: isMorning })
 }
 
@@ -672,32 +650,12 @@ function placeFourthPlate(scene) {
         z: 5.05,
         condition: () => not not Morning.isWaking and not Morning.wiping,
     })
-    scene.propItem(model("layPlate"), {
+    // mum holds them while she wipes (data/sequences/person-wipesPlate.json)
+    mum.plate = scene.propItem(model("layPlate"), { condition: isWiping })
+    mum.cloth = scene.propItem(model("placeFourthPlate-2"), {
         condition: isWiping,
-        refresh: (thing) => {
-            carries(mum, thing, 0.04, 0.99, 0.47, 0, [[0.11, 0.01, 0], null])
-            thing.rx = 0.5
-            let cycle = Game.time * 5
-            mum.armPair = [
-                [-0.72, -0.68, -0.05],
-                [-0.6 + Math.sin(cycle) * 0.06, -0.62, 0.66 + Math.cos(cycle) * 0.09]
-            ]
-        },
-    })
-    scene.propItem(model("placeFourthPlate-2"), {
-        condition: isWiping,
-        refresh: (thing) => {
-            let cycle = Game.time * 5
-            carries(
-                mum,
-                thing,
-                -0.02 + Math.cos(cycle) * 0.035,
-                1.025 - Math.sin(cycle) * 0.015,
-                0.47 + Math.sin(cycle) * 0.03,
-                0,
-                [null, [0, 0, 0]]
-            )
-            thing.rx = -1.07
+        refresh: () => {
+            mum.animation = "person-wipesPlate"
         },
     })
 }

@@ -364,7 +364,7 @@ function turnManAway(pan) {
         self.isChattering = Math.max(0, (self.isChattering or 0) - dt)
         let looker = Game.camera or player
         let angleToViewer = Math.atan2(looker.x - self.x, looker.z - self.z)
-        let wrapAngle = (angle) => ((((angle + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+        let wrapAngle = (angle) => shortWay(0, angle)
         let targetRotation = self.pose == "isWalking" ? self.yaw : self.goalRotation
         let difference = wrapAngle(targetRotation - angleToViewer)
         if Math.abs(difference) < 2.15 { targetRotation = angleToViewer + (difference < 0 ? -2.15 : 2.15) }
@@ -379,17 +379,12 @@ function turnManAway(pan) {
         if self.untilSteamPuff < 0 {
             self.untilSteamPuff = self.pose == "isWalking" ? 1.7 : 3.1
             let mouthHeight = self.y + self.headHeight() + 0.02
-            Incidents.releaseSmoke(
+            Particles.release(
+                "dreamerBreath",
                 self.x + Math.sin(self.yaw) * 0.3,
                 mouthHeight,
                 self.z + Math.cos(self.yaw) * 0.3,
-                {
-                    sizing: 0.1,
-                    increment: 0.5,
-                    brightness: 0.3,
-                    lifetime: 1.7,
-                    motion: [Math.sin(self.yaw) * 0.3, 0.14, Math.cos(self.yaw) * 0.3],
-                }
+                { motion: [Math.sin(self.yaw) * 0.3, 0.14, Math.cos(self.yaw) * 0.3] }
             )
         }
         if self.pose == "isWalking" {
@@ -575,6 +570,9 @@ function giveManShovel(scene, dreamStage, pan) {
     })
 }
 
+/// The brazier of the dream smokes while its coke glows (data/scenes/dream.json).
+TriggerChecks.isDreamCokeGlowing = () => Dream.lightsBrightness.coke > 0.3
+
 /// Brazier with flame, a plank bench and a pile of coke.
 function placeBrazier(scene, geometry, onTerrain, light, afterglow, dreamStage) {
     let brazierX = -2.6
@@ -604,16 +602,6 @@ function placeBrazier(scene, geometry, onTerrain, light, afterglow, dreamStage) 
             flame.sx = (0.8 + Math.sin(moment * 11) * 0.12) * ember
             flame.sy = (0.85 + Math.sin(moment * 7.3) * 0.16 + Math.sin(moment * 17) * 0.08) * ember
             flame.ry = Math.sin(moment * 2.3) * 0.5
-            if Math.random() < 0.035 {
-                Incidents.releaseSmoke(brazierX + Sound.randomly(-0.1, 0.1), 1.3, brazierZ, {
-                    sizing: 0.16,
-                    increment: 1.3,
-                    brightness: 0.04,
-                    lifetime: 3.4,
-                    motion: [0.18, 0.6, -0.1],
-                    color: [0.85, 0.7, 0.58],
-                })
-            }
         },
     })
     scene.addInteraction(
@@ -700,32 +688,6 @@ function plantFieldAndOrchard(scene, geometry, pickRandom, terrainHeight) {
     let hutZ = 48.5
     for [x, z] in [[-26, 46.9], [-23.4, 49.4]] {
         scene.halo(x, terrainHeight(x, z) + 1.35, z, 2, [0.3, 0.18, 0.06], () => 1, 1)
-    }
-    {
-        let [x, y, z] = [hutX - 2.4, terrainHeight(hutX, hutZ) + 5.8, hutZ + 1.6]
-        scene.propItem(
-            () => {},
-            {
-                x,
-                y,
-                z,
-                large: 1,
-                refresh: (chimney) => {
-                    chimney.countdown = (chimney.countdown or 0) - Game.dt
-                    if chimney.countdown < 0 {
-                        chimney.countdown = 0.8
-                        Incidents.releaseSmoke(x, y, z, {
-                            sizing: 0.3,
-                            increment: 1.8,
-                            brightness: 0.07,
-                            lifetime: 5,
-                            motion: [0.4, 0.7, 0.1],
-                            color: [0.75, 0.74, 0.78],
-                        })
-                    }
-                },
-            }
-        )
     }
     {
         let poles = [[-20.6, 38.4], [-13.4, 30.8]]

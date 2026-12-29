@@ -86,44 +86,13 @@ function furnishMotorcyclistGarage(scene, geometry, isDaytime, northGarage, ligh
         brightness: 1.1,
         action: inTurn(Talks.estateEast.garagePeople.motorcyclist),
     })
-    motorcyclist.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            let ragMotion = Math.sin(Game.time * 6)
-            motorcyclist.armPair =
-                motorcyclist.talk > 0 ? none : [[-1.2 + ragMotion * 0.16, -0.4], [-0.5, -0.9]]
-        }
-    )(motorcyclist.update.bind(motorcyclist))
+    Ruch.workUntilTalking(motorcyclist, "person-polishes")
 }
 
 /// South garage 5: closed, a smell of yeast comes from the pipe.
 function furnishZeneksGarage(scene, geometry, southGarage, inGarage) {
     let spot = southGarage(5)
     let [x, y, z] = inGarage(spot, 2.4, 2.3, 0.12)
-    // invisible object that puffs a little cloud out of the pipe every 1,1 seconds
-    scene.propItem(
-        () => {},
-        {
-            x,
-            y,
-            z,
-            large: 1,
-            refresh: (fumes) => {
-                fumes.countdown = (fumes.countdown or 0) - Game.dt
-                if fumes.countdown < 0 {
-                    fumes.countdown = 1.1
-                    Incidents.releaseSmoke(x, y, z, {
-                        sizing: 0.1,
-                        increment: 0.8,
-                        brightness: 0.06,
-                        lifetime: 2.6,
-                        motion: [0.05, 0.4, -0.12],
-                        color: [0.85, 0.85, 0.9],
-                    })
-                }
-            },
-        }
-    )
     scene.look(
         ..inGarage(spot, 1.47, 1.2, 0.1),
         Texts.estateEast.garagesAndTerminus.zeneksGarage,
@@ -176,12 +145,7 @@ function furnishTadeksMushroomFarm(scene, geometry, isDaytime, southGarage, inGa
             })
         },
     })
-    tadek.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            tadek.tiltIt = tadek.talk > 0 ? none : 0.18
-        }
-    )(tadek.update.bind(tadek))
+    Ruch.workUntilTalking(tadek, "person-bendsForward")
 }
 
 /// Garage 5: band rehearsal behind a closed gate, only light in the cracks is visible.
@@ -303,27 +267,7 @@ function setStokerAndBoilerEntrance(scene, place, boilerX, boilerZ) {
         },
     })
     stoker.home = (stoker.yaw = PI)
-    stoker.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            if stoker.talk > 0 {
-                stoker.armPair = (stoker.tiltIt = none)
-                return
-            }
-            // in turns taps a gauge, puts an ear to it and rests
-            let phase = (Game.time * 0.07) % 1
-            stoker.armPair =
-                phase < 0.3
-                    ? [
-                        [-1.5 - Math.sin(Game.time * 5) * 0.05, -0.35],
-                        [0, -0.1]
-                    ]
-                    : phase < 0.42
-                        ? [[-1.1, -1.5], [0, -0.1]]
-                        : none
-            stoker.tiltIt = phase < 0.3 ? 0.1 : 0
-        }
-    )(stoker.update.bind(stoker))
+    Ruch.workUntilTalking(stoker, "person-listensToGauge")
     scene.addInteraction(
         boilerX(1.4),
         0.8,
@@ -370,21 +314,8 @@ function furnishCardPlayersGarage(scene, geometry, isDaytime, northGarage, light
         action: inTurn(Talks.estateEast.garagePeople.romanAtCards),
     })
     henio.options.dy = 0.03
-    for [cardPlayer, phaseShift] in [[henio, 0], [roman, 2]] {
-        cardPlayer.update = (
-            (previousUpdate) => (dt, player) => {
-                previousUpdate(dt, player)
-                let phase = (Game.time * 0.35 + phaseShift) % 4
-                cardPlayer.armPair =
-                    cardPlayer.talk > 0
-                        ? none
-                        : [
-                            [-0.95, -0.95],
-                            [phase < 0.5 ? -1.35 : -0.95, phase < 0.5 ? -0.35 : -0.95]
-                        ]
-            }
-        )(cardPlayer.update.bind(cardPlayer))
-    }
+    Ruch.workUntilTalking(henio, "person-playsCards")
+    Ruch.workUntilTalking(roman, "person-playsCardsAfter")
     scene.addInteraction(
         spot[0] + 1.6,
         0.8,
@@ -459,27 +390,18 @@ function setUpJumpStart(scene, geometry, isDaytime) {
             wait 1.7
             jumpStartSound(2, 1)
             for i in 0..6 {
-                Incidents.releaseSmoke(78.2, 0.3, 25.6, {
-                    sizing: 0.25,
-                    increment: 1.2,
-                    brightness: 0.1,
-                    lifetime: 2.6,
-                    motion: [-0.7, 0.3, Sound.randomly(-0.3, 0.3)],
-                    color: [0.7, 0.7, 0.75],
-                })
+                Particles.release(
+                    "jumpStartExhaust",
+                    78.2, 0.3, 25.6,
+                    { motion: [-0.7, 0.3, Sound.randomly(-0.3, 0.3)] }
+                )
             }
             wait for actOut(Talks.estateEast.garagePeople.fiatStarted)
             refreshSheet()
             save()
         },
     })
-    manWithCables.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            manWithCables.tiltIt = manWithCables.talk > 0 ? none : 0.3
-            manWithCables.armPair = manWithCables.talk > 0 ? none : [[-0.9, -0.4], [-1.0, -0.3]]
-        }
-    )(manWithCables.update.bind(manWithCables))
+    Ruch.workUntilTalking(manWithCables, "person-holdsCables")
 }
 
 /// South garage 8: TV repair.
@@ -525,19 +447,7 @@ function furnishTvRepair(scene, geometry, isDaytime, pickRandom, inGarage, spot)
         brightness: 1.1,
         action: inTurn(Talks.estateEast.garagePeople.tvMan),
     })
-    tvRepairer.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            tvRepairer.armPair =
-                tvRepairer.talk > 0
-                    ? none
-                    : [
-                        [-1.1, -0.55],
-                        [-1.0 + Math.sin(Game.time * 4) * 0.05, -0.6]
-                    ]
-            tvRepairer.tiltIt = tvRepairer.talk > 0 ? none : 0.2
-        }
-    )(tvRepairer.update.bind(tvRepairer))
+    Ruch.workUntilTalking(tvRepairer, "person-repairsSet")
     scene.addInteraction(
         ..inGarage(spot, 1.05, 1.5, -3.8),
         Texts.estateEast.garagesAndTerminus.tvOnTop,
@@ -556,18 +466,7 @@ function buildBusTerminus(scene, geometry, place, isDaytime) {
         condition: isDaytime,
         action: inTurn(Talks.estateEast.garagePeople.terminusDriver),
     })
-    driver.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            driver.armPair =
-                driver.talk > 0
-                    ? none
-                    : [
-                        [-0.15, -0.1],
-                        [-1.05 + (Game.time % 7 < 1.4 ? -0.7 : 0), -1.5]
-                    ]
-        }
-    )(driver.update.bind(driver))
+    Ruch.workUntilTalking(driver, "person-drinksStanding")
     scene.busPassenger = scene.propItem(model(
         "buildBusTerminus"
     ), { x: 77.36, y: 1.6, z: 112.35, ry: -PI / 2 })
@@ -592,19 +491,7 @@ function furnishWelderGarage(scene, geometry, isDaytime, northGarage, lightBulb)
         brightness: 1,
         action: inTurn(Talks.estateEast.garagePeople.welderMakesSled),
     })
-    welder.update = (
-        (previousUpdate) => (dt, player) => {
-            previousUpdate(dt, player)
-            welder.armPair =
-                welder.talk > 0
-                    ? none
-                    : [
-                        [-1.0, -0.35, -0.1],
-                        [-1.05 + Math.sin(Game.time * 3) * 0.03, -0.3, -0.12]
-                    ]
-            welder.tiltIt = welder.talk > 0 ? none : 0.32
-        }
-    )(welder.update.bind(welder))
+    Ruch.workUntilTalking(welder, "person-welds")
 }
 
 /// Boiler house building, light in the gate, the stoker and the way inside.

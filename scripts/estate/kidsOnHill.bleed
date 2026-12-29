@@ -2,19 +2,47 @@
 // (who rides down on what, climbs back up and when they go home).
 
 const SledPhysics = {
-    /// One step of sled motion: slope, friction, drag, steering and flight. Returns the force of impact on landing.
+    /// A sled at rest: a body for `Bodies.step`. `angle` 0 looks down the hill towards the tracks; `speed` and `angle` only
+    /// tell what the body does, `send` changes them.
+    place: (x, z, angle = 0) => ({
+        x, y: terrainHeight(x, z), z, vx: 0, vy: 0, vz: 0, spin: 0, ry: PI - angle, angle, speed: 0,
+        matter: MatterData.sledOnHill,
+    }),
+    /// Gives a sled a speed the way it looks, or towards a new angle.
+    function send(sled, speed, angle = sled.angle) {
+        sled.angle = angle
+        sled.ry = PI - angle
+        sled.speed = speed
+        sled.vx = Math.sin(angle) * speed
+        sled.vz = -Math.cos(angle) * speed
+    },
+    /// Slows a sled down without turning it.
+    function brake(sled, by) {
+        let left = Math.max(0, sled.speed - by)
+        let share = sled.speed > 0 ? left / sled.speed : 0
+        sled.vx *= share
+        sled.vz *= share
+        sled.speed = left
+    },
+    /// One step of a sled: the hill pulls, the runners hold, whoever sits on it steers (-1 to 1), and a slope to the side turns
+    /// the front down by itself. Returns the force of impact on landing.
     function step(sled, dt, steer, options = {}) {
         let hill = SledRunData.hill
         let onSlope = sled.z >= hill.flatBefore and sled.z <= hill.flatAfter
-        return Ride.slide(
-            sled,
-            dt,
-            steer,
-            (onSlope ? hill.friction : hill.flatFriction) * (options.frictionMultiplier or 1),
-            terrainHeight,
-            terrainSlope,
-            SledRunData.slide
-        )
+        let isLoose = sled.y > terrainHeight(sled.x, sled.z) + 0.06
+        let toTheSide = -terrainSlope(sled.x, sled.z, sled.angle + PI / 2)
+        sled.spin = isLoose
+            ? 0
+            : -(steer * hill.steering + clamp(toTheSide * hill.sideSlope, -hill.sideSlopeLimit, hill.sideSlopeLimit) *
+                Math.min(1, sled.speed / hill.sideSlopeFullSpeed))
+        Bodies.step(sled, none, dt, {
+            ground: terrainHeight,
+            slope: [terrainSlope(sled.x, sled.z, PI / 2), terrainSlope(sled.x, sled.z, PI)],
+            friction: (onSlope ? hill.friction : hill.flatFriction) * (options.frictionMultiplier or 1),
+        })
+        sled.angle = PI - sled.ry
+        sled.speed = distance(sled.vx, sled.vz)
+        return sled.landed
     },
 }
 /// A little cloud of snow behind a speeding sled, when Tomek is near.
@@ -22,8 +50,7 @@ function kidSledSpray(dt, player, sledder, sled) {
     sledder.toSpray = (sledder.toSpray or 0) - dt
     if sledder.toSpray < 0 and sled.speed > 4 and distance(sled.x - player.x, sled.z - player.z) < 30 {
         sledder.toSpray = 0.16
-        Incidents.scatterParticles(sled.x, sled.y +
-            0.1, sled.z + 0.5, 1, { momentum: 0.6, lifetime: 0.4, scatter: 0.5 })
+        Particles.release("snowBehindKidSled", sled.x, sled.y + 0.1, sled.z + 0.5)
     }
 }
 
@@ -93,10 +120,9 @@ function tautenOneString(sledder, vehicle, hands) {
 function setWaiterAtTop(dt, sledder, person, sled) {
     sled.x = lerp(sled.x, sledder.x0, Math.min(1, dt * 2))
     sled.z = lerp(sled.z, 58.9, Math.min(1, dt * 2))
-    sled.angle = 0
     sled.y = terrainHeight(sled.x, sled.z)
-    sled.speed = 0
     sled.vy = 0
+    SledPhysics.send(sled, 0, 0)
     person.x = sled.x + 0.55
     person.z = sled.z + 0.3
     person.y = terrainHeight(person.x, person.z)
@@ -206,7 +232,7 @@ const KidsOnHill = {
                 vehicleKind: vehicle,
                 person: placeKid(kidId, firstName),
                 secondOne: secondId and placeKid(secondId, secondName),
-                descent: { x: trackX, y: terrainHeight(trackX, 59), z: 59, speed: 0, vy: 0, angle: 0 },
+                descent: SledPhysics.place(trackX, 59),
                 situation: "waits",
                 time: -lag * 0.55 - 1,
                 whichSide: trackX > 4 ? 1 : -1,
@@ -235,13 +261,7 @@ const KidsOnHill = {
     function fromScratch() {
         self.sledders.forEach((sledder, i) => {
             Object.assign(sledder, { situation: "waits", time: -1 - i * 2.5, homeRoutePoint: 0 })
-            Object.assign(sledder.descent, {
-                x: sledder.x0,
-                y: terrainHeight(sledder.x0, 59),
-                z: 59,
-                speed: 0,
-                vy: 0,
-            })
+            Object.assign(sledder.descent, SledPhysics.place(sledder.x0, 59, sledder.descent.angle))
             for child in [sledder.person, sledder.secondOne] {
                 if child { Object.assign(child, { x: sledder.x0, y: sledder.descent.y, z: 59, visible: 1 }) }
             }
@@ -254,7 +274,7 @@ const KidsOnHill = {
             sledder.time = 0
             if Math.random() < 0.7 { self.voice(sledder, "down") }
             if sledder.vehicleKind == "washbasin" or Math.random() < 0.2 {
-                Incidents.scatterParticles(sled.x, sled.y + 0.2, sled.z, 9, { momentum: 1.1 })
+                Particles.release("snowFromKidTumble", sled.x, sled.y + 0.2, sled.z)
             }
         }
     },
@@ -265,7 +285,7 @@ const KidsOnHill = {
             not (Game.descent and Math.abs(SledRun.sled.x - sled.x) < 2.2) {
             sledder.situation = "dolly"
             sledder.time = 0
-            sled.speed = 1.4
+            SledPhysics.send(sled, 1.4)
             self.voice(sledder, "start")
         }
     },
@@ -306,7 +326,7 @@ const KidsOnHill = {
             }
         }
         if near {
-            sled.speed = Math.max(0, sled.speed - dt * 24)
+            SledPhysics.brake(sled, dt * 24)
             if sled.speed < 0.3 { sledder.time = Math.max(sledder.time, 2.6) }
         }
     },
@@ -367,7 +387,7 @@ const KidsOnHill = {
                     }
                 )
                 if distance(sled.x - player.x, sled.z - player.z) < 1.1 and not Game.descent {
-                    sled.speed = Math.max(0, sled.speed - dt * 22)
+                    SledPhysics.brake(sled, dt * 22)
                 }
                 self.brakeBeforeObstacle(dt, sledder, sled)
                 laySled()
@@ -449,7 +469,7 @@ const KidsOnHill = {
         sled.x += (behindBackX - sled.x) * Math.min(1, dt * 5)
         sled.z += (behindBackZ - sled.z) * Math.min(1, dt * 5)
         sled.y = terrainHeight(sled.x, sled.z)
-        sled.angle = PI - person.yaw
+        SledPhysics.send(sled, 0, PI - person.yaw)
         Object.assign(sledder.vehicle, {
             x: sled.x,
             y: sled.y + 0.02,

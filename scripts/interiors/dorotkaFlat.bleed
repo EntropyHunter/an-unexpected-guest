@@ -663,20 +663,9 @@ function addPikusUnderTable(scene, stage) {
 
 /// A pot in a neighbour's hands and the engineer's spirit level.
 function giveThingsToGuests(scene, stage, household) {
-    scene.propItem(model("pot"), {
-        condition: () => stage() == 2,
-        refresh: (pot) => carries(household.Z, pot, 0, 0.98, 0.32, 0, Cabinet.POT_HANDLES),
-    })
-    scene.propItem(model("spiritLevel"), {
-        condition: () => stage() == 2,
-        refresh: (spiritLevel) => {
-            carries(household.engineer, spiritLevel, 0, 0.98, 0.3, 0, [
-                [0.24, 0.02, -0.02],
-                [-0.24, 0.02, -0.02]
-            ])
-            spiritLevel.rz = Math.sin(Game.time * 0.8) * 0.06
-        },
-    })
+    // their movements (data/sequences) hold them
+    household.Z.pot = scene.propItem(model("pot"), { condition: () => stage() == 2 })
+    household.engineer.spiritLevel = scene.propItem(model("spiritLevel"), { condition: () => stage() == 2 })
 }
 
 /// Water in the bath and a carp that swims in circles.
@@ -839,7 +828,7 @@ Cabinet.apartment = (scene, dt) => {
     let place = (tenant, x, z, yaw, posture = {}) => {
         Object.assign(
             tenant,
-            { x, y: 0, z, home: yaw, pose: "standing", armPair: none, tiltIt: none, small: 0 },
+            { x, y: 0, z, home: yaw, pose: "standing", animation: none, small: 0 },
             posture
         )
         let stageMarker = stage + "/" + (Cabinet.atTable or 0) + (posture.pose or "")
@@ -848,32 +837,21 @@ Cabinet.apartment = (scene, dt) => {
             tenant.yaw = yaw
         }
     }
-    let eater = (which) => {
-        let toMouth = Math.max(0, Math.sin(moment * 0.9 + which * 1.7)) ** 2
-        return {
-            pose: "sits",
-            small: 1,
-            armPair: [[-0.62, -0.9, -0.1], [-0.75 - toMouth * 0.55, -1.0 - toMouth * 0.75, 0.12]],
-            tiltIt: 0.1 + toMouth * 0.05,
-        }
-    }
+    // each begins the movement at another moment, so that they do not eat in step
+    let eater = (which) => ({ pose: "sits", small: 1, animation: "person-eats", animationFrom: which * 1.889 })
     if stage == 1 and not Cabinet.atTable {
         place(household.dad, 4.95, 0.74, 0.9)
         place(household.starMan, 5.0, 2.95, PI + 0.1)
         if Cabinet.buttonsUp {
             place(household.mum, 4.4, 1.1, 1.04, {
-                armPair: [[-0.95, -0.95, 0.24], [-0.95, -0.95, -0.24]],
-                tiltIt: 0.26,
+                animation: "person-fastensButtons",
             })
         } else {
             place(household.mum, 4.25, 0.76, 1.2)
         }
         if Cabinet.grandmaKnocks {
             place(household.granny, 4.79, 1.55, PI / 2, {
-                armPair: [
-                    [0.05, -0.12],
-                    [-1.15, -0.7 - Math.max(0, Math.sin(moment * 9)) * 0.4, 0.04]
-                ],
+                animation: "person-knocksOnWardrobe",
             })
         } else {
             place(household.granny, 4.85, Cabinet.opening ? 2.3 : 2.05, 2.1)
@@ -891,14 +869,13 @@ Cabinet.apartment = (scene, dt) => {
         place(household.mum, 5.38, 3.55, -PI / 2, eater(2))
         if stage < 3 { place(household.starMan, 4.65, 4.62, PI, eater(3)) }
         place(household.manWithBucket, 1.12, -1.4, PI + 0.2, {
-            armPair: [[-0.5, -1.1, -0.3], [-0.5, -1.1, 0.3]],
-            tiltIt: 0.16,
+            animation: "person-bendsWithBucket",
         })
         place(household.Z, 5.64, 4.08, -2.2, {
-            armPair: [[-0.75, -0.9, -0.2], [-0.75, -0.9, 0.2]],
+            animation: "person-carriesPot",
         })
         place(household.engineer, 5.64, 5.26, -1.5, {
-            armPair: [[-0.7, -0.9, -0.03], [-0.7, -0.9, 0.03]],
+            animation: "person-holdsSpiritLevel",
         })
         place(
             household.dogWalker,

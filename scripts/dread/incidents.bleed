@@ -30,6 +30,7 @@ function setPersonAfresh(options, person) {
         visible: 1,
         pose: "standing",
         armPair: none,
+        animation: none,
         legsPair: none,
         tiltIt: none,
         tiltAngle: 0,
@@ -122,39 +123,6 @@ const Incidents = {
         // the rest of the world waits until this has sounded out
         if volume > 0.3 and
             SoundPlayer.lastOneEnd > timeNow + 0.3 { SoundSources.occupy(SoundPlayer.lastOneEnd) }
-    },
-    /// Scatters bits of snow, glass, ice, coal, crumbs or gherkins (`kind`, see data/effects.json). Options: momentum, upwardToss,
-    /// gravity, scatter (sideways and up), agitation (along the z axis), dx and dz (a push one way), scaling, lifetime (how many
-    /// seconds they fly), restTime (how many seconds they lie on the ground).
-    function scatterParticles(x, y, z, count, options = {}) {
-        let speed = options.momentum or 1.4
-        let toss = speed * (options.upwardToss ?? 1.2)
-        let scatter = options.scatter or 0.1
-        let lifetime = options.lifetime or 1
-        let scaling = options.scaling or 1
-        Particles.release(options.kind or "snow", x, y, z, {
-            count,
-            flies: [0.2 * speed, speed],
-            rises: [0.2 * toss, toss],
-            gravity: options.gravity or 8,
-            spread: [scatter, scatter, options.agitation or scatter],
-            motion: [options.dx or 0, 0, options.dz or 0],
-            lasts: [0.6 * lifetime, 1.2 * lifetime],
-            size: [0.5 * scaling, 1.3 * scaling],
-            rests: options.restTime,
-        })
-    },
-    /// Puff of steam, smoke or exhaust that grows, rises and dissolves. Options: sizing (at the start), increment, brightness,
-    /// lifetime (seconds), motion ([x, y, z] in metres per second), color.
-    function releaseSmoke(x, y, z, options = {}) {
-        Particles.release("puff", x, y, z, {
-            size: options.sizing,
-            grows: options.increment,
-            brightness: options.brightness,
-            lasts: options.lifetime,
-            motion: options.motion,
-            color: options.color,
-        })
     },
     /// Glowing patch from the scene's pool: headlight, cigarette ember, little lamp.
     function halo(scene, color, sizing, intensity) {
@@ -421,7 +389,7 @@ const Incidents = {
                 let distanceTo = distance(dx, dz)
                 let isBlocking =
                     distanceTo < 1.15 and
-                    Math.abs(((Math.atan2(dx, dz) - person.yaw + PI * 5) % FULL_TURN) - PI) < 1.1
+                    Math.abs(shortWay(person.yaw, Math.atan2(dx, dz))) < 1.1
                 if options.what { options.what(person, dt) }
                 if person.looksAtPlayer > 0 or
                     person.talk > 0 or
@@ -438,17 +406,12 @@ const Incidents = {
                     toStep = 0.62
                     self.crunch(person)
                     if Math.random() < 0.25 {
-                        self.releaseSmoke(
+                        Particles.release(
+                            "walkerBreath",
                             person.x + Math.sin(person.yaw) * 0.2,
                             person.y + 1.5 * (PEOPLE[person.id].stature or 1),
                             person.z + Math.cos(person.yaw) * 0.2,
-                            {
-                                sizing: 0.1,
-                                increment: 0.3,
-                                brightness: 0.24,
-                                lifetime: 1.1,
-                                motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4],
-                            }
+                            { motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4] }
                         )
                     }
                 }

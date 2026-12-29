@@ -316,13 +316,12 @@ generator walksStairs(skit, person, points, speed) {
 }
 
 /// Reaches for the rug and rolls it up onto the carpet frame.
-generator takesDownRug(carpet, person, carriesBeater) {
+generator takesDownRug(carpet, person) {
     person.pose = "standing"
-    person.armPair = [[-1.9, -0.4], [-1.9, -0.4]]
+    person.animation = "person-reachesWithBeater"
     carpet.sx = 1
     for let progress = 0; progress < 1; progress += ((yield)) * 0.9 {
         carpet.sy = 1 - 0.9 * progress
-        carriesBeater()
     }
 }
 
@@ -353,13 +352,7 @@ function prepareRugHits(skit, player, carpet, carpetFrameX, carpetFrameZ) {
             42
         )
         if distance(player.x - carpetFrameX, player.z - carpetFrameZ) < 26 {
-            Incidents.scatterParticles(carpetFrameX, 1.2, carpetFrameZ, 5, {
-                scatter: 0.9,
-                momentum: 0.5,
-                lifetime: 1.6,
-                gravity: 2.5,
-                scaling: 0.5,
-            })
+            Particles.release("snowBeatenOffCarpet", carpetFrameX, 1.2, carpetFrameZ)
         }
     }
     return strike
@@ -378,18 +371,14 @@ generator comesFromBehindRug(skit, player, carpetFrameX, carpetFrameZ) {
     })
     let carpetBeater = skit.thing("hm_trzep", HumorProps.carpetBeater)
     person.yaw = (person.home = Math.atan2(player.x - person.x, player.z - person.z))
-    person.armPair = [[-0.1, -0.2], [-1.0, -1.1]]
+    Object.assign(person, { beater: carpetBeater, animation: "person-holdsBeater" })
     Humor.brightOnes("beating")
-    let carriesBeater = () => {
-        carries(person, carpetBeater, -0.26, 1.12, 0.3, 0, [null, [0, -0.2, 0]])
-        carpetBeater.rx = -0.35
-    }
+    carpetBeater.rx = -0.35
     for let progress = 0; progress < 0.9; progress += ((yield)) * 1.1 {
         person.x = carpetFrameX + sideways * progress * 0.95
         person.tiltIt = 0.22 * Math.sin(Math.min(1, progress) * PI)
-        carriesBeater()
     }
-    return { sideways, person, carpetBeater, carriesBeater }
+    return { sideways, person, carpetBeater }
 }
 
 // ==================== FALSE ALARMS ====================
@@ -462,8 +451,7 @@ SCENES.beating = {
         let {
             sideways,
             person,
-            carpetBeater,
-            carriesBeater
+            carpetBeater
         } = yield ..comesFromBehindRug(skit, player, carpetFrameX, carpetFrameZ)
         person.tiltIt = none
         person.looksAtPlayer = 6
@@ -478,7 +466,6 @@ SCENES.beating = {
                 count: 15,
                 what: (distanceTo) => {
                     person.looksAtPlayer = 1
-                    carriesBeater()
                     return distanceTo > 34
                 },
             }
@@ -495,7 +482,7 @@ SCENES.beating = {
             )
         }
         // rolls it up and carries it to the stairwell
-        yield ..takesDownRug(carpet, person, carriesBeater)
+        yield ..takesDownRug(carpet, person)
         State.flags.rugGoneFromFrame = 1
         save()
         carpetBeater.visible = 0
@@ -514,14 +501,10 @@ SCENES.beating = {
             ],
             1.35,
             {
-                what: (carryingWoman) => {
-                    carryingWoman.armPair = [[-1.25, -0.75, -0.3], [-1.25, -0.75, 0.3]]
-                    carries(carryingWoman, spool, 0, 1.13, 0.3, 0, [
-                        [-0.09, -0.24, 0.05],
-                        [-0.09, 0.24, 0.05]
-                    ])
-                    spool.rz = PI / 2
-                },
+                what: (carryingWoman) => Object.assign(
+                    carryingWoman,
+                    { rug: spool, animation: "person-carriesRolledRug" }
+                ),
             }
         )
         self.hatchLid(person.x, person.z)
@@ -546,7 +529,7 @@ generator getUpFromStairs(fatOne, aneta) {
     for person in [fatOne, aneta] {
         person.legsPair = none
         person.pose = "standing"
-        person.armPair = none
+        person.animation = none
         person.chatter = null
     }
     for let progress = 0; progress < 1; progress += ((yield)) * 2 {
@@ -662,7 +645,7 @@ SCENES.blackBlock = {
                 return [0.95 * brightness + 0.03, 0.66 * brightness + 0.03, 0.4 * brightness + 0.05]
             }
         }
-        fatOne.armPair = [[-1.15, -0.75, -0.1], [-0.5, -0.7]]
+        fatOne.animation = "person-holdsMatch"
         skit.afterScene.push(() => {
             fatOne.options.ownLamp = (aneta.options.ownLamp = none)
         })
@@ -767,12 +750,7 @@ SCENES.englishLanguage = {
         })
         let notebook = skit.thing("hm_zeszyt", HumorProps.notebook)
         door.what.push(notebook)
-        neighbor.armPair = [[-0.85, -1.0, -0.2], [-0.85, -1.0, 0.2]]
-        let holdsNotebook = () => {
-            carries(neighbor, notebook, 0, 1.13, 0.34, 0, [[0.115, -0.015, -0.02], [-0.115, -0.015, -0.02]])
-            notebook.rx = 0.5
-        }
-        holdsNotebook()
+        Object.assign(neighbor, { notebook, animation: "person-showsNotebook" })
         Humor.door("n7", 1.35)
         yield ..Humor.talkRec(
             neighbor,
@@ -781,10 +759,7 @@ SCENES.englishLanguage = {
                 fromHowClose: 3.6,
                 from: 1.4,
                 count: 18,
-                what: () => {
-                    holdsNotebook()
-                    return 0
-                },
+                what: () => 0,
             }
         )
         yield ..self.pause(0.5)
@@ -862,9 +837,7 @@ SCENES.washingMachine = {
             let [neighborX, neighborZ] = door.point(0.02, aheadward - 0.06)
             Object.assign(washingMachine, { x, z, y: floorY2 + jumpHeight, rz: jumpHeight * 0.5 })
             Object.assign(neighbor, { x: neighborX, z: neighborZ, y: floorY2 + 0.4 + jumpHeight })
-            neighbor.armPair = [[-1.15, -0.7, -0.12], [-1.0, -0.85, 0.12]]
-            carries(neighbor, hose, 0, 0.82, 0.36, 0, [[0.115, -0.12, 0.19], [0, -0.02, 0.02]])
-            hose.rx = 0
+            Object.assign(neighbor, { hose, animation: "person-holdsHose" })
         }
         placeWasher()
         washingMachine.glowing = () => {
@@ -950,14 +923,8 @@ function ladyStepsOntoBalcony(skit, balcony, balconyY, balconyPoint) {
 }
 
 /// One shake.
-generator ladyBrushesJacket(blazer, lady) {
-    for let progress = 0; progress < 1; progress += ((yield)) * 2.6 {
-        blazer.rz = Math.sin(progress * PI * 2) * 0.12
-        lady.armPair = [
-            [-1.5, -0.5],
-            [-1.2 - Math.sin(progress * PI) * 0.8, -0.6]
-        ]
-    }
+generator ladyBrushesJacket(blazer) {
+    for let progress = 0; progress < 1; progress += ((yield)) * 2.6 { blazer.rz = Math.sin(progress * PI * 2) * 0.12 }
 }
 
 /// The camera moves in towards the balcony if Tomek is looking more or less there.
@@ -1064,8 +1031,7 @@ SCENES.blazer = {
                 goalRotation =
                     balcony.rotation +
                     clamp(
-                        ((Math.atan2(player.x - x, player.z - z) - balcony.rotation + PI * 5) % FULL_TURN) -
-                            PI,
+                        shortWay(balcony.rotation, Math.atan2(player.x - x, player.z - z)),
                         -0.75,
                         0.75
                     )
@@ -1092,7 +1058,7 @@ SCENES.blazer = {
         let lady = ladyStepsOntoBalcony(skit, balcony, balconyY, balconyPoint)
         Humor.game("drzwi_deska", x, y, z, 0.7, { tempo: 1.15 }, 34)
         yield ..self.pause(0.7)
-        lady.armPair = [[-2.2, -0.5], [-1.4, -0.5]]
+        lady.animation = "person-reachesForJacket"
         yield ..self.pause(0.8)
         // takes it down and shakes it
         let coatRack = skit.thing("hm_wiesz", HumorProps.coatRack, {
@@ -1103,18 +1069,14 @@ SCENES.blazer = {
             scaling: 1.12,
         })
         yield ..ladyTakesDownJacket(balcony, balconyPoint, blazer)
-        lady.armPair = [[-1.5, -0.5], [-1.2, -0.6]]
+        lady.animation = "person-holdsJacket"
+        lady.animation = "person-shakesJacket"
         for i in 0..4 {
             Humor.game("ubranie", x, y, z, 1.1, { tempo: 0.7 }, 34)
-            self.scatterParticles(x, y - 0.5, z, 4, {
-                kind: "crumb",
-                scatter: 0.5,
-                momentum: 0.4,
-                lifetime: 2.4,
-                gravity: 4,
-            })
-            yield ..ladyBrushesJacket(blazer, lady)
+            Particles.release("crumbsBrushedOffJacket", x, y - 0.5, z)
+            yield ..ladyBrushesJacket(blazer)
         }
+        lady.animation = "person-holdsJacket"
         lady.yaw = (lady.home = Math.atan2(player.x - lady.x, player.z - lady.z))
         // fromHowClose: 0, because the lady is on the balcony and won't start talking herself up close
         yield ..Humor.talkRec(
@@ -1385,7 +1347,7 @@ SCENES.bags = {
         bagNoise("stuk_tepy", 1.3, { tempo: 0.7 })
         bagNoise("ubranie", 1.2, { tempo: 0.6 })
         Breath.fear = 1
-        self.scatterParticles(bag.x, 0.05, bag.z, 6, { kind: "coal", scaling: 0.4, momentum: 0.7 })
+        Particles.release("coalFromFallenBag", bag.x, 0.05, bag.z)
         yield ..self.pause(0.6)
         let untilNoise = 0
         for let path = 0; path < 1.15; {

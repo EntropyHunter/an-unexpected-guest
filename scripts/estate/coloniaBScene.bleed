@@ -125,7 +125,7 @@ function placeLadInJacket(scene, tram) {
         next(thing, moment, dt)
         thing.y = 0.03
         let angleToTomek = Math.atan2(Game.player.x - thing.x, Game.player.z - thing.z)
-        let turnAmount = ((angleToTomek - thing.ry + PI * 5) % FULL_TURN) - PI
+        let turnAmount = shortWay(thing.ry, angleToTomek)
         thing.ry += turnAmount * Math.min(1, Game.dt * 5)
     }
 }
@@ -405,43 +405,6 @@ function seatSixteenPassengers(scene, tram) {
     )
 }
 
-/// Litter underfoot and steam from drains and little windows.
-function strewClutterAndSteamColoniaB(scene, geometry, pickRandom, southTrack) {
-    // steam let out every now and then in four places, when Tomek is near
-    [-52, -48, -13, 49.4].forEach(
-        (x, i) => scene.propItem(
-            () => {},
-            {
-                x,
-                y: 0,
-                z: 0,
-                large: 1,
-                refresh: (thing) => {
-                    thing.countdown = (thing.countdown or i * 0.4) - Game.dt
-                    if thing.countdown > 0 { return }
-                    thing.countdown = [1.6, 2.2, 1.9, 1.3][i]
-                    let smokeFrom =
-                        [
-                            [-50, 3.2, -47],
-                            [-48, 3.7, -112],
-                            [36.9, 2.6, southTrack + 1.4],
-                            [53.4, 0.2, -103]
-                        ][i]
-                    if distance(Game.player.x - smokeFrom[0], Game.player.z - smokeFrom[2]) < 34 {
-                        Incidents.releaseSmoke(..smokeFrom, {
-                            sizing: 0.16,
-                            increment: 0.9,
-                            brightness: 0.05,
-                            lifetime: 2.8,
-                            motion: [0.08, 0.34, 0.05],
-                            color: [0.8, 0.82, 0.9],
-                        })
-                    }
-                },
-            }
-        )
-    )
-} // Walls, eaves, snow on the roof and posts; returns the dimensions the shopfronts need.
 function buildSamSolid() {
     let leftEnd = -60
     let rightEnd = -20
@@ -511,16 +474,7 @@ afterLoad(() => Object.assign(Sequences.deeds, {
             }),
             16
         )
-        Incidents.scatterParticles(4.62, 0.6, -98.4, 3, {
-            kind: "crumb",
-            momentum: 0.3,
-            upwardToss: 0.1,
-            dz: 0.3,
-            scatter: 0.1,
-            scaling: 0.4,
-            lifetime: 0.5,
-            gravity: 6,
-        })
+        Particles.release("crumbsFromScratching", 4.62, 0.6, -98.4)
     },
 }))
 
@@ -1337,7 +1291,6 @@ scene("north", (scene, geometry) => {
     placeColoniaBPeople(scene, geometry, place, isBeforeNight, addEachFrame, tintLook)
 
     // ---- details and shadows ----
-    strewClutterAndSteamColoniaB(scene, geometry, pickRandom, southTrack)
     shadowUnderThing(scene)
 })
 

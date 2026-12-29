@@ -88,34 +88,6 @@ function hangServicesNeon(scene, geometry, pavilionX, pavilionZ) {
     })
 }
 
-/// The mangle's chimney and the steam that comes out of it during working hours.
-function steamOverMangle(scene, geometry, day, pavilionX, pavilionZ) {
-    scene.propItem(
-        () => {},
-        {
-            x: pavilionX + 7.8,
-            y: 3.7,
-            z: pavilionZ - 1,
-            large: 1,
-            condition: day,
-            refresh: (steam) => {
-                steam.countdown = (steam.countdown or 0) - Game.dt
-                if steam.countdown < 0 {
-                    steam.countdown = 0.4
-                    Incidents.releaseSmoke(pavilionX + 7.8, 3.8, pavilionZ - 1, {
-                        sizing: 0.3,
-                        increment: 1.9,
-                        brightness: 0.09,
-                        lifetime: 3.4,
-                        motion: [0.25, 0.9, 0.1],
-                        color: [0.85, 0.9, 0.95],
-                    })
-                }
-            },
-        }
-    )
-}
-
 /// A merry-go-round you can push, and Dominik waiting for his mum.
 function placeRoundabout(scene, geometry, day) {
     scene.roundabout = scene.propItem(model("placeRoundabout"), {
@@ -123,11 +95,6 @@ function placeRoundabout(scene, geometry, day) {
         y: 0,
         z: 66.4,
         momentum: 0,
-        refresh: (merryGoRound, moment, dt) => {
-            merryGoRound.ry += merryGoRound.momentum * dt
-            merryGoRound.momentum *= Math.pow(0.62, dt)
-            if Math.abs(merryGoRound.momentum) < 0.02 { merryGoRound.momentum = 0 }
-        },
     })
     scene.spot(
         "popchnacKaruzele",
@@ -225,32 +192,8 @@ function furnishFountainSquare(geometry, place) {
     place("basketU", -78.6, 0, 34.4, 0)
 }
 
-/// A fence, the cottage with smoke from the chimney, the well and the dog Burek by his kennel.
+/// A fence, the cottage, the well and the dog Burek by his kennel.
 function buildMarcysiasCottage(scene) {
-    let chimneyMouth = [-91.2, 5.9, 123.3]
-    scene.propItem(
-        () => {},
-        {
-            x: chimneyMouth[0],
-            y: chimneyMouth[1],
-            z: chimneyMouth[2],
-            large: 1,
-            refresh: (smoke) => {
-                smoke.countdown = (smoke.countdown or 0) - Game.dt
-                if smoke.countdown < 0 {
-                    smoke.countdown = 0.6
-                    Incidents.releaseSmoke(..chimneyMouth, {
-                        sizing: 0.3,
-                        increment: 1.8,
-                        brightness: 0.08,
-                        lifetime: 5,
-                        motion: [0.35, 0.8, 0.1],
-                        color: [0.75, 0.73, 0.75],
-                    })
-                }
-            },
-        }
-    )
     {
         let dog = addAnimal(scene, "mutt", -95.6, 0, 113.9, 0.7, { pose: "sits" })
         dog.leash = { hook: [-96.4, 0.3, 112.9], length: 2.4 }
@@ -347,14 +290,7 @@ function pavilionPeople(scene, geometry, day, pavilionX, pavilionZ) {
         brightness: 1.1,
         action: inTurn(Talks.estateWest.westYard.mangleLady),
     })
-    let usualMangleMotion = mangleLady.update.bind(mangleLady)
-    mangleLady.update = (dt, player) => {
-        usualMangleMotion(dt, player)
-        let armMotion = Math.sin(Game.time * 2.2)
-        mangleLady.armPair =
-            mangleLady.talk > 0 ? none : [[-1.05 + armMotion * 0.18, -0.5], [-1.05 - armMotion * 0.18, -0.5]]
-        mangleLady.tiltIt = mangleLady.talk > 0 ? none : 0.16
-    }
+    Ruch.workUntilTalking(mangleLady, "person-manglesLinen")
     let customer = scene.addCharacter("winPapil", pavilionX + 9.6 + 2.2, 0.06, pavilionZ - 1.42, -0.2, {
         name: "Pani pod suszarką",
         pose: "sits",
@@ -368,18 +304,7 @@ function pavilionPeople(scene, geometry, day, pavilionX, pavilionZ) {
         brightness: 1.1,
         action: inTurn(Talks.estateWest.westYard.hairdresser),
     })
-    hairdresser.update = (
-        (usualMotion) => (dt, player) => {
-            usualMotion(dt, player)
-            hairdresser.armPair =
-                hairdresser.talk > 0
-                    ? none
-                    : [
-                        [-1.5, -0.7],
-                        [-1.3 + Math.sin(Game.time * 5) * 0.15, -0.9]
-                    ]
-        }
-    )(hairdresser.update.bind(hairdresser))
+    Ruch.workUntilTalking(hairdresser, "person-dressesHair")
     let cobbler = scene.addCharacter("cobbler", pavilionX + 14.2 + 1.05, 0.03, pavilionZ - 2.15, 0, {
         name: "Pan szewc",
         pose: "sits",
@@ -392,20 +317,8 @@ function pavilionPeople(scene, geometry, day, pavilionX, pavilionZ) {
     for spot in scene.items {
         if [mangleLady, customer, hairdresser, cobbler].includes(spot.character) { spot.range = 2.6 }
     }
-    cobbler.update = (
-        (usualMotion) => (dt, player) => {
-            usualMotion(dt, player)
-            let impact = (Game.time * 1.6) % 1
-            cobbler.armPair =
-                cobbler.talk > 0
-                    ? none
-                    : [
-                        [-1.1, -0.6],
-                        [-1.75 + (impact < 0.3 ? impact * 2.2 : 0.66 - (impact - 0.3) * 0.94), -0.75]
-                    ]
-            cobbler.tiltIt = 0.24
-        }
-    )(cobbler.update.bind(cobbler))
+    Ruch.workUntilTalking(cobbler, "person-hammersShoe")
+    cobbler.tiltIt = 0.24
 }
 
 /// A Christmas tree with lights, each from a different home; every fifth one is burnt out, the rest shine or blink.
@@ -496,7 +409,6 @@ function buildServicePavilion(scene, geometry, day, randomFn) {
         task () => actOut(Talks.estateWest.westYard.manglePriceList),
         { range: 1.5 }
     )
-    steamOverMangle(scene, geometry, day, pavilionX, pavilionZ)
 }
 
 // ---------- the western part of the yard ----------

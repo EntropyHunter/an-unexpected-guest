@@ -3119,18 +3119,14 @@ const TurboPictures = {
             action: () => TurboPictures.talkWithBoys(1),
             condition: () => State.stage >= 1 and State.stage < 3,
         })
-        grzesiek.armPair = [[-0.75, -1.0, -0.12], [-0.75, -1.0, 0.12]]
+        grzesiek.animation = "person-holdsPictures"
         let fan = scene.propItem(model("fanOutPictures"), {
             x: 0,
             y: 0,
             z: 0,
             condition: () => grzesiek.condition() and TurboPictures.boysHoldCount() > 0,
         })
-        let previousUpdate = grzesiek.update.bind(grzesiek)
-        grzesiek.update = (dt, livePosition) => {
-            previousUpdate(dt, livePosition)
-            carries(grzesiek, fan, 0, 0.98, 0.3, 0, [[0.055, 0.01, -0.012], [-0.03, -0.012, -0.012]])
-        }
+        grzesiek.fan = fan
         scene.picturesOnPlywood = Array.from(
             { length: 7 },
             () => {
@@ -3296,7 +3292,7 @@ const TurboPictures = {
         return next()
     }
     /// A soft start and end of the motion.
-    let smoothStep = (progress) => progress * progress * (3 - 2 * progress)
+    let gently = (progress) => smoothStep(0, 1, progress)
     /// From where and to where the pictures being turned over fly, so that they land side by side on the winner's side.
     function planPictureFlight(isGrzesiek, flippedCount, flipped) {
         let start = flipped.map((picture) => ({ u: picture.u, v: picture.v, h: picture.h, ry: picture.ry }))
@@ -3403,7 +3399,7 @@ const TurboPictures = {
             picture.v = lerp(startPoint.v, end.v, flightPart)
             picture.h = lerp(startPoint.h, end.h, flightPart) + Math.sin(flightPart * PI) * (0.13 + i * 0.02)
             picture.ry = lerp(startPoint.ry, end.ry, flightPart)
-            picture.flipOver = PI * (1 - smoothStep(flightPart))
+            picture.flipOver = PI * (1 - gently(flightPart))
             setCard(picture)
         })
     }
@@ -3578,12 +3574,7 @@ const TurboPictures = {
         if not isOngoing() { return }
         playIfAudible("ob_klep", 0.75, { tempo: Sound.randomly(0.92, 1.08) })
         // fine crumbs of snow: the camera is right above the plywood and lumps of ordinary size look like grey dice
-        Incidents.scatterParticles(PLYWOOD_X, PLYWOOD_Y + 0.03, PLYWOOD_Z, 4, {
-            scatter: 0.2,
-            momentum: 0.25,
-            lifetime: 0.4,
-            scaling: 0.16,
-        })
+        Particles.release("snowPattedOnPlywood", PLYWOOD_X, PLYWOOD_Y + 0.03, PLYWOOD_Z)
         wait for animate(0.1, () => {})
         if not isOngoing() { return }
         let flippedCount = Math.min(strength, littlePile.length)
@@ -3600,10 +3591,10 @@ const TurboPictures = {
         }
         let { start, flightEnd } = planPictureFlight(isGrzesiek, flippedCount, flipped)
         wait for animate(0.5, (progress) => {
-            palm.position = moveHand(hitPoint, whereFrom, smoothStep(Math.min(1, progress * 1.5)))
+            palm.position = moveHand(hitPoint, whereFrom, gently(Math.min(1, progress * 1.5)))
             palm.rx = lerp(-0.04, 0.28, progress)
             for picture in littlePile {
-                picture.ry = lerp(picture.oldRotation, picture.freshTurn, smoothStep(progress))
+                picture.ry = lerp(picture.oldRotation, picture.freshTurn, gently(progress))
                 setCard(picture)
             }
             moveFlyingPictures(flipped, start, flightEnd, progress)
@@ -3626,7 +3617,7 @@ const TurboPictures = {
                         picture[cellArea] = lerp(
                             beforePuttingDown[i][cellArea],
                             picture.goal[cellArea],
-                            smoothStep(progress)
+                            gently(progress)
                         )
                     }
                     picture.h += Math.sin(progress * PI) * 0.03
@@ -3911,7 +3902,7 @@ const TurboPictures = {
                             : pointOnPlywood(0.09, -0.66, 0.16)
                     palm.visibility = 1
                     wait for animate(0.3, (progress) => {
-                        palm.position = moveHand(puttingDown, preparation, smoothStep(progress))
+                        palm.position = moveHand(puttingDown, preparation, gently(progress))
                         palm.rx = 0.28
                     })
                     if not isOngoing() { return }
@@ -3924,7 +3915,7 @@ const TurboPictures = {
                     wait for hitPile(game, palm, situation.electionRound, strength)
                     if not isOngoing() { return }
                     wait for animate(0.2, (progress) => {
-                        palm.position = moveHand(preparation, puttingDown, smoothStep(progress))
+                        palm.position = moveHand(preparation, puttingDown, gently(progress))
                     })
                     if not isOngoing() { return }
                     palm.visibility = 0

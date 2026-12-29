@@ -10,9 +10,8 @@ function risesFromIce(person, time, stature) {
         lerp(0.76, 0, smoothly(0, 1, Math.min(1, progress * 1.7))),
         lerp(0.5, 0.02, progress)
     )
-    person.tiltIt = Math.sin(progress * PI) * 0.8
     person.options.dy = -0.72 * stature * (1 - progress)
-    person.armPair = [[-1 * (1 - progress), -0.4], [-1 * (1 - progress), -0.4]]
+    person.animation = "person-pushesUpFromIce"
 }
 
 /// The three kings, side by side.
@@ -43,6 +42,7 @@ function scatterOranges(skit, lady) {
             vx: Math.sin(angle) * speed,
             vz: Math.cos(angle) * speed,
             vy: 1,
+            matter: MatterData.orange,
             exists: 1,
             isLyingDown: 0,
         })
@@ -67,7 +67,7 @@ function prepareCatAndDog(scene) {
 function slipsOnIce(person, time, stature, sine, cosine) {
     let progress = clamp(time / 0.62, 0, 1)
     let swing = Math.sin(time * 24)
-    person.armPair = [[-1.5 + swing, -0.3, 0.9], [-1.5 - swing, -0.3, -0.9]]
+    person.animation = "person-flailsArms"
     person.legsPair = [
         [-1.62 * progress, -1.35 * progress + swing * 0.15],
         [0.2 + 0.1 * progress, 0.25 + 0.45 * progress]
@@ -86,23 +86,15 @@ function placeMaluchPushers(direction, z, x, driver, brotherInLaw, speed) {
         person.y = 0
         person.yaw = (person.home = (direction * PI) / 2)
         person.pose = speed > 0.2 ? "isWalking" : "standing"
-        person.armPair = [[-1.45, -0.15], [-1.45, -0.15]]
-        person.tiltIt = 0.42
+        person.animation = "person-pushesCar"
     }
 }
 
 /// The engine has started: both stand and wave after the car.
 function waveAfterMaluch(driver, brotherInLaw, time, sinceIgnition) {
     for person in [driver, brotherInLaw] {
-        person.tiltIt = none
         person.pose = "standing"
-        person.armPair =
-            sinceIgnition < 4
-                ? [
-                    [-2.6, -0.2, 0.2 + Math.sin(time * 9) * 0.2],
-                    [-0.1, -0.2]
-                ]
-                : none
+        person.animation = sinceIgnition < 4 ? "person-wavesAfterCar" : none
     }
 }
 
@@ -140,16 +132,8 @@ function capFalls(skit, isLady, person) {
 /// Sits on the ice, at first propped on their hands, then waves for someone to help.
 function sitsOnIce(person, time, stature) {
     person.legsPair = Ruch.legAngles(0.125, 0.76, 0.5)
-    person.tiltIt = -0.18 + Math.sin(time * 2) * 0.03
-    person.armPair =
-        time < 1.1
-            ? [[0.7, -0.1, 0.4], [0.7, -0.1, -0.4]]
-            : [
-                [-0.4, -1.1],
-                [-2.0 - Math.sin(time * 9) * 0.1, -1.9]
-            ]
+    person.animation = "person-sitsAndCallsForHelp"
     person.options.dy = -0.72 * stature
-    person.headTilt = time < 1.2 ? 0.5 : -0.1
 }
 
 /// Lying Christmas tree of five rings of branches.
@@ -221,37 +205,9 @@ generator thanksForLifting(isLady, person, firstName) {
 /// The oranges fall, bounce off the kerbs and roll until they stop.
 function rollOranges(scene, oranges, dt) {
     for orange in oranges {
-        if not orange.isLyingDown {
-            orange.vy -= 9 * dt
-            orange.y += orange.vy * dt
-            let previousX = orange.x
-            let previousZ = orange.z
-            orange.x += orange.vx * dt
-            orange.z += orange.vz * dt
-            orange.rx += (distance(orange.vx, orange.vz) * dt) / 0.046
-            orange.ry = Math.atan2(orange.vx, orange.vz)
-            if scene.builder.obstacles.some(
-                (obstacle) => (
-                    obstacle.y1 < 90 and
-                    orange.x > obstacle.x0 - 0.05 and
-                    orange.x < obstacle.x1 + 0.05 and
-                    orange.z > obstacle.z0 - 0.05 and
-                    orange.z < obstacle.z1 + 0.05
-                )
-            ) {
-                orange.x = previousX
-                orange.z = previousZ
-                orange.vx *= -0.3
-                orange.vz *= -0.3
-            }
-            if orange.y < 0.06 {
-                orange.y = 0.06
-                orange.vy = Math.abs(orange.vy) > 0.8 ? -orange.vy * 0.4 : 0
-                orange.vx *= 1 - dt * 1.4
-                orange.vz *= 1 - dt * 1.4
-                if distance(orange.vx, orange.vz) < 0.12 { orange.isLyingDown = 1 }
-            }
-        }
+        if orange.isLyingDown { continue }
+        Bodies.step(orange, scene, dt, { ground: 0.06 })
+        if orange.y <= 0.06 and distance(orange.vx, orange.vz) < 0.12 { orange.isLyingDown = 1 }
     }
 }
 
@@ -328,18 +284,15 @@ generator walksUntilTomekSees(person, path) {
 /// After getting up off the ice they brush the snow off.
 generator dustsSelfOff(person, sine, cosine) {
     let time = 0
+    person.animation = "person-dustsSelfOff"
     while time < 1.6 {
         let dt = yield
         time += dt
-        let dustingOff = Math.sin(time * 13)
-        person.armPair = [[0.1 + dustingOff * 0.25, -0.35], [0.1 - dustingOff * 0.25, -0.35]]
-        person.tiltIt = 0.15
         if Math.random() < dt * 7 {
-            Incidents.scatterParticles(person.x -
-                sine * 0.15, 0.8, person.z - cosine * 0.15, 2, { scaling: 0.4, momentum: 0.5 })
+            Particles.release("snowDustedOffClothes", person.x - sine * 0.15, 0.8, person.z - cosine * 0.15)
         }
     }
-    person.armPair = (person.tiltIt = none)
+    person.animation = none
 }
 
 /// All the skits. Fields: course – generator (yield gives back a frame and returns dt; "this" is the Incidents object),
@@ -449,14 +402,11 @@ const SCENES = {
                 untilExhaust -= dt
                 if untilExhaust < 0 {
                     untilExhaust = 0.28
-                    self.releaseSmoke(x - direction * halfLength, 0.28, z0, {
-                        sizing: 0.2,
-                        increment: 0.8,
-                        brightness: 0.055,
-                        lifetime: 1.5,
-                        motion: [-direction * 0.4, 0.2, 0],
-                        color: [0.8, 0.8, 0.85],
-                    })
+                    Particles.release(
+                        "carExhaust",
+                        x - direction * halfLength, 0.28, z0,
+                        { motion: [-direction * 0.4, 0.2, 0] }
+                    )
                 }
             }
         },
@@ -550,18 +500,10 @@ const SCENES = {
                             40
                         )
                         for let i = 0; i < (willStart ? 7 : 2); i += 1 {
-                            self.releaseSmoke(x - direction * 1.6, 0.3, z, {
-                                sizing: 0.25,
-                                increment: 1.1,
-                                brightness: 0.11,
-                                lifetime: 2.4,
-                                motion: [
-                                    -direction * Sound.randomly(0.4, 1.2),
-                                    0.3,
-                                    Sound.randomly(-0.3, 0.3)
-                                ],
-                                color: [0.7, 0.7, 0.75],
-                            })
+                            Particles.release(
+                                "engineStartSmoke", x - direction * 1.6, 0.3, z, {
+                                    motion: [-direction * Sound.randomly(0.4, 1.2), 0.3, Sound.randomly(-0.3, 0.3)],
+                                })
                         }
                         if willStart {
                             sinceIgnition = 0.01
@@ -605,7 +547,7 @@ const SCENES = {
                 }
             }
             self.car = null
-            driver.armPair = (brotherInLaw.armPair = none)
+            driver.animation = (brotherInLaw.animation = none)
             driver.chatter = task () => actOut(Talks.incidents.afterMaluchStarts.brotherInLawMustArrive)
             yield ..self.lead(skit, driver, [[driver.x, 11.9]], 1.1)
             let waitTime = 0
@@ -699,14 +641,7 @@ const SCENES = {
                     (light, i) => Object.assign(light, { x: x - 4.75, y: 0.85, z: z + (i ? 0.9 : -0.9) })
                 )
                 if Math.random() < dt * 3 {
-                    self.releaseSmoke(x + 4.4, 0.4, z + 0.9, {
-                        sizing: 0.3,
-                        increment: 1.4,
-                        brightness: 0.07,
-                        lifetime: 2,
-                        motion: [0.6, 0.3, 0],
-                        color: [0.6, 0.6, 0.65],
-                    })
+                    Particles.release("busExhaust", x + 4.4, 0.4, z + 0.9)
                 }
             }
         },
@@ -869,10 +804,9 @@ const SCENES = {
             }
             kings[0].chatter = (kings[1].chatter = chatter)
             let time = 0
+            Object.assign(kings[0], { star, animation: "person-carriesStar" })
             let setStar = () => {
-                carries(kings[0], star, -0.3, 1.95, 0.24, 0, [null, [0, -0.72, 0]])
                 Object.assign(shine, { x: star.x, y: star.y, z: star.z })
-                kings[0].armPair = [[-1.5, -0.7], [-0.2, -0.3]]
             }
             let spotsBeside = (point) => kings.map(
                 (king, j) => [point[0] + (j - 1) * 0.55, point[1] + (j == 1 ? 0.3 : -0.15)]
@@ -963,7 +897,7 @@ const SCENES = {
             pan.chatter = inTurn(Talks.incidents.manWithTree.addressedMan)
             yield ..self.lead(skit, pan, path.slice(1), 1.15, {
                 what: (person) => {
-                    underArm(person, christmasTree)
+                    Object.assign(person, { bundle: christmasTree, animation: "person-carriesUnderArm" })
                 },
             })
             self.hatchLid(pan.x, pan.z)
@@ -997,16 +931,13 @@ const SCENES = {
                             sources.playBack("splash", moment +
                                 0.15, exit, 0.25, { tempo: 1.5, length: 0.25 })
                         })
-                        self.scatterParticles(person.x, 0.5, person.z, 2, { kind: "ice", scaling: 0.3 })
+                        Particles.release("iceSplash", person.x, 0.5, person.z)
                     }
                     tugging = Math.max(0, tugging - dt)
-                    person.armPair = [
-                        [-0.05, -0.1],
-                        [-0.1 - tugging * 0.4, -0.12, -0.12 - Math.sin(Game.time * 34) * 0.16 * tugging]
-                    ]
-                    carries(person, bagWithCarp, 0.3 + tugging * 0.06, 0.74, 0.06, 0, [[0, 0, 0], null])
-                    bagWithCarp.rz = Math.sin(Game.time * 38) * 0.5 * tugging
-                    bagWithCarp.rx = Math.sin(person.time) * 0.1
+                    Object.assign(person, {
+                        bag: bagWithCarp,
+                        animation: tugging > 0 ? "person-tugsCarpBag" : "person-carriesCarpBag",
+                    })
                 },
             })
             self.hatchLid(lady.x, lady.z)
@@ -1033,13 +964,7 @@ const SCENES = {
             }
             yield ..self.lead(skit, santa, path.slice(1), 1.1, {
                 what: (person) => {
-                    person.armPair = [
-                        [person.pose == "isWalking" ? Math.sin(person.time) * 0.35 : -0.1, -0.35],
-                        [-0.95, -2.75, -0.06]
-                    ]
-                    person.tiltIt = 0.12
-                    carries(person, sack, -0.2, 0.98, -0.36, 0, [null, [0, 0.43, 0.04]])
-                    sack.rx = 0.5
+                    Object.assign(person, { sack, animation: "person-carriesSack" })
                     sack.scaling = 1.15
                 },
             })
@@ -1105,9 +1030,9 @@ const SCENES = {
                     sled.runners = 1
                     sled.y = 0.02
                     Ruch.onSled(child, sled)
-                    child.armPair = [[-0.75, -0.55], [-0.75, -0.55]]
+                    child.animation = "person-holdsChildOnSled"
                     child.look = false
-                    person.armPair = [[-0.05, -0.1], [0.45, -0.1]]
+                    person.animation = "person-pullsSled"
                     sledRope(
                         sled,
                         leftString,
@@ -1144,36 +1069,27 @@ const SCENES = {
             self.hatchLid(18, 0.5)
             pan.chatter = inTurn(Talks.incidents.manInSlippers.addressedMan)
             let carriesBucket = (person) => {
-                person.armPair = [[-0.05, -0.1], [-0.12, -0.25]]
-                carries(person, bucket, 0.3, 0.33, 0.05, 0, BUCKET_HANDLE)
+                Object.assign(person, { bucket, animation: "person-carriesBucketAtSide" })
             }
             yield ..self.lead(skit, pan, path, 1.7, { what: carriesBucket })
             let time = 0
             while time < 2.2 {
                 time += yield
-                pan.armPair = [[-1.3, -0.5], [-1.3, -0.5]]
-                carries(pan, bucket, 0, 1.0, 0.4, 0, BUCKET_SIDES)
-                bucket.rx = Math.min(1.9, time * 2)
+                pan.animation = "person-emptiesBucket"
                 if time > 0.6 and isFull {
                     isFull = 0
                     self.dz(pan.x, 1, pan.z, (moment, exit, sources) => {
                         sources.playBack("sheetMetal", moment, exit, 0.8)
                         sources.playBack("paper", moment + 0.15, exit, 0.5)
                     })
-                    self.scatterParticles(
+                    Particles.release(
+                        "crumbsFromPan",
                         pan.x + Math.sin(pan.yaw) * 0.6,
                         0.9,
-                        pan.z + Math.cos(pan.yaw) * 0.6,
-                        5,
-                        {
-                            kind: "crumb",
-                            scaling: 1.6,
-                        }
+                        pan.z + Math.cos(pan.yaw) * 0.6
                     )
                 }
             }
-            bucket.rx = 0
-            pan.armPair = none
             yield ..self.lead(
                 skit,
                 pan,
@@ -1207,8 +1123,7 @@ const SCENES = {
             let i = 1
             let hasBurst = 0
             let carriesBag = (person) => {
-                person.armPair = [[-0.05, -0.1], [-0.1, -0.15]]
-                carries(person, bag, 0.3, 0.63, 0.05, 0, [[0, 0.12, 0], null])
+                Object.assign(person, { bag, animation: "person-carriesNetBag" })
             }
             while i < path.length and not hasBurst {
                 let dt = yield
@@ -1220,6 +1135,7 @@ const SCENES = {
                 }
                 if distanceTo < 8 and angleTo(lady.x, lady.z) < 0.6 and i > 1 {
                     hasBurst = 1
+                    lady.animation = none
                     break
                 }
                 if stride(lady, ..path[i], 1.2, dt) { i += 1 }
@@ -1282,14 +1198,14 @@ const SCENES = {
                 let dt = yield
                 time += dt
                 rollOranges(scene, oranges, dt)
-                lady.armPair = [[-0.6, -1.7], [-0.6, -1.7]]
+                lady.animation = "person-clutchesFace"
                 lady.look = true
                 bag.y += (0.05 - bag.y) * Math.min(1, dt * 7)
                 bag.rx = (bag.rx or 0) + (1.45 - (bag.rx or 0)) * Math.min(1, dt * 5)
                 if distance(lady.x - Game.player.x, lady.z - Game.player.z) > 26 { time += dt * 3 }
             }
             removeInteractions()
-            lady.armPair = none
+            lady.animation = none
             if gathered >= 6 {
                 yield ..thanksForOranges(lady)
             }
@@ -1346,12 +1262,7 @@ const SCENES = {
                 },
                 40
             )
-            self.scatterParticles(tree[0], 4, tree[1], 12, {
-                scatter: 2.4,
-                momentum: 0.4,
-                gravity: 3,
-                lifetime: 1.6,
-            })
+            Particles.release("snowShakenByCrows", tree[0], 4, tree[1])
             while time < 13 {
                 let dt = yield
                 time += dt
@@ -1466,11 +1377,8 @@ const SCENES = {
             yield ..self.pause(0.4)
             let windup = 0
             person.looksAtPlayer = 3
-            while windup < 0.55 {
-                windup += yield
-                person.armPair = [[-0.3, -0.4], [-1.2 - windup * 3.2, -1.3, -0.2]]
-            }
-            person.armPair = [[-0.3, -0.4], [-1.2, -0.2]]
+            person.animation = "person-throwsSnowball"
+            while windup < 0.55 { windup += yield }
             let distanceTo = distance(player.x - person.x, player.z - person.z)
             let flightTime = distanceTo / 12
             let scatter = attacker ? 0.12 : 0.8
@@ -1487,7 +1395,7 @@ const SCENES = {
             )
             Arms.gotHit = 0
             yield ..self.pause(0.35)
-            person.armPair = none
+            person.animation = none
             yield ..self.pause(flightTime)
             self.dz(
                 person.x,
@@ -1537,12 +1445,7 @@ const SCENES = {
                 time += dt
                 Object.assign(spark, { x, y: 0.08, z, sizing: 0.1 + Math.random() * 0.16 })
                 if Math.random() < dt * 9 {
-                    self.releaseSmoke(x, 0.1, z, {
-                        sizing: 0.06,
-                        increment: 0.3,
-                        brightness: 0.08,
-                        lifetime: 0.8,
-                    })
+                    Particles.release("fuseSmoke", x, 0.1, z)
                 }
             }
             firecracker.visible = 0
@@ -1554,15 +1457,12 @@ const SCENES = {
                 60
             )
             self.jolted(0.18)
-            self.scatterParticles(x, 0.1, z, 9, { momentum: 2.4 })
+            Particles.release("snowFromFirecracker", x, 0.1, z)
             for i in 0..5 {
-                self.releaseSmoke(x, 0.25, z, {
-                    sizing: 0.3,
-                    increment: 1.3,
-                    brightness: 0.16,
-                    lifetime: 2.6,
-                    motion: [Sound.randomly(-0.5, 0.5), Sound.randomly(0.2, 0.7), Sound.randomly(-0.5, 0.5)],
-                })
+                Particles.release(
+                    "firecrackerSmoke", x, 0.25, z, {
+                        motion: [Sound.randomly(-0.5, 0.5), Sound.randomly(0.2, 0.7), Sound.randomly(-0.5, 0.5)],
+                    })
             }
             Object.assign(spark, { sizing: 3.4, color: [1, 0.8, 0.5] })
             yield ..self.pause(0.07)
@@ -1617,22 +1517,12 @@ const SCENES = {
             )
             if isTablecloth {
                 ember.visible = 0
+                Object.assign(person, { tablecloth, animation: "person-shakesTablecloth" })
                 while time < 9 {
                     let dt = yield
                     time += dt
                     let flap = Math.sin(time * 7)
                     let isBeating = time > 1.2 and time < 7.4 ? 1 : 0
-                    person.armPair = [
-                        [-1.35 - flap * 0.35 * isBeating, -0.3],
-                        [-1.35 - flap * 0.35 * isBeating, -0.3]
-                    ]
-                    Object.assign(tablecloth, {
-                        x: person.x + sine * 0.6,
-                        y: person.y + 1.12 + flap * 0.12 * isBeating,
-                        z: person.z + cosine * 0.6,
-                        ry: balcony.rotation,
-                        rx: -0.3 - flap * 0.5 * isBeating,
-                    })
                     if isBeating and flap > 0.9 and untilNoise <= 0 {
                         untilNoise = 0.5
                         self.dz(
@@ -1643,24 +1533,19 @@ const SCENES = {
                                 tempo: Sound.randomly(0.6, 0.75),
                             })
                         )
-                        self.scatterParticles(person.x +
-                            sine * 0.9, person.y + 0.6, person.z + cosine * 0.9, 6, {
-                            kind: "crumb",
-                            scatter: 0.8,
-                            momentum: 0.5,
-                            lifetime: 3,
-                            gravity: 5,
-                        })
+                        Particles.release(
+                            "crumbsFromShakenCloth",
+                            person.x + sine * 0.9, person.y + 0.6, person.z + cosine * 0.9
+                        )
                     }
                     untilNoise -= dt
                 }
             } else {
+                person.animation = "person-smokesDeeply"
                 while time < 16 {
                     let dt = yield
                     time += dt
                     let drag = Math.max(0, Math.sin(time * 0.85))
-                    person.armPair = [[-0.75, -0.9], [-0.5 - drag * 0.95, -1.2 - drag * 0.55]]
-                    person.tiltIt = 0.1
                     let y = person.y + 1.1 + drag * 0.36
                     let x = person.x + sine * 0.3 + cosine * 0.14
                     let z = person.z + cosine * 0.3 - sine * 0.14
@@ -1675,18 +1560,15 @@ const SCENES = {
                     if untilNoise < 0 and drag < 0.1 {
                         untilNoise = 1.2
                         for i in 0..2 {
-                            self.releaseSmoke(person.x +
-                                sine * 0.3, person.y + 1.5, person.z + cosine * 0.3, {
-                                sizing: 0.14,
-                                increment: 0.7,
-                                brightness: 0.1,
-                                lifetime: 2.2,
-                                motion: [sine * 0.3, 0.35, cosine * 0.3],
-                            })
+                            Particles.release(
+                                "smokerPuff",
+                                person.x + sine * 0.3, person.y + 1.5, person.z + cosine * 0.3,
+                                { motion: [sine * 0.3, 0.35, cosine * 0.3] }
+                            )
                         }
                     }
                 }
-                person.armPair = [[-0.75, -0.9], [-1.3, -0.2]]
+                person.animation = "person-flicksButt"
                 let speed = 0
                 let x = ember.x + sine * 0.3
                 let y = ember.y
@@ -1699,7 +1581,7 @@ const SCENES = {
                     z += cosine * 0.5 * dt
                     Object.assign(ember, { x, y, z, sizing: 0.11, color: [1, 0.32, 0.06] })
                 }
-                self.scatterParticles(x, 0.05, z, 2, { scaling: 0.3 })
+                Particles.release("snowUnderEmber", x, 0.05, z)
                 ember.visible = 0
             }
             self.dz(
@@ -1863,11 +1745,7 @@ const SCENES = {
                     if cat.y > 2.7 {
                         escapeStage = 2
                         cat.pose = "standing"
-                        self.scatterParticles(tree[0], 3, tree[1], 8, {
-                            scatter: 1.6,
-                            momentum: 0.3,
-                            lifetime: 1.4,
-                        })
+                        Particles.release("snowShakenByCat", tree[0], 3, tree[1])
                         self.dz(
                             tree[0],
                             3,
@@ -1970,11 +1848,11 @@ const SCENES = {
                 (moment, exit, sources) => sources.playBack("upadek_snieg", moment, exit, 1.2),
                 34
             )
-            self.scatterParticles(person.x, 0.08, person.z, 12, { momentum: 1.7, scatter: 0.4 })
+            Particles.release("snowFromFallingPerson", person.x, 0.08, person.z)
             let hat = capFalls(skit, isLady, person)
+            Object.assign(hat, { matter: MatterData.woolCap, vx: sine * 1.6, vy: 1.6, vz: cosine * 1.6, spin: 7 })
             let isTomekHelping = 0
             let hasShouted = 0
-            let capSpeed = 1.6
             person.title = Texts.incidents.iceFall.helpUp
             person.chatter = task () => {
                 if isTomekHelping { return }
@@ -1989,13 +1867,8 @@ const SCENES = {
                 let dt = yield
                 time += dt
                 sitsOnIce(person, time, stature)
-                if hat.visible and hat.y > 0.02 {
-                    capSpeed -= 9 * dt
-                    hat.y = Math.max(0.02, hat.y + capSpeed * dt)
-                    hat.x += sine * dt * 1.6
-                    hat.z += cosine * dt * 1.6
-                    hat.ry += dt * 7
-                }
+                if hat.visible { Bodies.step(hat, scene, dt, { ground: 0.02 }) }
+                if hat.landed { hat.spin = 0 }
                 if distance(person.x - Game.player.x, person.z - Game.player.z) <
                     3 { time = Math.min(time, 2.5) }
                 if time > 1.2 and not hasShouted {
@@ -2085,14 +1958,8 @@ const SCENES = {
             }
             icicles.forEach((icicle) => (icicle.visible = 0))
             self.dz(x, 0.2, z, (moment, exit, sources) => sources.playBack("icicle", moment, exit, 1.4), 40)
-            self.scatterParticles(x, 0.2, z, 22, {
-                kind: "ice",
-                momentum: 2.9,
-                restTime: 45,
-                scatter: 0.3,
-                scaling: 1.2,
-            })
-            self.scatterParticles(x, 0.1, z, 8, { momentum: 1.6 })
+            Particles.release("icicleShatters", x, 0.2, z)
+            Particles.release("snowUnderIcicle", x, 0.1, z)
             if distance(player.x - x, player.z - z) < 6 {
                 self.jolted(0.5)
                 if not afterCough and Arms.action == null { Arms.tiltSideways += 0.05 }
@@ -2148,27 +2015,19 @@ const SCENES = {
             while time < 0.9 {
                 let dt = yield
                 time += dt
-                self.scatterParticles(x + nx * 0.3, y, z + nz * 0.3, 3, {
-                    scatter: nx ? 0.4 : 4,
-                    agitation: nx ? 4 : 0.4,
-                    momentum: 0.5,
-                    upwardToss: 0,
-                    lifetime: fallTime * 3,
-                    gravity: 9.8,
-                    scaling: 5.5,
-                })
+                Particles.release(
+                    "snowSlidingOffRoof", x + nx * 0.3, y, z + nz * 0.3, {
+                        // wide along the edge of the roof
+                        spread: nx ? [0.4, 0.4, 4] : [4, 4, 0.4],
+                        lasts: [1.8 * fallTime, 3.6 * fallTime],
+                    })
                 if Math.random() < 0.3 {
-                    self.releaseSmoke(
+                    Particles.release(
+                        "roofSnowCloud",
                         x + (nx ? 0 : Sound.randomly(-2, 2)),
                         y - 1,
                         z + (nx ? Sound.randomly(-2, 2) : 0),
-                        {
-                            sizing: 1,
-                            increment: 2.6,
-                            brightness: 0.13,
-                            lifetime: fallTime + 0.8,
-                            motion: [nx * 0.3, (-y / fallTime) * 0.7, nz * 0.3],
-                        }
+                        { lasts: fallTime + 0.8, motion: [nx * 0.3, (-y / fallTime) * 0.7, nz * 0.3] }
                     )
                 }
             }
@@ -2191,17 +2050,12 @@ const SCENES = {
                 scaling: 1,
             })
             for i in 0..8 {
-                self.releaseSmoke(
+                Particles.release(
+                    "snowHeapCloud",
                     x + nx * 0.8 + (nx ? 0 : Sound.randomly(-2, 2)),
                     0.4,
                     z + nz * 0.8 + (nx ? Sound.randomly(-2, 2) : 0),
-                    {
-                        sizing: 0.6,
-                        increment: 2.2,
-                        brightness: 0.1,
-                        lifetime: 2.8,
-                        motion: [nx * 0.5 + Sound.randomly(-0.3, 0.3), 0.35, nz * 0.5],
-                    }
+                    { motion: [nx * 0.5 + Sound.randomly(-0.3, 0.3), 0.35, nz * 0.5] }
                 )
             }
             if distance(player.x - x, player.z - z) < 12 { self.jolted(0.2) }
@@ -2243,7 +2097,7 @@ const SCENES = {
                 sled.z = 11.7 + Math.sin(sled.x * 0.3) * 0.12
                 sled.ry = (direction * PI) / 2
                 if speed > 0.5 and Math.random() < dt * 8 {
-                    self.scatterParticles(sled.x, 0.05, sled.z, 2, { scaling: 0.4, momentum: 0.7 })
+                    Particles.release("snowFromRunawaySled", sled.x, 0.05, sled.z)
                 }
                 if untilNoise <= 0 and speed > 0.5 {
                     untilNoise = 0.6
@@ -2400,10 +2254,9 @@ const SCENES = {
                 y: level + 0.05,
                 z: 1.7,
             })
-            tangerine.isLyingDown = 0
-            tangerine.exists = 0
-            let speed = 0
-            let rolling = 1.2
+            Object.assign(tangerine, { matter: MatterData.tangerine, vz: 1.2 })
+            // Ten steps go down to the landing between the floors; the tangerine drops from each of them.
+            let stairsBelow = (x, z) => level - 0.14 * clamp(Math.floor((z - 1.8) / 0.28), 0, 10) + 0.046
             let time = 0
             let isTaken = 0
             let sinceStop = 0
@@ -2436,30 +2289,19 @@ const SCENES = {
                     if sinceStop > 40 { break }
                     continue
                 }
-                tangerine.z += rolling * dt
-                let floorPanel = scene.floorY(tangerine.x, tangerine.z, tangerine.y + 0.1)
-                speed -= 9 * dt
-                tangerine.y += speed * dt
-                tangerine.rx += (rolling * dt) / 0.046
-                if floorPanel and tangerine.y < floorPanel.y + 0.046 {
-                    if speed < -0.9 {
-                        self.dz(
-                            tangerine.x,
-                            tangerine.y,
-                            tangerine.z,
-                            (moment, exit, sources) => sources.playBack("stuk_tepy", moment, exit, 0.3, {
-                                tempo: Sound.randomly(1.4, 1.7),
-                            }),
-                            14
-                        )
-                    }
-                    tangerine.y = floorPanel.y + 0.046
-                    speed = speed < -0.9 ? -speed * 0.35 : 0
+                Bodies.step(tangerine, scene, dt, { ground: stairsBelow })
+                if tangerine.landed > 0.9 {
+                    self.dz(
+                        tangerine.x,
+                        tangerine.y,
+                        tangerine.z,
+                        (moment, exit, sources) => sources.playBack("stuk_tepy", moment, exit, 0.3, {
+                            tempo: Sound.randomly(1.4, 1.7),
+                        }),
+                        14
+                    )
                 }
-                if tangerine.z > 5.6 {
-                    rolling = 0
-                    sinceStop = 0.01
-                }
+                if Math.hypot(tangerine.vx, tangerine.vz) < 0.05 { sinceStop = 0.01 }
             }
         },
     },
@@ -2597,10 +2439,14 @@ const SCENES = {
             }
             let jar = skit.thing("sloikL", IncidentThings.jar, { x: x0, y: 0.05, z: z0, rx: PI / 2 })
             let direction = Math.atan2(-gaze[0], -gaze[2]) + Sound.randomly(-0.2, 0.2)
-            let speed = 1.1
             let time = 0
             let hasHadThoughts = 0
-            jar.ry = direction + PI / 2
+            Object.assign(jar, {
+                matter: MatterData.jar,
+                vx: Math.sin(direction) * 1.1,
+                vz: Math.cos(direction) * 1.1,
+                ry: direction + PI / 2,
+            })
             self.dz(
                 x0,
                 0.1,
@@ -2615,10 +2461,18 @@ const SCENES = {
             while time < 24 {
                 let dt = yield
                 time += dt
-                speed = Math.max(0, speed - dt * 0.55)
-                jar.x += Math.sin(direction) * speed * dt
-                jar.z += Math.cos(direction) * speed * dt
+                let bump = Bodies.step(jar, scene, dt, { ground: floorPanel.y + 0.05 })
+                let speed = Math.hypot(jar.vx, jar.vz)
                 jar.rz -= (speed * dt) / 0.05
+                if bump > 0.2 {
+                    self.dz(
+                        jar.x,
+                        0.1,
+                        jar.z,
+                        (moment, exit, sources) => sources.playBack("bottle", moment, exit, bump * 0.5, { tempo: 0.8 }),
+                        16
+                    )
+                }
                 if speed <= 0 and not hasHadThoughts {
                     hasHadThoughts = 1
                     if not Game.lock { subtitle(Texts.incidents.rollingJar.thought, 4) }
@@ -2669,13 +2523,10 @@ const SCENES = {
             steam.hissStrength = 1.6
             SoundSources.hit("steam")
             for i in 0..9 {
-                self.releaseSmoke(4.4, 1.7, 11.6, {
-                    sizing: 0.25,
-                    increment: 1.5,
-                    brightness: 0.06,
-                    lifetime: 1.9,
-                    motion: [Sound.randomly(-0.5, 0.5), 0.1, -Sound.randomly(0.8, 1.9)],
-                })
+                Particles.release(
+                    "valveSteam", 4.4, 1.7, 11.6, {
+                        motion: [Sound.randomly(-0.5, 0.5), 0.1, -Sound.randomly(0.8, 1.9)],
+                    })
                 yield ..self.pause(0.12)
             }
             if distance(Game.player.x - 4.4, Game.player.z - 11.7) < 3 { self.jolted(0.25) }
@@ -2862,20 +2713,8 @@ const SCENES = {
                             )
                         } else {
                             jar.visible = 0
-                            self.scatterParticles(jar.x, 0.1, jar.z, 9, {
-                                kind: "glass",
-                                momentum: 2.1,
-                                restTime: 600,
-                                scatter: 0.15,
-                                gravity: 9,
-                            })
-                            self.scatterParticles(jar.x, 0.1, jar.z, 3, {
-                                kind: "pickle",
-                                momentum: 1.3,
-                                restTime: 600,
-                                scatter: 0.1,
-                                gravity: 9,
-                            })
+                            Particles.release("jarGlass", jar.x, 0.1, jar.z)
+                            Particles.release("jarPickles", jar.x, 0.1, jar.z)
                             self.dz(
                                 jar.x,
                                 0.1,

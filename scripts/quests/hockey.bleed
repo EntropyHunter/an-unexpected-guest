@@ -79,7 +79,24 @@ const Hockey = {
     /// Children on the ice; quests/rinkHockey.bleed creates them together with the yard scene.
     kids: null,
     /// Can: position, speed and who holds it ('ja' = Tomek).
-    tin: { x: -29.5, z: 88, vx: 0, vz: 0, whoHolds: null, rate: 0 },
+    tin: { x: -29.5, y: 0, z: 88, vx: 0, vz: 0, whoHolds: null, rate: 0 },
+    /// What the can is made of and what it meets on the field: boards around, the school bag and crates as posts, legs.
+    function canGround() {
+        self.tin.matter = MatterData.can
+        let around = {
+            ground: 0,
+            friction: 1,
+            fence: [self.X0, self.X1, self.Z0, self.Z1],
+            boxes: [],
+            rounds: [],
+        }
+        for x in [self.rivalsGoal, self.ourGoal] {
+            for z in self.fromPosts {
+                around.boxes.push({ x0: x - 0.22, x1: x + 0.22, y0: 0, y1: 1, z0: z - 0.15, z1: z + 0.15, bounce: 0.55 })
+            }
+        }
+        return around
+    },
     /// Our goal and the rivals' goal.
     my: 0,
     they: 0,
@@ -444,7 +461,7 @@ const Hockey = {
             84.72
         )
         let angleToGoal = Math.atan2(goalX - tin.x, -(goalZ - tin.z))
-        let angleDifference = ((angleToGoal - angle + PI * 5) % FULL_TURN) - PI
+        let angleDifference = shortWay(angle, angleToGoal)
         let distanceToGoal = distance(goalX - tin.x, goalZ - tin.z)
         if Math.abs(angleDifference) < 0.3 { angle += angleDifference * 0.75 }
         angle += Sound.randomly(-1, 1) * clamp((distanceToGoal - 3) * 0.012, 0, 0.12)
@@ -453,15 +470,11 @@ const Hockey = {
         self.catchingPause = 0.55
         self.dz("hok_puszka", tin.x, tin.z, 1, { tempo: Sound.randomly(0.94, 1.06) })
         self.dz("stuk_tepy", tin.x, tin.z, 0.3, { tempo: 1.5 })
-        Incidents.scatterParticles(tin.x, 0.05, tin.z, 7, {
-            momentum: 0.9,
-            upwardToss: 0.6,
-            lifetime: 0.5,
-            scaling: 0.45,
-            kind: "ice",
-            dx: Math.sin(angle) * 1.5,
-            dz: -Math.cos(angle) * 1.5,
-        })
+        Particles.release(
+            "iceFromCanShot",
+            tin.x, 0.05, tin.z,
+            { motion: [Math.sin(angle) * 1.5, 0, -Math.cos(angle) * 1.5] }
+        )
     },
     /// Shot, knocking away someone's can or knocking, depending on where the can is.
     function gunShot() {
@@ -500,12 +513,7 @@ const Hockey = {
         tin.whoHolds = "me"
         self.canProtection = 1.2
         tin.lastPlayerOn = "me"
-        Incidents.scatterParticles(tin.x, 0.05, tin.z, 4, {
-            momentum: 0.8,
-            lifetime: 0.4,
-            scaling: 0.4,
-            kind: "ice",
-        })
+        Particles.release("iceFromCanCatch", tin.x, 0.05, tin.z)
     },
     /// Pass to Marek. Without the can Tomek calls for a pass; once per match even Rafał passes to him by reflex.
     function passCan() {
@@ -602,10 +610,9 @@ const Hockey = {
             let pullSpeed = Math.min(1, dt * (isTomek ? 15 : 11))
             tin.x += (goalX - tin.x) * pullSpeed
             tin.z += (goalZ - tin.z) * pullSpeed
-            let radius = self.CAN_RADIUS
-            tin.x = clamp(tin.x, self.X0 + radius, self.X1 - radius)
-            tin.z = clamp(tin.z, self.Z0 + radius, self.Z1 - radius)
-            self.bounceOffPosts(tin, 1)
+            self.around = self.around or self.canGround()
+            self.around.rounds.length = 0
+            Bodies.clear(tin, none, self.around)
             tin.vx = (tin.x - previousX) / Math.max(dt, 0.004)
             tin.vz = (tin.z - previousZ) / Math.max(dt, 0.004)
             if self.room(tin.x, tin.z) and self.situation == "game" and not gripper.inRoom {
@@ -647,174 +654,112 @@ const Hockey = {
             }
         )
     },
-    /// Bounce off the school bag and crates that act as posts. Returns the hit strength; `quietly` = no sound.
-    function bounceOffPosts(tin, quiet) {
-        let radius = self.CAN_RADIUS
-        let hitStrength = 0
-        for x in [self.rivalsGoal, self.ourGoal] {
-            for z in self.fromPosts {
-                let nearestX = clamp(tin.x, x - 0.22, x + 0.22)
-                let nearestZ = clamp(tin.z, z - 0.15, z + 0.15)
-                let dx = tin.x - nearestX
-                let dz = tin.z - nearestZ
-                let distanceFromPost = distance(dx, dz)
-                if distanceFromPost >= radius { continue }
-                if distanceFromPost < 1e-5 {
-                    dx = tin.x < x ? -1 : 1
-                    dz = 0
-                    distanceFromPost = 1
-                    tin.x = dx < 0 ? x - 0.22 - radius : x + 0.22 + radius
-                } else {
-                    tin.x = nearestX + (dx / distanceFromPost) * radius
-                    tin.z = nearestZ + (dz / distanceFromPost) * radius
-                }
-                dx /= distanceFromPost
-                dz /= distanceFromPost
-                let speedFromPost = tin.vx * dx + tin.vz * dz
-                if speedFromPost < 0 {
-                    tin.vx -= 1.55 * speedFromPost * dx
-                    tin.vz -= 1.55 * speedFromPost * dz
-                    hitStrength = -speedFromPost
-                }
-            }
-        }
-        if hitStrength and not quiet {
-            self.bounceOff(hitStrength)
-            self.dz("stuk_tepy", tin.x, tin.z, clamp(hitStrength * 0.06, 0.1, 0.5), { tempo: 1.2 })
-            if hitStrength >
-                4 { self.speak(self.nextSentence("hokS", Texts.hockey.bounceOffPosts.postHit), 2) }
-        }
-        return hitStrength
+    /// What is heard and said after the can has hit something with the given strength.
+    function hearBounce(tin, struck, strength) {
+        if struck == true { return self.hearBoards(tin, strength) }
+        if struck.child { return self.hearLegs(struck.child, strength) }
+        self.bounceOff(strength)
+        self.dz("stuk_tepy", tin.x, tin.z, clamp(strength * 0.06, 0.1, 0.5), { tempo: 1.2 })
+        if strength > 4 { self.speak(self.nextSentence("hokS", Texts.hockey.bounceOffPosts.postHit), 2) }
     },
-    /// The can bounces off someone's legs; Kamil and Kaśka say something when hit hard.
-    function bounceOffHuman(tin, child, dx, dz, speedFromPerson) {
-        if speedFromPerson < 0 {
-            tin.vx -= 1.35 * speedFromPerson * dx
-            tin.vz -= 1.35 * speedFromPerson * dz
-            self.bounceOff(-speedFromPerson, 0.7)
-            if -speedFromPerson > 2.2 {
-                if child == self.kids.kamil {
-                    self.speak(self.nextSentence("hokK", Texts.hockey.canStep.kamilHit), 2.4)
-                } else if child == self.kids.kaska and self.onlyOnce("kas") {
-                    self.speak(Texts.hockey.canStep.kaskaHit, 2.4)
-                }
-            }
+    /// The can has bounced off someone's legs; Kamil and Kaśka say something when hit hard.
+    function hearLegs(child, strength) {
+        self.bounceOff(strength, 0.7)
+        if strength <= 2.2 { return }
+        if child == self.kids.kamil {
+            self.speak(self.nextSentence("hokK", Texts.hockey.canStep.kamilHit), 2.4)
+        } else if child == self.kids.kaska and self.onlyOnce("kas") {
+            self.speak(Texts.hockey.canStep.kaskaHit, 2.4)
         }
     },
-    /// Bounce off the boards. The snowdrift by the gate almost stops the can.
-    function bounceOffBoards(tin, radius) {
-        let hitStrength = 0
-        if tin.x < self.X0 + radius {
-            hitStrength = -tin.vx
-            tin.x = self.X0 + radius
-            tin.vx = Math.abs(tin.vx) * 0.74
+    function hearBoards(tin, strength) {
+        self.bounceOff(strength)
+        if strength <= 2.5 { return }
+        self.dz("stuk_tepy", tin.x, tin.z, clamp(strength * 0.06, 0.1, 0.55), { tempo: Sound.randomly(0.85, 1) })
+        if tin.x > self.X0 + 0.2 {
+            Particles.release("snowFromCanBounce", tin.x, 0.1, tin.z)
         }
-        if tin.z < self.Z0 + radius {
-            hitStrength = -tin.vz
-            tin.z = self.Z0 + radius
-            tin.vz = Math.abs(tin.vz) * 0.74
+    },
+    /// The snowdrift by the gate, a gap in the boards, almost stops the can.
+    function stopInSnowdrift(tin, strength) {
+        Particles.release("snowFromCanInGoal", tin.x, 0.06, tin.z)
+        tin.x -= 0.02
+        tin.vx = -Math.min(1.6, strength * 0.16)
+        tin.vz *= 0.2
+        self.dz("sniezka_traf", tin.x, tin.z, 0.4)
+        self.speak(self.nextSentence("hokF", Texts.hockey.canStep.snowdriftByGate), 2.4)
+    },
+    /// The floor of the „pokój” leads the can to the stove, always to the same spot, whichever side it falls in from.
+    function rollToStove(tin, step) {
+        let speed = distance(tin.vx, tin.vz)
+        let dx = self.STOVE[0] - tin.x
+        let dz = self.STOVE[1] - tin.z
+        let toStove = distance(dx, dz)
+        let targetSpeed = Math.min(1.5, 0.28 + toStove * 0.62)
+        let newSpeed = lerp(
+            speed,
+            speed < targetSpeed ? targetSpeed : lerp(speed, targetSpeed, 0.9),
+            Math.min(1, step * 2.1)
+        )
+        let turning = Math.min(1, step * 2.6)
+        let directionX = lerp(tin.vx / (speed or 1), dx / (toStove or 1), turning)
+        let directionZ = lerp(tin.vz / (speed or 1), dz / (toStove or 1), turning)
+        let length = distance(directionX, directionZ) or 1
+        tin.vx = (directionX / length) * newSpeed
+        tin.vz = (directionZ / length) * newSpeed
+        if toStove >= 0.1 { return 0 }
+        tin.x = self.STOVE[0]
+        tin.z = self.STOVE[1]
+        if speed > 0.05 {
+            self.dz("stuk_tepy", tin.x, tin.z, 0.22, { tempo: 0.7 })
+            self.dz("hok_groch", tin.x, tin.z, 0.5)
         }
-        if tin.z > self.Z1 - radius {
-            hitStrength = tin.vz
-            tin.z = self.Z1 - radius
-            tin.vz = -Math.abs(tin.vz) * 0.74
+        tin.vx = (tin.vz = 0)
+        return 1
+    },
+    /// Whose legs the can can hit now. A goalkeeper it has just flown up to may catch it: then returns 1.
+    function legsInTheWay(tin, around) {
+        around.rounds.length = 0
+        if self.situation != "game" { return 0 }
+        for child in self.kids.everyone {
+            let { x, z } = child.person
+            let legs = child.legs or (child.legs = { child, bounce: 0.35 })
+            legs.radius = child.isGoalkeeper ? 0.33 : 0.2
+            if distance(tin.x - x, tin.z - z) <= legs.radius + self.CAN_RADIUS and
+                child.isGoalkeeper and
+                self.defense(child, distance(tin.vx, tin.vz)) { return 1 }
+            legs.x = x
+            legs.z = z
+            around.rounds.push(legs)
         }
-        if tin.x > self.X1 - radius {
-            if tin.z > 83.6 and tin.z < 86.4 {
-                Incidents.scatterParticles(tin.x, 0.06, tin.z, 8, {
-                    momentum: 1,
-                    upwardToss: 0.8,
-                    lifetime: 0.6,
-                    scaling: 0.5,
-                })
-                tin.x = self.X1 - radius - 0.02
-                tin.vx = -Math.min(1.6, tin.vx * 0.16)
-                tin.vz *= 0.2
-                self.dz("sniezka_traf", tin.x, tin.z, 0.4)
-                self.speak(self.nextSentence("hokF", Texts.hockey.canStep.snowdriftByGate), 2.4)
-            } else {
-                hitStrength = tin.vx
-                tin.x = self.X1 - radius
-                tin.vx = -Math.abs(tin.vx) * 0.74
-            }
-        }
-        if hitStrength > 0 {
-            self.bounceOff(hitStrength)
-            if hitStrength > 2.5 {
-                self.dz(
-                    "stuk_tepy",
-                    tin.x,
-                    tin.z,
-                    clamp(hitStrength * 0.06, 0.1, 0.55),
-                    {
-                        tempo: Sound.randomly(0.85, 1),
-                    }
-                )
-                if tin.x > self.X0 + 0.2 {
-                    Incidents.scatterParticles(tin.x, 0.1, tin.z, 3, {
-                        momentum: 0.6,
-                        lifetime: 0.4,
-                        scaling: 0.4,
-                    })
-                }
-            }
-        }
+        return 0
     },
     /// One small step of the free can. Returns 1 when the motion is over (stove, goal, save).
     function canStep(step) {
         let tin = self.tin
-        let radius = self.CAN_RADIUS
-        let speed = distance(tin.vx, tin.vz)
+        let around = self.around or (self.around = self.canGround())
         let x0 = tin.x
         let z0 = tin.z
-        tin.x += tin.vx * step
-        tin.z += tin.vz * step
-        let isRoom = self.room(tin.x, tin.z)
-        if isRoom and not self.room(x0, z0) and not tin.startedInRoom { self.toRoom() }
-        if not isRoom { tin.startedInRoom = 0 }
-        if isRoom {
-            // always the same spot, whichever side it falls in from
-            let dx = self.STOVE[0] - tin.x
-            let dz = self.STOVE[1] - tin.z
-            let distanceFromStove = distance(dx, dz)
-            let targetSpeed = Math.min(1.5, 0.28 + distanceFromStove * 0.62)
-            let ratio = Math.min(1, step * 2.1)
-            let newSpeed = lerp(
-                speed,
-                Math.min(speed, targetSpeed) < targetSpeed ? targetSpeed : lerp(speed, targetSpeed, 0.9),
-                ratio
-            )
-            let directionX = lerp(
-                tin.vx / (speed or 1),
-                dx / (distanceFromStove or 1),
-                Math.min(1, step * 2.6)
-            )
-            let directionZ = lerp(
-                tin.vz / (speed or 1),
-                dz / (distanceFromStove or 1),
-                Math.min(1, step * 2.6)
-            )
-            let length = distance(directionX, directionZ) or 1
-            tin.vx = (directionX / length) * newSpeed
-            tin.vz = (directionZ / length) * newSpeed
-            if distanceFromStove < 0.1 {
-                tin.x = self.STOVE[0]
-                tin.z = self.STOVE[1]
-                if speed > 0.05 {
-                    self.dz("stuk_tepy", tin.x, tin.z, 0.22, { tempo: 0.7 })
-                    self.dz("hok_groch", tin.x, tin.z, 0.5)
-                }
-                tin.vx = (tin.vz = 0)
-                return 1
-            }
-        } else if speed > 0 {
-            let newSpeed = Math.max(0, speed * Math.exp(-step * 0.3) - step * 0.42)
-            tin.vx *= newSpeed / speed
-            tin.vz *= newSpeed / speed
+        if self.legsInTheWay(tin, around) { return 1 }
+        let wasInRoom = self.room(x0, z0)
+        if wasInRoom and self.rollToStove(tin, step) { return 1 }
+        around.friction = wasInRoom ? 0 : 1
+        let speedToGate = tin.vx
+        let strength = Bodies.step(tin, none, step, around)
+        if not self.room(tin.x, tin.z) {
+            tin.startedInRoom = 0
+        } else if not wasInRoom and not tin.startedInRoom {
+            self.toRoom()
         }
-        self.bounceOffBoards(tin, radius)
-        if self.bounceOffPosts(tin) { return 0 }
+        if strength > 0 {
+            if tin.struck == true and tin.z > 83.6 and tin.z < 86.4 and tin.x > self.X1 - self.CAN_RADIUS - 0.001 {
+                self.stopInSnowdrift(tin, speedToGate)
+            } else {
+                self.hearBounce(tin, tin.struck, strength)
+            }
+        }
         // goal: from the front, between the school bag and the crate
+        let radius = self.CAN_RADIUS
         if self.situation == "game" and tin.z > 83.35 + radius * 0.5 and tin.z < 85.05 - radius * 0.5 {
             if x0 >= self.rivalsGoal and tin.x < self.rivalsGoal {
                 self.pigeon("my")
@@ -824,24 +769,6 @@ const Hockey = {
                 self.pigeon("they")
                 return 1
             }
-        }
-        if self.situation != "game" { return 0 }
-        // people
-        speed = distance(tin.vx, tin.vz)
-        for child in self.kids.everyone {
-            let person = child.person
-            let bodyRadius = child.isGoalkeeper ? 0.33 : 0.2
-            let dx = tin.x - person.x
-            let dz = tin.z - person.z
-            let distanceFromPerson = distance(dx, dz)
-            if distanceFromPerson > bodyRadius + radius { continue }
-            if child.isGoalkeeper and self.defense(child, speed) { return 1 }
-            dx /= distanceFromPerson or 1
-            dz /= distanceFromPerson or 1
-            let speedFromPerson = tin.vx * dx + tin.vz * dz
-            tin.x = person.x + dx * (bodyRadius + radius)
-            tin.z = person.z + dz * (bodyRadius + radius)
-            self.bounceOffHuman(tin, child, dx, dz, speedFromPerson)
         }
         return 0
     },
@@ -1299,7 +1226,7 @@ const Hockey = {
     // ---------- skating and brain ----------
     function turnAround(person, angle, dt, rate = 6) {
         person.yaw +=
-            (((((angle - person.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI) *
+            shortWay(person.yaw, angle) *
             Math.min(1, dt * rate)
         person.home = person.yaw
     },

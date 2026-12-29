@@ -56,7 +56,7 @@ function sledStep(dt, sled) {
         [sledThing.x, sledThing.z] = onLoop(sled.loopAngle - 0.34)
         sledThing.ry = Math.atan2(fatOne.x - sledThing.x, fatOne.z - sledThing.z)
     }
-    slideSled(sledThing, fatOne.x, fatOne.z, dt, 1.5, 1.6)
+    slideSled(sledThing, fatOne.x, fatOne.z, dt)
     aneta.x = sledThing.x
     aneta.z = sledThing.z
     aneta.y = 0.16
@@ -114,19 +114,7 @@ Object.assign(Morning, {
             Game.camera = { x: 7.05, y: 0.74, z: 5.45, yaw: -2.74, pitch: 0.3, fov: 0.95, roll: 0.16 }
             Sound.backdrop("k_poranek", { fadeInTime: 3 })
             wait for actOut(Talks.morning.wakeUp.light)
-            for let i = 1; i <= 40; i += 1 {
-                let progress = i / 40
-                let gently = progress * progress * (3 - 2 * progress)
-                Object.assign(Game.camera, {
-                    y: lerp(0.74, 1.12, gently),
-                    pitch: lerp(0.3, 0.02, gently),
-                    roll: lerp(0.16, 0, gently),
-                    z: lerp(5.45, 5.6, gently),
-                    x: lerp(7.05, 6.7, gently),
-                    yaw: lerp(-2.74, -2.95, gently),
-                })
-                wait 0.05
-            }
+            wait for glide(Game.camera, { x: 6.7, y: 1.12, z: 5.6, yaw: -2.95, pitch: 0.02, roll: 0 }, 2)
             wait for actOut(Talks.morning.wakeUp.frostFernOnPane)
             wait for fadeOut(1)
             Object.assign(mum, { x: 2.75, y: 0, z: 3.98, yaw: 0, home: 0, pose: "standing", visible: 1 })
@@ -139,7 +127,7 @@ Object.assign(Morning, {
                 self.wiping = 1
                 wait for actOut(Talks.morning.wakeUp.wipesPlate)
                 self.wiping = 2
-                mum.armPair = none
+                mum.animation = none
             }
             wait for actOut(Talks.morning.wakeUp.trainDidNotArrive)
             wait for fadeOut(1)
@@ -211,14 +199,7 @@ Object.assign(Morning, {
                         if Game.scene == SceneList.house and not Game.paused {
                             let occupied = self.plateSpots.filter((spot) => not spot[2] or flags[spot[2]])
                             let spot = occupied[(Math.random() * occupied.length) | 0]
-                            Incidents.releaseSmoke(spot[0], 0.84, spot[1], {
-                                sizing: 0.05,
-                                increment: 0.16,
-                                brightness: 0.07,
-                                lifetime: 2.2,
-                                motion: [0.02, 0.16, 0],
-                                color: [1, 0.95, 0.85],
-                            })
+                            Particles.release("plateSteam", spot[0], 0.84, spot[1])
                         }
                     },
                     420
@@ -307,7 +288,7 @@ Object.assign(Morning, {
         self.isWaking = 0
         self.collects = 0
         self.wiping = 0
-        for person in self.houseN or [] { Object.assign(person, { look: true, armPair: none }) }
+        for person in self.houseN or [] { Object.assign(person, { look: true, armPair: none, animation: none }) }
         if Telegram.janek {
             Telegram.janek.visible = 0
             Telegram.janek.options.bag = 0
@@ -395,7 +376,7 @@ Object.assign(Morning, {
                     if not (self.spurt > 0) {
                         self.spurt = 1.2
                         if typeof(play) == "function" { play("golab_skrzydla", 0.7) }
-                        Incidents.scatterParticles(dove.x, 32.9, dove.z, 6)
+                        Particles.release("snowFromDoves", dove.x, 32.9, dove.z)
                     }
                 }
                 continue
@@ -403,7 +384,7 @@ Object.assign(Morning, {
             dove.time += dt
             if dove.time < 0 { continue }
             let progress = Math.min(1, dove.time / 4.5)
-            let gently = progress * progress * (3 - 2 * progress)
+            let gently = smoothStep(0, 1, progress)
             let flightAngle = dove.initialAngle + dove.time * 0.42
             let radius = 13 + dove.phase * 5
             let flightX = 38 + Math.cos(flightAngle) * radius * 1.3

@@ -55,6 +55,17 @@ function conditionFrom(when) {
 
 const sceneDescription = (scene) => Scenes[scene.id] or {}
 
+/// One of the `sources` of a scene file, for the engine to keep going. It may say `when` it goes, and `near`: only while
+/// the player is within that many metres.
+function sourceFromFile(description) {
+    let { when, near, ..source } = description
+    if when or near {
+        source.condition = () => fulfilled(when, TriggerChecks) and
+            (not near or distance(Game.player.x - source.x, Game.player.z - source.z) <= near)
+    }
+    return source
+}
+
 /// The strength of a shaft of light: a number, or rows of [from which stage of the story, strength], latest first.
 function shaftStrength(strength) {
     if strength == none { return none }
@@ -108,6 +119,9 @@ Object.assign(Scene.prototype, {
             self.spawnPoints[title] = [spot.x, spot.y, spot.z, degreesToRadians(spot.rotation)]
         }
         for description in [..passages, ..things] { self.spot(description) }
+        // smoke and steam that go on by themselves (data/effects.json)
+        let { sources } = sceneDescription(self)
+        if sources { self.sources = sources.map(sourceFromFile) }
     },
     /// A glow of the file's `halos`: `follows` names lamps it shines with, `fadesNear` is [gone, full] in metres from
     /// the player, `ownPower` keeps it lit without the mains, `alwaysOn` also far away.

@@ -26,12 +26,10 @@ function seatManInPew(scene) {
         look: false,
         action: inTurn(Talks.church.inChurch.manInPewPonders),
     })
-    manInPew.armPair = [[-0.35, -1.5, 0.35], [-0.35, -1.5, -0.35]]
     let previousUpdate = manInPew.update.bind(manInPew)
     manInPew.update = (dt, player) => {
         previousUpdate(dt, player)
-        manInPew.headTilt = manInPew.talk > 0 ? 0 : 0.5 + Math.sin(manInPew.time * 0.7) * 0.05
-        manInPew.headTurn = 0
+        manInPew.animation = manInPew.talk > 0 ? "person-sitsUpInPew" : "person-dozesInPew"
     }
 }
 
@@ -45,7 +43,7 @@ function seatPraying(scene, foldHands) {
     let ladyInPew = scene.person("woman2", {})
     foldHands(ladyInPew)
     let manInFront = scene.person("fellow", {})
-    manInFront.armPair = [[-0.5, -0.7, 0.2], [-0.5, -0.7, -0.2]]
+    manInFront.animation = "person-holdsHandsApart"
     let ladyInFront = scene.person("woman1", { look: false })
     foldHands(ladyInFront)
     for [person, title, dialogueLines] in [
@@ -82,17 +80,12 @@ function emitBreathSteam(scene) {
             let person = nearby[Math.floor(Math.random() * nearby.length)]
             let sinAngle = Math.sin(person.yaw + person.headTurn)
             let cosAngle = Math.cos(person.yaw + person.headTurn)
-            Incidents.releaseSmoke(
+            Particles.release(
+                "worshipperBreath",
                 person.x + sinAngle * 0.2,
                 person.y + person.headHeight() - 0.06,
                 person.z + cosAngle * 0.2,
-                {
-                    sizing: 0.05,
-                    increment: 0.26,
-                    brightness: 0.22,
-                    lifetime: 1.5,
-                    motion: [sinAngle * 0.22, 0.09, cosAngle * 0.22],
-                }
+                { motion: [sinAngle * 0.22, 0.09, cosAngle * 0.22] }
             )
         },
     })
@@ -179,18 +172,11 @@ function placeAltarBoy(scene, day) {
         action: inTurn(Talks.church.inChurch.altarBoySpeaks),
     })
     let handBells = scene.propItem(model("placeAltarBoy"), { condition: day })
-    {
-        let previousUpdate = altarBoy.update.bind(altarBoy)
-        altarBoy.update = (dt, player) => {
-            previousUpdate(dt, player)
-            let isRinging = Game.time < (scene.handBellsUntil or 0)
-            altarBoy.armPair = [
-                [-0.75 + (isRinging ? Math.sin(Game.time * 26) * 0.12 : 0), -1.05, 0.1],
-                [0, -0.2]
-            ]
-            carries(altarBoy, handBells, 0.27, 0.78, 0.34, 0, [[0, 0.13, 0], null])
-            handBells.rz = isRinging ? Math.sin(Game.time * 26) * 0.3 : 0
-        }
+    altarBoy.handBells = handBells
+    let previousUpdate = altarBoy.update.bind(altarBoy)
+    altarBoy.update = (dt, player) => {
+        previousUpdate(dt, player)
+        altarBoy.animation = Game.time < (scene.handBellsUntil or 0) ? "person-ringsBells" : "person-holdsBells"
     }
 }
 
@@ -229,16 +215,7 @@ function seatLadyWithRosary(scene, pewZ) {
     })
     ladyWithRosary.legsPair = [[-0.05, -0.05], [1.5, 1.5]]
     ladyWithRosary.pose = "sits"
-    ladyWithRosary.tiltIt = 0.1
-    ladyWithRosary.armPair = [[-0.75, -1.72, 0.2], [-0.75, -1.72, -0.2]]
-    {
-        let previousUpdate = ladyWithRosary.update.bind(ladyWithRosary)
-        ladyWithRosary.update = (dt, player) => {
-            previousUpdate(dt, player)
-            ladyWithRosary.headTilt = 0.28 + Math.sin(ladyWithRosary.time * 0.9) * 0.05
-            ladyWithRosary.headTurn = 0
-        }
-    }
+    ladyWithRosary.animation = "person-praysRosary"
     let rosary = scene.propItem(model("seatLadyWithRosary"), {
         x: rosaryLadyX - 0.02,
         y: 1.02,
@@ -282,6 +259,7 @@ function placeSacristan(scene, day) {
         let goal = 0
         let untilStopEnds = 3
         let toStep = 0
+        sacristan.pole = candleLighter
         sacristan.update = (dt, player) => {
             previousUpdate(dt, player)
             if sacristan.looksAtPlayer > 0 or
@@ -299,16 +277,11 @@ function placeSacristan(scene, day) {
                 sacristan.home = stopAngles[goal]
                 goal = (goal + 1) % route.length
             }
-            let sway = sacristan.pose == "isWalking" ? Math.sin(sacristan.time) : 0
             if sacristan.pose == "isWalking" and (toStep -= dt) < 0 {
                 toStep = 0.62
                 SoundSources.hit("kroczki")
             }
-            sacristan.armPair = [[sway * 0.3, -0.25], [-0.5, -1.05, 0.05]]
-            carries(sacristan, candleLighter, -0.25, 0.98, 0.3)
-            candleLighter.rx = 0.12
-            candleLighter.rz = 0.05
-            sacristan.grip = { thing: candleLighter, hands: [null, [0, 0.02, 0]] }
+            sacristan.animation = sacristan.pose == "isWalking" ? "person-walksWithPole" : "person-standsWithPole"
         }
     }
 }
@@ -347,24 +320,9 @@ function placeOrganistAndBellows(scene, choirY, bellowsX, bellowsLever) {
         organist.update = (dt, player) => {
             previousUpdate(dt, player)
             let isPlaying = Game.time < (scene.organPlaysUntil or 0)
-            let swingPower = isPlaying ? 1 : 0.15
-            organist.armPair =
-                organist.talk > 0
-                    ? none
-                    : [
-                        [
-                            -0.62 + Math.sin(Game.time * 5.1) * 0.1 * swingPower,
-                            -0.95 + Math.sin(Game.time * 7.3) * 0.08 * swingPower,
-                            0.12 + Math.sin(Game.time * 1.3) * 0.16 * swingPower
-                        ],
-                        [
-                            -0.62 + Math.sin(Game.time * 4.3 + 1) * 0.1 * swingPower,
-                            -0.95 + Math.sin(Game.time * 6.1 + 2) * 0.08 * swingPower,
-                            -0.12 + Math.sin(Game.time * 1.7 + 1) * 0.16 * swingPower
-                        ]
-                    ]
-            organist.headTurn = organist.talk > 0 ? 1 : Math.sin(Game.time * 0.6) * 0.12 * swingPower
-            organist.headTilt = isPlaying ? Math.sin(Game.time * 1.2) * 0.08 : 0
+            organist.animation =
+                organist.talk > 0 ? none : isPlaying ? "person-playsOrgan" : "person-restsAtOrgan"
+            organist.headTurn = organist.talk > 0 ? 1 : 0
         }
     }
     bellowsLever.refresh = (lever) => {
@@ -585,7 +543,7 @@ scene("church", (scene, geometry) => {
     lightChurchCandles(scene, naveAxis)
 
     // ---------- who is here ----------
-    let foldHands = (person) => (person.armPair = [[-0.35, -1.25, 0.42], [-0.35, -1.25, -0.42]])
+    let foldHands = (person) => (person.animation = "person-foldsHandsInPrayer")
     seatLadyWithRosary(scene, pewZ)
     seatPraying(scene, foldHands)
     seatManInPew(scene)

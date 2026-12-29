@@ -512,7 +512,7 @@
                 let dx = pointX - eyes.x
                 let dz = fromPoint - eyes.z
                 let distanceTo = distance(dx, dz)
-                let deviation = Math.abs(((Math.atan2(dx, dz) - eyes.yaw + PI * 5) % FULL_TURN) - PI)
+                let deviation = Math.abs(shortWay(eyes.yaw, Math.atan2(dx, dz)))
                 let looksAtPaper = self.situation == "sits" and self.cutsPaper
                 let fieldOfView = looksAtPaper ? 0.5 : 1.05
                 let range = looksAtPaper ? 1.9 : 9.5
@@ -844,26 +844,9 @@
                         }
                     }
                     if toy.vx or toy.vz {
-                        let x = toy.x + toy.vx * dt
-                        let z = toy.z + toy.vz * dt
-                        if self.scene.builder.obstacles.some(
-                            (obstacle) => (
-                                obstacle.y1 > 0.05 and
-                                obstacle.y0 < 0.3 and
-                                x > obstacle.x0 - 0.1 and
-                                x < obstacle.x1 + 0.1 and
-                                z > obstacle.z0 - 0.1 and
-                                z < obstacle.z1 + 0.1
-                            )
-                        ) {
-                            toy.vx = (toy.vz = 0)
-                        } else {
-                            toy.x = x
-                            toy.z = z
-                            toy.ry += dt * 5
-                        }
-                        toy.vx *= Math.pow(0.05, dt)
-                        toy.vz *= Math.pow(0.05, dt)
+                        toy.matter = MatterData.toy
+                        toy.spin = 5
+                        Bodies.step(toy, self.scene, dt, { ground: toy.y })
                         if distance(toy.vx, toy.vz) < 0.03 { toy.vx = (toy.vz = 0) }
                     }
                 }
@@ -965,6 +948,8 @@
                     vx: direction[0] * 8.2,
                     vy: direction[1] * 8.2 + 1.7,
                     vz: direction[2] * 8.2,
+                    spin: 9,
+                    matter: MatterData.toyBlock,
                     bounceCount: 0,
                     isLying: 0,
                 })
@@ -973,66 +958,26 @@
             function moveBlocks(dt) {
                 for toyBlock in self.scene.throwingBlocks {
                     if not toyBlock.thrown or toyBlock.isLying { continue }
-                    let stepCount =
-                        Math.ceil((distance(toyBlock.vx, toyBlock.vy, toyBlock.vz) * dt) / 0.1) or 1
-                    toyBlock.vy -= 9.4 * dt
-                    toyBlock.ry += dt * 9
                     toyBlock.rx = (toyBlock.rx or 0) + dt * 7
-                    for i in 0..stepCount {
-                        let x = toyBlock.x + (toyBlock.vx * dt) / stepCount
-                        let y = toyBlock.y + (toyBlock.vy * dt) / stepCount
-                        let z = toyBlock.z + (toyBlock.vz * dt) / stepCount
-                        let lady = self.lady
-                        if distance(x - lady.x, z - lady.z) < 0.32 and
-                            y < 1.6 and
-                            y > 0.2 and
-                            not self.lasts {
-                            toyBlock.vx *= -0.2
-                            toyBlock.vz *= -0.2
-                            play("stuk_tepy", 0.3)
-                            self.hitByBlock = 1
-                            self.catchHim()
-                            return
-                        }
-                        let obstacle = self.scene.builder.obstacles.find(
-                            (lump) => (
-                                x > lump.x0 - 0.03 and
-                                x < lump.x1 + 0.03 and
-                                z > lump.z0 - 0.03 and
-                                z < lump.z1 + 0.03 and
-                                y > lump.y0 and
-                                y < lump.y1
-                            )
-                        )
-                        if obstacle {
-                            if toyBlock.y >= obstacle.y1 - 0.02 {
-                                toyBlock.vy = Math.abs(toyBlock.vy) * 0.3
-                            } else if toyBlock.x <= obstacle.x0 - 0.03 or toyBlock.x >= obstacle.x1 + 0.03 {
-                                toyBlock.vx *= -0.35
-                            } else {
-                                toyBlock.vz *= -0.35
-                            }
-                            self.knock(toyBlock)
-                            toyBlock.vx *= 0.7
-                            toyBlock.vz *= 0.7
-                            break
-                        }
-                        toyBlock.x = clamp(x, 0.1, 23.9)
-                        toyBlock.y = y
-                        toyBlock.z = clamp(z, 0.1, 8.9)
-                        if y < 0.03 {
-                            toyBlock.y = 0.03
-                            toyBlock.vy = Math.abs(toyBlock.vy) * 0.32
-                            toyBlock.vx *= 0.55
-                            toyBlock.vz *= 0.55
-                            self.knock(toyBlock)
-                            if toyBlock.vy < 0.5 {
-                                toyBlock.isLying = 1
-                                toyBlock.y = 0.024
-                                toyBlock.rx = 0
-                            }
-                            break
-                        }
+                    let lady = { x: self.lady.x, z: self.lady.z, radius: 0.29, bounce: 0.2 }
+                    let canHit = toyBlock.y > 0.2 and toyBlock.y < 1.6 and not self.lasts
+                    let strength = Bodies.step(toyBlock, self.scene, dt, {
+                        rounds: canHit ? [lady] : null,
+                        fence: [0.07, 23.93, 0.07, 8.93],
+                    })
+                    if toyBlock.struck == lady {
+                        play("stuk_tepy", 0.3)
+                        self.hitByBlock = 1
+                        self.catchHim()
+                        return
+                    }
+                    if strength > 0.4 or toyBlock.landed > 0.4 { self.knock(toyBlock) }
+                    if toyBlock.landed {
+                        toyBlock.vx *= 0.55
+                        toyBlock.vz *= 0.55
+                    }
+                    if toyBlock.landed and toyBlock.vy < 0.5 {
+                        Object.assign(toyBlock, { isLying: 1, vx: 0, vz: 0, spin: 0, rx: 0, y: toyBlock.y + 0.024 })
                     }
                 }
             },

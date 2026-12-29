@@ -1,0 +1,250 @@
+// The string of the little sled and Tomek's legs when he sits on one. The engine hangs and draws the string (`Ride.hang`,
+// `Draw.cord`) and bends the legs (`Draw.limb`); here the ends are found (the runners, the hand) and the pushing foot
+// moves by the keyframes of data/sled_run.json.
+
+const SledString = {
+    /// Whether the string ends in the hand seen from the eyes, which has to be drawn over it once more.
+    inHand: false,
+    // The lists and option objects below are made once and filled anew every frame.
+    leftRunner: [0, 0, 0],
+    rightRunner: [0, 0, 0],
+    front: [0, 0, 0],
+    palm: [0, 0, 0],
+    knot: [0, 0, 0],
+    further: [0, 0, 0],
+    looseEnd: [0, 0, 0],
+    hanging: {
+        points: none, pieces: 18, length: 1.62, tautness: 0, start: 0.24, smoothing: 5, body: none, width: 0.25,
+        scene: none, ground: 0, above: 0.6, clearance: 0.018, rise: 0.012,
+    },
+    thread: { mesh: none, light: none, lampLight: [1, 1, 1], radius: 0.0065, last: 0 },
+    lying: { scene: none, ground: 0, above: 0.6, clearance: 0.018 },
+
+    /// The whole string of the sled Tomek pulls or has left.
+    function draw(scene, surroundTint, lampsTint) {
+        let sled = scene.littleSled
+        if not sled or not sled.visible or not Sled.isSledInScene() { return }
+        let position = Sled.position
+        let how = SledRunData.string
+        if Math.hypot(position.x - Graphics.eye[0], position.z - Graphics.eye[2]) > how.farthest { return }
+        self.findRunners(scene, sled)
+        let light = scene.lightAtPoint(position.x, sled.y + 0.4, position.z, surroundTint, lampsTint)
+        for i in 0..3 { light[i] = light[i] * 1.05 + 0.015 }
+        self.thread.mesh = Sled.meshes().sewingThread
+        self.thread.light = light
+        self.thread.last = 0
+        let filmed = not not Game.camera
+        if not Sled.isHoldingString() or not self.findHand(scene, filmed) {
+            self.drawLoose(scene, sled, position)
+            return
+        }
+        self.drawHanging(scene, sled, filmed)
+    },
+    /// The front ends of the runners and the middle between them, on the tilted and turned sled.
+    function findRunners(scene, sled) {
+        let lift = sled.runners and sled.y < 1 ? World.snowDepth(scene, sled.x, sled.z) * 0.9 : 0
+        let tilt = sled.rx or 0
+        let cosine = Math.cos(tilt), sine = Math.sin(tilt)
+        let yawSine = Math.sin(sled.ry), yawCosine = Math.cos(sled.ry)
+        let height = sled.y + lift + (0.24 * cosine - 0.55 * sine)
+        let ahead = 0.24 * sine + 0.55 * cosine
+        let left = self.leftRunner, right = self.rightRunner, front = self.front
+        left[0] = sled.x + yawCosine * -0.2 + yawSine * ahead
+        left[1] = height
+        left[2] = sled.z - yawSine * -0.2 + yawCosine * ahead
+        right[0] = sled.x + yawCosine * 0.2 + yawSine * ahead
+        right[1] = height
+        right[2] = sled.z - yawSine * 0.2 + yawCosine * ahead
+        front[0] = sled.x + yawSine * ahead
+        front[1] = height
+        front[2] = sled.z + yawCosine * ahead
+    },
+    /// Left alone, it lies on the snow: a knot in front of the runners and two loose pieces.
+    function drawLoose(scene, sled, position) {
+        let sine = Math.sin(sled.ry), cosine = Math.cos(sled.ry)
+        let knot = self.knot, further = self.further, last = self.looseEnd
+        knot[0] = position.x + sine * 0.95 + cosine * 0.1
+        knot[2] = position.z + cosine * 0.95 - sine * 0.1
+        further[0] = position.x + sine * 1.25 - cosine * 0.16
+        further[2] = position.z + cosine * 1.25 + sine * 0.16
+        last[0] = further[0] - cosine * 0.2 - sine * 0.14
+        last[2] = further[2] + sine * 0.2 - cosine * 0.14
+        self.lying.scene = scene
+        self.lying.ground = sled.y
+        Ride.settle([knot, further, last], self.lying)
+        self.thread.radius = SledRunData.string.radius
+        Draw.cord([self.leftRunner, knot, further, last], self.thread)
+        Draw.cord([self.rightRunner, knot], self.thread)
+    },
+    /// Finds where the string ends; false when nobody who is seen holds it.
+    function findHand(scene, filmed) {
+        let player = Game.player
+        if filmed {
+            // Seen from the side, only a player with a body of his own holds it.
+            let shown = scene.shotPlayer
+            if not shown or not shown.visible or not (shown.y > -5) or
+                Math.hypot(shown.x - player.x, shown.z - player.z) >= 1.5 {
+                return false
+            }
+            self.raiseShownHand(shown)
+            return true
+        }
+        let sine = Math.sin(player.yaw), cosine = -Math.cos(player.yaw)
+        // Out of sight the string ends at the hip.
+        let hipX = player.x - cosine * 0.24 + sine * 0.04
+        let hipY = player.y + 0.62
+        let hipZ = player.z + sine * 0.24 + cosine * 0.04
+        let seen = clamp(Sled.handVisibility * 1.4, 0, 1)
+        let spot = Sled.handSpot()
+        let grip = self.grip or (self.grip = turnedBy(Sled.HAND_TURN, [0.044, -0.012, -0.05]))
+        let right = grip[0] + spot[0], up = grip[1] + spot[1], back = grip[2] + spot[2]
+        let eye = Graphics.eye, side = Graphics.X, top = Graphics.upward, ahead = Graphics.forward
+        let palm = self.palm
+        palm[0] = hipX + (eye[0] + side[0] * right + top[0] * up - ahead[0] * back - hipX) * seen
+        palm[1] = hipY + (eye[1] + side[1] * right + top[1] * up - ahead[1] * back - hipY) * seen
+        palm[2] = hipZ + (eye[2] + side[2] * right + top[2] * up - ahead[2] * back - hipZ) * seen
+        self.inHand = seen > 0.5
+        return true
+    },
+    /// The hand of the player seen from the side, raised to hold the string.
+    function raiseShownHand(shown) {
+        if not shown.palmPosition { shown.palmPosition = [] }
+        let known = shown.palmPosition[1]
+        let sine = Math.sin(shown.yaw), cosine = Math.cos(shown.yaw)
+        let palm = self.palm
+        palm[0] = known ? known[0] : shown.x - sine * 0.16 - cosine * 0.2
+        palm[1] = known ? known[1] : shown.y + 0.5
+        palm[2] = known ? known[2] : shown.z - cosine * 0.16 + sine * 0.2
+        if not shown.armPair { shown.armPair = [undefined, [0.42, -0.12]] }
+    },
+    /// From both runners to a knot, then sagging to the hand.
+    function drawHanging(scene, sled, filmed) {
+        let how = SledRunData.string
+        let hanging = self.hanging
+        hanging.pieces = how.pieces
+        hanging.length = how.length
+        hanging.start = how.start
+        hanging.smoothing = how.smoothing
+        hanging.width = how.hipWidth
+        hanging.above = how.above
+        hanging.clearance = how.clearance
+        hanging.rise = how.rise
+        hanging.tautness = Sled.winding
+        hanging.scene = scene
+        hanging.ground = sled.y
+        // The string doesn't go through the belly, only over the hip.
+        hanging.body = filmed ? none : Game.player
+        Ride.hang(self.front, self.palm, hanging)
+        let points = hanging.points
+        let knot = points[0]
+        // Wound tight round the hand, the heavy sled makes it tremble.
+        if Sled.winding > 0.6 and Sled.heavyFor { knot[1] += Math.sin(Game.time * 60) * 0.003 }
+        self.thread.radius = how.radius
+        Draw.cord([self.leftRunner, knot, self.rightRunner], self.thread)
+        self.thread.radius = how.hangingRadius
+        Draw.cord(points, self.thread)
+    },
+    /// The bit of string right by the hand, drawn again over the arms.
+    function drawAtHand(mesh, light) {
+        if not self.inHand { return }
+        let how = SledRunData.string
+        self.thread.mesh = mesh
+        self.thread.light = light
+        self.thread.radius = how.handRadius
+        self.thread.last = how.inHand
+        Draw.cord(self.hanging.points, self.thread)
+    },
+}
+
+/// A point turned about the axes by [pitch, yaw, roll]: first the roll, then the pitch, then the yaw.
+function turnedBy([pitch, yaw, roll], [x, y, z]) {
+    let [sideX, upY] = [Math.cos(roll) * x - Math.sin(roll) * y, Math.sin(roll) * x + Math.cos(roll) * y]
+    let [upPitched, ahead] = [Math.cos(pitch) * upY - Math.sin(pitch) * z, Math.sin(pitch) * upY + Math.cos(pitch) * z]
+    return [Math.cos(yaw) * sideX + Math.sin(yaw) * ahead, upPitched, -Math.sin(yaw) * sideX + Math.cos(yaw) * ahead]
+}
+
+/// The legs of whoever sits on a sled: every thing marked `playerLegs` has them. Only the pushing one moves.
+const SledLegs = {
+    /// The things with legs in the scene, found anew when the scene gets other things.
+    scene: none,
+    count: 0,
+    things: [],
+    // One for each side, made once and filled anew.
+    sides: none,
+
+    function draw(scene, surroundTint, lampsTint) {
+        if self.scene != scene or self.count != scene.props.length {
+            self.scene = scene
+            self.count = scene.props.length
+            self.things = scene.props.filter((thing) => thing.playerLegs)
+        }
+        for thing in self.things {
+            if thing.visible and (not thing.condition or thing.condition()) {
+                let dolly = thing == scene.sledUnderPlayer ? Sled.dolly : none
+                self.drawPair(scene, thing, dolly, surroundTint, lampsTint)
+            }
+        }
+    },
+    function makeSides() {
+        let how = SledRunData.legs
+        return [1, -1].map((side) => ({
+            side,
+            hip: [side * how.hip[0], how.hip[1], how.hip[2]],
+            foot: [0, 0, 0],
+            limb: {
+                scene: none, upper: none, lower: none, light: none, lampLight: [1, 1, 1],
+                thigh: how.thigh, shin: how.shin, reach: how.reach, thickness: how.thickness,
+                bend: [side * how.bend[0], how.bend[1], how.bend[2]],
+                upperFront: how.upperFront,
+                lowerFront: [side * how.lowerFront[0], how.lowerFront[1], how.lowerFront[2]],
+            },
+        }))
+    },
+    /// Both legs on the sled `thing`; `dolly` says how they move, none for legs at rest.
+    function drawPair(scene, thing, dolly, surroundTint, lampsTint) {
+        let how = SledRunData.legs
+        let parts = Arms.torsoBody(false)
+        let light = scene.lightAtPoint(thing.x, thing.y + 0.5, thing.z, surroundTint, lampsTint)
+        for i in 0..3 { light[i] = light[i] * 1.1 + 0.02 }
+        let sway = dolly ? dolly.nod * how.lean : 0
+        for leg in self.sides or (self.sides = self.makeSides()) {
+            self.placeFoot(leg, dolly)
+            leg.hip[2] = how.hip[2] + sway * how.leanShift
+            let limb = leg.limb
+            limb.scene = scene
+            limb.upper = parts.thigh
+            limb.lower = parts.calf
+            limb.light = light
+            Draw.limb(thing, leg.hip, leg.foot, limb)
+        }
+    },
+    /// Where the foot is: on the runner, on its way through a push (the keyframes of `push.foot`: moment, sideways,
+    /// height, forward) or with the heel scraping the snow.
+    function placeFoot(leg, dolly) {
+        let steps = SledRunData.push.foot
+        let foot = leg.foot
+        let [_, x, y, z] = steps[0]
+        let braking = dolly ? dolly.braking : 0
+        let jitter = braking > 0.01 ? Math.random() : 0
+        let phase = dolly ? Sled.pushPhase(dolly) : 1
+        if dolly and leg.side == (dolly.whichLeg ? 1 : -1) and phase < 1 {
+            let which = 0
+            while which < steps.length - 2 and phase > steps[which + 1][0] { which += 1 }
+            let [from, to] = [steps[which], steps[which + 1]]
+            let progress = (phase - from[0]) / (to[0] - from[0])
+            progress = smoothStep(0, 1, progress)
+            x = from[1] + (to[1] - from[1]) * progress
+            y = from[2] + (to[2] - from[2]) * progress
+            z = from[3] + (to[3] - from[3]) * progress
+        }
+        if braking > 0.01 {
+            let how = SledRunData.legs
+            x += (how.brakeFoot[0] - x) * braking
+            y += (how.brakeFoot[1] + jitter * how.brakeShake * braking - y) * braking
+            z += (how.brakeFoot[2] - z) * braking
+        }
+        foot[0] = leg.side * x
+        foot[1] = y
+        foot[2] = z
+    },
+}

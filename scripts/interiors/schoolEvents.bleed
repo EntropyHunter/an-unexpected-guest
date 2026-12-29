@@ -577,60 +577,33 @@ School.throwSlipper = () => {
         vz: -Math.cos(player.yaw) * speed,
         ry: PI - player.yaw,
         reboundCount: 0,
+        matter: MatterData.slipper,
     })
     play("skrobanie", 0.4, { tempo: 1.4, length: 0.7, decaying: 0.3 })
+}
+/// What the slipper meets on the floor of the classroom: walls around and rows of desk legs.
+School.slipperField = {
+    ground: 0,
+    fence: [9.3, 17.75, -6, -0.4],
+    boxes: School.DESK_ROWS.map(([rowStart, rowEnd], rowNumber) => ({
+        x0: 11.65, x1: rowNumber ? 17.25 : 15.75, y0: 0, y1: 1, z0: rowStart, z1: rowEnd,
+    })),
 }
 /// One frame of the slide: wax friction, desk legs and walls.
 School.slipperFlight = (dt) => {
     let slipper = School.slipperInPlay
     let speed = distance(slipper.vx, slipper.vz)
     if speed < 0.12 { return School.slipperStopped() }
-    let braking = Math.max(0, speed - 1.75 * dt) / speed
-    slipper.vx *= braking
-    slipper.vz *= braking
-    slipper.ry += dt * speed * 0.5 * (slipper.reboundCount ? 2.4 : 0.3)
-    let x = slipper.x + slipper.vx * dt
-    let z = slipper.z + slipper.vz * dt
-    let areDeskLegs =
-        School.DESK_ROWS.some(
-            ([rowStart, rowEnd], rowNumber) => z > rowStart and z < rowEnd and x < (rowNumber ? 17.25 : 15.75)
-        ) and
-        x > 11.65
-    let bounceOff = () => {
-        slipper.reboundCount += 1
-        Incidents.dz(
-            slipper.x,
-            School.floorLevel + 0.1,
-            slipper.z,
-            (when, exit, soundPlayer) => soundPlayer.playBack("step_wood", when, exit, 0.5, { tempo: 1.5 }),
-            10
-        )
-    }
-    if areDeskLegs {
-        let wasBetweenLegs = School.DESK_ROWS.some(
-            ([rowStart, rowEnd]) => slipper.z > rowStart and slipper.z < rowEnd
-        )
-        if wasBetweenLegs {
-            slipper.vx *= -0.3
-        } else {
-            slipper.vz *= -0.45
-        }
-        slipper.vx *= 0.8
-        bounceOff()
-        return
-    }
-    if x > 17.75 or x < 9.3 {
-        slipper.vx *= -0.35
-        bounceOff()
-        return
-    }
-    if z > -0.4 or z < -6 {
-        slipper.vz *= -0.4
-        bounceOff()
-        return
-    }
-    slipper.x = x
-    slipper.z = z
+    slipper.spin = speed * 0.5 * (slipper.reboundCount ? 2.4 : 0.3)
+    if not (Bodies.step(slipper, none, dt, School.slipperField) > 0) { return }
+    slipper.reboundCount += 1
+    Incidents.dz(
+        slipper.x,
+        School.floorLevel + 0.1,
+        slipper.z,
+        (when, exit, soundPlayer) => soundPlayer.playBack("step_wood", when, exit, 0.5, { tempo: 1.5 }),
+        10
+    )
 }
 /// The slipper has stopped: near Bartek it counts as a hit, and after each miss the tolerance grows.
 School.slipperStopped = () => {
@@ -850,7 +823,7 @@ School.finalScene = () => School.playOutScene(task () => {
     School.isJanitorVisible = 1
     School.doorAjarTarget = 1
     Object.assign(mum, { x: 18.3, z: -0.95 })
-    Object.assign(bartek, { x: 18.15, z: -1.62, y: 0, yaw: 0.2, home: 0.2, pose: "standing", armPair: none })
+    Object.assign(bartek, { x: 18.15, z: -1.62, y: 0, yaw: 0.2, home: 0.2, pose: "standing", animation: none })
     wait for actOut(Talks.school.finalScene.greetingMum)
     wait for fadeOut(1, 0.8)
     play("drzwi_zam", 0.6, { tempo: 0.85 })

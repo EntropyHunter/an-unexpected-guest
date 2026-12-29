@@ -185,7 +185,9 @@ Incidents.stackCans = function (scene) {
             ry: i,
             rx: 0,
             rz: 0,
-            momentum: null,
+            matter: MatterData.tin,
+            isHit: 0,
+            hasLanded: 0,
             isLying: 0,
             rememberedLight: null,
         })
@@ -197,11 +199,15 @@ Incidents.hitCan = function (snowball) {
     let scene = Game.scene
     if not scene.cans or not State.flags.cansStacked { return 0 }
     for tin in scene.cans {
-        if tin.momentum or tin.isLying { continue }
+        if tin.isHit or tin.isLying { continue }
         if distance(snowball.x - tin.x, snowball.z - tin.z) < 0.2 and
             snowball.y > tin.y - 0.06 and
             snowball.y < tin.y + 0.32 {
-            tin.momentum = [snowball.momentum[0] * 0.28, 1.7, snowball.momentum[2] * 0.28]
+            tin.isHit = 1
+            tin.hasLanded = 0
+            tin.vx = snowball.momentum[0] * 0.28
+            tin.vy = 1.7
+            tin.vz = snowball.momentum[2] * 0.28
             self.dz(
                 tin.x,
                 tin.y,
@@ -214,36 +220,37 @@ Incidents.hitCan = function (snowball) {
     }
     return 0
 }
+/// A hit can tumbles through the air, lands on its side with a clank and rolls until it stops.
+Incidents.rollCan = function (scene, tin, dt) {
+    Bodies.step(tin, scene, dt, { ground: tin.matter.radius })
+    if not tin.landed {
+        if tin.y > tin.matter.radius { tin.rx += dt * 11 }
+        // One that stayed on the table waits for another snowball.
+        if tin.hasLanded and Math.hypot(tin.vx, tin.vz) < 0.05 {
+            tin.isLying = tin.y < 0.2 ? 1 : 0
+            tin.isHit = 0
+        }
+        return
+    }
+    tin.hasLanded = 1
+    tin.rx = PI / 2
+    tin.ry = Math.atan2(tin.vx, tin.vz) + PI / 2
+    self.dz(
+        tin.x,
+        0.1,
+        tin.z,
+        (moment, exit, sources) => sources.playBack("stuk_metal", moment, exit, Math.min(0.5, tin.landed * 0.12), {
+            tempo: 1.1,
+        }),
+        30
+    )
+}
 wrap Incidents.step(dt) {
     next(dt)
     let scene = Game.scene
     if not scene or not scene.cans or not State.flags.cansStacked { return }
     for tin in scene.cans {
-        if tin.momentum {
-            tin.momentum[1] -= 9 * dt
-            tin.x += tin.momentum[0] * dt
-            tin.y += tin.momentum[1] * dt
-            tin.z += tin.momentum[2] * dt
-            tin.rx += dt * 11
-            tin.rz += dt * 5
-            if tin.y < 0.06 {
-                tin.y = 0.06
-                tin.rx = PI / 2
-                tin.momentum = null
-                tin.isLying = 1
-                self.dz(
-                    tin.x,
-                    0.1,
-                    tin.z,
-                    (moment, exit, sources) => sources.playBack("stuk_metal", moment, exit, 0.5, {
-                        tempo: 1.1,
-                    }),
-                    30
-                )
-                if scene.cans.every((otherOne) => otherOne.isLying) {
-                    State.flags.knockedCans = Math.max(State.flags.knockedCans or 0, 1)
-                }
-            }
-        }
+        if tin.isHit { self.rollCan(scene, tin, dt) }
     }
+    if not State.flags.knockedCans and scene.cans.every((tin) => tin.isLying) { State.flags.knockedCans = 1 }
 }

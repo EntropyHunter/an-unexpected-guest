@@ -5,6 +5,9 @@
 // sled or 0; Sled.position is its spot in the current scene. The Sled object itself begins in
 // estate/sledRide.bleed; here come the string, sitting down, the passenger and drawing.
 
+/// x0, x1, z0, z1 beyond which no sled goes on the hill.
+const HILL_ENDS = [-9999, 9999, 0.9, 124.3]
+
 Object.assign(Sled, {
     winding: 0,
     handVisibility: 0,
@@ -12,11 +15,22 @@ Object.assign(Sled, {
     passenger: null,
     stepSlowdown: 1,
     heavyFor: 0,
-    vx: 0,
-    vz: 0,
+    /// How hard the last jerk at setting off was.
+    yank: 0,
     lastHeelBump: 0,
     timeBehindBack: 0,
     pathWithoutPlayer: 0,
+    /// Where Tomek stood a frame ago.
+    previousX: none,
+    previousZ: none,
+    /// What the sled is made of now: `rub` and `grip` change with the ground and with who holds it.
+    matter: { radius: 0.3, gravity: 9.4, rub: 1, grip: 3, air: 0, bounce: 0, still: 0.05, fastest: 7 },
+    /// Tomek's end of the string and his heels, which the sled can roll up to.
+    holder: { x: 0, z: 0, vx: 0, vz: 0 },
+    heels: { x: 0, z: 0, vx: 0, vz: 0, radius: 0.42, bounce: 0 },
+    /// What `Bodies.step` and `Ride.lay` are told; filled anew every frame instead of being made anew.
+    moving: { ground: none, slope: [0, 0], boxes: none, rounds: none, fence: none, cord: none, holder: none, load: 1 },
+    laying: { half: 0.4, above: 0, otherwise: 0, clearance: 0.02, steepest: 0.7 },
     /// Whether Tomek has the sled and holds the string.
     function isHoldingString() {
         return self.hasSled() and not State.flags.whereSled
@@ -184,7 +198,7 @@ Object.assign(Sled, {
                 }
             }
         }
-        self.vx = (self.vz = 0)
+        position.vx = (position.vz = 0)
         State.flags.whereSled = [scene.id, position.x, position.z, position.ry]
         self.passenger = null
         self.awayDuration = 0
@@ -211,7 +225,7 @@ Object.assign(Sled, {
             not Darkness.fearStrength() or
             not scene.isOutdoors or
             Game.lock or
-            distance(self.vx, self.vz) > 0.02 {
+            distance(position.vx, position.vz) > 0.02 {
             return
         }
         if flags.someoneTurnedSled == 1 {
@@ -239,6 +253,10 @@ Object.assign(Sled, {
         }
     },
 
+    /// Which way the prow points, counted as the look of a person is.
+    prowAngle: () => PI - Sled.position.ry,
+    /// Takes all its momentum from the sled.
+    function halt() { Object.assign(self.position, { vx: 0, vy: 0, vz: 0, spin: 0 }) },
     /// Tomek sits down on the sled: from this moment his legs steer it, not ordinary walking.
     function sitDown() {
         if not self.canPull() or self.dolly or self.passenger { return }
@@ -246,9 +264,8 @@ Object.assign(Sled, {
         let player = Game.player
         State.flags.whereSled = 0
         position.y0 = player.y
+        self.halt()
         self.dolly = {
-            speed: 0,
-            prowAngle: PI - position.ry,
             time: 0,
             untilPushEnds: 0,
             whichLeg: 0,
@@ -256,13 +273,15 @@ Object.assign(Sled, {
             nod: 0,
             scene: Game.scene,
             haltTime: 0,
+            shouldBrace: 0,
+            fishtailing: 0,
         }
         player.x = position.x
         player.z = position.z
         stepWithCollisions(player, Game.scene, 0, 0)
         position.x = player.x
         position.z = player.z
-        player.yaw = self.dolly.prowAngle
+        player.yaw = self.prowAngle()
         play("ubranie", 0.35)
         self.playBeside(player.x, 0.2, player.z, 0.3, { tempo: 0.7, length: 0.25, decaying: 0.1 })
         if not State.flags.satOnSled {
@@ -282,31 +301,25 @@ Object.assign(Sled, {
         if not dolly { return }
         self.dolly = null
         let position = self.position
-        position.ry = PI - dolly.prowAngle
         if Game.scene == dolly.scene {
             for i in 0..5 {
-                stepWithCollisions(
-                    player,
-                    Game.scene,
-                    Math.sin(dolly.prowAngle) * 0.16,
-                    -Math.cos(dolly.prowAngle) * 0.16
-                )
+                stepWithCollisions(player, Game.scene, Math.sin(position.ry) * 0.16, Math.cos(position.ry) * 0.16)
             }
         }
-        let direction = dolly.rideAngle == none ? dolly.prowAngle : dolly.rideAngle
-        self.vx = Math.sin(direction) * dolly.speed * 0.8
-        self.vz = -Math.cos(direction) * dolly.speed * 0.8
+        position.vx *= 0.8
+        position.vz *= 0.8
         play("ubranie", 0.3)
     },
-    /// Riding seated on the flat: the keys turn the head, push off and brake; the engine moves (`Ride.push`). On a
-    /// slope control goes over to the real ride down.
+    /// Riding seated on the flat: the keys turn the head, push off and brake. On a slope control goes over to the real
+    /// ride down.
     function pushOff(dt) {
         let dolly = self.dolly
         let player = Game.player
         Game.speedX = (Game.speedZ = 0)
         player.yaw += ((Keys.ArrowRight ? 1 : 0) - (Keys.ArrowLeft ? 1 : 0)) * dt * 2.1
         if Game.lock or Game.paused {
-            dolly.speed *= Math.exp(-dt * 3)
+            self.position.vx *= Math.exp(-dt * 3)
+            self.position.vz *= Math.exp(-dt * 3)
             return
         }
         let ahead = clamp(
@@ -315,38 +328,110 @@ Object.assign(Sled, {
             1
         )
         Breath.saveMotion(0, 0, dt)
-        // a drop towards the prow: on a hill they already go on by themselves
-        let drop = Game.scene.id == "beyondTracks" ? -terrainSlope(player.x, player.z, dolly.prowAngle) : 0
-        Ride.push(dolly, {
-            push: SledRunData.push,
-            game: Game,
-            walk: stepWithCollisions,
-            happened: (what, onSnow) => self.whilePushing(what, onSnow),
-        }, dt, ahead, drop)
+        self.pushWithLegs(dolly, dt, ahead)
     },
-    /// What is heard while pushing off, and what ends it.
-    function whilePushing(what, onSnow) {
-        let dolly = self.dolly
-        let player = Game.player
-        if what == "downhill" {
-            self.slideRide(dolly.prowAngle, dolly.speed)
-        } else if what == "stands" {
+    /// One frame of pushing (`push` of data/sled_run.json): the leg reaches forward, braces and only then the sled moves;
+    /// next time the other one. `ahead` (-1 to 1) pushes or brakes.
+    function pushWithLegs(dolly, dt, ahead) {
+        let how = SledRunData.push
+        let sled = self.position
+        let surface = Game.surface
+        let ground = surface == "ice" ? how.onIce : surface == "snow" or surface == "packed" ? how.onSnow : how.onBare
+        let speed = Math.hypot(sled.vx, sled.vz)
+        let hill = Game.scene.id == "beyondTracks"
+        // On a hill they already go on by themselves.
+        let drop = hill ? -terrainSlope(sled.x, sled.z, self.prowAngle()) : 0
+        dolly.time += dt
+        dolly.untilPushEnds -= dt
+        if drop > how.downhillFrom and dolly.time > 0.5 and (ahead > 0.2 or speed > 0.4) {
+            self.slideRide(self.prowAngle(), speed)
+            return
+        }
+        if ahead > 0.3 and dolly.untilPushEnds < 0 and speed < how.topSpeed {
+            dolly.untilPushEnds = how.time
+            dolly.whichLeg = 1 - dolly.whichLeg
+            dolly.shouldBrace = 1
+        }
+        let phase = self.pushPhase(dolly)
+        dolly.nod += ((phase > 0.2 and phase < 0.72 ? 1 : 0) - dolly.nod) * Math.min(1, dt * 9)
+        dolly.braking += ((ahead < -0.3 and speed > 0.06 ? 1 : 0) - dolly.braking) * Math.min(1, dt * 10)
+        if dolly.shouldBrace and phase > how.drivesFrom {
+            dolly.shouldBrace = 0
+            self.legOnGround(ground != how.onBare)
+        }
+        dolly.haltTime = ahead < -0.3 and speed < 0.1 ? dolly.haltTime + dt : 0
+        if dolly.haltTime > 0.25 {
             self.standUp()
-        } else if what == "braced" {
-            self.legOnGround(onSnow)
-        } else if what == "skid" {
-            play(onSnow ? "sled" : "skrobanie", 0.24, { length: 0.3, fadeInTime: 0.05, decaying: 0.18, tempo: 0.7 })
-        } else if what == "bump" {
-            self.playBeside(player.x, 0.3, player.z, 0.6, { tempo: 0.7, length: 0.2, decaying: 0.08 }, "puk_drewno")
-            Incidents.jolted(0.12)
-        } else if what == "glide" {
-            play(onSnow ? "sled" : "skrobanie", onSnow ? 0.2 : 0.14, {
+            return
+        }
+        // A sled with a boy is heavy: it gathers speed through the whole push, glides long and doesn't stop at once.
+        if phase > how.drivesFrom and phase < how.drivesTo {
+            let gain = (ground.push * dt) / (how.time * (how.drivesTo - how.drivesFrom))
+            sled.vx += Math.sin(sled.ry) * gain
+            sled.vz += Math.cos(sled.ry) * gain
+        }
+        self.steerWithHead(dolly, dt, speed, ground != how.onBare)
+        let { matter } = self
+        matter.rub = ground.rub + (ahead < -0.3 ? ground.brake : 0)
+        matter.grip = ground.grip
+        matter.air = how.air
+        self.carryTomek(dolly, dt, hill, ground != how.onBare)
+    },
+    /// How far the push is: 0 at the start, 1 when the leg is back on the runner.
+    function pushPhase(dolly) {
+        return dolly.untilPushEnds > 0 ? 1 - dolly.untilPushEnds / SledRunData.push.time : 1
+    },
+    /// The prow turns towards the look with a delay, and the sled glides the old way for a moment.
+    function steerWithHead(dolly, dt, speed, smooth) {
+        let how = SledRunData.push
+        let sled = self.position
+        let twist = shortWay(sled.ry, PI - Game.player.yaw)
+        let wanted = Math.abs(twist) < how.turnReach
+            ? clamp(twist * how.steering, -how.mostTurn, how.mostTurn) * Math.min(1, speed / how.turnFullSpeed)
+            : 0
+        sled.spin += (wanted - sled.spin) * Math.min(1, dt * how.turnRate)
+        let slip = speed > 0.02 ? Math.abs(shortWay(Math.atan2(sled.vx, sled.vz), sled.ry)) : 0
+        if slip <= 0.1 { return }
+        dolly.fishtailing += slip * speed * dt
+        if dolly.fishtailing <= how.skidHeard { return }
+        dolly.fishtailing = 0
+        play(smooth ? "sled" : "skrobanie", 0.24, { length: 0.3, fadeInTime: 0.05, decaying: 0.18, tempo: 0.7 })
+    },
+    /// Moves the sled with Tomek on it; after hitting an obstacle they bounce and turn.
+    function carryTomek(dolly, dt, hill, smooth) {
+        let player = Game.player
+        let sled = self.position
+        let x = sled.x, z = sled.z
+        let playerX = player.x, playerZ = player.z
+        let how = self.tellMotion(hill, player)
+        how.boxes = null
+        Bodies.step(sled, Game.scene, dt, how)
+        // What stops a boy on foot stops one on a sled.
+        stepWithCollisions(player, Game.scene, sled.x - x, sled.z - z)
+        let path = Math.hypot(sled.x - x, sled.z - z)
+        let covered = Math.hypot(player.x - playerX, player.z - playerZ)
+        if covered < path * 0.4 { self.bumpWithTomek(dolly, Math.hypot(sled.vx, sled.vz)) }
+        let since = (dolly.distanceSinceSound or 0) + covered
+        dolly.distanceSinceSound = since > 0.55 ? 0 : since
+        if since > 0.55 {
+            play(smooth ? "sled" : "skrobanie", smooth ? 0.2 : 0.14, {
                 length: 0.4,
                 fadeInTime: 0.1,
                 decaying: 0.2,
                 tempo: Sound.randomly(0.85, 1.05),
             })
         }
+    },
+    function bumpWithTomek(dolly, speed) {
+        let { player } = Game
+        if speed > 0.7 {
+            self.playBeside(player.x, 0.3, player.z, 0.6, { tempo: 0.7, length: 0.2, decaying: 0.08 }, "puk_drewno")
+            Incidents.jolted(0.12)
+        }
+        let returns = speed > 0.5 ? -0.28 : 0
+        self.position.vx *= returns
+        self.position.vz *= returns
+        if returns { self.position.spin += dolly.whichLeg ? -0.8 : 0.8 }
     },
     /// The leg braces against the ground: a step in snow or scraping on concrete.
     function legOnGround(onSnow) {
@@ -395,12 +480,10 @@ Object.assign(Sled, {
     },
     /// When Tomek is sitting, the sled keeps to him, and not the other way round.
     function setSledUnderTomek(scene, player, position) {
-        let dolly = self.dolly
         position.sceneId = scene.id
-        position.ry = PI - dolly.prowAngle
-        position.x = player.x + Math.sin(dolly.prowAngle) * 0.26
-        position.z = player.z - Math.cos(dolly.prowAngle) * 0.26
-        Ride.lay(self, scene, scene.sledUnderPlayer, player.y)
+        position.x = player.x + Math.sin(position.ry) * 0.26
+        position.z = player.z + Math.cos(position.ry) * 0.26
+        self.lay(scene, scene.sledUnderPlayer, player.y)
         self.handVisibility = 0
         self.stepSlowdown = 1
     },
@@ -412,53 +495,159 @@ Object.assign(Sled, {
                 Object.assign(position, {
                     sceneId: scene.id,
                     x: whereReleased[1],
+                    y: player.y,
                     z: whereReleased[2],
                     ry: whereReleased[3],
                 })
-                self.vx = (self.vz = 0)
+                self.halt()
             }
         } else if position.sceneId != scene.id or distance(position.x - player.x, position.z - player.z) > 6 {
             self.placeBehindTomek()
-            self.vx = (self.vz = 0)
+            self.halt()
         }
     },
-    /// What the engine tells while the sled is pulled or rides by itself (`Ride.pull`).
-    function whileAlong(dt, scene, player, what, strength) {
-        let position = self.position
-        if what == "runners" {
-            self.playRunners(player, position, strength)
-        } else if what == "left" {
-            self.turnWithoutTomek(dt, scene, player, strength)
-        } else if what == "seat" {
+    /// Lays a sled's model where the sled is, tilted to match the ground; the passenger sits down on it anew.
+    function lay(scene, model, playerY) {
+        let laying = self.laying
+        // On the hill the floor is looked for from above everything.
+        laying.above = scene.id == "beyondTracks" ? 99 : playerY + 0.6
+        laying.otherwise = playerY
+        Ride.lay(scene, model, self.position, laying)
+        if self.passenger {
             Ruch.onSled(self.passenger, scene.littleSled, { aheadOfCenter: -0.08 })
             self.passenger.armPair = [[-0.75, -0.5], [-0.75, -0.5]]
-        } else if what == "heels" {
-            self.playBeside(
-                position.x,
-                player.y + 0.2,
-                position.z,
-                0.5,
-                { tempo: 0.8, length: 0.16, decaying: 0.06 },
-                "puk_drewno"
-            )
-            Tumble.unbalance(0.3)
-            Incidents.jolted(0.16)
-            subtitle(takeText(Texts.sledOnString.step.rolledToHeels, "sanPi"), 3)
-        } else if what == "knock" {
-            self.playBeside(
-                position.x,
-                strength + 0.3,
-                position.z,
-                0.7,
-                { tempo: 0.75, length: 0.25, decaying: 0.08 },
-                "puk_drewno"
-            )
-        } else if what == "alone" {
+        }
+    },
+    /// One frame of the sled on the string or left alone, with the numbers of `string` in data/sled_run.json.
+    function drag(dt, onString) {
+        let scene = Game.scene
+        let player = Game.player
+        let body = self.position
+        let startX = body.x, startZ = body.z
+        // The sled rides up and down only on the hill.
+        let hill = scene.id == "beyondTracks"
+        let how = self.tellMotion(hill, player)
+        self.tellHolder(dt, onString, how)
+        self.feelGround(onString, Math.hypot(..how.slope))
+        let hit = Bodies.step(body, scene, dt, how)
+        self.turnDownhill(dt, onString, Math.hypot(..how.slope))
+        if onString {
+            if body.struck == self.heels and hit > 1.25 and Game.time - self.lastHeelBump > 14 { self.hitHeels(player, body) }
+        } else {
+            body.force = (body.taut = 0)
+            if hit > 1 {
+                self.playBeside(body.x, body.y + 0.3, body.z, 0.7, { tempo: 0.75, length: 0.25, decaying: 0.08 }, "puk_drewno")
+            }
+            self.turnWithoutTomek(dt, scene, player, Math.hypot(player.x - body.x, player.z - body.z))
+            self.followReleased(scene, Math.hypot(body.x - startX, body.z - startZ), Math.hypot(body.vx, body.vz))
+        }
+        let heaviness = self.heavyFor ? 1.9 : self.passenger ? 1.4 : 1
+        let since = (body.distanceSinceSound or 0) + Math.min(Math.hypot(body.x - startX, body.z - startZ), 0.5)
+        body.distanceSinceSound = since > 0.55 ? 0 : since
+        if since > 0.55 { self.playRunners(player, body, heaviness) }
+        self.lay(scene, scene.littleSled, player.y)
+        self.stringInHand(onString, body, dt)
+        self.slowSteps(onString, hill, how)
+    },
+    /// What lies under the sled and around it. It won't ride out past either end of the hill.
+    function tellMotion(hill, player) {
+        let { moving, position } = self
+        position.matter = self.matter
+        moving.ground = hill ? terrainHeight : player.y
+        moving.slope[0] = hill
+            ? (terrainHeight(position.x + 0.4, position.z) - terrainHeight(position.x - 0.4, position.z)) / 0.8 : 0
+        moving.slope[1] = hill
+            ? (terrainHeight(position.x, position.z + 0.4) - terrainHeight(position.x, position.z - 0.4)) / 0.8 : 0
+        moving.fence = hill ? HILL_ENDS : none
+        moving.boxes = none
+        moving.rounds = (moving.cord = (moving.holder = none))
+        moving.load = 1
+        return moving
+    },
+    /// Who holds the string and how fast they walk. On the string the sled goes round corners as Tomek does.
+    function tellHolder(dt, onString, how) {
+        let { player } = Game
+        let { holder, heels } = self
+        if self.previousX == none {
+            self.previousX = player.x
+            self.previousZ = player.z
+        }
+        holder.vx = (heels.vx = (player.x - self.previousX) / Math.max(dt, 0.004))
+        holder.vz = (heels.vz = (player.z - self.previousZ) / Math.max(dt, 0.004))
+        holder.x = (heels.x = (self.previousX = player.x))
+        holder.z = (heels.z = (self.previousZ = player.z))
+        if not onString { return }
+        how.boxes = null
+        how.rounds = Game.lock ? none : [heels]
+        how.cord = SledRunData.string.cord
+        how.holder = holder
+        how.load = (self.passenger ? 1.7 : 1) * (self.heavyFor ? 1.8 : 1)
+    },
+    /// How the runners hold on this ground (`runners` of data/sled_run.json).
+    function feelGround(onString, steep) {
+        let how = SledRunData.runners
+        let { matter } = self
+        let surface = Game.scene.id == "tunnel" ? "concrete" : Game.surface or "snow"
+        let ground = surface == "ice" ? how.onIce : surface == "snow" or surface == "packed" ? how.onSnow : how.onBare
+        matter.grip = ground.grip
+        matter.air = 0
+        matter.rub = Game.lock ? how.locked : steep > how.rollingSlope ? how.onSlope
+            : (onString ? how.held : how.released) * ground.friction
+    },
+    /// On a slope a sled that already goes turns its prow the way it goes.
+    function turnDownhill(dt, onString, steep) {
+        let how = SledRunData.runners
+        let body = self.position
+        if steep < how.turningSlope or Math.hypot(body.vx, body.vz) < how.turningSpeed { return }
+        body.ry += shortWay(body.ry, Math.atan2(body.vx, body.vz)) * Math.min(1, dt * (onString ? how.turnHeld : how.turnReleased))
+    },
+    function hitHeels(player, body) {
+        self.lastHeelBump = Game.time
+        self.playBeside(body.x, player.y + 0.2, body.z, 0.5, { tempo: 0.8, length: 0.16, decaying: 0.06 }, "puk_drewno")
+        Tumble.unbalance(0.3)
+        Incidents.jolted(0.16)
+        subtitle(takeText(Texts.sledOnString.step.rolledToHeels, "sanPi"), 3)
+    },
+    /// A sled that rides off by itself is noticed once, and where it stops is remembered.
+    function followReleased(scene, covered, speed) {
+        let position = self.position
+        let path = self.pathWithoutPlayer + covered
+        self.pathWithoutPlayer = path
+        if path > 3 and not self.didRideAlone {
+            self.didRideAlone = 1
             subtitle(takeText(Texts.sledOnString.step.rodeAlone, "sanS"), 3.5)
-        } else if what == "stopped" {
+        }
+        if speed < 0.05 and (path > 0.3 or self.didRideAlone) {
+            self.pathWithoutPlayer = 0
+            self.didRideAlone = 0
             State.flags.whereSled = [scene.id, position.x, position.z, position.ry]
             save()
         }
+    },
+    /// The jerk at setting off, how tight the string is wound round the hand and whether the hand is seen.
+    function stringInHand(onString, body, dt) {
+        let jerk = body.taut > 0.1 and not Game.lock ? clamp((body.force - 6) / 14, 0, 1) : 0
+        self.yank += (jerk - self.yank) * Math.min(1, dt * 10)
+        let tension = onString and body.taut > 0 ? clamp(0.35 + body.force / 5, 0, 1) : 0
+        self.winding += (tension - self.winding) * Math.min(1, dt * (tension > self.winding ? 11 : 4))
+        let seen = onString and not Game.camera and not Arms.action ? 1 : 0
+        self.handVisibility += (seen - self.handVisibility) * Math.min(1, dt * 7)
+    },
+    /// The sled slows Tomek's steps: at the jerk, uphill, with a passenger and when it got heavy.
+    function slowSteps(onString, hill, how) {
+        if not onString {
+            self.stepSlowdown = 1
+            return
+        }
+        let uphill = 0
+        if hill {
+            let dx = self.holder.x - self.position.x
+            let dz = self.holder.z - self.position.z
+            let away = Math.hypot(dx, dz)
+            uphill = clamp((how.slope[0] * dx + how.slope[1] * dz) / (away == 0 ? 1 : away), 0, 0.5)
+        }
+        self.stepSlowdown = (1 - 0.3 * self.yank) * (1 - uphill * 0.45 * self.winding) *
+            (self.passenger ? 0.86 : 1) * (self.heavyFor ? 0.74 : 1)
     },
     /// The sound of runners: a rustle on snow, a grating on concrete; with a load lower and louder.
     function playRunners(player, position, heaviness) {
@@ -520,12 +709,7 @@ Object.assign(Sled, {
             return
         }
         self.determineSledSpot(scene, player, position, onString)
-        Ride.pull(self, {
-            game: Game,
-            arms: Arms,
-            height: scene.id == "beyondTracks" ? terrainHeight : null,
-            happened: (what, strength) => self.whileAlong(dt, scene, player, what, strength),
-        }, onString, dt)
+        self.drag(dt, onString)
         self.heavy(dt, onString)
         self.hintReleaseString(dt, onString)
     },
@@ -645,19 +829,16 @@ Object.assign(Sled, {
             self.meshes().looping,
             [0, 0, 0]
         )
-        Ride.stringAtHand(self.meshes().sewingThread, light)
+        SledString.drawAtHand(self.meshes().sewingThread, light)
     },
 })
-/// What the engine draws after the scene: the legs of whoever sits on a sled and the string to Tomek's hand.
-const SledDrawing = { sled: Sled, game: null, arms: null, push: null }
-wrap Arms.paint(scene, cameraA, cameraB) {
-    if scene {
-        SledDrawing.game = Game
-        SledDrawing.arms = Arms
-        SledDrawing.push = SledRunData.push
-        Ride.paint(SledDrawing, cameraA, cameraB)
+wrap Arms.paint(scene, surroundTint, lampsTint) {
+    SledString.inHand = false
+    if scene and not Game.menu {
+        SledString.draw(scene, surroundTint, lampsTint)
+        SledLegs.draw(scene, surroundTint, lampsTint)
     }
-    return next(scene, cameraA, cameraB)
+    return next(scene, surroundTint, lampsTint)
 }
 wrap Breath.stepMultiplier() {
     return next() * Sled.stepSlowdown
@@ -728,9 +909,9 @@ afterLoad(() => {
             camera.roll = (camera.roll or 0) + (dolly.whichLeg ? 1 : -1) * pushOff * 0.016
             if camera.position {
                 camera.position = [
-                    camera.position[0] + Math.sin(dolly.prowAngle) * (pushOff * 0.05 - braking * 0.05),
+                    camera.position[0] + Math.sin(Sled.position.ry) * (pushOff * 0.05 - braking * 0.05),
                     camera.position[1] - pushOff * 0.035,
-                    camera.position[2] - Math.cos(dolly.prowAngle) * (pushOff * 0.05 - braking * 0.05)
+                    camera.position[2] + Math.cos(Sled.position.ry) * (pushOff * 0.05 - braking * 0.05)
                 ]
             }
         }
@@ -924,3 +1105,4 @@ SCENES.lift_ride = {
 }
 INCIDENT_CONDITIONS.yard.vignettes.push("lift_ride")
 INCIDENT_LIMITS.lift_ride = 2
+

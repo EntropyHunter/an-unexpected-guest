@@ -171,6 +171,7 @@ const Lift = {
                 home: rotation,
                 pose: "standing",
                 armPair: none,
+                animation: none,
                 grip: none,
                 tiltIt: none,
                 look: true,
@@ -200,6 +201,7 @@ const Lift = {
         if highRise.built {
             for neighbor in Object.values(highRise.neighborsAtLift) {
                 neighbor.visible = 0
+                neighbor.animation = none
                 neighbor.grip = none
             }
             highRise.tomekInLift.visible = 0
@@ -244,15 +246,10 @@ const Lift = {
                 if lady.visible { self.dz("ubranie", lady.x, 0.6, lady.z, 0.5, { tempo: 0.75 }) }
             }
             let jerk = z.carpTwitch
-            lady.armPair = [
-                [-0.12 - jerk * 0.4, -0.14, 0.1 + Math.sin(Game.time * 34) * 0.14 * jerk],
-                [-0.05, -0.1]
-            ]
-            carries(lady, carp, 0.26, 0.74, 0.08, 0, [[0, 0, 0], null])
-            carp.rz = Math.sin(Game.time * 38) * 0.4 * jerk
-            carp.rx = lady.pose == "isWalking" ? Math.sin(lady.time) * 0.1 : 0
+            let walks = lady.pose == "isWalking" ? "person-walksWithCarp" : "person-holdsCarpAtSide"
+            Object.assign(lady, { carp, animation: jerk > 0 ? "person-tugsCarpAtSide" : walks })
         } else {
-            lady.armPair = none
+            lady.animation = none
             Object.assign(carp, {
                 x: 2.62,
                 y: 0.42,
@@ -263,15 +260,12 @@ const Lift = {
             })
         }
         if z.carpet == "r" {
-            carries(manWithRug, carpet, -0.13, 0.2, 0.335)
-            carpet.rx = -0.05
-            carpet.rz = manWithRug.pose == "isWalking" ? Math.sin(manWithRug.time) * 0.03 : 0
-            manWithRug.grip = {
-                thing: carpet,
-                hands: [[0.1, 0.92, -0.02], [-0.07, 0.6, -0.08]],
-            }
+            Object.assign(manWithRug, {
+                rug: carpet,
+                animation: manWithRug.pose == "isWalking" ? "person-walksWithRug" : "person-holdsRugUpright",
+            })
         } else {
-            manWithRug.grip = none
+            manWithRug.animation = none
             Object.assign(carpet, { x: 1.16, y: 0.01, z: 5.66, ry: PI, rx: -0.13, rz: 0 })
         }
     },
@@ -304,10 +298,10 @@ const Lift = {
         let steer =
             endRotation == none
                 ? 0
-                : ((((endRotation - y0 + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+                : shortWay(y0, endRotation)
         for let progress = 0; progress < 1; {
             progress = Math.min(1, progress + (yield) * 2.2)
-            let smoothed = progress * progress * (3 - 2 * progress)
+            let smoothed = smoothStep(0, 1, progress)
             person.x = lerp(x0, x, smoothed)
             person.z = lerp(z0, z, smoothed)
             person.yaw = (person.home = y0 + steer * smoothed)
@@ -345,7 +339,7 @@ const Lift = {
                 travelled += step
                 if forWhat {
                     let progress = clamp(travelled / wholeWay, 0, 1)
-                    let smoothed = progress * progress * (3 - 2 * progress)
+                    let smoothed = smoothStep(0, 1, progress)
                     let steer =
                         (
                             (
@@ -381,7 +375,7 @@ const Lift = {
         let newSwing = Math.atan2(targetY - 1.22, distance(goalX - player.x, goalZ - player.z))
         for let progress = 0; progress < 1; {
             progress = Math.min(1, progress + (yield) / howLongItLasts)
-            let smoothed = progress * progress * (3 - 2 * progress)
+            let smoothed = smoothStep(0, 1, progress)
             player.yaw = turnBefore + steer * smoothed
             player.pitch = lerp(leanBefore, newSwing, smoothed)
         }
@@ -755,18 +749,12 @@ const Lift = {
         if neighbor.talk > 0 { return }
         self.performQuest(
             generator () {
+                if which == "drip" { neighbor.animation = "person-bowsWithHand" }
                 for let progress = 0; progress < 1; {
                     progress = Math.min(1, progress + (yield) * 0.6)
-                    neighbor.tiltIt = 0.26 * Math.sin(progress * PI)
-                    if which == "drip" {
-                        neighbor.armPair = [
-                            [-0.1, -0.2],
-                            [-0.2 - 0.75 * Math.sin(progress * PI), -0.25, -0.35 * Math.sin(progress * PI)]
-                        ]
-                    }
+                    if which != "drip" { neighbor.tiltIt = 0.26 * Math.sin(progress * PI) }
                 }
                 neighbor.tiltIt = none
-                if which == "drip" { neighbor.armPair = none }
             }()
         )
         if distance(Game.player.x - neighbor.x, Game.player.z - neighbor.z) < 6 {
@@ -943,16 +931,14 @@ const Lift = {
                                         manInHat.home = (manInHat.yaw = turnBefore + 0.95 * progress)
                                         wait for Shots.cameraMoves.stand(0.035)
                                     }
-                    for let i = 1; i <= 24; i += 1 {
-                                        manInHat.tiltIt = 0.2 * Math.sin((i / 24) * PI)
-                                        wait for Shots.cameraMoves.stand(0.035)
-                                    }
+                    manInHat.animation = "person-nodsForward"
+                    wait for Shots.cameraMoves.stand(0.84)
                     }
                 },
             },
         }).then(() => {
             tomek.visible = 0
-            manInHat.tiltIt = none
+            manInHat.animation = none
             manInHat.home = turnBefore
             for neighbor in neighbors { neighbor.look = true }
         })
@@ -1524,9 +1510,9 @@ const Lift = {
                     wait for self.choc(1.8)
                 }
                 Sequence.cue("click")
-                manInHat.armPair = [[-0.1, -0.2], [-1.35, -0.2, 0.1]]
+                manInHat.animation = "person-pressesLiftButton"
                 wait for self.choc(0.6)
-                manInHat.armPair = none
+                manInHat.animation = none
                 lift.goal = 0
                 SoundSources.hit("lift", "door")
                 wait for self.choc(1.2)
