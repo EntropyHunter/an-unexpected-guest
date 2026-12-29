@@ -1,0 +1,197 @@
+// Shared textures and solids for period equipment: the pictures sprzetA, sprzetB, wiklina, znaki…, cylinders, hoops, signs,
+// slatted doors and bathroom fixtures (the Bathroom object). Finished items are in equipmentCatalog.js.
+// The front of each item faces +z.
+
+// ---------- textures ----------
+
+/// A tile of a picture divided into a grid: clips drawing to the cell of the given number and moves the layout origin
+/// there.
+const basementStorage = (canvasSurface, number, countPerRow, paint) => {
+    let side = 128 / countPerRow
+    canvasSurface.save()
+    canvasSurface.translate((number % countPerRow) * side, Math.floor(number / countPerRow) * side)
+    canvasSurface.beginPath()
+    canvasSurface.rect(0, 0, side, side)
+    canvasSurface.clip()
+    paint(side)
+    canvasSurface.restore()
+}
+
+/// Furnishings fronts, 4 × 4 tiles: playing ones, instruments, record covers and sundries.
+texture("sprzetA")
+/// Furnishings fronts, 2 × 2 tiles: washing machine, TV, wall hanging and aquarium.
+texture("sprzetB")
+texture("wiklina")
+texture("chodnikS")
+/// A slice of the "znaki" picture (2 × 4 plaques) for the plaque of the given number.
+const plateWithText = (number) => {
+    let x = number % 2
+    let y = number >> 1
+    return [x / 2 + 0.004, y / 4 + 0.006, (x + 1) / 2 - 0.004, (y + 1) / 4 - 0.006]
+}
+texture("signs")
+/// Road signs, 2 × 2 tiles.
+texture("znakiD")
+
+// ---------- helper solids ----------
+
+/// A point on the handle of Furnishings.shovel (from (0, 0.3, 0.06) to (0, 1.35, -0.1)) where the hand grips.
+const shovelHandlePoint = (howHigh) => [0, 0.3 + howHigh * 1.05, 0.06 - howHigh * 0.16]
+/// A cylinder or cone in any direction, with end caps.
+function cylinder(geometry, from, whereTo, radius, picture, options = {}) {
+    let endRadius = options.endRadius == none ? radius : options.endRadius
+    let facetCount = options.sides or 10
+    let vector = [0, 1, 2].map((os) => whereTo[os] - from[os])
+    let length = distance(..vector) or 1
+    let direction = vector.map((component) => component / length)
+    let helper = Math.abs(direction[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]
+    let crossVector = crossProduct(direction, helper)
+    let crossLength = distance(..crossVector)
+    crossVector = crossVector.map((component) => component / crossLength)
+    let secondCrossVector = crossProduct(direction, crossVector)
+    let pointOnRim = (center, wheelRadius, i) => {
+        let angle = (i / facetCount) * FULL_TURN
+        return [
+            0,
+            1,
+            2
+        ].map(
+            (os) => (
+                center[os] +
+                (crossVector[os] * Math.cos(angle) + secondCrossVector[os] * Math.sin(angle)) * wheelRadius
+            )
+        )
+    }
+    let repeatsU = options.repeatsU or 1
+    let facetOptions = {
+        color: options.color,
+        glowing: options.glowing,
+        transparentOnes: options.transparentOnes,
+        pieceSide: length > 1.2 ? 0.8 : 9,
+        flipNormal: 1,
+    }
+    for i in 0..facetCount {
+        geometry.quad(
+            pointOnRim(from, radius, i + 1),
+            pointOnRim(from, radius, i),
+            pointOnRim(whereTo, endRadius, i),
+            pointOnRim(whereTo, endRadius, i + 1),
+            picture,
+            {
+                ..facetOptions,
+                uv: [
+                    (i / facetCount) * repeatsU,
+                    0,
+                    ((i + 1) / facetCount) * repeatsU,
+                    options.repeatsV or 1
+                ],
+            }
+        )
+        if options.lid == 0 { continue }
+        let capOptions = { ..facetOptions, color: options.capBaseTint or options.color }
+        if radius > 0.003 {
+            geometry.quad(
+                pointOnRim(from, radius, i),
+                pointOnRim(from, radius, i + 1),
+                from,
+                from,
+                options.lid or picture,
+                capOptions
+            )
+        }
+        if endRadius > 0.003 {
+            geometry.quad(
+                pointOnRim(whereTo, endRadius, i + 1),
+                pointOnRim(whereTo, endRadius, i),
+                whereTo,
+                whereTo,
+                options.lid or picture,
+                capOptions
+            )
+        }
+    }
+}
+/// Hoop: with option axis 'x' or 'z' it stands like a wheel, with 'y' it lies.
+function hoop(geometry, x, y, z, radius, thickness, picture, options = {}) {
+    let segmentCount = options.sides or 10
+    let pointOnRim = (i) => {
+        let angle = (i / segmentCount) * FULL_TURN
+        return (
+            options.os == "y"
+                ? [x + Math.cos(angle) * radius, y, z + Math.sin(angle) * radius]
+                : options.os == "z"
+                    ? [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, z]
+                    : [x, y + Math.sin(angle) * radius, z + Math.cos(angle) * radius]
+        )
+    }
+    for i in 0..segmentCount {
+        geometry.tube(pointOnRim(i), pointOnRim(i + 1), thickness, picture, { color: options.color, sides: 3 })
+    }
+}
+/// A wheel with a tyre and hub.
+const smallWheel = (geometry, x, y, z, radius, width = 0.04, tint = [0.8, 0.8, 0.8]) => {
+    cylinder(
+        geometry,
+        [x - width / 2, y, z],
+        [x + width / 2, y, z],
+        radius,
+        "tyre",
+        {
+            color: [0.6, 0.6, 0.6],
+            sides: 9,
+        }
+    )
+    cylinder(
+        geometry,
+        [x - width / 2 - 0.006, y, z],
+        [x + width / 2 + 0.006, y, z],
+        radius * 0.45,
+        "metal",
+        {
+            color: tint,
+            sides: 7,
+        }
+    )
+}
+/// A plaque from the "znaki" picture; with option rear it also gets a tin underside.
+const signboard = (
+    geometry,
+    x,
+    y,
+    z,
+    width,
+    height,
+    number,
+    options = {}
+) => geometry.at(x, y, z, options.rotation or 0, (geometry) => {})
+/// A slice of a picture divided 4 × 4, on the front of an object.
+const front4 = (number) => ({ uv: textureSlice(number), pieceSide: 9 })
+/// A slice of a picture divided 2 × 2, on the front of an object.
+const front2 = (number) => ({ uv: textureSlice(number, 2), pieceSide: 9 })
+/// A vertical rectangle facing +z.
+const faceSide = (geometry, x0, y0, x1, y1, z, picture, options) => geometry.quad(
+    [x0, y0, z],
+    [x1, y0, z],
+    [x1, y1, z],
+    [x0, y1, z],
+    picture,
+    options
+)
+/// A rectangle lying flat, picture up.
+const isLying = (geometry, x0, z0, x1, z1, y, picture, options) => geometry.quad(
+    [x0, y, z1],
+    [x1, y, z1],
+    [x1, y, z0],
+    [x0, y, z0],
+    picture,
+    options
+)
+// ---------- plumbing fixtures ----------
+
+/// A tongue of rust: from the tap down, strongest in the middle.
+texture("rdzajez")
+/// A drain with a grate and a rusty stain around.
+texture("outflow")
+
+/// A cellar door of real slats, through which you see inside.
+function grate(geometry, x0, x1, z, height, variant = 0) {}

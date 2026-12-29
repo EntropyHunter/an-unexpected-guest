@@ -1,0 +1,584 @@
+// Mr Walczak's flat (no. 8 in block 14, scene walczak) and the sounds of this flat and of the stairwell in front of it.
+// Only the television shines here. The parts are in the WalczakBlock object.
+// Plan: hallway x 0…1,5, z 0…3,6; windowless kitchen x 1,5…3,4, z 1,2…3,6 with a hatch to the room; room x −1,4…3,4,
+// z 3,6…7,6.
+
+Object.assign(WalczakBlock, { TELEVISION: [0.72, 0.64, 7.12], ARMCHAIR: [0.72, 5.2], TABLE: [2.52, 4.72] })
+
+/// Walls, floors, door frames and windows of Mr Walczak's flat.
+WalczakBlock.buildFlatWalls = (scene, geometry) => {}
+/// Hallway of a man who listens out: bolts, a chair facing the door, a glass for listening through the wall.
+WalczakBlock.buildHallway = (scene, geometry, place) => {
+    scene.addInteraction(
+        0.75,
+        1.15,
+        0.14,
+        Texts.mrWalczakBlock.buildHallway.toStairwell,
+        () => goToScene("stairwellL", "floorNo", "door"),
+        { range: 1.6 }
+    )
+    scene.spot("krzesloPrzyDrzwiach", null)
+    scene.spot("szklankaPrzyScianie", null)
+    scene.spot("coatRack", null)
+    scene.spot("bathroom", null)
+}
+
+/// Windowless kitchen: one pot, a coffee maker and nine matchboxes.
+WalczakBlock.buildKitchen = (scene, geometry, place) => {
+    scene.spot("pot", null)
+    scene.spot("maszynkaDoKawy", null)
+    scene.spot("matchsticks", null)
+    scene.spot("hatch", null)
+}
+/// Carpet and a fan heater that blows onto the slippers.
+function placeMrWalczakFanHeater(scene) {
+    scene.spot("fanHeater", null)
+}
+
+/// Nine envelopes with opłatki from the years 1981–1989; the first can be got.
+function spreadMrWalczakEnvelopes(scene, tableX, tableZ) {
+    let envelopeSpot = (i) => [
+        tableX + 0.02 + (i % 5) * 0.151 - (i > 4 ? -0.05 : 0),
+        tableZ + (i < 5 ? -0.16 : 0.07) + Math.sin(i * 2.3) * 0.012,
+        Math.sin(i * 1.7) * 0.13
+    ]
+    scene.propItem(model("spreadMrWalczakEnvelopes"), { x: tableX, y: 0.7632, z: tableZ })
+    {
+        let [x, z, angle] = envelopeSpot(0)
+        scene.propItem(model("spreadMrWalczakEnvelopes-2"), {
+            x,
+            y: 0.7632,
+            z,
+            ry: angle,
+            condition: () => not State.stuff.oplatekFromWalczak,
+        })
+    }
+    scene.propItem(model(
+        "spreadMrWalczakEnvelopes-3"
+    ), { x: tableX + 0.3, y: 0.7632, z: tableZ + 0.3, ry: 0.2 })
+    scene.spot("koperty", null, { x: tableX + 0.26, z: tableZ - 0.06 })
+    scene.spot("dwaNakrycia", null, { x: tableX - 0.36, z: tableZ - 0.2 })
+}
+
+/// On the sill binoculars and a notebook in which Mr Walczak writes down who came back and how.
+function layBinocularsAndNotebook(scene) {
+    scene.propItem(model("layBinocularsAndNotebook"), { x: -0.82, y: 0.894, z: 7.36, ry: 2.7 })
+    scene.spot("binoculars", null)
+    scene.propItem(model("layBinocularsAndNotebook-2"), { x: -0.42, y: 0.893, z: 7.38, ry: 0.12 })
+    scene.spot("zeszytWKratke", null)
+}
+
+/// Canary cage covered with a scarf.
+function placeCoveredCanary(scene) {
+    scene.spot("cosPodChusta", null)
+}
+
+/// Armchair with its back to the entrance, in it Mr Walczak, whose face is lit by the television only when you come from the front; beside it a glass of tea.
+function seatMrWalczak(scene, geometry, place, armchairX, armchairZ, tvStrength) {
+    let mrWalczak = (
+        WalczakBlock.mrWalczak = scene.addCharacter("bl_walczak", armchairX, 0, armchairZ + 0.02, 0, {
+            name: () => (
+                WalczakBlock.night()
+                    ? Texts.mrWalczakBlock.buildRoom.someoneInArmchair
+                    : Texts.mrWalczakBlock.buildRoom.mrWalczak
+            ),
+            action: () => Actions.walczak(),
+            pose: "sits",
+            look: false,
+            brightness: 1,
+            ownLamp: (person) => {
+                let player = Game.player
+                let offsetFromFront = clamp((player.z - 5.1) / 0.9, 0, 1)
+                let brightness = tvStrength() * 0.6 + 0.4
+                let lightStrength =
+                    lerp(person.talk > 0 or not WalczakBlock.night() ? 0.3 : 0.1, 1.05, offsetFromFront) *
+                    brightness
+                return [lightStrength * 0.62, lightStrength * 0.78, lightStrength * 1.1]
+            },
+        })
+    )
+    mrWalczak.armPair = [[-0.35, -1.05], [-0.42, -1.0]]
+    mrWalczak.tiltIt = 0.1
+    // silence: only the television can be heard
+    scene.sceneStep = () => {
+        if not scene.silence or Game.time - scene.silence > 1 { Sound.playSound("") }
+        scene.silence = Game.time
+        mrWalczak.look = Game.player.z > 5.3 or not WalczakBlock.night()
+    }
+}
+
+/// Table laid for two people.
+function layMrWalczakTable(scene, geometry, tableX, tableZ) {
+    for whichSide in [-1, 1] {
+        scene.propItem(model(
+            "layMrWalczakTable"
+        ), { x: tableX - 0.36, y: 0.762, z: tableZ + whichSide * 0.26 })
+    }
+}
+
+/// Divan bed, a photo of the wife and a dresser with the brother's railway cap.
+function placeMrWalczakDresser(scene) {
+    scene.spot("photo", null)
+    scene.spot("tapczan", null)
+    scene.propItem(model("placeMrWalczakDresser"), { x: -0.7, y: 0.84, z: 3.83, ry: 0.25 })
+    scene.spot("czapkaKolejarska", null)
+    scene.spot("radio", null)
+}
+
+/// The television gives all the light in the flat: two cartoon shots in turns, after Christmas Eve a candle. Returns a function with its momentary brightness.
+function placeMrWalczakTv(scene, geometry, tvX, tvY, tvZ) {
+    let lampIndex = scene.addFlickeringLamp(
+        tvX,
+        1.06,
+        tvZ - 0.5,
+        [0.42, 0.62, 1.12],
+        6.6,
+        3.1,
+        BLINK_PERIOD.television(2)
+    )
+    scene.halo(tvX, 1.0, tvZ - 0.3, 1.5, [0.05, 0.08, 0.16], () => 1)
+    scene.halos[scene.halos.length - 1].lampIndex = lampIndex
+    let tvStrength = () => scene.flickeringLamps[lampIndex - 1].brightness
+    // television reflection: table, the kitchen through the hatch and a bit of the hallway
+    for [x, y, z, range, brightness] in [
+        [2.3, 1.5, 5.0, 2.6, 1.25],
+        [2.35, 1.6, 2.9, 3, 2.4],
+        [0.8, 1.3, 2.6, 3, 1.1],
+        [0.85, 1.35, 1.0, 2, 1.0],
+        [-0.5, 1.5, 4.5, 2.2, 1.3],
+        [-0.5, 1.5, 6.9, 1.8, 1.1]
+    ] {
+        scene.addLamp(
+            x,
+            y,
+            z,
+            [0.42, 0.6, 1.02],
+            range,
+            brightness,
+            {
+                mainsPowered: 1,
+                withShadows: 0,
+                lampIndex,
+                withoutBeam: 1,
+            }
+        )
+    }
+    // 0 and 1 are cartoon shots, 2 is the candle
+    let pickShot = () => (
+        State.stage > 2.5 or (State.stage == 2.5 and State.chapter > 3)
+            ? 2
+            : Math.floor(Game.time * 1.7) % 9 == 7
+                ? 1
+                : (Math.floor(Game.time * 0.37) % 2) ^ ((Math.floor(Game.time * 5.3) % 2) & 1)
+    )
+    for i in 0..3 {
+        scene.propItem(
+            (geometry) => geometry.quad(
+                [-0.3, 0.076, 0],
+                [0.156, 0.076, 0],
+                [0.156, 0.484, 0],
+                [-0.3, 0.484, 0],
+                "bl_tv",
+                {
+                    uv: textureSlice(i, 2),
+                    glowing: 1,
+                    pieceSide: 9,
+                }
+            ),
+            {
+                x: tvX,
+                y: tvY,
+                z: tvZ - 0.213,
+                ry: PI,
+                condition: () => pickShot() == i,
+                glowing: () => {
+                    let brightness = 0.72 + 0.5 * tvStrength()
+                    return [brightness * 0.92, brightness, brightness * 1.16]
+                },
+            }
+        )
+    }
+    scene.spot("television", null, {
+        x: tvX,
+        y: tvY + 0.3,
+        z: tvZ - 0.25,
+        values: () => ({ isNo3: not not (State.stage == 2.5 and State.chapter <= 3) }),
+    })
+    return tvStrength
+}
+
+/// A room where only the television shines: armchair, table with nine envelopes, binoculars, notebook, a canary under
+/// a scarf.
+WalczakBlock.buildRoom = (scene, geometry, place) => {
+    let [tvX, tvY, tvZ] = WalczakBlock.TELEVISION
+    let [armchairX, armchairZ] = WalczakBlock.ARMCHAIR
+    let [tableX, tableZ] = WalczakBlock.TABLE
+    let tvStrength = placeMrWalczakTv(scene, geometry, tvX, tvY, tvZ)
+    seatMrWalczak(scene, geometry, place, armchairX, armchairZ, tvStrength)
+    placeMrWalczakFanHeater(scene, geometry)
+    layMrWalczakTable(scene, geometry, tableX, tableZ)
+    spreadMrWalczakEnvelopes(scene, tableX, tableZ)
+    layBinocularsAndNotebook(scene)
+    placeCoveredCanary(scene, geometry)
+    placeMrWalczakDresser(scene, geometry, place)
+
+    scene.spot("balcony", null)
+    scene.spot("tasmaNaOknie", null)
+    scene.spot("calendar", null)
+}
+/// Mr Walczak's flat no. 8.
+scene("walczak", (scene, geometry) => {
+    geometry.fineness = 0.9
+    scene.ambientStrength = 0.42
+    scene.beams = 0
+    scene.tint = [0.96, 1.0, 1.12]
+    scene.lampBrightness = 1
+    let place = placer(geometry)
+    WalczakBlock.buildHallway(scene, geometry, place)
+    WalczakBlock.buildKitchen(scene, geometry, place)
+    WalczakBlock.buildRoom(scene, geometry, place)
+    WalczakBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+})
+
+// ---------- sounds of the stairwell and the flat ----------
+
+{
+    /// Whether Tomek is away from door no. 8: when he stands by it, the television goes quiet and someone listens.
+    let farFromEight = () => not (
+        Game.scene and
+            Game.scene.id == "stairwellL" and
+            distance(Game.player.x - 1.3, Game.player.z) < 1.5 and
+            Game.player.y > 5.2
+    )
+    /// Sound sources on the stairwell: bulbs, wind, intercom cables, the chair on the half-landing and life behind every door.
+    SOURCES.stairwellL = [
+        { position: [1.3, 2.5, 0.85], range: 4.4, volume: 0.12, mainsPowered: 1, loops: [["bulb", 1]] },
+        {
+            position: [1.3, 8.1, 0.85],
+            range: 4.4,
+            volume: 0.14,
+            mainsPowered: 1,
+            loops: [["bulb", 1, { tempo: 0.94 }]],
+        },
+        // broken glass block
+        {
+            livePosition: (listener) => [
+                1.4,
+                clamp(Math.round((listener.y - 1.4) / 2.8), 0, 2) * 2.8 + 2.8,
+                5.7
+            ],
+            range: 6,
+            volume: 0.34,
+            reverbStrength: 1.3,
+            loops: [["wind_gap", 1]],
+        },
+        {
+            position: [1.3, 1.9, 5.65],
+            range: 4,
+            volume: 0.4,
+            what: [14, 34],
+            noises: [["radiator", 0.6], ["rury_bulgot", 0.5]],
+        },
+        {
+            position: [0.75, -0.2, 5.7],
+            range: 8,
+            volume: 0.6,
+            reverbStrength: 1.3,
+            what: [18, 44],
+            noises: [
+                ["skrzynka_list", 0.4],
+                ["skrzyp_metal", 0.4],
+                ["wind_whistle", 0.3, { length: [2, 4], fadeInTime: 0.8, decaying: 1.2 }]
+            ],
+        },
+        // cables in the intercom box
+        {
+            position: [2.0, 0.4, 5.65],
+            range: 3.4,
+            volume: 0.3,
+            what: [7, 19],
+            noises: [
+                ["intercom_hiss", 0.6, { length: [1.4, 3], fadeInTime: 0.2, decaying: 0.5 }],
+                ["zarowka_trzask", 0.5],
+                ["intercom_click", 0.5]
+            ],
+        },
+        // a chair nobody sits on
+        {
+            position: [1.3, 4.7, 5.32],
+            range: 5,
+            volume: 0.4,
+            reverbStrength: 1.4,
+            condition: () => Game.scene.lampBrightness < 0.3,
+            what: [15, 38],
+            noises: [["skrzyp_drewno", 0.5, { tempo: [0.8, 0.95] }]],
+        },
+        // man with a Christmas tree
+        {
+            position: [1.9, 6.7, 2.7],
+            range: 5.6,
+            volume: 0.55,
+            what: [6, 17],
+            noises: [
+                ["ubranie", 0.5, { timesCount: [1, 3], from: [0.3, 0.7] }],
+                ["skrzyp_drewno", 0.4],
+                (moment, source, sources) => sources.isChattering(moment, source.exit, 118, 4, 0.5),
+                ["kaszel_m", 0.4],
+                ["paper", 0.3, { tempo: [1.5, 1.8] }],
+                ["step_concrete", 0.4, { timesCount: [2, 3], from: [0.3, 0.5] }]
+            ],
+        },
+        {
+            livePosition: (listener) => [-0.9, listener.y, 1.7],
+            range: 6,
+            volume: 0.5,
+            masonry: 1300,
+            onlyFromAfar: 1,
+            what: [16, 40],
+            noises: [
+                ["rury_bulgot", 0.8, { timesCount: [1, 3] }],
+                ["pipe_tapping", 0.5],
+                ["pipes_knock", 0.7]
+            ],
+        },
+        {
+            livePosition: (listener) => [1.3, listener.y + 5.5, 3],
+            range: 9,
+            volume: 0.7,
+            onlyFromAfar: 1,
+            masonry: 1400,
+            reverbStrength: 1.6,
+            what: [20, 50],
+            noises: [
+                ["drzwi_zam", 0.8],
+                ["step_concrete", 0.8, { timesCount: [5, 9], from: [0.42, 0.54], tempo: [0.84, 0.94] }],
+                ["key", 0.6],
+                ["kaszel_m", 0.5],
+                ["kroki_nad", 0.6]
+            ],
+        },
+        apartment(
+            -1.2,
+            0,
+            0.85,
+            ["cookingPots", "silence", "woman", "sewing"],
+            { nr: 1, range: 4.2, masonry: 900 }
+        ),
+        apartment(1.3, 0, -0.2, ["porkLoin", "cookingPots", "talkScene", "carol"], { nr: 2, range: 4.4 }),
+        apartment(3.8, 0, 0.85, ["kids", "laughter", "television", "kids"], { nr: 3, range: 4.6 }),
+        apartment(
+            -1.2,
+            1,
+            0.85,
+            ["silence", "cuckoo", "silence", "cough"],
+            { nr: 4, range: 4, intermission: 9 }
+        ),
+        apartment(
+            1.3,
+            1,
+            -0.2,
+            ["talkScene", "silence", "steps", "talkScene"],
+            { nr: 5, range: 3.8, masonry: 600, intermission: 8 }
+        ),
+        apartment(3.8, 1, 0.85, ["laughter", "carol", "cookingPots", "parquet"], { nr: 6, range: 4.4 }),
+        apartment(
+            -1.2,
+            2,
+            0.85,
+            ["piano", "silence", "tap"],
+            { nr: 7, range: 4, masonry: 700, intermission: 9 }
+        ),
+        apartment(
+            3.8,
+            2,
+            0.85,
+            [has(HOUSEHOLD, "radio") ? "radio" : "gramophone", "man", "basin"],
+            {
+                nr: 9,
+                range: 4,
+                intermission: 8,
+            }
+        ),
+        // number 8 turns the television down when someone stands at the door
+        {
+            position: [1.3, 6.7, -0.3],
+            range: 5.2,
+            volume: 0.5,
+            masonry: 620,
+            constant: 1,
+            condition: farFromEight,
+            loops: [["bedtimeCartoon", 0.8], ["tv_mruk", 0.5]],
+        },
+        // …and listens
+        {
+            position: [1.3, 6.9, 0.05],
+            range: 2.4,
+            volume: 0.5,
+            condition: () => not farFromEight(),
+            what: [9, 20],
+            noises: [
+                ["breath_stranger", 0.3],
+                ["skrzyp_drewno", 0.3, { tempo: [0.8, 0.9] }],
+                ["ubranie", 0.25]
+            ],
+        }
+    ]
+    /// Sound sources in the flat: television, fan heater, canary, breathing in the armchair, tap and neighbours through the glass.
+    SOURCES.walczak = [
+        {
+            position: [WalczakBlock.TELEVISION[0], 1, WalczakBlock.TELEVISION[2]],
+            range: 8,
+            volume: 0.55,
+            constant: 1,
+            condition: () => State.stage == 2.5 and State.chapter <= 3,
+            loops: [["bedtimeCartoon", 0.9], ["tv_mruk", 0.35]],
+            function what(moment, source, sources) {
+                return (
+                    Pr.recipes.bedtimeCartoon
+                        ? 9
+                        : sources.isChattering(
+                            moment,
+                            source.exit,
+                            [150, 250, 330][Sound.rng("blTV", 3)],
+                            (5 + Sound.randomly(0, 6)) | 0,
+                            0.5
+                        ) +
+                            Sound.randomly(1.2, 3.4)
+                )
+            },
+        },
+        {
+            position: [WalczakBlock.TELEVISION[0], 1, WalczakBlock.TELEVISION[2]],
+            range: 6,
+            volume: 0.2,
+            condition: () => not (State.stage == 2.5 and State.chapter <= 3),
+            loops: [["tv_mruk", 0.5]],
+        },
+        { position: [1.5, 0.2, 6.2], range: 4.6, volume: 0.26, loops: [["fanHeater", 0.8]] },
+        // canary under a scarf
+        {
+            position: [-1, 1, 6.5],
+            range: 3.2,
+            volume: 0.32,
+            what: [9, 26],
+            noises: [
+                ["ubranie", 0.3, { tempo: [1.3, 1.5] }],
+                ["golab_skrzydla", 0.14, { tempo: [1.5, 1.7], length: [0.2, 0.4] }],
+                ["brzek_szklo", 0.16, { tempo: [1.3, 1.5] }]
+            ],
+        },
+        {
+            position: [WalczakBlock.ARMCHAIR[0], 0.9, WalczakBlock.ARMCHAIR[1]],
+            range: 3.6,
+            volume: 0.42,
+            condition: () => not Game.lock,
+            what: [8, 20],
+            noises: [
+                ["breath", 0.5, { tempo: [0.82, 0.9] }],
+                ["skrzyp_drewno", 0.35],
+                ["kaszel_m", 0.35, { tempo: [0.9, 0.96] }],
+                ["ubranie", 0.35]
+            ],
+        },
+        // alarm clock
+        {
+            position: [-0.28, 0.9, 3.8],
+            range: 3.4,
+            volume: 0.34,
+            constant: 1,
+            function what(moment, source) {
+                source.isTick = not source.isTick
+                SoundPlayer.playSound("zegar_tik", {
+                    moment,
+                    exit: source.exit,
+                    volume: 0.4,
+                    variant: source.isTick ? 1 : 2,
+                    tempo: 1.15,
+                })
+                return 0.5
+            },
+        },
+        // the tap drips every four seconds
+        {
+            position: [-0.4, 0.9, 2.5],
+            range: 3.4,
+            volume: 0.4,
+            masonry: 1500,
+            constant: 1,
+            function what(moment, source) {
+                SoundPlayer.playSound("droplet", {
+                    moment,
+                    exit: source.exit,
+                    volume: 0.5,
+                    tempo: Sound.randomly(0.86, 0.96),
+                })
+                return 4
+            },
+        },
+        { position: [2.35, 1.3, 7.6], range: 4.4, volume: 0.16, loops: [["wind_gap", 1, { tempo: 0.8 }]] },
+        // neighbours behind the wall the glass is held to
+        {
+            position: [1.7, 1.2, 0.7],
+            range: 3.4,
+            volume: 0.55,
+            masonry: 640,
+            what: [10, 26],
+            noises: [
+                ["dzieci_smiech", 0.45],
+                ["plates", 0.5, { timesCount: [1, 3], from: [0.3, 0.9] }],
+                (moment, source, sources) => sources.isChattering(moment, source.exit, 210, 6, 0.6)
+            ],
+        },
+        {
+            position: [0.75, 1.2, -0.3],
+            range: 4.4,
+            volume: 0.55,
+            masonry: 700,
+            onlyFromAfar: 1,
+            what: [16, 40],
+            noises: [
+                ["step_concrete", 0.6, { timesCount: [3, 6], from: [0.4, 0.55], tempo: [0.86, 0.94] }],
+                ["drzwi_zam", 0.5]
+            ],
+        },
+        {
+            position: [1, 2.8, 5.6],
+            range: 7,
+            volume: 0.5,
+            masonry: 440,
+            onlyFromAfar: 1,
+            what: [22, 50],
+            noises: [["kroki_gora", 0.7], ["kroki_nad", 0.7], ["mebel_gora", 0.5], ["blok_osiada", 0.6]],
+        }
+    ]
+    Object.assign(Sound.PLACE_AMBIENCES, {
+        stairwellL: { stairwell_amb: 0.28, wind: [0.09, 440] },
+        walczak: { home_amb: 0.17, wind: [0.04, 360] },
+    })
+    Object.assign(Sound.PLACE_REVERBS, { stairwellL: ["stairwell", 0.62], walczak: ["room", 0.18] })
+    Object.assign(Sound.PLACE_PRELOADS, {
+        stairwellL: ["step_concrete", "brama_blok", "breath_stranger", "stair_switch", "click"],
+        walczak: ["step_lino", "step_wood", "step_carpet"],
+    })
+    Object.assign(SoundSources.PAUSE, { stairwellL: [2, 7], walczak: [5, 12] })
+    Object.assign(SoundSources.power, { stairwellL: 2.4, walczak: 2.4 })
+    // The heavy gate is heard only between outside and the stairwell; before entering Mr Walczak's the key turns three times.
+    wrap Sound.door(whereFrom, whereTo) {
+        if self.on and
+            (
+                (whereFrom == "railStation" and whereTo == "stairwellL") or
+                    (whereFrom == "stairwellL" and whereTo == "railStation")
+            ) {
+            let moment = self.timeNow
+            let pickRandom = self.randomly
+            play("doorHandle", 0.4, { moment, tempo: 0.82 })
+            play("brama_blok", 0.8, { moment: moment + 0.12, tempo: pickRandom(0.88, 0.98) })
+            return
+        }
+        if self.on and whereTo == "walczak" {
+            for i in 0..3 { play("key", 0.3, { moment: self.timeNow + i * 0.22, tempo: 0.85 + i * 0.12 }) }
+        }
+        return next(whereFrom, whereTo)
+    }
+}

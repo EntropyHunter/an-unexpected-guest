@@ -1,0 +1,270 @@
+// Quarrels and talks from behind doors. Some flats have real, recorded lines: from the stairwell they are heard muffled and without
+// captions, and whoever puts an ear to the door hears the words. Without recordings (or with voices turned off) the mumbling remains.
+
+/// Voice captions, talk topics and playback. "Flat" in the parameters is the speaker of that flat on the stairwell.
+const BehindDoor = {
+    SHE: Texts.talksBehindDoors.woman.caption,
+    MAN: Texts.talksBehindDoors.man.caption,
+    WISNIEWSKA: Texts.talksBehindDoors.mrsWisniewska.caption,
+    WISNIEWSKI: Texts.talksBehindDoors.mrWisniewski.caption,
+    /// Who says what in each topic: { topic: [[who, text], …] }.
+    TALKS: {},
+    recentTopics: [],
+    /// Kinds of talks and the topics drawn from. Flat number 8 has its own quarrels.
+    TOPICS: {
+        quarrel: ["washingMachine", "santa", "membershipCard", "horseradish", "plate"],
+        talkScene: ["stairs", "auntie", "hay", "light", "plate"],
+        woman: ["tel", "tangerines"],
+        man: ["fairyLights", "bathtub"],
+        bk_tree: ["ceiling"],
+    },
+    TOPICS_OF_EIGHT: { quarrel: ["christmasTree8", "herring8", "plates8"] },
+    /// A sentence after an overheard talk.
+    AFTER_TALK: Texts.talksBehindDoors.afterTalk.sentencesAfterTopic,
+    /// Each flat has a slightly different voice pitch.
+    function voiceTempo(nr) {
+        return nr == 8 ? 1 : [1, 0.95, 1.045][(nr or 0) % 3]
+    },
+    /// Whether a recorded talk can be played. Mr Wiśniewski sometimes sits on the stairs, so he won't quarrel with himself.
+    function canTalk(apartment) {
+        return (
+            Sound.on and
+            Settings.voices != 0 and
+            not (apartment.nr == 8 and typeof(Neighbors) == "object" and Neighbors.skit == "zygmunt") and
+            State.stage < 7
+        )
+    },
+    /// Draws a topic, preferably one that hasn't been yet.
+    function drawTopic(apartment, kind) {
+        if kind == "man" and apartment.nr == 9 { return null }
+        if kind == "bk_tree" and self.recentTopics.includes("ceiling") { kind = "quarrel" }
+        let topics =
+            apartment.nr == 8 and Game.scene and Game.scene.id == "stairwell"
+                ? self.TOPICS_OF_EIGHT[kind]
+                : self.TOPICS[kind]
+        if not topics or not self.canTalk(apartment) { return null }
+        let unheard = topics.filter((theme) => not self.recentTopics.includes(theme))
+        let toChoose = unheard.length ? unheard : topics
+        return toChoose[(Math.random() * toChoose.length) | 0]
+    },
+    /// Remembers the last nine topics.
+    function rememberTopic(theme) {
+        self.recentTopics = self.recentTopics.filter((heardOne) => heardOne != theme)
+        self.recentTopics.push(theme)
+        if self.recentTopics.length > 9 { self.recentTopics.shift() }
+    },
+    /// A talk heard from the stairwell: all planned ahead in that flat's speaker, muffled by its wall. Returns
+    /// how long it will last.
+    function play(startPoint, apartment, household, kind) {
+        let theme =
+            apartment.waitsForRecording and apartment.waitsForRecording[0] == kind
+                ? apartment.waitsForRecording[1]
+                : self.drawTopic(apartment, kind)
+        if not theme { return 0 }
+        let dialogueLines = self.TALKS[theme]
+        let recordings = dialogueLines.map(
+            ([whoSpeaks, text]) => AdultVoices.readyClips.get(AdultVoices.id(whoSpeaks + "|" + text))
+        )
+        if recordings.some((recording) => not recording) {
+            apartment.waitsForRecording = [kind, theme]
+            for [whoSpeaks, text] in dialogueLines { AdultVoices.getReady(whoSpeaks, text) }
+            return 0
+        }
+        apartment.waitsForRecording = null
+        apartment.talkTopic = theme
+        apartment.playingVoices = []
+        self.rememberTopic(theme)
+        let voiceTempo = self.voiceTempo(apartment.nr)
+        let moment = startPoint + 0.1
+        recordings.forEach((recording, i) => {
+            let source = Sound.context.createBufferSource()
+            let boost = Sound.context.createGain()
+            let speed = voiceTempo * (AdultVoices.voicePitches[dialogueLines[i][0]] or 1)
+            source.buffer = recording
+            source.playbackRate.value = speed
+            boost.gain.value = 1.15
+            source.connect(boost)
+            boost.connect(apartment.exit)
+            source.start(moment, recording.from or 0)
+            source.onended = () => boost.disconnect()
+            apartment.playingVoices.push(source)
+            moment += (recording.duration - (recording.from or 0)) / speed + Sound.randomly(0.12, 0.55)
+        })
+        household.hadVoice = 1
+        SoundPlayer.lastOneEnd = Math.max(SoundPlayer.lastOneEnd or 0, moment)
+        return moment - startPoint
+    },
+    /// Interrupts the talk that is just playing from behind the door.
+    function hush(apartment) {
+        for source in apartment.playingVoices or [] {
+            try {
+                source.stop()
+            } catch {
+                // this recording hasn't started yet or has already ended
+            }
+        }
+        apartment.playingVoices = []
+    },
+    /// With an ear to the door you hear the words and see the captions.
+    task eavesdrop(apartment, kind, fallbackText) {
+        let theme =
+            apartment and
+            (
+                apartment.playingVoices and apartment.playingVoices.length and self.TOPICS[kind]
+                    ? apartment.talkTopic
+                    : self.drawTopic(apartment, kind)
+            )
+        if not theme or not AdultVoices.exists(..self.TALKS[theme][0]) { return say("", fallbackText) }
+        self.hush(apartment)
+        self.rememberTopic(theme)
+        apartment.waitsForRecording = null
+        let episode = Game.playthroughNo
+        SoundSources.ear = 0
+        apartment.nextTime = Sound.context.currentTime + 25
+        AdultVoices.masonry = 1500
+        self.eavesdrops = 1
+        try {
+            wait for dialog(..self.TALKS[theme])
+        } finally {
+            if episode == Game.playthroughNo or not Game.scene {
+                AdultVoices.masonry = 0
+                self.eavesdrops = 0
+            }
+        }
+        if episode == Game.playthroughNo {
+            wait for say(
+                "",
+                self.AFTER_TALK[theme] or
+                    (kind == "bk_tree" and theme != "ceiling" ? AUDIBLE.quarrel : fallbackText)
+            )
+        }
+    },
+}
+
+// Lines of all the topics and hooking the recorded talks up to the mumbling.
+{
+    let { SHE: woman, MAN: man, WISNIEWSKA: wisniewska, WISNIEWSKI: wisniewski } = BehindDoor
+    Object.assign(VOICE_PITCH, { [woman]: 214, [man]: 112 })
+    Object.assign(BehindDoor.TALKS, {
+        christmasTree8: [
+            [wisniewska, Texts.talksBehindDoors.crookedTree.itIsCrooked],
+            [wisniewski, Texts.talksBehindDoors.crookedTree.blockIsCrooked],
+            [wisniewska, Texts.talksBehindDoors.crookedTree.blockStands],
+            [wisniewski, Texts.talksBehindDoors.crookedTree.crookedForYears]
+        ],
+        herring8: [
+            [wisniewska, Texts.talksBehindDoors.herringInOil.shouldBeInOil],
+            [wisniewski, Texts.talksBehindDoors.herringInOil.thisIsInOil],
+            [wisniewska, Texts.talksBehindDoors.herringInOil.inLinseed],
+            [wisniewski, Texts.talksBehindDoors.herringInOil.oilIsOil],
+            [wisniewska, Texts.talksBehindDoors.herringInOil.twentyYears],
+            [wisniewski, Texts.talksBehindDoors.herringInOil.twentyTwo]
+        ],
+        plates8: [
+            [wisniewska, Texts.talksBehindDoors.fourPlates.whoInvitedNowaks],
+            [wisniewski, Texts.talksBehindDoors.fourPlates.dropBySometime],
+            [wisniewska, Texts.talksBehindDoors.fourPlates.noSometimeInDecember],
+            [wisniewski, Texts.talksBehindDoors.fourPlates.itWasPoliteness],
+            [wisniewska, Texts.talksBehindDoors.fourPlates.fourPlates]
+        ],
+        ceiling: [
+            [woman, Texts.talksBehindDoors.treeToCeiling.doesNotFit],
+            [man, Texts.talksBehindDoors.treeToCeiling.bends],
+            [woman, Texts.talksBehindDoors.treeToCeiling.youShouldMeasure],
+            [man, Texts.talksBehindDoors.treeToCeiling.tallerThanMe]
+        ],
+        washingMachine: [
+            [woman, Texts.talksBehindDoors.carpInsteadOfWasher.wasForWasher],
+            [man, Texts.talksBehindDoors.carpInsteadOfWasher.thereWasCarp],
+            [woman, Texts.talksBehindDoors.carpInsteadOfWasher.whatToDoWithIt],
+            [man, Texts.talksBehindDoors.carpInsteadOfWasher.standsInBathroom]
+        ],
+        santa: [
+            [man, Texts.talksBehindDoors.santaCostume.wontBeSanta],
+            [woman, Texts.talksBehindDoors.santaCostume.becauseWhat],
+            [man, Texts.talksBehindDoors.santaCostume.knewBySlippers],
+            [woman, Texts.talksBehindDoors.santaCostume.thenWearShoes],
+            [man, Texts.talksBehindDoors.santaCostume.knowsShoesToo]
+        ],
+        membershipCard: [
+            [woman, Texts.talksBehindDoors.partyCard.youShouldReturnIt],
+            [man, Texts.talksBehindDoors.partyCard.willReturn],
+            [woman, Texts.talksBehindDoors.partyCard.partyIsGone],
+            [man, Texts.talksBehindDoors.partyCard.iWait]
+        ],
+        horseradish: [
+            [woman, Texts.talksBehindDoors.tripForHorseradish.youOnlyHadToGo],
+            [man, Texts.talksBehindDoors.tripForHorseradish.wentForHorseradish],
+            [woman, Texts.talksBehindDoors.tripForHorseradish.threeHours],
+            [man, Texts.talksBehindDoors.tripForHorseradish.thereWasQueue],
+            [woman, Texts.talksBehindDoors.tripForHorseradish.queueForWhat],
+            [man, Texts.talksBehindDoors.tripForHorseradish.didNotReachIt]
+        ],
+        plate: [
+            [man, Texts.talksBehindDoors.emptyPlate.whyThatPlate],
+            [woman, Texts.talksBehindDoors.emptyPlate.saidSoLastYear],
+            [man, Texts.talksBehindDoors.emptyPlate.nobodyCame],
+            [woman, Texts.talksBehindDoors.emptyPlate.soWhoAte]
+        ],
+        stairs: [
+            [woman, Texts.talksBehindDoors.stepsOnStairs.someoneWalking],
+            [man, Texts.talksBehindDoors.stepsOnStairs.kidFromUpstairs],
+            [woman, Texts.talksBehindDoors.stepsOnStairs.kidAlreadyCame]
+        ],
+        auntie: [
+            [man, Texts.talksBehindDoors.auntieWillCome.auntieCalled],
+            [woman, Texts.talksBehindDoors.auntieWillCome.asksIfSure],
+            [man, Texts.talksBehindDoors.auntieWillCome.forSure],
+            [woman, Texts.talksBehindDoors.auntieWillCome.thenShellNotCome]
+        ],
+        hay: [
+            [woman, Texts.talksBehindDoors.hayUnderCloth.whereHayFrom],
+            [man, Texts.talksBehindDoors.hayUnderCloth.fromRabbit],
+            [woman, Texts.talksBehindDoors.hayUnderCloth.gaveYou],
+            [man, Texts.talksBehindDoors.hayUnderCloth.didNotAsk]
+        ],
+        light: [
+            [man, Texts.talksBehindDoors.lightUpstairs.turnOffLight],
+            [woman, Texts.talksBehindDoors.lightUpstairs.whatFor],
+            [man, Texts.talksBehindDoors.lightUpstairs.isSomeoneUpstairs],
+            [woman, Texts.talksBehindDoors.lightUpstairs.nobodySinceNovember],
+            [man, Texts.talksBehindDoors.lightUpstairs.exactly]
+        ],
+        tel: [[woman, Texts.talksBehindDoors.mistake.dontHangUp]],
+        tangerines: [[woman, Texts.talksBehindDoors.tangerinePrice.tookTwo]],
+        fairyLights: [[man, Texts.talksBehindDoors.treeLights.oneBroken]],
+        bathtub: [[man, Texts.talksBehindDoors.carpUnderTub.crawlOutFromTub]],
+    })
+    // The mumbling gives way to words more or less every other time. Mr Zdzisio from number nine lives alone and has his own voice,
+    // so he goes on mumbling.
+    for kind in Object.keys(BehindDoor.TOPICS ?? {}) {
+        let mumbling = HOUSEHOLD[kind]
+        HOUSEHOLD[kind] = function (startPoint, apartment, household) {
+            if Game.scene and Game.scene.id != "wardrobe" and Math.random() < 0.62 {
+                let howLongItLasts = BehindDoor.play(startPoint, apartment, household, kind)
+                if howLongItLasts { return howLongItLasts }
+            }
+            apartment.playingVoices = []
+            return mumbling(startPoint, apartment, household)
+        }
+    }
+}
+
+afterLoad(() => {
+    // you can't see faces through the door, even if we know someone
+    wrap facePortrait(..args) {
+        next(..args)
+        if BehindDoor.eavesdrops { element("facePortrait").style.display = "none" }
+    }
+    // moving to another scene and going out to the menu end the eavesdropping
+    wrap entrance(..args) {
+        AdultVoices.masonry = 0
+        BehindDoor.eavesdrops = 0
+        return next(..args)
+    }
+    wrap toMenu(..args) {
+        AdultVoices.masonry = 0
+        BehindDoor.eavesdrops = 0
+        return next(..args)
+    }
+})

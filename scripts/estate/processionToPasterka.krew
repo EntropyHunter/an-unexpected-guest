@@ -1,0 +1,323 @@
+// The whole estate goes to pasterka. Nobody arranges it, yet all come out at the same time: from each stairwell in
+// twos and threes, someone with a torch, someone with a child by the hand. The paths are worked out so that nobody walks through
+// the carpet frame. Who walks and from where is told by the list Procession.FAITHFUL.
+
+/// Neighbors from the garages and the works, in winter coats.
+Object.assign(PEOPLE, {
+    pch_tadek: { ..PEOPLE.tadek, coat: "jesionka", hat: "flatCap", sleeve: "#4a4238" },
+    pch_roman: { ..PEOPLE.roman, coat: "kurtkat" },
+    pch_hairdresser: { ..PEOPLE.hairdresser, coat: "paltob", hat: "moher2", sleeve: "#4a3240" },
+})
+function carryWorshipperTorch(worshipper) {
+    if worshipper.afterglow {
+        carries(
+            worshipper.person,
+            worshipper.lantern,
+            -0.27,
+            0.8 + Math.sin(Game.time * 5 + worshipper.person.x) * 0.012,
+            0.24
+        )
+        worshipper.lantern.rx = 0.25
+        carries(worshipper.person, worshipper.afterglow, -0.27, 0.8, 0.42)
+    }
+}
+
+const Procession = {
+    /// The start of the way from each stairwell, points [x, z]; further on everyone walks the same way. “gl” is our stairwell.
+    PATHS_FROM_STAIRWELLS: {
+        gl: [[0, 14]],
+        B1: [[28.5, 56]],
+        B2: [[10.5, 56]],
+        C1: [[-20, 70.5], [-2.5, 81.5]],
+        C2: [[-28.5, 70.5]],
+        E1: [[46.5, 41.5], [26, 45], [2, 46]],
+    },
+    /// Who walks: [character, first name, sentence, from which stairwell, how many seconds they wait in the hallway (from our stairwell: how many metres they have
+    /// already walked), sideways offset, whether they have a torch].
+    FAITHFUL: [
+        [
+            "sj_hen",
+            Texts.processionToPasterka.worshippers.mumFromSecondStairwell,
+            Texts.processionToPasterka.worshippers.mumWokeLittleOne,
+            "gl",
+            15,
+            -0.75
+        ],
+        [
+            "small",
+            Texts.processionToPasterka.worshippers.small,
+            Texts.processionToPasterka.worshippers.littleOneAwake,
+            "gl",
+            14.8,
+            0.1
+        ],
+        [
+            "rk_kl2",
+            Texts.processionToPasterka.worshippers.neighborFromFourth,
+            Texts.processionToPasterka.worshippers.helloOnceAYear,
+            "gl",
+            12.6,
+            0.35,
+            1
+        ],
+        [
+            "neighborWoman",
+            Texts.processionToPasterka.worshippers.neighborLadyFromFourth,
+            Texts.processionToPasterka.worshippers.bigosOnStove,
+            "gl",
+            12.2,
+            1.1
+        ],
+        [
+            "fellow",
+            Texts.processionToPasterka.worshippers.neighborFromFirst,
+            Texts.processionToPasterka.worshippers.carolsOffKey,
+            "gl",
+            9.2,
+            -0.6,
+            1
+        ],
+        [
+            "pch_tadek",
+            Texts.processionToPasterka.worshippers.mrTadek,
+            Texts.processionToPasterka.worshippers.tadekSavesSeat,
+            "gl",
+            17.6,
+            0.5
+        ],
+        [
+            "sheepskinCoat",
+            Texts.processionToPasterka.worshippers.manInSheepskin,
+            Texts.processionToPasterka.worshippers.fathersSheepskin,
+            "gl",
+            7,
+            0.7
+        ],
+        [
+            "familok",
+            Texts.processionToPasterka.worshippers.ladyFromOppositeBlock,
+            Texts.processionToPasterka.worshippers.lightForHome,
+            "B1",
+            2,
+            -0.3
+        ],
+        [
+            "heniek",
+            Texts.processionToPasterka.worshippers.mrHenio,
+            Texts.processionToPasterka.worshippers.henioWalksWithEstate,
+            "B1",
+            2.6,
+            0.4,
+            1
+        ],
+        [
+            "sj_eggs",
+            Texts.processionToPasterka.worshippers.grandmaArmInArm,
+            Texts.processionToPasterka.worshippers.grandmaSlowly,
+            "B2",
+            4,
+            -0.4
+        ],
+        [
+            "sj_withdog",
+            Texts.processionToPasterka.worshippers.manArmInArm,
+            Texts.processionToPasterka.worshippers.leadsMum,
+            "B2",
+            4.1,
+            0.4
+        ],
+        [
+            "pch_hairdresser",
+            Texts.processionToPasterka.worshippers.mrsHairdresser,
+            Texts.processionToPasterka.worshippers.hairdresserOnHeads,
+            "C1",
+            1,
+            0.3
+        ],
+        [
+            "pch_roman",
+            Texts.processionToPasterka.worshippers.mrRoman,
+            Texts.processionToPasterka.worshippers.romanSecondVerse,
+            "C2",
+            0.5,
+            -0.3,
+            1
+        ],
+        [
+            "lucyna",
+            Texts.processionToPasterka.worshippers.mrsLucyna,
+            Texts.processionToPasterka.worshippers.szarikHowlsAtOrgan,
+            "E1",
+            0,
+            0.1,
+            1
+        ]
+    ],
+    /// How many metres they already have behind them when we open the door.
+    METRES_WALKED: {
+        gl: 1,
+        B1: 3,
+        B2: 1,
+        C1: 0,
+        C2: 0,
+        E1: 12,
+    },
+    /// A walker in the yard: { person, entry from WIERNI, route, pointNo, rate, untilStart, lantern, afterglow }.
+    walkers: null,
+    /// Shortens the route by the way the walker already has behind them.
+    function moveAlongRoute(worshipper, stairwell, waitsOrPassed) {
+        let metresRemaining =
+            stairwell == "gl"
+                ? waitsOrPassed
+                : Math.max(0, self.METRES_WALKED[stairwell] - waitsOrPassed * 0.9)
+        while worshipper.route.length > 1 and metresRemaining > 0 {
+            let [fromHere, soFar] = worshipper.route
+            let segment = distance(soFar[0] - fromHere[0], soFar[1] - fromHere[1])
+            if segment > metresRemaining {
+                worshipper.route[0] = [
+                    lerp(fromHere[0], soFar[0], metresRemaining / segment),
+                    lerp(fromHere[1], soFar[1], metresRemaining / segment)
+                ]
+                break
+            }
+            metresRemaining -= segment
+            worshipper.route.shift()
+        }
+    },
+    /// Places everyone on their routes to the church, each as many metres further as they have already walked.
+    function expose() {
+        for worshipper in self.walkers or [] {
+            let [_pomin, _pomin2, _pomin3, stairwell, waitsOrPassed, sideOffset] = worshipper.entry
+            let wholeRoute = [
+                ..self.PATHS_FROM_STAIRWELLS[stairwell],
+                [0, 47],
+                [0.2, 56],
+                [0.2, 70],
+                [0, 84],
+                [1, 97],
+                [11, 100.5],
+                [15.4, 107],
+                [15.9, 113]
+            ]
+            worshipper.pointNo = 0
+            worshipper.route =
+                State.flags.afterPasterka
+                    ? []
+                    : wholeRoute.filter(
+                        (point, number) => not (
+                            stairwell[0] == "C" and
+                                number >= self.PATHS_FROM_STAIRWELLS[stairwell].length and
+                                point[1] < 84
+                        )
+                    ).map(([x, z]) => [x + sideOffset, z + Math.abs(sideOffset) * 0.3])
+            worshipper.untilStart = waitsOrPassed
+            self.moveAlongRoute(worshipper, stairwell, waitsOrPassed)
+            if self.METRES_WALKED[stairwell] { worshipper.untilStart = 0 }
+            Object.assign(worshipper.person, {
+                x: worshipper.route[0] ? worshipper.route[0][0] : 0,
+                z: worshipper.route[0] ? worshipper.route[0][1] : 0,
+                y: -60,
+                visible: 0,
+                yaw: 0,
+                home: 0,
+            })
+        }
+        self.moment = 0
+    },
+    /// Lets people out of the stairwells when their time comes, carries their torches and shows the whole procession once.
+    function step(dt) {
+        let scene = Game.scene
+        if not self.walkers or
+            not scene or
+            scene.id != "yard" or
+            State.stage != 5.5 or
+            State.flags.afterPasterka or
+            Game.menu {
+            return
+        }
+        // After loading a save the people have to be placed anew.
+        if not (self.moment >= 0) { Pasterka.start() }
+        self.moment += dt
+        for worshipper in self.walkers {
+            if worshipper.untilStart != none and
+                worshipper.route.length and
+                (worshipper.untilStart -= dt) <= 0 {
+                worshipper.untilStart = none
+                worshipper.person.visible = 1
+                worshipper.person.y = 0
+            }
+            carryWorshipperTorch(worshipper)
+        }
+        if not State.flags.processionToPasterka and
+            not Game.lock and
+            Game.brightness > 0.95 and
+            self.moment > 0.8 {
+            State.flags.processionToPasterka = 1
+            save()
+            self.showProcession()
+        }
+    },
+    /// Three shots of the procession, which can be skipped.
+    task showProcession() {
+        wait for actOut(Talks.processionToPasterka.showProcession, {
+            processionShots: task () => Sequences.shot("processionToPasterka-processionShots", {
+                talks: {
+                    "processionToPasterka.processionShots.everyoneCameOut": {
+                        wasSkipped: () => Shots.cameraMoves.skipped,
+                    },
+                },
+            }),
+        })
+    },
+}
+/// A torch in the hand and a glow around it.
+function giveWorshipperTorch(scene, person, worshipper) {
+    let isLightVisible = () => State.stage == 5.5 and person.visible != 0 and not State.flags.afterPasterka
+    scene.halo(0, -60, 0, 1.5, [0.7, 0.5, 0.22], isLightVisible, 1)
+    worshipper.afterglow = scene.halos[scene.halos.length - 1]
+    worshipper.lantern = scene.propItem(model("giveWorshipperTorch"), {
+        x: 0,
+        y: -60,
+        z: 0,
+        condition: isLightVisible,
+        castsShadow: 0,
+    })
+    person.grip = { thing: worshipper.lantern, hands: [null, [0, 0.02, 0]] }
+}
+
+appendToScene("yard", (scene) => {
+    Procession.walkers = Procession.FAITHFUL.map((entry) => {
+        let person = scene.addCharacter(entry[0], 0, -60, 40, 0, {
+            name: entry[1],
+            condition: () => State.stage == 5.5 and person.visible != 0,
+            action: () => say(entry[1], entry[2]),
+        })
+        person.visible = 0
+        person.small = 1
+        letFollow(scene.items.find((item) => item.character == person), person, 1.25)
+        let worshipper = {
+            person: person,
+            entry: entry,
+            route: [],
+            pointNo: 0,
+            rate: 0.92 + ((entry[4] * 7) % 3) * 0.03,
+        }
+        if entry[6] {
+            giveWorshipperTorch(scene, person, worshipper)
+        }
+        if regex(r"hen|small").test(entry[0]) { worshipper.rate = 0.88 }
+        if regex(r"eggs|withdog").test(entry[0]) { worshipper.rate = 0.8 }
+        scene.worshippers.push(worshipper)
+        return worshipper
+    })
+})
+wrap Pasterka.start() {
+    next()
+    Procession.expose()
+}
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Procession.step(dt)
+    }
+})

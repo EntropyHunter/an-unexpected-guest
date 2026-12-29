@@ -1,0 +1,461 @@
+// The Scene class and basic interior parts: wall, floor, ceiling, door, window, picture, lamp, a bottle cap to find.
+// The unit is a meter: x to the right, z "down" the plan, y up.
+
+/// Where the Moon stands outdoors: direction from the ground. One for everything: from here comes the block shadow baked on the snow, from here
+/// go the shadows of people and things and here the disc is drawn. On 24 XII 1990 it stood so over Warsaw around seven in the evening.
+const MOON_DIRECTION = [-0.33, 0.63, 0.7]
+
+/// All game scenes by id.
+const SceneList = {}
+/// One place of the game: solids, lights, things, people and what can be touched. It is built only at the first
+/// entry.
+class Scene {
+    function new(id, buildIt) {
+        Object.assign(self, {
+            id,
+            buildIt: buildIt,
+            items: [],
+            characters: [],
+            props: [],
+            halos: [],
+            lights: [],
+            spawnPoints: {},
+            ambientLight: { lightFromAbove: [0.3, 0.3, 0.3], lightFromBelow: [0.2, 0.2, 0.2] },
+            fog: [6, 22],
+            fogTint: [0.03, 0.03, 0.04],
+            surface: "concrete",
+            built: false,
+        })
+    }
+    /// Puts up what the scene file holds: solids, lamps, and the things that sequences move, each with its own mesh.
+    function buildFile(builder) {
+        let made = Geo.scene(builder, self.id)
+        self.movables = {}
+        if not made { return }
+        for problem in made.problems { console.warn("${self.id}: ${problem}") }
+        for lamp in made.lights { self.addFileLamp(lamp) }
+        for thing in made.moving {
+            self.movables[thing.id] = self.prop(
+                (mesh) => {
+                    mesh.vertices = thing.vertices
+                    mesh.transparentOnes = thing.transparentOnes
+                },
+                { x: thing.x, y: thing.y, z: thing.z, ry: thing.ry }
+            )
+        }
+    }
+    function addFileLamp(lamp) {
+        let options = {}
+        if lamp.electric { options.mainsPowered = 1 }
+        if lamp.shadows != none { options.withShadows = lamp.shadows }
+        if lamp.noBeam { options.withoutBeam = 1 }
+        if lamp.label { options.title = lamp.label }
+        self.addLamp(lamp.at[0], lamp.at[1], lamp.at[2], lamp.tint, lamp.range, lamp.power == none ? 1 : lamp.power, options)
+    }
+    /// Puts up the scene and bakes the light in it; the freeOnes build data are thrown away afterwards.
+    function build() {
+        if self.built { return self }
+        let builder = (self.builder = new Mesh())
+        builder.stuff = []
+        if self.id != "yard" { builder.finenessFactor = 0.55 }
+        if self.isOutdoors { builder.layerGap = 0.004 }
+        self.loadDescription()
+        self.buildFile(builder)
+        self.buildIt(self, builder)
+        let later = Geo.scene(builder, self.id, "scripts")
+        if later { for problem in later.problems { console.warn("${self.id}: ${problem}") } }
+        if self.isOutdoors { Snowdrifts.strew(self, builder) }
+        // The day picture is made from the same as the evening one: only now does everything stand, also what
+        // later files added, snowdrifts and writing on walls.
+        let morningData = typeof(Morning) == "undefined" ? {} : Morning.raw
+        if morningData[self.id] {
+            morningData[self.id] = builder.vertices
+            if morningData[self.id + "b"] {
+                morningData[self.id + "b"] = builder.transparentOnes
+            }
+        }
+        let settings = {
+            isOutdoors: self.isOutdoors,
+            ambientStrength: self.ambientStrength,
+            core: self.core,
+            range: self.isOutdoors ? 1.7 : 0.95,
+            flr: (x, z, y) => {
+                let floorPanel = self.floorY(x, z, y - 0.56)
+                return floorPanel ? floorPanel.y : 0
+            },
+        }
+        settings.lightCells = (
+            self.lightCells = new LightCells(
+                builder.vertices,
+                self.cellSide or (self.isOutdoors ? 0.22 : 0.11),
+                self.isOutdoors and (self.cellRange or 1)
+            )
+        )
+        let bakedOne = bakeLight(
+            builder.vertices,
+            self.lights,
+            self.ambientLight,
+            builder.occluders,
+            settings
+        )
+        if self.isOutdoors {
+            self.meshPieces = Graphics.pieces(bakedOne)
+        } else {
+            self.mesh = Graphics.mesh(bakedOne)
+        }
+        self.glossMesh =
+            builder.transparentOnes.length
+                ? Graphics.mesh(
+                    bakeLight(
+                        builder.transparentOnes,
+                        self.lights,
+                        self.ambientLight,
+                        builder.occluders,
+                        {
+                            ambientStrength: self.ambientStrength,
+                        }
+                    )
+                )
+                : null
+        self.smallItems = LampShadows.pickSmall(self, builder)
+        builder.vertices = (builder.transparentOnes = (builder.stuff = null))
+        self.lightCells.compress()
+        // Visible light beams under tall lamps.
+        if self.beams != 0 {
+            for lamp in self.lights.slice() {
+                let floorPanel = self.floorY(lamp.x, lamp.z, lamp.y - 0.56)
+                let aboveFloor = lamp.y - (floorPanel ? floorPanel.y : 0)
+                if not lamp.mainsPowered or
+                    lamp.withoutBeam or
+                    (lamp.withShadows == 0 and not self.isOutdoors) or
+                    aboveFloor < 1.5 or
+                    aboveFloor > 6 or
+                    lamp.range < 4 {
+                    continue
+                }
+                let brightness = self.isOutdoors ? 0.15 : 0.075
+                self.halos.push({
+                    x: lamp.x,
+                    y: lamp.y + 0.05,
+                    z: lamp.z,
+                    beam: aboveFloor + 0.05,
+                    sizing: self.isOutdoors ? 5.4 : 2.1,
+                    color: lamp.color.map((v) => v * brightness),
+                })
+            }
+        }
+        for person in self.characters {
+            person.normalStance = { look: person.look, armPair: person.armPair, tiltIt: person.tiltIt }
+        }
+        self.built = true
+        return self
+    }
+    /// Adds an ordinary lamp: color, range and power; returns the scene, so the next one can be appended.
+    function addLamp(x, y, z, color, range, power = 1, options = {}) {
+        self.lights.push({ x, y, z, color: color, range: range, intensity: power, ..options })
+        return self
+    }
+    /// A lamp with a life of its own: powerOverTime returns 0–1 for a given moment. It lights the surroundings as precisely as
+    /// an ordinary one, but goes out and returns by itself. Returns a number (this lamp's bulb has glowing = 10 + number).
+    function addFlickeringLamp(x, y, z, color, range, strength, powerOverTime, options = {}) {
+        let listing = self.flickeringLamps or (self.flickeringLamps = [])
+        let number = listing.length + 1
+        listing.push({
+            x,
+            y,
+            z,
+            color: color,
+            power: powerOverTime,
+            mainsPowered: 1,
+            brightness: 1,
+            p: 1,
+            ..options,
+        })
+        self.lights.push({
+            x,
+            y,
+            z,
+            color: color,
+            range: range,
+            intensity: strength,
+            mainsPowered: 1,
+            withoutBeam: 1,
+            ..options,
+            lampIndex: number,
+        })
+        return number
+    }
+    /// A place where something can be done; options: range in meters, priority (when several are next to each other), condition.
+    function addInteraction(x, y, z, caption, deed, options = {}) {
+        let spot = { x, y, z, label: caption, action: deed, range: 1.9, ..options }
+        self.items.push(spot)
+        return spot
+    }
+    /// A thing to look at: each next look gives the next line.
+    function look(x, y, z, caption, dialogueLines, options) {
+        let whichLine = 0
+        return self.addInteraction(
+            x,
+            y,
+            z,
+            caption,
+            task () => {
+                let listing = typeof(dialogueLines) == "function" ? dialogueLines() : dialogueLines
+                let line = listing[Math.min(whichLine, listing.length - 1)]
+                whichLine = (whichLine + 1) % listing.length
+                if Array.isArray(line) {
+                    wait for (Array.isArray(line[0]) ? dialog(..line) : say(line[0], line[1]))
+                } else {
+                    wait for say("", line)
+                }
+            },
+            { lookOnly: 1, ..options }
+        )
+    }
+    /// Places a person, and if they have a deed, lets you talk to them.
+    function addCharacter(id, x, y, z, rotation, options = {}) {
+        let person = new Person(id, x, y, z, rotation, options)
+        self.characters.push(person)
+        if options.action {
+            self.addInteraction(x, y + person.headHeight() - 0.15, z, options.name, options.action, {
+                range: 2.3,
+                condition: options.condition,
+                character: person,
+            })
+        }
+        return person
+    }
+    /// Adds a moving or conditional thing, built separately from the walls.
+    function propItem(buildIt, options = {}) {
+        let thing = { x: 0, y: 0, z: 0, ry: 0, ..options, ..meshFrom(buildIt) }
+        self.props.push(thing)
+        return thing
+    }
+    /// A glow around a lamp or candle, visible when the condition returns true.
+    function halo(x, y, z, sizing, color, condition, depthWeight) {
+        self.halos.push({ x, y, z, sizing: sizing, color: color, condition: condition, w: depthWeight })
+        return self
+    }
+    /// Lighting at any point, for people and things whose light can't be baked in advance.
+    function lightAtPoint(x, y, z, daylight, lampLight) {
+        return Geo.lightAt(self, x, y, z, daylight, lampLight)
+    }
+    /// A shaft of light from a window: x, y, z is the window middle, run [dx, dy, dz] is the direction of the rays.
+    function radius(x, y, z, width, height, running, color, options = {}) {
+        let alongWindow = Math.abs(running[2]) > Math.abs(running[0]) ? [1, 0] : [0, 1]
+        let floorPanel = options.flr or 0
+        let topTime = (y + height / 2 - floorPanel) / -running[1]
+        let bottomTime = (y - height / 2 - floorPanel) / -running[1]
+        let length = topTime * 0.95
+        let currentTint = () => color.map((v) => v * (options.power ? options.power() : 1))
+        self.propItem(
+            (geometry) => {
+                for offset in [-0.4, -0.2, 0, 0.2, 0.4] {
+                    let layerX = x + alongWindow[0] * offset * width
+                    let layerZ = z + alongWindow[1] * offset * width
+                    let point = (topOrBottom, t) => [
+                        layerX + running[0] * t,
+                        Math.max(floorPanel, y + (topOrBottom * height) / 2 + running[1] * t),
+                        layerZ + running[2] * t
+                    ]
+                    geometry.quad(
+                        point(-1, 0),
+                        point(-1, length),
+                        point(1, length),
+                        point(1, 0),
+                        "radius",
+                        {
+                            glowing: 1,
+                            pieceSide: 9,
+                        }
+                    )
+                }
+            },
+            { add: 1, glowing: currentTint, condition: options.condition }
+        )
+        self.propItem(
+            (geometry) => {
+                let point = (sideways, t) => [
+                    x + alongWindow[0] * sideways * width + running[0] * t,
+                    floorPanel + 0.02,
+                    z + alongWindow[1] * sideways * width + running[2] * t
+                ]
+                geometry.quad(
+                    point(-0.5, bottomTime),
+                    point(0.5, bottomTime),
+                    point(0.5, topTime),
+                    point(-0.5, topTime),
+                    "plamaokna",
+                    { glowing: 1, pieceSide: 9 }
+                )
+            },
+            { add: 1, glowing: () => currentTint().map((v) => v * 2.6), condition: options.condition }
+        )
+        return self
+    }
+    /// The highest floor you can step onto from this height (threshold 55 cm).
+    function floorY(x, z, y) {
+        return Geo.floorUnder(self.builder.floors, x, z, y)
+    }
+}
+/// Saves the scene in the list; it is built only when needed.
+const scene = (id, buildIt) => (SceneList[id] = new Scene(id, buildIt))
+/// An obstacle that can be switched on and off (e.g. lift doors): when off it hangs high above the heads.
+const toggleBlocker = (obstacle, isStanding) => {
+    obstacle.y0 = isStanding ? -99 : 90
+    obstacle.y1 = isStanding ? 99 : 91
+}
+/// You can't touch anything through a slab or wall: adds to the given interactions the condition that the target is visible.
+function hideBehindWalls(scene, interactions) {
+    for interaction in interactions {
+        let previousCondition = interaction.condition
+        interaction.condition = () => (
+            (not previousCondition or previousCondition()) and
+            not isOccluded(
+                Game.player.x,
+                Game.player.y + 1.22,
+                Game.player.z,
+                interaction.x,
+                interaction.y,
+                interaction.z,
+                scene.builder.occluders
+            )
+        )
+    }
+}
+
+/// Wall: axis "x" runs along x and stands at z = position. Openings: [from, to, bottom, top]; without bottom and top it is a door.
+function wall(
+    geometry,
+    os,
+    position,
+    startPoint,
+    end,
+    y0,
+    y1,
+    frontTexture,
+    backTexture,
+    openings = [],
+    options = {}
+) {
+    let halfThickness = (options.thickness or 0.12) / 2
+    let inOrder = openings.slice().sort((p, q) => p[0] - q[0])
+    let piece = (pieceFrom, pieceTo, down, topPart) => {
+        if pieceTo - pieceFrom < 0.005 or topPart - down < 0.005 { return }
+        if os == "x" {
+            geometry.box(
+                pieceFrom,
+                down,
+                position - halfThickness,
+                pieceTo,
+                topPart,
+                position + halfThickness,
+                options.wallSides or "ceiling",
+                { skip: "pznz", collision: 1, occluders: 1, pieceSide: 1 }
+            )
+        } else {
+            geometry.box(
+                position - halfThickness,
+                down,
+                pieceFrom,
+                position + halfThickness,
+                topPart,
+                pieceTo,
+                options.wallSides or "ceiling",
+                { skip: "pxnx", collision: 1, occluders: 1, pieceSide: 1 }
+            )
+        }
+    }
+    let soFar = startPoint
+    for [openingFrom, openingTo, openingBottom, openingTop] in inOrder {
+        piece(soFar, openingFrom, y0, y1)
+        piece(openingFrom, openingTo, y0, openingBottom == none ? y0 : openingBottom)
+        piece(openingFrom, openingTo, openingTop == none ? 2.05 + y0 : openingTop, y1)
+        soFar = openingTo
+    }
+    piece(soFar, end, y0, y1)
+}
+/// A floor or other horizontal surface seen from above.
+const plane = (geometry, x0, z0, x1, z1, y, texture, textureScale, options = {}) => geometry.quad(
+    [x0, y, z1],
+    [x1, y, z1],
+    [x1, y, z0],
+    [x0, y, z0],
+    texture,
+    {
+        meters: textureScale,
+        pieceSide: 0.8,
+        ..options,
+    }
+)
+/// A function laying a rectangle of surface on the ground; `groundKind` decides the footstep sound.
+const surfaceLaying = (geometry) => (x0, z0, x1, z1, texture, textureScale, y, groundKind) => {}
+/// A horizontal surface seen from below.
+const ceiling = (geometry, x0, z0, x1, z1, y, texture, textureScale, options = {}) => geometry.quad(
+    [x0, y, z0],
+    [x1, y, z0],
+    [x1, y, z1],
+    [x0, y, z1],
+    texture,
+    {
+        meters: textureScale,
+        pieceSide: 0.8,
+        ..options,
+    }
+)
+
+/// A picture on a wall; the side it faces: "pz", "nz", "px", "nx".
+function wallPicture(structure, x, y, z, width, height, whichSide, texture, options = {}) {
+    let angle = { pz: 0, px: PI / 2, nz: PI, nx: -PI / 2 }[whichSide]
+    structure.at(
+        x,
+        y,
+        z,
+        angle,
+        (geometry) => geometry.quad(
+            [-width / 2, -height / 2, 0],
+            [width / 2, -height / 2, 0],
+            [width / 2, height / 2, 0],
+            [-width / 2, height / 2, 0],
+            texture,
+            { pieceSide: 1, ..options }
+        )
+    )
+}
+
+/// A door with a frame; without a texture, just the frame.
+function door(structure, x, y, z, whichSide, texture, width = 0.92, height = 2.04) {}
+/// A window with a painted view, net curtains, a windowsill and a radiator.
+function windowPane(structure, x, y, z, width, height, whichSide, options = {}) {}
+
+/// Grandpa's shadow: an invisible character that vignettes show for a moment.
+const shadowUnderThing = (scene) => {
+    let person = (scene.shadow = new Person("grandpa", 0, -50, 0, 0, { look: false }))
+    person.ghost = 1
+    person.visible = 0
+    person.condition = () => person.visible > 0
+    scene.characters.push(person)
+}
+/// A bottle cap to find; outdoors it lies on the snow, not under it.
+const addBottleCap = (scene, id, x, y, z) => {
+    let bottleCap = scene.propItem(model(
+        "addBottleCap"
+    ), { x, y: y + 0.07, z, spinning: 2, condition: () => not State.bottleCaps.includes(id), highlight: 0.5 })
+    let interaction = scene.addInteraction(
+        x,
+        y + 0.07,
+        z,
+        Texts.basicScenes.foundThing.bottleCap,
+        () => Actions.bottleCap(id),
+        {
+            range: 1.7,
+            condition: bottleCap.condition,
+            priority: 1,
+        }
+    )
+    bottleCap.refresh = (thing) => {
+        if thing.snowedOnes or not scene.deepSnow { return }
+        thing.snowedOnes = 1
+        if y < 0.5 { thing.y = (interaction.y = Math.max(y + 0.07, 0.055 + Snowdrifts.depth(x, z, scene))) }
+    }
+}

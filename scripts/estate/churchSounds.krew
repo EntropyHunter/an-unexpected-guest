@@ -1,0 +1,653 @@
+// What is heard in and around the church: an organ played on oscillators, BELFRY (small noises), the sound sources
+// SOURCES.church and two in the yard, a shout in the empty nave (Display.hop). At the end the pink opłatek for the carp and
+// the apparition in the pew.
+
+/// The pipes of one note: voices [frequency, detuning in cents, strength] under a shared, soft envelope.
+const pipes = (startPoint, length, voices, volume, exit) => {
+    let context = Sound.context
+    let envelope = context.createGain()
+    envelope.gain.setValueAtTime(0, startPoint)
+    envelope.gain.linearRampToValueAtTime(volume, startPoint + 0.14)
+    envelope.gain.setValueAtTime(volume, startPoint + Math.max(0.15, length - 0.06))
+    envelope.gain.linearRampToValueAtTime(0, startPoint + length + 0.22)
+    envelope.connect(exit)
+    for [frequencyHz, detune, strength] in voices {
+        let oscillator = context.createOscillator()
+        let boost = context.createGain()
+        oscillator.setPeriodicWave(pipeOrgan.wave)
+        oscillator.frequency.value = frequencyHz
+        oscillator.detune.value = detune + Sound.randomly(-1.5, 1.5)
+        boost.gain.value = strength
+        oscillator.connect(boost)
+        boost.connect(envelope)
+        oscillator.start(startPoint)
+        oscillator.stop(startPoint + length + 0.26)
+    }
+}
+/// The organ: two eight-foot voices and a four-foot one, slightly detuned, with a tremolo. An alto from the key is added to the melody
+/// (a third below the melody, a fourth below the tonic) and a pedal with the bass of the bar. Sometimes a finger misses and you have to start
+/// again; confidently = 1 plays without a mistake. Returns how many seconds the playing lasts.
+const pipeOrgan = (startPoint, source, melody, quarterNoteLength, basis, volume, confidently) => {
+    let context = Sound.context
+    let mistakeNo =
+        not confidently and Math.random() < 0.35 ? 4 + ((Math.random() * (melody.length - 6)) | 0) : -1
+    if pipeOrgan.context != context {
+        pipeOrgan.context = context
+        pipeOrgan.wave = context.createPeriodicWave(
+            new Float32Array(7),
+            new Float32Array([0, 1, 0.38, 0.16, 0.09, 0.04, 0.025])
+        )
+    }
+    let busLine = context.createGain()
+    let filterFn = context.createBiquadFilter()
+    let tremolo = context.createOscillator()
+    let tremoloDepth = context.createGain()
+    filterFn.type = "lowpass"
+    filterFn.frequency.value = 2400
+    filterFn.Q.value = 0.5
+    tremolo.frequency.value = Sound.randomly(4.6, 5.4)
+    tremoloDepth.gain.value = 0.11
+    tremolo.connect(tremoloDepth)
+    tremoloDepth.connect(busLine.gain)
+    busLine.connect(filterFn)
+    filterFn.connect(source.exit)
+    // tonic: how many semitones above the base it lies; altoInterval: how many semitones lower the second voice sings, depending on the degree
+    let tonic = melody == SoundSources.ADESTE ? 5 : 0
+    let pedalNotes = ORGAN_PIPES.get(melody) or []
+    let altoInterval = (note) => [5, 0, 3, 0, 4, 3, 0, 3, 0, 4, 0, 4][(((note - tonic) % 12) + 12) % 12] or 3
+    let elapsed = 0
+    let quarterNote = 0
+    let pedalNo = 0
+    let isDominant = 0
+    for let i = 0; i < melody.length; i += 1 {
+        let [note, quarterTotal] = melody[i]
+        let isMistake = i == mistakeNo
+        let frequencyHz = Sound.hz(basis + note + (isMistake ? 1 : 0))
+        let length = quarterTotal * quarterNoteLength
+        while pedalNo < pedalNotes.length and pedalNotes[pedalNo][0] < quarterNote + quarterTotal - 0.01 {
+            let [when, pedalNote, howLongItLasts] = pedalNotes[pedalNo++]
+            isDominant = pedalNote != (tonic ? -7 : 0)
+            if not isMistake {
+                pipes(
+                    startPoint + when * quarterNoteLength,
+                    quarterNoteLength * howLongItLasts,
+                    [
+                        [Sound.hz(basis + pedalNote - 24), 0, 0.8],
+                        [Sound.hz(basis + pedalNote - 12), -4, 0.42]
+                    ],
+                    volume,
+                    busLine
+                )
+            }
+        }
+        let altoFrequency = Sound.hz(
+            basis + note - (isDominant and (note - tonic + 24) % 12 == 7 ? 5 : altoInterval(note))
+        )
+        pipes(
+            startPoint + elapsed,
+            length,
+            [
+                [frequencyHz, -5, 0.7],
+                [frequencyHz, 6, 0.6],
+                [frequencyHz * 2, 4, 0.32],
+                [altoFrequency, -3, 0.36],
+                [altoFrequency * 2, 7, 0.12]
+            ],
+            volume,
+            busLine
+        )
+        elapsed += length
+        quarterNote += quarterTotal
+        if isMistake {
+            elapsed += 1.1
+            break
+        }
+    }
+    tremolo.start(startPoint)
+    tremolo.stop(startPoint + elapsed + 1)
+    tremolo.onended = () => {
+        try {
+            busLine.disconnect()
+            filterFn.disconnect()
+            tremoloDepth.disconnect()
+        } catch {
+            // already disconnected
+        }
+    }
+    SoundPlayer.lastOneEnd = Math.max(SoundPlayer.lastOneEnd, startPoint + elapsed)
+    return elapsed
+}
+/// Pedal notes for each carol: [on which quarter note, semitones from the base, how long it lasts].
+const ORGAN_PIPES = new Map([
+    [SoundSources.SILENT_NIGHT, [0, 0, 0, 0, -5, -5, 0, 0].map((note, i) => [i * 3, note, 3])],
+    [SoundSources.ADESTE, [[0, -7, 1], [1, -7, 4], [5, 0, 4], [9, -7, 4], [13, -7, 2], [15, 0, 2]]],
+    [
+        SoundSources.NIGHT_SILENCE,
+        [0, 12].flatMap(
+            (offset) => [
+                [offset, 0, 2],
+                [offset + 2, -5, 1],
+                [offset + 3, 0, 3],
+                [offset + 6, 0, 2],
+                [offset + 8, -5, 2],
+                [offset + 10, 0, 2]
+            ]
+        )
+    ]
+])
+/// One stroke of the bell in the tower.
+const churchBell = (moment, exit, volume) => SoundPlayer.playSound("bell", {
+    moment: moment,
+    exit: exit,
+    volume: volume,
+    tempo: 0.66,
+    variant: 0,
+})
+/// A shout in the empty nave: „ko!” from a child's throat, and then three echoes, each farther and darker.
+const Display = {
+    function hop(startPoint, timesCount) {
+        if not Sound.on { return }
+        let context = Sound.context
+        for i in 0..timesCount {
+            for [lag, volume, upperLimit] in [
+                [0, 1.1, 5200],
+                [0.62, 0.55, 1900],
+                [1.3, 0.3, 1150],
+                [2.1, 0.16, 700]
+            ] {
+                let filterFn = context.createBiquadFilter()
+                filterFn.type = "lowpass"
+                filterFn.frequency.value = upperLimit
+                filterFn.connect(Sound.effects)
+                if lag {
+                    let toReverb = context.createGain()
+                    toReverb.gain.value = 0.5
+                    filterFn.connect(toReverb)
+                    toReverb.connect(Sound.toReverb)
+                    setTimeout(() => toReverb.disconnect(), 6000)
+                }
+                SoundPlayer.playSound("syl_d", {
+                    moment: startPoint + i * 0.36 + lag,
+                    exit: filterFn,
+                    volume: volume,
+                    variant: 5,
+                    tempo: 0.72,
+                })
+                setTimeout(() => filterFn.disconnect(), 6000)
+            }
+        }
+    },
+}
+/// A carol to be played on the organ, without repeating the last one.
+const hymns = () => [
+    SoundSources.SILENT_NIGHT,
+    SoundSources.ADESTE,
+    SoundSources.NIGHT_SILENCE
+][Sound.rng("piesK", 3)]
+/// Small church noises: one incident, one clear sound, the rest is echo. They return how many seconds they last.
+const BELFRY = {
+    // four little bells on one handle
+    function handBells(moment, exit, volume = 0.7) {
+        SoundPlayer.playSound("dzwonek_oltarz", { moment: moment, exit: exit, volume: volume })
+        return 1.6
+    },
+    function kneeler(moment, exit) {
+        SoundPlayer.playSound("stuk_tepy", {
+            moment: moment,
+            exit: exit,
+            volume: 0.8,
+            tempo: Sound.randomly(0.62, 0.72),
+        })
+        SoundPlayer.playSound("puk_drewno", { moment: moment + 0.26, exit: exit, volume: 0.3, tempo: 0.7 })
+        return 0.7
+    },
+    function bench(moment, exit) {
+        return SoundPlayer.playSound("lawka_kosc", {
+            moment: moment,
+            exit: exit,
+            volume: 0.75,
+            tempo: Sound.randomly(0.85, 1.02),
+        })
+    },
+    function whisper(moment, exit) {
+        return SoundPlayer.playSound("whisper", { moment: moment, exit: exit, volume: 0.55 })
+    },
+    function paperNotes(moment, exit) {
+        SoundPlayer.playSound("paper", { moment: moment, exit: exit, volume: 0.5 })
+        return 0.8 + SoundPlayer.playSound("paper", { moment: moment + 0.8, exit: exit, volume: 0.35 })
+    },
+    function cough(moment, exit) {
+        return SoundPlayer.playSound(Math.random() < 0.5 ? "kaszel_m" : "kaszel_k", {
+            moment: moment,
+            exit: exit,
+            volume: 0.75,
+        })
+    },
+    function nose(moment, exit) {
+        return SoundPlayer.playSound("breath", { moment: moment, exit: exit, volume: 1, tempo: 1.35 })
+    },
+    function coin(moment, exit) {
+        return SoundPlayer.playSound("coin", { moment: moment, exit: exit, volume: 0.6 })
+    },
+    function rosary(moment, exit) {
+        let elapsed = 0
+        for i in 0..5 {
+            SoundPlayer.playSound("puk_drewno", {
+                moment: moment + elapsed,
+                exit: exit,
+                volume: 0.13,
+                tempo: Sound.randomly(2, 2.5),
+                length: 0.08,
+            })
+            elapsed += Sound.randomly(0.11, 0.2)
+        }
+        return elapsed
+    },
+    function keyRing(moment, exit) {
+        return SoundPlayer.playSound("key", { moment: moment, exit: exit, volume: 0.35 })
+    },
+    function bird(moment, exit) {
+        return (
+            SoundPlayer.playSound("golab_skrzydla", { moment: moment, exit: exit, volume: 0.6 }) +
+            (
+                Math.random() < 0.5
+                    ? SoundPlayer.playSound("golab_grucha", {
+                        moment: moment + 1.6,
+                        exit: exit,
+                        volume: 0.45,
+                    }) +
+                        0.6
+                    : 0
+            )
+        )
+    },
+    function tapNow(moment, exit) {
+        let tapCount = 2 + (Math.random() < 0.5)
+        for i in 0..tapCount {
+            SoundPlayer.playSound("puk_drewno", {
+                moment: moment + i * 0.3,
+                exit: exit,
+                volume: 0.6,
+                tempo: 0.8,
+                variant: 1,
+            })
+        }
+        return tapCount * 0.3
+    },
+    // knock, knock, one, one
+    function microphone(startPoint, source, tools) {
+        let tapOnce = (moment) => SoundPlayer.playSound("stuk_tepy", {
+            moment: moment,
+            exit: source.exit,
+            volume: 0.55,
+            tempo: 0.7,
+        })
+        SoundPlayer.playSound("click", { moment: startPoint, exit: source.exit, volume: 0.4, tempo: 0.7 })
+        tapOnce(startPoint + 0.5)
+        tapOnce(startPoint + 0.95)
+        let elapsed = 2
+        for i in 0..2 { elapsed += tools.isChattering(startPoint + elapsed, source.exit, 118, 1, 0.7) + 0.75 }
+        if Sound.rng("mikr", 3) == 0 {
+            Sound.tone(startPoint + elapsed, 1.3, 1480, 0.02, "sine", source.exit, 1530, 0.9)
+            elapsed += 1.4
+        }
+        SoundPlayer.playSound("click", {
+            moment: startPoint + elapsed + 0.2,
+            exit: source.exit,
+            volume: 0.35,
+            tempo: 0.7,
+        })
+        return elapsed + 0.4
+    },
+}
+/// The spot of a person from the church as a sound source; when they aren't there now, the sound lands far under the floor.
+const fromChurch = (id) => () => {
+    let person = SceneList.church.characters.find((sought) => sought.id == id)
+    return (
+        person and (not person.condition or person.condition())
+            ? [person.x, person.y + 1, person.z]
+            : [0, -99, 0]
+    )
+}
+SoundSources.power.church = 2.4
+// cold and empty: between one noise and the next you should hear the interior itself
+SoundSources.PAUSE.church = [6, 13]
+SOURCES.church = [
+    {
+        key: "pipeOrgan",
+        position: [9.45, 6.4, 1],
+        range: 52,
+        volume: 0.92,
+        reverbStrength: 1.5,
+        mainsPowered: 1,
+        freshScale: 1,
+        function what(moment, source) {
+            let length = pipeOrgan(moment + 0.2, source, hymns(), 0.7, 60, 0.058)
+            SceneList.church.organPlaysUntil = Game.time + length
+            return length + Sound.randomly(18, 45)
+        },
+        function whenHit(moment, source) {
+            let length = pipeOrgan(moment, source, SoundSources.ADESTE, 0.6, 60, 0.084, 1)
+            source.nextTime = moment + length + Sound.randomly(10, 20)
+        },
+    },
+    // without power they sing on their own
+    {
+        position: [9, 1.4, 12],
+        range: 34,
+        volume: 0.85,
+        reverbStrength: 1.5,
+        freshScale: 1,
+        condition: () => State.stage == 4,
+        function what(moment, source, tools) {
+            return (
+                tools.choir(moment, source.exit, tools.SILENT_NIGHT, 0.85, 52, 0.65, [0, 0, -1, -1]) +
+                Sound.randomly(5, 11)
+            )
+        },
+    },
+    // from the tower, through the wall
+    {
+        key: "dzwonK",
+        position: [9, 15, -3],
+        range: 60,
+        volume: 0.9,
+        masonry: 1300,
+        reverbStrength: 1.5,
+        freshScale: 1,
+        condition: () => State.stage < 4,
+        function whenHit(moment, source, tools, count = 2) {
+            for i in 0..count { churchBell(moment + i * 2.3, source.exit, 1) }
+        },
+        function what(moment, source) {
+            if not source.once {
+                source.once = 1
+                return Sound.randomly(60, 140)
+            }
+            let strikeCount = 1 + Sound.rng("dzwW", 3)
+            for i in 0..strikeCount { churchBell(moment + i * 2.6, source.exit, 0.7) }
+            return Sound.randomly(170, 340)
+        },
+    },
+    // old ladies: they murmur Hail Marys and fall silent
+    {
+        position: [6.75, 1.1, 9.3],
+        range: 13,
+        volume: 0.8,
+        reverbStrength: 1.5,
+        loops: [["modlitwa", 0.42, { variant: 0, tempo: 1.07 }]],
+        cycle: [[12, 24], [10, 22]],
+    },
+    // the confessional snores, sometimes knocks back in its sleep
+    {
+        position: [0.7, 1, 14.7],
+        range: 8,
+        volume: 0.8,
+        reverbStrength: 0.9,
+        freshScale: 1,
+        constant: 1,
+        function what(moment, source) {
+            if Math.random() < 0.07 {
+                BELFRY.tapNow(moment, source.exit)
+                return 3
+            }
+            SoundPlayer.playSound("kot_mrucz", {
+                moment: moment,
+                exit: source.exit,
+                volume: 0.28,
+                tempo: 0.55,
+                length: 1.3,
+                fadeInTime: 0.6,
+                decaying: 0.4,
+            })
+            SoundPlayer.playSound("breath", {
+                moment: moment + 1.8,
+                exit: source.exit,
+                volume: 0.6,
+                tempo: 0.7,
+            })
+            return Sound.randomly(5, 8)
+        },
+    },
+    // wicks
+    {
+        position: [1.2, 1, 20.6],
+        range: 3.4,
+        volume: 0.7,
+        freshScale: 1,
+        constant: 1,
+        function what(moment, source) {
+            SoundPlayer.playSound("candle", { moment: moment, exit: source.exit, volume: 0.4 })
+            return Sound.randomly(1.5, 6)
+        },
+    },
+    // a turntable made from a washing machine
+    {
+        position: [15.6, 0.6, 23],
+        range: 5,
+        volume: 0.6,
+        mainsPowered: 1,
+        constant: 1,
+        loops: [["fridge", 0.22, { tempo: 0.8 }]],
+        function what(moment, source) {
+            SoundPlayer.playSound("zegar_tik", { moment: moment, exit: source.exit, volume: 0.3, tempo: 0.6 })
+            if Math.random() < 0.2 {
+                SoundPlayer.playSound("skrzyp_metal", {
+                    moment: moment + 0.1,
+                    exit: source.exit,
+                    volume: 0.15,
+                    tempo: 1.3,
+                })
+            }
+            return 0.92
+        },
+    },
+    // a cough, a pew, a kneeler, a nose, a coin, a whisper
+    {
+        livePosition: (player) => player.z > 12 ? [10.4, 1, 15.8] : [7.4, 1, 13],
+        range: 30,
+        volume: 0.7,
+        reverbStrength: 1.8,
+        what: [9, 22],
+        noises: [
+            "cough",
+            "bench",
+            "kneeler",
+            "nose",
+            "coin",
+            "whisper",
+            "paperNotes",
+            "rosary",
+            "bench",
+            "cough"
+        ].map((noise) => (moment, source) => BELFRY[noise](moment, source.exit)),
+    },
+    // heels on stone
+    {
+        key: "kroczki",
+        livePosition: fromChurch("sacristan"),
+        range: 26,
+        volume: 0.6,
+        reverbStrength: 1.6,
+        freshScale: 1,
+        function whenHit(moment, source) {
+            SoundPlayer.playSound("step_stoneFloor", {
+                moment: moment,
+                exit: source.exit,
+                volume: 0.65,
+                tempo: Sound.randomly(0.9, 1.06),
+            })
+            if Math.random() < 0.08 { BELFRY.keyRing(moment + 0.05, source.exit) }
+        },
+    },
+    {
+        livePosition: fromChurch("altarBoy"),
+        range: 34,
+        volume: 0.5,
+        reverbStrength: 1.5,
+        freshScale: 1,
+        condition: () => State.stage < 4,
+        function what(moment, source) {
+            if not source.once {
+                source.once = 1
+                return Sound.randomly(18, 45)
+            }
+            SceneList.church.handBellsUntil = Game.time + 1.5
+            BELFRY.handBells(moment, source.exit)
+            return Sound.randomly(70, 160)
+        },
+    },
+    // speakers on the pillars
+    {
+        livePosition: (player) => {
+            let z = player.z < 12 ? 9.8 : 14.7
+            return [player.x < 9 ? 5.9 : 12.1, 3.5, z]
+        },
+        range: 18,
+        volume: 0.5,
+        reverbStrength: 1.5,
+        mainsPowered: 1,
+        condition: () => State.stage < 4,
+        loops: [["fluorescentTube", 0.06]],
+        function what(moment, source, tools) {
+            if not source.once {
+                source.once = 1
+                return Sound.randomly(50, 120)
+            }
+            BELFRY.microphone(moment, source, tools)
+            return Sound.randomly(160, 320)
+        },
+    },
+    // the sacristy door
+    {
+        position: [12.4, 1.3, 29.6],
+        range: 34,
+        volume: 0.6,
+        masonry: 1800,
+        reverbStrength: 1.7,
+        freshScale: 1,
+        function what(moment, source) {
+            if not source.once {
+                source.once = 1
+                return Sound.randomly(20, 60)
+            }
+            if Sound.rng("zakr", 2) {
+                SoundPlayer.playSound("drzwi_deska", {
+                    moment: moment,
+                    exit: source.exit,
+                    volume: 0.9,
+                    tempo: 0.8,
+                })
+            } else {
+                SoundPlayer.playSound("skrzyp_drewno", {
+                    moment: moment,
+                    exit: source.exit,
+                    volume: 0.7,
+                    tempo: 0.65,
+                })
+            }
+            return Sound.randomly(45, 120)
+        },
+    },
+    // the grating to the crypt
+    {
+        position: [15.35, 0.1, 14],
+        range: 6.5,
+        volume: 0.8,
+        reverbStrength: 1.4,
+        loops: [["wind_gap", 0.35, { tempo: 0.65, lowPass: 1100 }]],
+        what: [7, 18],
+        noises: [["droplet", 0.5, { tempo: [0.6, 0.8] }]],
+    },
+    // wind under the vault, a pigeon, a pane trembling in its lead
+    {
+        position: [9, 12, 15],
+        range: 30,
+        volume: 0.6,
+        reverbStrength: 1.8,
+        onlyFromAfar: 1,
+        loops: [["wind_whistle", 0.1, { tempo: 0.72, lowPass: 1500 }]],
+        what: [24, 55],
+        noises: [
+            ["golab_skrzydla", 0.6],
+            ["golab_grucha", 0.55],
+            ["blok_osiada", 0.3, { tempo: [0.75, 0.9] }],
+            ["puk_szyba", 0.25, { timesCount: [4, 7], from: [0.06, 0.1] }],
+            ["droplet", 0.45, { tempo: [0.7, 1] }]
+        ],
+    }
+]
+SOURCES.yard.push(
+    {
+        position: [16, 2, 113.6],
+        range: 24,
+        volume: 0.75,
+        masonry: 620,
+        reverbStrength: 0.8,
+        mainsPowered: 1,
+        freshScale: 1,
+        function what(moment, source) {
+            let length = pipeOrgan(moment + 0.2, source, hymns(), 0.62, 60, 0.08)
+            return length + Sound.randomly(14, 35)
+        },
+    },
+    {
+        key: "dzwonK",
+        position: [16, 16, 117],
+        range: 190,
+        volume: 0.5,
+        reverbStrength: 1.4,
+        freshScale: 1,
+        condition: () => State.stage < 4 or (State.stage >= 5 and State.stage < 6),
+        function what(moment, source) {
+            if not source.once {
+                source.once = 1
+                return Sound.randomly(40, 110)
+            }
+            SoundPlayer.playSound("dzwon_daleki", { moment: moment, exit: source.exit, volume: 1 })
+            return Sound.randomly(210, 420)
+        },
+    }
+)
+
+// ---------- the pink opłatek for the carp ----------
+
+/// The carp: whoever has a pink opłatek can first crumble it into the bathtub.
+wrap task Actions.carp() {
+    return actOut(Talks.church.carpGetsOplatek, { usualCarpTalk: () => next() })
+}
+// ---------- someone is sitting in a pew where a moment ago there was nobody; if sitting ----------
+APPARITIONS.push("bench")
+APPARITION_SPOTS.church = ["bench"]
+/// The „lawka” apparition: a shadow sits in the seventh pew until Tomek looks at it and looks away,
+/// comes closer, or half a minute passes.
+wrap glimpseSomewhere(id) {
+    if id != "bench" { return next(id) }
+    let scene = Game.scene
+    let player = Game.player
+    let shadow = scene.shadow
+    let x = 7.7
+    let z = 6.4 + 6 * 1.2
+    if not shadow or
+        not mayShow(id) or
+        player.y > 1 or
+        distance(player.x - x, player.z - z) < 5.5 or
+        angleTo(x, z) < 0.6 {
+        return
+    }
+    Object.assign(shadow, { x, y: 0, z, yaw: 0, transparency: 0, visible: 1 })
+    let isNoticed = 0
+    glimpse = {
+        id,
+        time: 0,
+        isEnd: (t) => {
+            if angleTo(x, z) < 0.5 { isNoticed = 1 }
+            return (
+                t > 30 or
+                distance(player.x - x, player.z - z) < 3.4 or
+                (isNoticed and angleTo(x, z) > 0.9)
+            )
+        },
+    }
+    useUp(id)
+}

@@ -1,0 +1,216 @@
+// Intercom: aluminium panel with buttons. Name cards torn out, so you have to count the number yourself.
+//    Works with keyboard, mouse (also with a locked cursor) and finger. The Domofon object shows the panel, rings
+// and runs the talk.
+
+// look of the panel and an empty window that waits for first use
+{
+    let windowPane = document.createElement("div")
+    windowPane.id = "intercom"
+    document.body.append(windowPane)
+}
+/// A click chooses a button, and hovering highlights it.
+function hookUpIntercomButtons(buttons, highlight, end) {
+    buttons.forEach((pressButton, i) => {
+        pressButton.onclick = (incident) => {
+            incident.stopPropagation()
+            end(i)
+        }
+        pressButton.onmouseenter = () => highlight(i)
+    })
+}
+
+/// Assembles the panel: title, speaker grille, buttons with name cards and an “Odejść” button at the end.
+function buildIntercomPanel(heading, columnTotal, knobs, windowPane) {
+    let cassette = document.createElement("div")
+    cassette.className = "intercomSlot"
+    let grille = document.createElement("div")
+    grille.className = "grille"
+    let headline = document.createElement("p")
+    headline.className = "heading"
+    headline.textContent = heading
+    let buttonsMesh = document.createElement("div")
+    buttonsMesh.className = "buttonsGrid"
+    buttonsMesh.style.gridTemplateColumns = "repeat(${columnTotal},1fr)"
+    cassette.append(headline, grille, buttonsMesh)
+    windowPane.append(cassette)
+    let buttons = knobs.map((label, i) => {
+        let pressButton = document.createElement("button")
+        let buttonKnob = document.createElement("i")
+        let slipOfPaper = document.createElement("b")
+        slipOfPaper.textContent = label or ""
+        if label == null {
+            slipOfPaper.className = "lacks"
+        } else if (i * 7) % 5 == 0 { slipOfPaper.className = "crookedly" }
+        pressButton.setAttribute(
+            "aria-label",
+            label ? Texts.intercom.cassette.pressButton + label : Texts.intercom.cassette.buttonWithoutSlip
+        )
+        pressButton.append(buttonKnob, slipOfPaper)
+        buttonsMesh.append(pressButton)
+        return pressButton
+    })
+    let leaving = document.createElement("button")
+    leaving.className = "leaveButton"
+    leaving.textContent = Texts.intercom.cassette.walkAway
+    cassette.append(leaving)
+    buttons.push(leaving)
+    return buttons
+}
+
+/// Intercom on screen and its sounds.
+const Intercom = {
+    isOpen: 0,
+    mouseX: 0,
+    mouseY: 0,
+    /// Highlights the button nearest to the intercom's own cursor.
+    function highlightHoveredButton(buttons, chosen, highlight) {
+        let nearest = 0
+        let smallest = 1e9
+        buttons.forEach((pressButton, i) => {
+            let frameBorder = pressButton.getBoundingClientRect()
+            let distanceTo = distance(
+                frameBorder.left + frameBorder.width / 2 - self.mouseX,
+                (frameBorder.top + frameBorder.height / 2 - self.mouseY) * 1.6
+            )
+            if distanceTo < smallest {
+                smallest = distanceTo
+                nearest = i
+            }
+        })
+        if nearest != chosen { highlight(nearest) }
+    },
+    /// Shows the panel with buttons; a null label is a button without a card, and '' is an empty card. Returns the button number,
+    /// counting from 1, or 0 when Tomek walks away.
+    function show({ heading, columnTotal = 2, knobs }) {
+        return new Promise((releaseButton) => {
+            let windowPane = element("intercom")
+            let episode = Game.playthroughNo
+            windowPane.innerHTML = ""
+            let buttons = buildIntercomPanel(heading, columnTotal, knobs, windowPane)
+            let chosen = self.lastChoice and self.lastChoice[0] == heading ? self.lastChoice[1] : 0
+            let isClosed = 0
+            /// Highlights a button and scrolls to it.
+            let highlight = (i) => {
+                buttons[chosen].classList.remove("selected")
+                chosen = clamp(i, 0, buttons.length - 1)
+                buttons[chosen].classList.add("selected")
+                buttons[chosen].scrollIntoView({ block: "nearest" })
+            }
+            /// Closes the intercom and returns the choice.
+            let end = (i) => {
+                if isClosed { return }
+                isClosed = 1
+                self.isOpen = 0
+                self.lastChoice = [heading, i]
+                removeEventListener("keydown", onKey, true)
+                document.removeEventListener("mousemove", onMouseMove, true)
+                windowPane.className = ""
+                if episode != Game.playthroughNo { return }
+                nextLine = null
+                Game.lock -= 1
+                Game.afterTalk = performance.now()
+                Sound.click()
+                releaseButton(i == buttons.length - 1 ? 0 : i + 1)
+            }
+            /// Arrows walk over the buttons, and Q, Tab and Escape walk away.
+            let onKey = (incident) => {
+                if episode != Game.playthroughNo {
+                    end(0)
+                    return
+                }
+                if Game.paused { return }
+                let pianoKey = incident.code
+                let buttonCount = knobs.length
+                let offset = 0
+                if pianoKey == "ArrowLeft" or pianoKey == "KeyA" {
+                    offset = -1
+                } else if pianoKey == "ArrowRight" or pianoKey == "KeyD" {
+                    offset = 1
+                } else if pianoKey == "ArrowUp" or pianoKey == "KeyW" {
+                    offset = -columnTotal
+                } else if pianoKey == "ArrowDown" or pianoKey == "KeyS" {
+                    offset = columnTotal
+                } else if pianoKey == "KeyQ" or pianoKey == "Tab" or pianoKey == "Escape" {
+                    incident.preventDefault()
+                    incident.stopPropagation()
+                    end(buttons.length - 1)
+                    return
+                } else {
+                    return
+                }
+                incident.preventDefault()
+                incident.stopPropagation()
+                if chosen == buttonCount {
+                    highlight(offset < 0 ? buttonCount - 1 : buttonCount)
+                } else {
+                    highlight(chosen + offset >= buttonCount ? buttonCount : Math.max(0, chosen + offset))
+                }
+            }
+            // the cursor is locked in the view, so the intercom keeps its own, invisible one, and highlights the button nearest to it
+            let setCursor = () => {
+                let frameBorder = buttons[chosen].getBoundingClientRect()
+                self.mouseX = frameBorder.left + frameBorder.width / 2
+                self.mouseY = frameBorder.top + frameBorder.height / 2
+            }
+            let onMouseMove = (incident) => {
+                if not mouseBtn { return }
+                self.mouseX = clamp(self.mouseX + incident.movementX, 0, innerWidth)
+                self.mouseY = clamp(self.mouseY + incident.movementY, 0, innerHeight)
+                self.highlightHoveredButton(buttons, chosen, highlight)
+            }
+            hookUpIntercomButtons(buttons, highlight, end)
+            self.closeIt = () => end(buttons.length - 1)
+            Game.lock += 1
+            self.isOpen = 1
+            windowPane.className = "on"
+            highlight(chosen)
+            setCursor()
+            addEventListener("keydown", onKey, true)
+            document.addEventListener("mousemove", onMouseMove, true)
+            let openedAt = performance.now()
+            nextLine = () => {
+                if performance.now() - openedAt > 200 { end(chosen) }
+            }
+        })
+    },
+    /// Rings the given number of times.
+    doorbell: task (timesCount = 1) => {
+        Game.lock += 1
+        for i in 0..timesCount {
+            if Sound.on {
+                if Pr.recipes.intercom_ringing {
+                    play("intercom_ringing", 0.55)
+                } else {
+                    play("intercom", 0.6)
+                }
+            }
+            wait 1.5
+        }
+        Game.lock -= 1
+    },
+    /// Click of the handset being picked up or put down.
+    function receiverClick() {
+        if Sound.on { play(Pr.recipes.intercom_click ? "intercom_click" : "click", 0.5) }
+    },
+    /// Talk over the intercom: hum in the background while someone holds the handset.
+    task talkScene(..dialogueLines) {
+        let noiseFill =
+            Sound.on and Pr.recipes.intercom_hiss
+                ? SoundPlayer.looping("intercom_hiss", Sound.effects, 0.22)
+                : null
+        self.receiverClick()
+        try {
+            for [whoSpeaks, text] in dialogueLines { wait for say(whoSpeaks, text) }
+        } finally {
+            if noiseFill { noiseFill.stop(0.2) }
+            self.receiverClick()
+        }
+    },
+    /// The electric strike buzzes and the door gives.
+    task openDoor() {
+        if Sound.on { play(Pr.recipes.doorStrike ? "doorStrike" : "brama_blok", 0.7) }
+        Game.lock += 1
+        wait 1.1
+        Game.lock -= 1
+    },
+}

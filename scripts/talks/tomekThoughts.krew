@@ -1,0 +1,309 @@
+// Tomek's thoughts: a short monologue when something troubles him. Written in italics, where the captions are, and always gives way to
+// captions, talks and little scenes. Each pool goes in turn and doesn't repeat; when it runs out, Tomek simply
+// doesn't speak about it. The counter sits in the save: State.thoughts.
+//
+// Rule one: a thought is about something the player has just seen or heard, and says what it was. Without a sound
+// there is no thought. {G} in the text is the side the sound came from: "Behind me", "On the left", "Above me".
+// Rule two: name the thing first, only then wonder.
+//
+// Pools: d_ after the director's sounds, n_ and s_ at the start and at the peak of a dread thread, m_ after illusions, g_ after
+// bigger scares.
+
+/// All of Tomek's thoughts, divided into pools.
+const THOUGHTS = Texts.tomekThoughts.pools.allThoughts
+const Thoughts = {
+    pending: null,
+    lastMoment: -99,
+    /// This many seconds of quiet the captions get in fear: ordinary ones and those from the worst moment.
+    GAP: 110,
+    PEAK_GAP: 70,
+    /// Whether this many seconds have passed since the last thought.
+    function isItTime(gap = self.GAP) {
+        return (State.time or 0) - self.lastMoment >= gap
+    },
+    /// The next thought from the pool or an empty caption.
+    function nextOne(pool) {
+        let listing = THOUGHTS[pool]
+        if not listing { return "" }
+        let counters = State.thoughts or (State.thoughts = {})
+        let number = counters[pool] or 0
+        if number >= listing.length { return "" }
+        counters[pool] = number + 1
+        return listing[number]
+    },
+    /// Whether anything is left in the pool that Tomek hasn't thought.
+    function isLeft(pool) {
+        return not not THOUGHTS[pool] and ((State.thoughts or {})[pool] or 0) < THOUGHTS[pool].length
+    },
+    /// Think in a moment, as long as the condition isCurrent is still true. Options: priority (a more important thought pushes out a less
+    /// important one), time (how many seconds the thought may wait), break_ (the shortest since the previous thought), place (where the
+    /// sound came from), content (ready text instead of a pool), waits (don't give up when the condition isn't met yet).
+    /// Thoughts from pools are fears, so at least GAP always separates them; ready texts belong to the story and only keep
+    /// their own break.
+    function schedule(pool, lag = 0, isCurrent, options = {}) {
+        if not options.content and not self.isLeft(pool) { return }
+        let importance = options.importance or 1
+        if self.pending and self.pending.importance > importance { return }
+        let time = options.time or 9
+        let intermission = options.intermission == none ? 13 : options.intermission
+        if not options.content {
+            intermission = Math.max(intermission, importance > 2 ? self.PEAK_GAP : self.GAP)
+            // it wouldn't have been in time anyway, and would have taken up the others' place
+            if not self.isItTime(intermission - lag - time) { return }
+        }
+        self.pending = {
+            pool,
+            lag,
+            isCurrent,
+            importance,
+            time,
+            scene: Game.scene,
+            content: options.content,
+            intermission,
+            spot: options.spot,
+            waits: options.waits,
+        }
+    },
+    /// Which side the sound came from, counting from how Tomek stands now.
+    function whichSide([x, y, z]) {
+        let player = Game.player
+        if y > player.y + 2.3 and
+            distance(x - player.x, z - player.z) < 7 { return Texts.tomekThoughts.whichSide.aboveMe }
+        let relativeAngle =
+            (
+                (
+                    ((Math.atan2(x - player.x, -(z - player.z)) - player.yaw + PI * 5) % FULL_TURN) +
+                        FULL_TURN
+                ) %
+                    FULL_TURN
+            ) -
+            PI
+        let deviation = Math.abs(relativeAngle)
+        return (
+            deviation < 0.65
+                ? Texts.tomekThoughts.whichSide.inFrontOfMe
+                : deviation > 2.1
+                    ? Texts.tomekThoughts.whichSide.behindMe
+                    : relativeAngle > 0
+                        ? Texts.tomekThoughts.whichSide.fromRight
+                        : Texts.tomekThoughts.whichSide.fromLeft
+        )
+    },
+    /// The director's sound and the thought pool (without d_) that speaks of it; the other sounds have a pool of their own name.
+    SOUND_POOLS: {
+        pipe_tapping: "pipe",
+        pipes_knock: "pipe",
+        dog_d: "dog",
+        dog_m: "dog",
+        dog_balcony: "dog",
+        uproar_window: "laughter",
+        laughter_wall: "laughter",
+        bedtimeCartoon: "tv",
+        step_carpet: "slippers",
+    },
+    stepCount: 0,
+    lastSound: -99,
+    whichThread: "",
+    soundThoughtCount: 0,
+    /// The director played a sound: if Tomek could have heard it, plans a thought about it.
+    function hear(sound, x, y, z, range) {
+        let phase = Director.phase
+        let isPeak = phase == "peak"
+        let player = Game.player
+        let distanceTo = distance(x - player.x, z - player.z)
+        if (not isPeak and phase != "rises") or distanceTo > (range or 24) * 0.8 { return }
+        let whichThread = Director.thread + ((Director.habits().count or {})[Director.thread] or 0)
+        if self.whichThread != whichThread {
+            self.whichThread = whichThread
+            self.soundThoughtCount = 0
+            self.stepCount = 0
+        }
+        let pool = self.SOUND_POOLS[sound] or sound
+        if regex(r"^step(?!s_above|_carpet)").test(sound) {
+            if ++self.stepCount < 4 { return }
+            pool = "steps"
+        }
+        pool = "d_" + pool
+        let moment = State.time or 0
+        if not self.isLeft(pool) or
+            (not isPeak and (self.soundThoughtCount >= 2 or moment - self.lastSound < 18)) { return }
+        if self.pending and (self.pending.importance > 2 or not isPeak) { return }
+        self.schedule(pool, 0.7, null, {
+            importance: isPeak ? 3 : 1,
+            intermission: isPeak ? 4 : 9,
+            time: 2.2,
+            spot: [x, y, z],
+        })
+    },
+    /// Shows a thought at the bottom of the screen, the longer it is, the longer.
+    function show(text) {
+        let seconds = 2.6 + text.length * 0.07 + (text.match(regex(r"[.!?…]", "g")) or []).length * 0.4
+        subtitle(text, seconds)
+        self.releaseWave(element("caption"))
+        Breath.loseBreath(Visions.fearLevel or 0, seconds * 0.7)
+        self.lastMoment = State.time or 0
+    },
+    /// A wave through the letters: they rise and brighten one after another, so you see at once that it is a thought and not an ordinary caption. In a longer
+    /// text it passes twice, and when Tomek is afraid, it is faster and trembles.
+    function releaseWave(cellArea) {
+        let isFear = (Visions.fearLevel or 0) > 0.4
+        let everyFewSeconds = isFear ? 0.018 : 0.032
+        let text = cellArea.textContent
+        let whichLetter = 0
+        cellArea.textContent = ""
+        for word in text.split(regex(r"(\s+)")) {
+            if not word.trim() {
+                cellArea.append(word)
+                whichLetter += 1
+                continue
+            }
+            // a word is one piece, so that it doesn't break in the middle
+            let entire = document.createElement("span")
+            for sign in word {
+                let letter = document.createElement("i")
+                letter.textContent = sign
+                letter.style.setProperty("--kiedy", "${(whichLetter++ * everyFewSeconds).toFixed(3)}s")
+                entire.append(letter)
+            }
+            cellArea.append(entire)
+        }
+        cellArea.style.setProperty("--powrot", "${(whichLetter * everyFewSeconds + 1.1).toFixed(2)}s")
+        cellArea.className = "on thought${isFear ? " fright" : ""}${text.length > 45 ? " longLine" : ""}"
+    },
+    /// Every frame: waits for a free moment and says the planned thought.
+    function step(dt) {
+        let thought = self.pending
+        if not thought or Game.paused { return }
+        if Game.menu or thought.scene != Game.scene {
+            self.pending = null
+            return
+        }
+        if thought.lag > 0 {
+            thought.lag -= dt
+            return
+        }
+        if Game.lock or
+            Game.camera or
+            regex(r"\bon\b").test(element("caption").className) or
+            not self.isItTime(thought.intermission) {
+            thought.time -= dt
+            if thought.time <= 0 { self.pending = null }
+            return
+        }
+        if thought.isCurrent and not thought.isCurrent() {
+            thought.time -= dt
+            if thought.time <= 0 or not thought.waits { self.pending = null }
+            return
+        }
+        self.pending = null
+        let text = thought.content or self.nextOne(thought.pool)
+        if not text { return }
+        if thought.spot {
+            text = text.replace("{G}", self.whichSide(thought.spot))
+            self.soundThoughtCount += 1
+            self.lastSound = State.time or 0
+        }
+        self.show(text)
+    },
+}
+// ---------- where they come from ----------
+afterLoad(() => {
+    /// Every director's sound goes to the thoughts too.
+    wrap Director.game(sound, x, y, z, volume, options, range) {
+        next(sound, x, y, z, volume, options, range)
+        Thoughts.hear(sound, x, y, z, range)
+    }
+    /// When the dread of space or time begins, Tomek notices it after a moment.
+    wrap Director.startNow(thread) {
+        next(thread)
+        let condition =
+            {
+                space: () => Breath.lengthening > 1.2 and Breath.speed > 0.5,
+                time: () => (Director.notes.tickCount or 0) > 6,
+            }[thread]
+        if condition {
+            Thoughts.schedule(
+                "n_" + thread,
+                12,
+                () => Director.thread == thread and Director.phase == "rises" and condition(),
+                {
+                    time: 16,
+                    waits: 1,
+                }
+            )
+        }
+    }
+    /// A thought at the worst moment of each thread.
+    for thread in Object.keys(THREADS ?? {}) {
+        let threadDescription = THREADS[thread]
+        wrap threadDescription.peak(notes, fearCeiling) {
+            next(notes, fearCeiling)
+            if not notes.noThoughts {
+                Thoughts.schedule(
+                    "s_" + thread,
+                    2.6,
+                    () => (
+                        Director.phase == "peak" and
+                        (thread != "electricity" or notes.itIsDark) and
+                        (thread != "stuff" or notes.noiseCount > 2)
+                    ),
+                    {
+                        importance: 3,
+                        intermission: 5,
+                        time: 3,
+                    }
+                )
+            }
+        }
+    }
+    /// Illusions that have to be seen; for the rest it is enough to hear them.
+    let VISIBLE = ["streetLamp", "halfLanding", "przescieradlo", "character", "droznik", "bench", "corner"]
+    let seen = null
+    /// Counts how long Tomek looked at an illusion, and when it disappears, plans a thought.
+    let lookAt = (dt) => {
+        if glimpse and (not seen or seen.glimpse != glimpse) {
+            seen = THOUGHTS["m_" + glimpse.id] ? { glimpse, id: glimpse.id, seeingTime: 0, time: 0 } : null
+        }
+        if not seen { return }
+        let character = Game.scene and Game.scene.shadow
+        let mustSee = VISIBLE.includes(seen.id)
+        seen.time += dt
+        if glimpse == seen.glimpse {
+            if not mustSee {
+                seen.seeingTime = 1
+            } else if character and
+                character.visible and
+                angleTo(character.x, character.z) < 0.55 { seen.seeingTime += dt }
+            return
+        }
+        if seen.seeingTime > (mustSee ? 0.12 : 0) {
+            Thoughts.schedule("m_" + seen.id, 0.9, null, { importance: 2, intermission: 7 })
+        }
+        seen = null
+    }
+    /// A thought after a bigger scare.
+    wrap Dread.launch(kind) {
+        next(kind)
+        if self.z {
+            Thoughts.schedule(
+                "g_" + kind,
+                kind == "silence" ? 7.5 : 3.2,
+                () => not not Dread.z,
+                { importance: 3, intermission: 4 }
+            )
+        }
+    }
+    wrap story(dt) {
+        next(dt)
+        lookAt(dt)
+        Thoughts.step(dt)
+    }
+    /// Going out to the menu cancels the planned thought.
+    wrap toMenu(..args) {
+        Thoughts.pending = null
+        Thoughts.lastMoment = (Thoughts.lastSound = -99)
+        Thoughts.whichThread = ""
+        seen = null
+        return next(..args)
+    }
+})

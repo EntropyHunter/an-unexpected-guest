@@ -1,0 +1,306 @@
+// What hangs or spins has its own weight: a swing, a rug on the carpet frame, a merry-go-round. It is moved by a body (Tomek's and
+// that of anyone passing by), by the wind and by illusions.
+const Swings = {
+    ROD_LENGTH: 1.77,
+    /// A seat on two rods; with the arm option also a button for pushing by hand.
+    function placeSwing(scene, x, y, z, rotation = 0, options = {}) {
+        let seatCushion = scene.propItem(model("placeSwing"), { x, y, z, ry: rotation })
+        self.hangUp(scene, seatCushion, options)
+        if options.arm {
+            scene.addInteraction(
+                x,
+                y - 1.25,
+                z,
+                Texts.swings.placeSwing.swingLabel,
+                task () => {
+                    let player = Game.player
+                    let swinging = seatCushion.swinging
+                    let whichSide = (player.x - x) * Math.sin(rotation) + (player.z - z) * Math.cos(rotation)
+                    swinging.speed += (whichSide > 0 ? 1 : -1) * 1.5
+
+                    self.creak(seatCushion, 0.6)
+                    scene.swingPushCount = (scene.swingPushCount or 0) + 1
+                    if scene.swingPushCount < 4 {
+                        subtitle(Texts.swings.placeSwing.pushedEmptySwing[scene.swingPushCount - 1], 4)
+                    }
+                },
+                { range: 1.7, condition: () => Math.abs(seatCushion.rx) < 0.5 }
+            )
+        }
+        return seatCushion
+    },
+    /// The prop hangs at point (x, y, z) and sways around its x axis. Options: length – from the axis to the seat,
+    /// halfWidth and halfThickness of the seat, damping, creakSound, phaseShift – so that two things don't sway
+    /// evenly in the wind.
+    function hangUp(
+        scene,
+        keepsake,
+        {
+            length: length = self.ROD_LENGTH,
+            halfSpan: halfSpan = 0.27,
+            halfThickness: halfThickness = 0.12,
+            damping: damping = 0.24,
+            creakSound: creakSound = "hustawka",
+            phaseShift: phaseShift = keepsake.x * 2.3
+        } = {}
+    ) {
+        let swinging = (
+            keepsake.swinging = {
+                length,
+                halfSpan,
+                halfThickness,
+                damping,
+                creakSound,
+                phaseShift,
+                swing: 0,
+                speed: 0,
+                tracks: new Map(),
+            }
+        )
+        let previousUpdateFn = keepsake.refresh
+        keepsake.refresh = (knot, moment, dt) => {
+            if previousUpdateFn { previousUpdateFn(knot, moment, dt) }
+            self.swingStep(scene, keepsake, swinging, moment, clamp(dt or 0, 0, 0.05))
+        }
+        return keepsake
+    },
+    /// The seat is pushed by Tomek and by anyone who happens to be walking past.
+    function pushSwingWithBodies(scene, keepsake, swinging, dt) {
+        let player = Game.player
+        if not Game.camera { self.pushWithBody(keepsake, swinging, player, dt, 1) }
+        for person in scene.characters {
+            if person.pose == "isWalking" and
+                not person.ghost and
+                distance(person.x - keepsake.x, person.z - keepsake.z) < 2.6 and
+                (not person.condition or person.condition()) {
+                self.pushWithBody(keepsake, swinging, person, dt, 0)
+            }
+        }
+    },
+    /// One frame of pendulum motion: weight, damping, wind, and then pushes from people.
+    function swingStep(scene, keepsake, swinging, moment, dt) {
+        if dt {
+            let windStrength =
+                Weather.isRunning and scene == Game.scene
+                    ? Weather.windPower * Weather.opening(keepsake.x, keepsake.z)
+                    : 0
+            let frequencySquared = (9.8 / swinging.length) * 0.72
+            let speedBefore = swinging.speed
+            let isApparition = swinging.isApparition and glimpse and glimpse.id == "hustawka"
+            let swingPower = distance(swinging.swing, swinging.speed / Math.sqrt(frequencySquared))
+            let acceleration =
+                -frequencySquared * Math.sin(swinging.swing) -
+                swinging.damping * swinging.speed +
+                (0.05 + windStrength * 0.45) *
+                    (
+                        Math.sin(moment * 1.9 + swinging.phaseShift) +
+                            0.6 * Math.sin(moment * 0.7 + swinging.phaseShift)
+                    )
+            if isApparition and swingPower < 0.5 { acceleration += (swinging.speed < 0 ? -1 : 1) * 0.42 }
+            swinging.speed += acceleration * dt
+            swinging.swing += swinging.speed * dt
+            swinging.swingPower = swingPower
+            if Math.abs(swinging.swing) > 1.3 {
+                swinging.swing = Math.sign(swinging.swing) * 1.3
+                if swinging.speed * swinging.swing > 0 { swinging.speed = 0 }
+            }
+            if scene == Game.scene and not Game.menu {
+                self.pushSwingWithBodies(scene, keepsake, swinging, dt)
+            }
+            // at the extreme position the hinge creaks
+            if speedBefore * swinging.speed < 0 and Math.abs(swinging.swing) > 0.2 and scene == Game.scene {
+                self.creak(keepsake, Math.min(0.7, Math.abs(swinging.swing)))
+            }
+        }
+        keepsake.rx = swinging.swing
+    },
+    function creak(keepsake, volume) {
+        if Sound.on {
+            Incidents.dz(
+                keepsake.x,
+                keepsake.y - 0.1,
+                keepsake.z,
+                (time, exit, instruments) => instruments.playBack(keepsake.swinging.creakSound, time, exit, volume, {
+                    tempo: 0.85 + volume * 0.25,
+                }),
+                24
+            )
+        }
+    },
+    /// A body doesn't pass through the seat: it pushes it ahead, and it then comes back and can hit back.
+    function pushWithBody(keepsake, swinging, torsoBody, dt, isTomek) {
+        let cosine = Math.cos(keepsake.ry or 0)
+        let sine = Math.sin(keepsake.ry or 0)
+        let dx = torsoBody.x - keepsake.x
+        let dz = torsoBody.z - keepsake.z
+        let sideways = dx * cosine - dz * sine
+        let inward = dx * sine + dz * cosine
+        let trace = swinging.tracks.get(torsoBody)
+        if not trace {
+            if distance(dx, dz) > 4 { return }
+            swinging.tracks.set(torsoBody, (trace = { previousDepthOffset: inward, whichSide: 0 }))
+        }
+        let bodySpeed = clamp((inward - trace.previousDepthOffset) / dt, -6, 6)
+        trace.previousDepthOffset = inward
+        let seatHeight = keepsake.y - swinging.length * Math.cos(swinging.swing)
+        let seatDepthOffset = -swinging.length * Math.sin(swinging.swing)
+        let gap = seatDepthOffset - inward
+        let range = 0.2 + swinging.halfThickness
+        if Math.abs(sideways) > swinging.halfSpan + 0.2 or
+            seatHeight > torsoBody.y + 1.3 or
+            Math.abs(inward) > 2.4 {
+            trace.whichSide = Math.sign(gap) or 1
+            trace.isTouching = 0
+            return
+        }
+        if not trace.whichSide { trace.whichSide = Math.sign(gap) or 1 }
+        if gap * trace.whichSide >= range {
+            trace.isTouching = 0
+            return
+        }
+        let swingCosine = Math.cos(swinging.swing)
+        let seatSpeed = -swinging.length * swingCosine * swinging.speed
+        let impactSpeed = (bodySpeed - seatSpeed) * trace.whichSide
+        swinging.swing = -Math.asin(clamp((inward + trace.whichSide * range) / swinging.length, -0.93, 0.93))
+        if impactSpeed > 0 {
+            swinging.speed =
+                -(bodySpeed + trace.whichSide * impactSpeed * 0.3) /
+                (swinging.length * Math.max(0.4, Math.cos(swinging.swing)))
+        }
+        if isTomek {
+            // the seat has its weight: it slows you down, and when it comes back, it hits back
+            let hitOnTomek = Math.max(0, -seatSpeed * trace.whichSide)
+            let setback =
+                hitOnTomek > 1
+                    ? Math.min(0.09, hitOnTomek * 0.03)
+                    : Math.min(Math.abs(bodySpeed), 3) * dt * 0.3 * (bodySpeed * trace.whichSide > 0 ? 1 : 0)
+            torsoBody.x -= sine * trace.whichSide * setback
+            torsoBody.z -= cosine * trace.whichSide * setback
+            trace.previousDepthOffset -= trace.whichSide * setback
+            if not trace.isTouching and impactSpeed > 0.35 {
+                self.creak(keepsake, clamp(impactSpeed * 0.3, 0.25, 0.8))
+                if Sound.on { play("ubranie", clamp(impactSpeed * 0.2, 0.1, 0.4)) }
+                if not swinging.hasSnowFallen and impactSpeed > 0.8 and swinging.creakSound == "hustawka" {
+                    swinging.hasSnowFallen = 1
+                    Incidents.scatterParticles(
+                        keepsake.x + sine * seatDepthOffset,
+                        seatHeight + 0.06,
+                        keepsake.z + cosine * seatDepthOffset,
+                        7,
+                        { momentum: 0.6, upwardToss: 0.3, lifetime: 0.8, scaling: 0.6 }
+                    )
+                }
+                if hitOnTomek > 1.3 and Math.abs(bodySpeed) < 0.8 and not State.flags.swingHitBack {
+                    State.flags.swingHitBack = 1
+                    Incidents.jolted(0.12)
+                    subtitle(Texts.swings.pushWithBody.swingHitBack, 4)
+                }
+            }
+        }
+        trace.isTouching = 1
+    },
+    /// Swings and merry-go-rounds 5–32 m from Tomek: an illusion moves what really stands nearby.
+    function movableNearby() {
+        let scene = Game.scene
+        let player = Game.player
+        return scene.props.filter(
+            (keepsake) => (
+                ((keepsake.swinging and keepsake.swinging.creakSound == "hustawka") or keepsake.spins) and
+                (keepsake.distanceFromPlayer = distance(keepsake.x - player.x, keepsake.z - player.z)) <
+                    32 and
+                keepsake.distanceFromPlayer > 5
+            )
+        )
+    },
+    /// Moves a prop that nobody is touching, and forces Tomek to hear it.
+    function moveOnItsOwn(keepsake) {
+        if keepsake.spins {
+            keepsake.momentum = Math.max(keepsake.momentum or 0, 1.5)
+            Director.game("merryGoRound", keepsake.x, 0.6, keepsake.z, 0.8, { tempo: 0.85 }, 40)
+        } else {
+            keepsake.swinging.speed += (Math.random() < 0.5 ? -1 : 1) * Sound.randomly(1.1, 1.6)
+            Director.game("hustawka", keepsake.x, keepsake.y - 0.2, keepsake.z, 0.9, { tempo: 0.85 }, 40)
+        }
+    },
+    /// Moves one random thing nearby; returns 0 when there is nothing to move.
+    function moveOne() {
+        let nearby = self.movableNearby()
+        if not nearby.length { return 0 }
+        self.moveOnItsOwn(nearby[(Math.random() * nearby.length) | 0])
+        return 1
+    },
+    /// Moves at once everything that sways and spins nearby.
+    function moveAll() {
+        for keepsake in self.movableNearby() { self.moveOnItsOwn(keepsake) }
+    },
+    /// The prop turns around the y axis; whoever brushes against it sets it spinning.
+    function hookUpRoundabout(scene, merryGoRound, radius) {
+        merryGoRound.spins = 1
+        let previousUpdateFn = merryGoRound.refresh
+        let lastMoan = 0
+        merryGoRound.refresh = (knot, moment, dt) => {
+            if previousUpdateFn {
+                previousUpdateFn(knot, moment, dt)
+            } else {
+                merryGoRound.ry += (merryGoRound.momentum or 0) * dt
+                merryGoRound.momentum = (merryGoRound.momentum or 0) * Math.pow(0.62, dt)
+                if Math.abs(merryGoRound.momentum) < 0.02 { merryGoRound.momentum = 0 }
+            }
+            let player = Game.player
+            let dx = player.x - merryGoRound.x
+            let dz = player.z - merryGoRound.z
+            let tomekDistance = distance(dx, dz)
+            if scene == Game.scene and
+                not Game.camera and
+                dt > 0 and
+                tomekDistance < radius + 0.4 and
+                tomekDistance > 0.1 {
+                let speedX = Game.speedX or 0
+                let speedZ = Game.speedZ or 0
+                let rimSpeed = (speedX * dz - speedZ * dx) / tomekDistance
+                let turnSpeed = rimSpeed / radius
+                if distance(speedX, speedZ) > 0.4 and
+                    Math.abs(rimSpeed) > 0.3 and
+                    Math.abs(turnSpeed) > Math.abs(merryGoRound.momentum) * 0.9 {
+                    if Math.abs(merryGoRound.momentum) < 0.3 and moment - lastMoan > 1.5 {
+                        lastMoan = moment
+                        if Sound.on {
+                            Incidents.dz(
+                                merryGoRound.x,
+                                0.6,
+                                merryGoRound.z,
+                                (time, exit, instruments) => instruments.creaking(
+                                    time,
+                                    exit,
+                                    0.045,
+                                    235,
+                                    0.8
+                                ),
+                                24
+                            )
+                        }
+                    }
+                    merryGoRound.momentum += (turnSpeed - merryGoRound.momentum) * Math.min(1, dt * 5)
+                }
+            }
+        }
+        return merryGoRound
+    },
+}
+// the rug on the carpet frame (recognised by place) and the merry-go-round in the yard have their weight too
+wrap Weather.makeMap(scene, geometry) {
+    next(scene, geometry)
+    if scene.id == "yard" {
+        let carpet = scene.props.find((keepsake) => keepsake.x == 7.357 and keepsake.y == 2)
+        if carpet and not carpet.swinging {
+            Swings.hangUp(scene, carpet, {
+                length: 1.3,
+                halfSpan: 0.75,
+                halfThickness: 0.05,
+                damping: 1.6,
+                creakSound: "ubranie",
+            })
+        }
+        if scene.roundabout { Swings.hookUpRoundabout(scene, scene.roundabout, 1.05) }
+    }
+}

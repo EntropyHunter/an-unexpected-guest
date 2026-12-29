@@ -1,0 +1,577 @@
+// The wardrobe on the landing, from the yard side: the open stairwell of block G, a Żuk with a tarpaulin, the driver and belongings in the snow.
+// At the end the sounds of stairwell G, Dorotka's flat and this bit of yard.
+
+/// The Żuk stands with its back to the stairwell, hazard lights blinking.
+function placeZukOutsideBlock(scene, isHouseMove, addThing, zukX, zukZ) {
+    addThing(
+        (geometry) => {
+            Cabinet.zukVan(geometry)
+            Cabinet.onTruckBed(geometry)
+        },
+        { x: zukX, y: 0.02, z: zukZ, ry: 0 }
+    )
+    for [x, y, z] in [[-0.8, 0.62, -2.24], [0.8, 0.62, -2.24], [-0.82, 0.6, 2.08], [0.82, 0.6, 2.08]] {
+        scene.halo(
+            zukX + x,
+            y,
+            zukZ + z,
+            0.7,
+            [0.9, 0.42, 0.06],
+            () => isHouseMove() and (Game.time * 1.3) % 1 < 0.5
+        )
+    }
+    scene.addFlickeringLamp(
+        zukX,
+        0.8,
+        zukZ - 2.7,
+        [1, 0.5, 0.1],
+        4,
+        1.4,
+        () => isHouseMove() and (Game.time * 1.3) % 1 < 0.5 ? 1 : 0,
+        { withShadows: 0 }
+    )
+}
+
+/// The door of stairwell G: the entrance works only at the time of the house move, and the label depends on what has happened.
+function addBlockGEntrance(scene, doorX) {
+    scene.addInteraction(
+        doorX,
+        1.15,
+        0.3,
+        () => (
+            Cabinet.isWardrobeTime()
+                ? State.flags.wardrobeCompleted
+                    ? Texts.wardrobeOnLanding.outsideBlockG.blockGForNewcomers
+                    : Texts.wardrobeOnLanding.outsideBlockG.openStairwell
+                : Texts.wardrobeOnLanding.outsideBlockG.stairwellInBlockG
+        ),
+        task () => {
+            wait for actOut(Talks.wardrobeOnLanding.blockGEntrance, {
+                isStairwellOpen: () => Cabinet.isWardrobeTime(),
+            })
+        },
+        { range: 2 }
+    )
+}
+
+/// In the stairwell door sways the shadow of someone carrying something too big.
+function addCarrierShadow(doorX, addThing) {
+    addThing(
+        (geometry) => geometry.quad(
+            [-0.22, 0, 0],
+            [0.22, 0, 0],
+            [0.22, 1.3, 0],
+            [-0.22, 1.3, 0],
+            "cienlud",
+            {
+                pieceSide: 9,
+                glowing: 1,
+                color: [0.1, 0.06, 0.03],
+            }
+        ),
+        {
+            y: 0.12,
+            z: 0.142,
+            transparentOnes: 1,
+            transparency: 0.5,
+            refresh: (shadow, moment) => {
+                shadow.x = doorX + 0.18 + Math.sin(moment * 0.5) * 0.16
+            },
+        }
+    )
+}
+
+/// The door wing wide open, behind it a warm lobby and light on the snow.
+function openBlockGDoor(scene, doorX, isHouseMove, addThing) {
+    addThing(
+        (geometry) => {
+            geometry.quad(
+                [doorX - 0.6, 0.05, 0.136],
+                [doorX + 0.6, 0.05, 0.136],
+                [doorX + 0.6, 2.15, 0.136],
+                [doorX - 0.6, 2.15, 0.136],
+                "sf_sien",
+                { glowing: 1, pieceSide: 9 }
+            )
+            geometry.at(
+                doorX - 0.62,
+                0.05,
+                0.17,
+                -PI * 0.62,
+                (geometry) => geometry.box(
+                    0,
+                    0,
+                    -0.025,
+                    1.18,
+                    2.08,
+                    0.025,
+                    { all: "wood", pz: "kd_a", nz: "kd_a" },
+                    { wholeTextureOn: ["pz", "nz"] }
+                )
+            )
+            geometry.box(doorX - 0.56, 0.05, 0.3, doorX - 0.3, 0.2, 0.52, "brick", { meters: 0.6 })
+        },
+        { lightPoint: [doorX, 1, 1.2] }
+    )
+    scene.addFlickeringLamp(
+        doorX,
+        1.3,
+        1.1,
+        [1, 0.74, 0.42],
+        6.5,
+        2.4,
+        () => isHouseMove() ? 0.96 + 0.04 * Math.sin(Game.time * 9) : 0,
+        { withShadows: 0 }
+    )
+    scene.halo(doorX, 1.3, 0.5, 2.2, [0.3, 0.2, 0.09], isHouseMove)
+}
+
+/// The window on the first floor lights up only when someone lives there.
+function lightDorotkaPanes(scene) {
+    scene.propItem(model(
+        "lightDorotkaPanes"
+    ), { large: 1, condition: () => (State.flags.stageInBlockG or 0) > 0 })
+    scene.propItem(model(
+        "lightDorotkaPanes-2"
+    ), { large: 1, condition: () => not ((State.flags.stageInBlockG or 0) > 0) })
+}
+
+/// The Żuk driver rubs his cold arms, and every dozen or so seconds waves a hand.
+function addZukDriver(scene, isHouseMove) {
+    let driverLines = Texts.wardrobeOnLanding.outsideBlockG.driverLines
+    let driver = scene.person("zukDriver", {
+        condition: isHouseMove,
+        action: successiveLines(Texts.wardrobeOnLanding.outsideBlockG.zukDriver, driverLines),
+    })
+    let previousUpdate = driver.update
+    driver.update = (dt, p) => {
+        previousUpdate.call(driver, dt, p)
+        if driver.talk > 0 {
+            driver.armPair = none
+        } else if Game.time % 14 > 11.5 {
+            driver.armPair = [
+                [0.05, -0.12],
+                [-2.5, -0.3 - Math.sin(Game.time * 9) * 0.3, 0.2]
+            ]
+        } else {
+            driver.armPair = [
+                [-0.55 + Math.sin(Game.time * 8) * 0.05, -1.55, -0.25],
+                [-0.55 - Math.sin(Game.time * 8) * 0.05, -1.55, 0.25]
+            ]
+        }
+    }
+}
+
+/// Things in the snow stop being in the way when they vanish.
+function blockBelongingsInSnow(scene, geometry, isHouseMove, zukX, zukZ) {
+    let belongingsObstacles = []
+    let blockOff = (..frameBorder) => {
+        geometry.solid(..frameBorder)
+        let obstacle = geometry.obstacles[geometry.obstacles.length - 1]
+        obstacle.Y = [obstacle.y0, obstacle.y1]
+        belongingsObstacles.push(obstacle)
+    }
+    blockOff(zukX - 0.95, zukZ - 2.25, zukX + 0.95, zukZ + 2.1, 0, 2.2)
+    blockOff(-77.2, 2.3, -76.8, 2.7, 0, 0.9)
+    blockOff(-77.7, 3.0, -77.3, 3.4, 0, 0.9)
+    blockOff(-80.4, 1.52, -79.5, 1.98, 0, 0.9)
+    blockOff(-79.8, 2.4, -79.3, 2.8, 0, 0.7)
+    blockOff(-76.9, 1.45, -76.6, 1.75, 0, 1.3)
+    blockOff(-76.8, 3.1, -76.4, 3.5, 0, 0.6)
+    blockOff(-77.25, 3.7, -76.55, 3.8, 0, 0.5)
+    belongingsObstacles.forEach((obstacle) => {
+        obstacle.y0 = 90
+        obstacle.y1 = 91
+    })
+    scene.propItem(
+        () => {},
+        {
+            large: 1,
+            y: -50,
+            refresh: () => {
+                let isLyingDown = isHouseMove()
+                if isLyingDown == Cabinet.areBelongingsOut { return }
+                Cabinet.areBelongingsOut = isLyingDown
+                for obstacle in belongingsObstacles {
+                    obstacle.y0 = isLyingDown ? obstacle.Y[0] : 90
+                    obstacle.y1 = isLyingDown ? obstacle.Y[1] : 91
+                }
+            },
+        }
+    )
+}
+
+/// Chairs, a rug, an aquarium on a chest of drawers, cartons and a picture, waiting in the snow to be carried in.
+function placeBelongingsInSnow(scene, isHouseMove, addThing) {
+    addThing(
+        (geometry, putUp) => {
+            geometry.at(-77.0, 0, 2.5, -0.5, (b) => Props.chair(b))
+            geometry.at(-77.5, 0, 3.2, 2.5, (b) => Props.chair(b))
+            geometry.at(-77.02, 0.47, 2.5, -0.4, (geometry) => {
+                geometry.box(-0.19, 0, -0.17, 0.19, 0.22, 0.17, "blanket", { meters: 0.5 })
+                geometry.at(0, 0.02, 0, 0, (b) => Props.fern(b, 0.1, 0.75))
+            })
+            geometry.at(-79.95, 0, 1.75, 0.25, (geometry) => {
+                geometry.box(-0.42, 0, -0.2, 0.42, 0.5, 0.2, "gloss", { meters: 1 })
+                geometry.at(0, 0.5, 0, 0, (b) => Furnishings.aquarium(b, 1))
+            })
+            geometry.at(
+                -80.2,
+                0.13,
+                3.1,
+                1.5,
+                (b) => cylinder(
+                    b,
+                    [-1.0, 0, 0],
+                    [1.0, 0, 0],
+                    0.13,
+                    "carpet",
+                    { sides: 9, lid: "wool", capBaseTint: [0.5, 0.3, 0.25] }
+                )
+            )
+            putUp("lampS", -76.75, 0, 1.6, 0)
+            geometry.at(
+                -79.55,
+                0,
+                2.6,
+                0.5,
+                (geometry) => geometry.box(-0.25, 0, -0.2, 0.25, 0.4, 0.2, "cartons", {
+                    uv: PaintedLabels.carton(2),
+                })
+            )
+            geometry.at(
+                -79.5,
+                0.4,
+                2.62,
+                0.2,
+                (geometry) => geometry.box(-0.2, 0, -0.16, 0.2, 0.28, 0.16, "carton", {
+                    wholeTexture: 1,
+                    color: [1.1, 1.06, 1],
+                })
+            )
+            putUp("suitcase", -76.6, 0, 3.3, 1.1, [0.45, 0.3, 0.2])
+            geometry.at(-76.9, 0, 3.75, 0.2, (geometry) => {
+                geometry.box(-0.35, 0, -0.02, 0.35, 0.5, 0.02, "obrazM", { wholeTexture: 1 })
+            })
+            geometry.quad(
+                [-79.2, 1.02, 0.17],
+                [-78.92, 1.02, 0.17],
+                [-78.92, 1.36, 0.17],
+                [-79.2, 1.36, 0.17],
+                "sf_kart",
+                {
+                    ..front2(0),
+                }
+            )
+        },
+        { lightPoint: [-78.2, 0.8, 2.4] }
+    )
+    scene.addFlickeringLamp(
+        -79.95,
+        0.85,
+        2.2,
+        [0.45, 0.75, 1],
+        2.6,
+        1.2,
+        () => isHouseMove() ? 1 : 0,
+        {
+            withShadows: 0,
+        }
+    )
+    scene.spot("paprotkaWKocu", null, { condition: isHouseMove })
+    scene.spot("akwariumNaSniegu", null, { condition: isHouseMove })
+    scene.spot("carpet", null, { condition: isHouseMove })
+    scene.spot("chairs", null, { condition: isHouseMove })
+    scene.spot("image", null, { condition: isHouseMove })
+    scene.spot("zukZPlandeka", null, { condition: isHouseMove })
+}
+
+// ---------- outside the block ----------
+/// Outside block G: the open stairwell, the Żuk with hazards on and belongings in the snow.
+appendToScene("yard", (scene, geometry) => {
+    let doorX = -78.5
+    let isHouseMove = () => Cabinet.isWardrobeTime() and not State.flags.wardrobeCompleted
+    /// A thing visible only at the time of the house move; lightPoint says where to compute the light, and the solid is moved back by that much.
+    let addThing = (construct, { lightPoint = [0, 0, 0], ..options } = {}) => {
+        let [x, y, z] = lightPoint
+        return scene.propItem(
+            (b) => b.at(-x, -y, -z, 0, (b) => construct(b, placer(b))),
+            {
+                large: 1,
+                condition: isHouseMove,
+                x,
+                y,
+                z,
+                ..options,
+            }
+        )
+    }
+    scene.spawnPoints.stairwellG = [doorX, 0, 1.7, PI]
+    addBlockGEntrance(scene, doorX)
+    openBlockGDoor(scene, doorX, isHouseMove, addThing)
+    addCarrierShadow(doorX, addThing)
+    let zukX = -75.7
+    let zukZ = 6.35
+    placeZukOutsideBlock(scene, isHouseMove, addThing, zukX, zukZ)
+    placeBelongingsInSnow(scene, isHouseMove, addThing)
+    addZukDriver(scene, isHouseMove)
+    blockBelongingsInSnow(scene, geometry, isHouseMove, zukX, zukZ)
+    lightDorotkaPanes(scene)
+})
+
+// ---------- sounds ----------
+{
+    let isWardrobeOnWay = () => Cabinet.setting() < 8
+    let isAtEntrance = () => not State.flags.stageInBlockG
+    let isSupper = () => State.flags.stageInBlockG == 2
+    SOURCES.stairwellG = [
+        { position: [1.3, 5, 5], range: 4.4, volume: 0.12, mainsPowered: 1, loops: [["bulb", 1]] },
+        {
+            position: [1.3, 2, 5.6],
+            range: 7,
+            volume: 0.5,
+            reverbStrength: 1.2,
+            condition: isAtEntrance,
+            what: [16, 34],
+            noises: [
+                ["horn", 0.35, { tempo: [0.9, 1] }],
+                ["wind_whistle", 0.3, { length: [2, 4], fadeInTime: 0.8, decaying: 1.2 }]
+            ],
+        },
+        {
+            livePosition: () => [
+                Cabinet.manWithBucket.x,
+                Cabinet.manWithBucket.y + 0.4,
+                Cabinet.manWithBucket.z
+            ],
+            range: 5,
+            volume: 0.55,
+            condition: isAtEntrance,
+            what: [5, 14],
+            noises: [
+                ["splash", 0.5],
+                ["kaszel_m", 0.35],
+                ["step_concrete", 0.4, { timesCount: [2, 4], from: [0.4, 0.6] }]
+            ],
+        },
+        {
+            livePosition: () => [Cabinet.Z.x, Cabinet.Z.y + 1, Cabinet.Z.z],
+            range: 5,
+            volume: 0.5,
+            condition: () => State.flags.stageInBlockG != 2,
+            what: [8, 20],
+            noises: [
+                ["plates", 0.3],
+                ["glassCup", 0.4],
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 226, 4, 0.5)
+            ],
+        },
+        {
+            livePosition: () => [Cabinet.I.x, Cabinet.I.y + 1.2, Cabinet.I.z],
+            range: 5,
+            volume: 0.5,
+            condition: () => State.flags.stageInBlockG != 2,
+            what: [9, 22],
+            noises: [
+                ["skrzyp_metal", 0.25, { tempo: [1.5, 1.8] }],
+                ["paper", 0.35],
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 138, 6, 0.5)
+            ],
+        },
+        {
+            livePosition: () => [Cabinet.G.x, Cabinet.G.y + 1.3, Cabinet.G.z],
+            range: 5,
+            volume: 0.5,
+            condition: () => State.flags.stageInBlockG != 2,
+            what: [10, 24],
+            noises: [
+                ["breath", 0.5, { tempo: [0.8, 0.9] }],
+                ["ubranie", 0.5],
+                ["kaszel_m", 0.4, { tempo: [0.85, 0.92] }]
+            ],
+        },
+        // Dorotka sits in the wardrobe and breathes
+        {
+            livePosition: () => {
+                let position = Cabinet.position or Cabinet.positions[Cabinet.setting()]
+                return [position.x, position.y, position.z]
+            },
+            range: 2.6,
+            volume: 0.5,
+            condition: () => isWardrobeOnWay() and not State.flags.dorotkaInWardrobe and not Cabinet.on,
+            what: [11, 26],
+            noises: [
+                ["breath", 0.35, { tempo: [1.25, 1.4] }],
+                ["skrobanie", 0.2, { length: [0.3, 0.6] }],
+                ["ubranie", 0.3, { tempo: [1.2, 1.4] }]
+            ],
+        },
+        {
+            position: [1.3, 7.6, 3],
+            range: 9,
+            volume: 0.6,
+            onlyFromAfar: 1,
+            masonry: 1400,
+            reverbStrength: 1.5,
+            what: [20, 50],
+            noises: [
+                ["drzwi_zam", 0.7],
+                ["step_concrete", 0.7, { timesCount: [4, 8], from: [0.42, 0.54] }],
+                ["smiech_k", 0.5]
+            ],
+        },
+        apartment(
+            -0.4,
+            0,
+            0.85,
+            ["porkLoin", "cookingPots", "talkScene", "television"],
+            { nr: 1, range: 4.2 }
+        ),
+        apartment(1.3, 0, -0.4, ["mortarBowl", "carol", "cookingPots", "carol"], { nr: 2, range: 4.4 }),
+        apartment(3, 0, 0.85, ["kids", "laughter", "gramophone"], { nr: 3, range: 4.2 }),
+        apartment(-0.4, 1, 0.85, ["quarrel", "cookingPots", "laughter", "phone"], { nr: 4, range: 4.4 }),
+        apartment(1.3, 1, -0.4, ["silence", "piano", "silence"], { nr: 5, range: 4, intermission: 9 })
+    ]
+    SOURCES.houseMove = [
+        { position: Cabinet.BULB, range: 5, volume: 0.2, mainsPowered: 1, loops: [["bulb", 1]] },
+        {
+            position: [1.24, 0.9, 2.4],
+            range: 4.4,
+            volume: 0.45,
+            constant: 1,
+            function what(moment, emitter) {
+                SoundPlayer.playSound("droplet", {
+                    moment: moment,
+                    exit: emitter.exit,
+                    volume: 0.5,
+                    tempo: Sound.randomly(0.95, 1.05),
+                })
+                return 2.6
+            },
+        },
+        { position: [3.7, 1.2, 5.8], range: 5, volume: 0.2, loops: [["wind_gap", 1, { tempo: 0.85 }]] },
+        {
+            position: [4.9, 0.4, 5.6],
+            range: 4,
+            volume: 0.4,
+            what: [14, 34],
+            noises: [["radiator", 0.6], ["rury_bulgot", 0.5]],
+        },
+        // the family waits beyond the threshold until Tomek calls
+        {
+            position: [0, 1.2, 0.85],
+            range: 6,
+            volume: 0.7,
+            masonry: 900,
+            condition: isAtEntrance,
+            what: [4, 11],
+            noises: [
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 112, 5, 0.6),
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 218, 6, 0.6),
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 190, 4, 0.6),
+                ["kaszel_m", 0.5],
+                ["dog_m", 0.4],
+                ["step_concrete", 0.5, { timesCount: [2, 4], from: [0.3, 0.6] }]
+            ],
+        },
+        {
+            position: [4.65, 0.8, 3.3],
+            range: 6.5,
+            volume: 0.6,
+            condition: isSupper,
+            what: [1.2, 4],
+            noises: [
+                ["sztucce", 0.4],
+                ["plates", 0.3],
+                ["glassCup", 0.35],
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 112, 5, 0.5),
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 218, 6, 0.5),
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 94, 4, 0.5),
+                (moment, emitter, recordings) => recordings.isChattering(moment, emitter.exit, 226, 5, 0.5),
+                ["smiech_m", 0.35],
+                ["smiech_k", 0.4]
+            ],
+        },
+        {
+            position: [1.24, 0.5, -2.06],
+            range: 4.6,
+            volume: 0.5,
+            condition: () => (State.flags.stageInBlockG or 0) > 0,
+            what: [5, 15],
+            noises: [["splash", 0.6], ["droplet", 0.5, { timesCount: [1, 3] }]],
+        },
+        {
+            position: [3, 2.8, 1],
+            range: 8,
+            volume: 0.5,
+            masonry: 500,
+            onlyFromAfar: 1,
+            what: [18, 44],
+            noises: [["kroki_gora", 0.6], ["mebel_gora", 0.4]],
+        },
+        apartment(
+            6.6,
+            0,
+            2.4,
+            ["television", "carol", "laughter", "cookingPots"],
+            { nr: 9, range: 4.4, masonry: 600 }
+        )
+    ]
+    SOURCES.yard.push(
+        {
+            position: [-78.5, 1.4, 0.4],
+            range: 13,
+            volume: 0.8,
+            condition: () => Cabinet.isWardrobeTime() and not State.flags.wardrobeCompleted,
+            what: [4, 10],
+            noises: [
+                (moment, emitter, recordings) => {
+                    recordings.isChattering(moment, emitter.exit, 112, 1, 0.8)
+                    recordings.isChattering(moment + 0.45, emitter.exit, 94, 1, 0.8)
+                    return recordings.isChattering(moment + 0.9, emitter.exit, 112, 2, 1)
+                },
+                ["mebel_gora", 0.5, { tempo: [1, 1.2] }],
+                ["stuk_tepy", 0.7],
+                ["smiech_k", 0.4],
+                ["skrzyp_drewno", 0.6]
+            ],
+        },
+        {
+            position: [-75.7, 1.2, 7.8],
+            range: 15,
+            volume: 0.6,
+            condition: () => Cabinet.isWardrobeTime() and not State.flags.wardrobeCompleted,
+            what: [18, 40],
+            noises: [["horn", 0.4, { tempo: [0.9, 1] }]],
+        }
+    )
+    Object.assign(Sound.PLACE_AMBIENCES, {
+        stairwellG: { stairwell_amb: 0.24, wind: [0.06, 440] },
+        houseMove: { home_amb: 0.16, wind: [0.06, 380] },
+    })
+    Object.assign(Sound.PLACE_REVERBS, { stairwellG: ["stairwell", 0.5], houseMove: ["stairwell", 0.42] })
+    Object.assign(Sound.PLACE_PRELOADS, {
+        stairwellG: ["step_concrete", "brama_blok", "stuk_tepy", "skrzyp_drewno", "mebel_gora", "puk_metal"],
+        houseMove: ["step_lino", "step_wood", "plates", "sztucce"],
+    })
+    Object.assign(SoundSources.PAUSE, { stairwellG: [1, 4], houseMove: [2, 6] })
+    Object.assign(SoundSources.power, { stairwellG: 2.4, houseMove: 2.4 })
+    wrap Sound.door(whereFrom, whereTo) {
+        if self.on and
+            (
+                (whereFrom == "yard" and whereTo == "stairwellG") or
+                    (whereFrom == "stairwellG" and whereTo == "yard")
+            ) {
+            let moment = self.timeNow
+            let randomHeight = self.randomly
+            play("doorHandle", 0.4, { moment: moment, tempo: 0.82 })
+            play("brama_blok", 0.8, { moment: moment + 0.12, tempo: randomHeight(0.9, 1) })
+            return
+        }
+        if self.on and whereFrom == "stairwellG" and whereTo == "houseMove" {
+            play("skrzyp_drewno", 0.5, { tempo: 0.8 })
+            return
+        }
+        return next(whereFrom, whereTo)
+    }
+}

@@ -1,0 +1,1030 @@
+// The game state (State, freshState), playing a conversation from a list of lines (dialogue), activities from the main story (Actions),
+// incidents that depend on the player's position (story) and apparitions. State.stage: 0 waking up, 1 poppy seed and kompot, 1.5 sled and chain, 2 tablecloth, 3 the first star
+// (the Volga), 4 power cut, 5 Christmas Eve supper, 5.5 pasterka for children, 6 midnight, 7 the morning of Christmas Day.
+let State = null
+/// Apparitions: ten are drawn per game from the whole list (other modules add their own to it), each at most once
+/// and at least a hundred seconds after the previous one. No captions, no sound accent, no trace in the journal. The game never
+/// confirms them.
+const APPARITIONS = [
+    "streetLamp",
+    "halfLanding",
+    "steps",
+    "ember",
+    "cough",
+    "przescieradlo",
+    "hustawka",
+    "phone",
+    "tv",
+    "chair",
+    "tickSound"
+]
+/// The field l is the apparitions that can still happen, t is the game time at the moment of the last one. They go into the save.
+const drawVisions = () => ({
+    l: APPARITIONS.slice().sort(() => Math.random() - 0.5).slice(0, 10),
+    t: 0,
+})
+/// A clean state for the start of a new game. This is exactly what goes into the save, so the names of these fields must not
+/// be changed.
+const freshState = () => ({
+    version: SAVE_VERSION,
+    stage: 0,
+    flags: {},
+    stuff: {},
+    bottleCaps: [],
+    zlotys: 0,
+    scene: "house",
+    time: 0,
+    hallucinations: drawVisions(),
+    incidents: {},
+})
+State = freshState()
+
+/// Voice pitch in hertz for the mumbling with captions; other modules add their characters here.
+const VOICE_PITCH = {
+    Mama: 235,
+    Tomek: 300,
+    Tata: 118,
+    "Pani Halinka": 205,
+    "Pan Rysiek": 128,
+    "Pan Mietek": 104,
+    "Pani Jadzia": 225,
+    Gruby: 265,
+    Aneta: 320,
+    Aśka: 250,
+    Beata: 275,
+    "Głos z wołgi": 62,
+    "W słuchawce": 92,
+    Karp: 84,
+    "Pani w kolejce": 210,
+    "Pan w kolejce": 112,
+    "Pani w chustce": 190,
+    "Pani z siatką": 200,
+}
+/// Whose face appears by the bubble: the name from the conversation and the look from the PEOPLE list.
+const FACES = {
+    Mama: "mum",
+    Tata: "dad",
+    "Pani Halinka": "halina",
+    "Pan Rysiek": "rysiek",
+    "Pan Mietek": "mietek",
+    "Pani Jadzia": "jadzia",
+    Gruby: "fatOne",
+    Aneta: "aneta",
+    Aśka: "aska",
+    Beata: "beata",
+    "Pani w kolejce": "woman1",
+    "Pan w kolejce": "fellow",
+    "Pani w chustce": "woman2",
+    "Pani z siatką": "woman2",
+}
+/// Descriptions of all the bottle caps; number 18 (g1) is from Gruby, 19 (w1) is the prize for winning the cap race.
+const CAP_DESCRIPTIONS = Texts.gameState.bottleCaps.descriptionsInTurn
+const CAP_COUNT = 25
+/// Which description goes to the successive caps from the yard; numbers 18 and 19 are taken by the two special caps.
+const FLAG_NUMBERS = [..Array(18).keys(), 20, 21, 22, 23, 24]
+
+// The stair timer doesn't switch the light off mid-sentence. One that is already dimming (time < 1.2) goes out in its own way.
+const lightStep = (scene, dt) => say.finishUp and scene.time > 1.2 ? 0 : dt
+/// A conversation: lines [who, what they say] one after another, with the camera on the speaker and the voices prepared three lines
+/// ahead.
+const dialog = task (..dialogueLines) => {
+    let previousTalk = TalkCamera.dialogueTexts
+    let previousNumber = TalkCamera.lineNumber
+    for let i = 0; i < dialogueLines.length; i += 1 {
+        TalkCamera.dialogueTexts = dialogueLines
+        TalkCamera.lineNumber = i
+        for line in dialogueLines.slice(i, i + 3) { AdultVoices.getReady(line[0], line[1]) }
+        wait for say(dialogueLines[i][0], dialogueLines[i][1])
+    }
+    TalkCamera.returnCamera(1)
+    TalkCamera.dialogueTexts = previousTalk and previousTalk != dialogueLines ? previousTalk : null
+    TalkCamera.lineNumber = previousNumber or 0
+}
+const setStage = (stage) => {
+    State.stage = stage
+    save()
+    refreshSheet(true)
+}
+const receiveThing = (thing, badgeLabel) => {
+    State.stuff[thing] = 1
+    Sound.takeIt()
+    if badgeLabel { badge(badgeLabel) }
+    save()
+    refreshSheet()
+}
+
+/// A streetlamp a bit to the side, about 22 metres from Tomek; a shadow will stand under it.
+function findStreetlampInRange(yard, player) {
+    let streetLamp =
+        yard.lamps.filter(([x, z]) => {
+            let distanceTo = distance(x - player.x, z - player.z)
+            return distanceTo > 11 and distanceTo < 40 and angleTo(x, z) < 0.62
+        }).sort(
+            (firstOne, secondOne) => (
+                Math.abs(angleTo(..firstOne) - 0.3) +
+                Math.abs(distance(firstOne[0] - player.x, firstOne[1] - player.z) - 22) * 0.02 -
+                Math.abs(angleTo(..secondOne) - 0.3) -
+                Math.abs(distance(secondOne[0] - player.x, secondOne[1] - player.z) - 22) * 0.02
+            )
+        )[0]
+    return streetLamp
+}
+
+/// What happens after pressing E at places and people of the main story. The conversations themselves are in
+/// data/talks/gameState.json.
+const Actions = {
+    task start() {
+        wait for actOut(Talks.gameState.start)
+    },
+    task mum() {
+        wait for actOut(Talks.gameState.mum, {
+            givesEnvelope: () => Actions.letterEnvelope(),
+            isMumInRoom: () => Game.scene.mum2,
+            mumTurnsToWindow: task () => {
+                let mum = Game.scene.mum2
+                mum.look = false
+                mum.looksAtTomek = 0
+                Game.lock += 1
+                mum.yaw = ((mum.yaw + PI * 5) % FULL_TURN) - PI
+                for i in 0..16 {
+                    mum.yaw *= 0.8
+                    wait 0.04
+                }
+                mum.yaw = 0
+            },
+            mumLooksAgain: () => {
+                Game.scene.mum2.look = true
+            },
+        })
+    },
+    task key() {
+        wait for actOut(Talks.gameState.key)
+    },
+    task cupboard() {
+        wait for actOut(Talks.gameState.cupboard)
+    },
+    task phone() {
+        wait for actOut(Talks.gameState.phone)
+    },
+    task clock() {
+        wait for actOut(Talks.gameState.clock)
+    },
+    task windowPane() {
+        wait for actOut(Talks.gameState.windowPane, {
+            isThereSound: () => Sound.on,
+        })
+    },
+    task table() {
+        let { flags } = State
+        wait for actOut(Talks.gameState.table, {
+            rememberHay: () => {
+                flags.hayUnderTablecloth = flags.hayUnderTablecloth or 1
+            },
+            sitDownToSupper: () => Actions.finale(),
+            candleSmoke: () => {
+                Incidents.releaseSmoke(1.85, 0.62, 5.6, {
+                    sizing: 0.06,
+                    increment: 0.4,
+                    brightness: 0.07,
+                    lifetime: 1.2,
+                    motion: [0, 0.05, -0.5],
+                })
+            },
+        })
+    },
+    task carp() {
+        if State.stage < 6 {
+            Sound.splash()
+            Game.carpTimeNo = (Game.carpTimeNo or 0) + 1
+            wait for say("", Texts.gameState.carp.linesInTurn[(Game.carpTimeNo - 1) % 3])
+            return
+        }
+        wait for Actions.end()
+    },
+    task goOut() {
+        wait for actOut(Talks.gameState.goOut)
+    },
+    // stairwell
+    task machine() {
+        Sound.click()
+        SceneList.stairwell.time = 45
+    },
+    task toHome() {
+        wait for goToScene("house", "door", "door")
+        if State.stage == 2 and not State.flags.answeredDadPhone { Game.isRinging = 0 }
+        if State.stage == 5 { refreshSheet(true) }
+    },
+    task toHalina() {
+        wait for actOut(Talks.gameState.toHalina)
+    },
+    task toBasement() {
+        wait for actOut(Talks.gameState.toBasement, {
+            lightTheTorch: () => Torch.lightUp(),
+        })
+    },
+    task toDryingRoom() {
+        wait for actOut(Talks.gameState.toDryingRoom)
+    },
+    task toOutside() {
+        wait for actOut(Talks.gameState.toOutside)
+    },
+    task fromOutdoors() {
+        wait for actOut(Talks.gameState.fromOutdoors)
+    },
+    task toShop() {
+        wait for actOut(Talks.gameState.toShop)
+    },
+    // people
+    task rysiek() {
+        wait for actOut(Talks.gameState.rysiek, {
+            saysGoodbyeLine: () => say(
+                "Pan Rysiek",
+                Texts.gameState.rysiek.atParting[(Game.alternateRysiek = (Game.alternateRysiek or 0) ^ 1)]
+            ),
+        })
+    },
+    task jadzia() {
+        wait for actOut(Talks.gameState.jadzia)
+    },
+    /// Three people in the queue at the shop (0 a woman, 1 a man, 2 a woman in a headscarf); each has a few lines that they say in turn.
+    task queue(whoFromQueue) {
+        let lady = Texts.gameState.queue.ladyInQueue
+        let pan = Texts.gameState.queue.manInQueue
+        let ladyInHeadscarf = Texts.gameState.queue.ladyInHeadscarf
+        let timesSpoken = (Game.queueLines = Game.queueLines or [0, 0, 0])
+        let dialogueLines =
+            [
+                [
+                    Texts.gameState.queue.forSourCream,
+                    [
+                        [ladyInHeadscarf, Texts.gameState.queue.handbagOnGround],
+                        [lady, Texts.gameState.queue.mineRanOffInJanuary],
+                        Texts.gameState.queue.handbagStands
+                    ],
+                    Texts.gameState.queue.dreamtOfTeeth
+                ],
+                [
+                    Texts.gameState.queue.carpLeftovers,
+                    [
+                        [lady, Texts.gameState.queue.kaszpirowskiBrotherInLaw],
+                        [pan, Texts.gameState.queue.kaszpirowskiTv]
+                    ],
+                    [
+                        [pan, Texts.gameState.queue.hundredMillion],
+                        [ladyInHeadscarf, Texts.gameState.queue.onlyBorrows],
+                        Texts.gameState.queue.noChange
+                    ],
+                    [
+                        [pan, Texts.gameState.queue.drawAtHome],
+                        [lady, Texts.gameState.queue.whoIsBoss],
+                        [pan, Texts.gameState.queue.wifeIsBoss]
+                    ],
+                    Texts.gameState.queue.whyQueue
+                ],
+                [
+                    Texts.gameState.queue.grandpaLetOthersPass,
+                    [
+                        [ladyInHeadscarf, Texts.gameState.queue.howManyAtTable],
+                        Texts.gameState.queue.threeOfUs,
+                        [ladyInHeadscarf, Texts.gameState.queue.mustBeEven],
+                        Texts.gameState.queue.whatIfSomeoneJoins,
+                        [ladyInHeadscarf, Texts.gameState.queue.dependsWho]
+                    ],
+                    Texts.gameState.queue.toEvenNumber
+                ]
+            ][whoFromQueue]
+        let line = dialogueLines[timesSpoken[whoFromQueue]++ % dialogueLines.length]
+        if whoFromQueue == 2 and Array.isArray(line) { State.flags.knowsAboutEvenNumber = 1 }
+        if Array.isArray(line) {
+            wait for dialog(..line)
+        } else {
+            wait for say([lady, pan, ladyInHeadscarf][whoFromQueue], line)
+        }
+    },
+    task passersby() {
+        wait for actOut(Talks.gameState.passersby)
+    },
+    task halina() {
+        let { stuff, flags } = State
+        wait for actOut(Talks.gameState.halina, {
+            rememberHalinkaAdvice: () => {
+                stuff.redRibbon = (flags.noLeavingTable = (flags.knowsGodsHour = 1))
+            },
+        })
+    },
+    task youngsters(child) {
+        let { flags } = State
+        wait for actOut(Talks.gameState.youngsters, {
+            saysEveryTime: () => say(
+                child,
+                child == "Gruby"
+                    ? flags.volgaHasLeft
+                        ? Texts.gameState.youngsters.volgaHasLeft
+                        : Texts.gameState.youngsters.volgaStands
+                    : Texts.gameState.youngsters.anetaInTurn[(
+                        Game.alternateAneta = (Game.alternateAneta or 0) ^ 1
+                    )]
+            ),
+        })
+    },
+    task mietek() {
+        wait for actOut(Talks.gameState.mietek, {
+            tellsAboutBench: () => actOut(Talks.gameState.mietekGoesOn.aboutBenchAndFuneral, {
+                isOddTime: (Game.mietekCounter = (Game.mietekCounter or 0) + 1) % 2,
+            }),
+        })
+    },
+    // basement
+    task cellar() {
+        wait for actOut(Talks.gameState.cellar, {
+            openWayToStorage: () => {
+                let basement = SceneList.basement
+                let number = basement.builder.obstacles.indexOf(basement.gatewaySalt)
+                if number >= 0 { basement.builder.obstacles.splice(number, 1) }
+            },
+        })
+    },
+    task kompot() {
+        wait for actOut(Talks.gameState.kompot, {
+            lightGoesOut: () => Actions.smoke(),
+        })
+    },
+    task tin() {
+        wait for actOut(Talks.gameState.tin, {
+            lightGoesOut: () => Actions.smoke(),
+        })
+    },
+    task smoke() {
+        let basement = SceneList.basement
+        wait for actOut(Talks.gameState.lightGoesOut, {
+            turnOffLight: () => {
+                basement.lampBrightness = 0
+                Game.blink = 0.5
+            },
+        })
+    },
+    task fromBasement() {
+        wait for actOut(Talks.gameState.fromBasement)
+    },
+    // drying room
+    task fromDryingRoom() {
+        wait for actOut(Talks.gameState.fromDryingRoom)
+    },
+    /// Aśka and Beata's séance in the drying room: the saucer spells out a word from the letters by itself.
+    task showing() {
+        let dryingRoom = SceneList.dryingRoom
+        let saucer = dryingRoom.saucer
+        if State.flags.dryingRoomSeance { return }
+        if not State.flags.noHangingLaundry {
+            wait for actOut(Talks.gameState.showing.aboutLaundryOnChristmasEve)
+        }
+        wait for actOut(Talks.gameState.showing.inviteToTable)
+        let choice = wait for ask(Talks.gameState.showing.areYouSitting)
+        if choice == 1 {
+            wait for actOut(Talks.gameState.showing.sayWhereTablecloth)
+            return
+        }
+        Game.lock += 1
+        Game.camera = { x: 6.6, y: 1.0, z: 4.55, yaw: PI, pitch: -0.62, handheld: 1 }
+        wait 0.7
+        let alphabet = Texts.gameState.showing.alphabet
+        /// Leads the saucer from letter to letter round a circle drawn on paper.
+        let spellWord = task (word) => {
+            for sign in word {
+                let angle = (alphabet.indexOf(sign) / alphabet.length) * FULL_TURN - PI / 2
+                let letterX = 6.6 + Math.cos(angle) * 0.29
+                let letterZ = 5.4 + Math.sin(angle) * 0.29
+                let originX = saucer.x
+                let originZ = saucer.z
+                play("skrobanie", 0.25, { tempo: 1.5, length: 0.55, decaying: 0.2 })
+                for let progress = 0; progress < 1; progress += 0.05 {
+                    saucer.x = lerp(originX, letterX, progress * progress * (3 - 2 * progress))
+                    saucer.z = lerp(originZ, letterZ, progress * progress * (3 - 2 * progress))
+                    wait 0.026
+                }
+                letter(sign)
+                wait 0.42
+            }
+            letter("")
+        }
+        wait for actOut(Talks.gameState.showing.summonSpirit)
+        wait 0.6
+        wait for spellWord(Texts.gameState.showing.saucerWord)
+        wait for actOut(Talks.gameState.showing.spiritAnswersPipes)
+        dryingRoom.lampBrightness = 0
+        wait for actOut(Talks.gameState.showing.candleGoesOut)
+        State.flags.dryingRoomSeance = 1
+        Sound.door()
+        Game.camera = null
+        Game.lock -= 1
+        wait 0.5
+        dryingRoom.lampBrightness = 0
+        save()
+    },
+    task tablecloth() {
+        wait for actOut(Talks.gameState.tablecloth)
+    },
+    task bottleCap(capNumber) {
+        wait for actOut(Talks.gameState.bottleCap, {
+            doIHaveItAlready: () => State.bottleCaps.includes(capNumber),
+            appendCap: () => {
+                State.bottleCaps.push(capNumber)
+            },
+            howManyIHave: () => State.bottleCaps.length,
+            totalNow: () => CAP_COUNT,
+            capDescription: () => (
+                capNumber == "g1"
+                    ? CAP_DESCRIPTIONS[18]
+                    : capNumber == "w1"
+                        ? CAP_DESCRIPTIONS[19]
+                        : CAP_DESCRIPTIONS[FLAG_NUMBERS[(
+                            State.bottleCaps.filter((k) => k != "g1" and k != "w1").length - 1
+                        ) %
+                            FLAG_NUMBERS.length]]
+            ),
+            isCompleteSet: () => State.bottleCaps.length == CAP_COUNT,
+        })
+    },
+    /// A black Volga pulls up in front of the block, a voice from inside asks the time, and right after it leaves the power goes out
+    /// on the whole estate.
+    task wolga() {
+        let yard = SceneList.yard
+        let wolga = yard.wolga
+        let player = Game.player
+        State.flags.volgaHasArrived = 1
+        Game.lock += 1
+        // the driver sits on the left, so the car approaches so that his window is on Tomek's side
+        let isFromYard = player.z > 9.9
+        let direction = isFromYard ? -1 : 1
+        let goalX = isFromYard ? clamp(player.x, -11, 11) : clamp(player.x, -1.6, 3)
+        let goalZ = isFromYard ? clamp(player.z, 12.5, 14.6) : clamp(player.z, 6.6, 8)
+        let haltX = goalX - 0.4 * direction
+        Object.assign(wolga, { visible: true, x: haltX - 46 * direction, z: 10.35, ry: (direction * PI) / 2 })
+        Sound.engine(7)
+        Sound.playSound("")
+        Sound.backdrop("k_wolga", { volume: 0.85, fadeInTime: 3 })
+        let tomekEyes = { x: player.x, y: player.y + 1.22, z: player.z, yaw: 0, pitch: 0, herring: wolga }
+        Game.camera = tomekEyes
+        // from far off only the lights are visible, the last metres are seen from behind Tomek's back
+        let pullUp = task (whereFrom, whereTo, seconds, braking) => {
+            let start = Game.time
+            for let progress = 0; progress < 1; {
+                wait 0.016
+                progress = Math.min(1, (Game.time - start) / seconds)
+                wolga.x = haltX - direction * lerp(whereFrom, whereTo, 1 - Math.pow(1 - progress, braking))
+            }
+        }
+        wait for pullUp(46, 15, 2.6, 1)
+        Object.assign(player, { x: goalX, z: goalZ })
+        let whichSide = isFromYard ? 1 : -1
+        wait for ((beforeTomek, whereFrom) => Sequences.shot("gameState-wolga", {
+            points: {
+                whereFrom: () => whereFrom,
+                beforeTomek: () => beforeTomek,
+                whereFrom2: () => [whereFrom[0], 0, whereFrom[2] - whichSide * 0.35],
+                goal: () => [goalX, 0, 0],
+            },
+            calls: {
+                step1: () => {
+                    Shots.z.finalTurn = isFromYard ? PI : 0
+                    beforeTomek = [goalX - direction * 1.2, 0.95, 10.35]
+                    whereFrom = Shots.freeFrame(
+                                        [
+                                            1.1,
+                                            -1.1,
+                                            0.6,
+                                            -0.6
+                                        ].map((sideways) => [goalX + sideways, 0.95, goalZ + whichSide * 2.3]),
+                                        beforeTomek
+                                    )
+                },
+                step2: task () => {
+                    wait for pullUp(15, 0, 2.9, 2)
+                },
+            },
+        }))()
+        wolga.x = haltX
+        Object.assign(tomekEyes, { x: goalX, z: goalZ, trackingAngle: isFromYard ? 0 : PI })
+        Game.camera = tomekEyes
+        wait for actOut(Talks.gameState.wolga.pullsUp)
+        let answers = [
+            Texts.gameState.wolga.replyHour,
+            State.flags.knowsGodsHour
+                ? Texts.gameState.wolga.replyGodsHour
+                : Texts.gameState.wolga.replyNoWatch,
+            Texts.gameState.wolga.replySilence
+        ]
+        let choice = wait for inquire("", Texts.gameState.wolga.question, answers)
+        if choice == 0 {
+            wait for actOut(Talks.gameState.wolga.replyHour)
+        } else if choice == 1 and State.flags.knowsGodsHour {
+            wait for actOut(Talks.gameState.wolga.replyGodsHour)
+        } else {
+            wait for actOut(Talks.gameState.wolga.replySilence)
+        }
+        Sound.engine(5)
+        // the farther the Volga, the quieter; the power will go out in complete silence
+        Sound.backdrop(null, { tail: 2.5 })
+        for let progress = 0; progress < 1; progress += 0.012 {
+            wolga.x = haltX + direction * progress * progress * 58
+            wait 0.016
+        }
+        wolga.visible = false
+        Game.camera = null
+        player.yaw = 0
+        player.pitch = 0
+        wait 0.5
+        // the whole estate from above: still lit, and then not
+        wait for Sequences.shot("gameState-wolga-2", {
+            talks: {
+                "gameState.wolga.estateGoesDark": {
+                    cameraOverEstate: () => Shots.cameraMoves.drive(
+                        [player.x + 7, 17, player.z + 23],
+                        [player.x - 6, 6, player.z - 12],
+                        3.6,
+                        { fov: 1 }
+                    ),
+                },
+            },
+        })
+        wait for actOut(Talks.gameState.wolga.sky)
+    },
+    /// The first star. When the power comes back, someone stands in the shadow by the blinking streetlamp for a moment.
+    task starShape() {
+        wait for actOut(Talks.gameState.starShape, {
+            powerReturnsFlickering: task () => {
+                let yard = SceneList.yard
+                let player = Game.player
+                let shadow = yard.shadow
+                let startPitch = player.pitch
+                Game.camera = {
+                    x: player.x,
+                    y: player.y + 1.22,
+                    z: player.z,
+                    yaw: player.yaw,
+                    pitch: startPitch,
+                    fov: 1.1,
+                }
+                for let i = 1; i <= 24; i += 1 {
+                    let progress = i / 24
+                    Game.camera.pitch = lerp(startPitch, 0.02, progress * progress * (3 - 2 * progress))
+                    wait 0.05
+                }
+                let streetLamp = findStreetlampInRange(yard, player)
+                setStage(5)
+                Sound.electricity(0)
+                if streetLamp {
+                    Object.assign(shadow, {
+                        x: streetLamp[0] + 0.7,
+                        y: 0,
+                        z: streetLamp[1] + 0.4,
+                        yaw: Math.atan2(player.x - streetLamp[0], player.z - streetLamp[1]),
+                        visible: 0,
+                        transparency: 0.85,
+                    })
+                    State.hallucinations.t = State.time
+                }
+                for [tension, howLongItLasts, whoStands] in [
+                    [0.4, 0.07, 0],
+                    [0.04, 0.3, 0],
+                    [0.7, 0.06, 0],
+                    [0.08, 0.16, 0],
+                    [1, 0.62, 3],
+                    [0.06, 0.16, 3],
+                    [0.5, 0.07, 0],
+                    [0.2, 0.1, 0]
+                ] {
+                    Game.forcedPower = tension
+                    if streetLamp { shadow.visible = whoStands }
+                    wait howLongItLasts
+                }
+            },
+            powerSteadyNow: () => {
+                Game.forcedPower = none
+            },
+        })
+    },
+    /// Christmas Eve supper: three short knocks, dad in the door, and after supper going out to pasterka.
+    task finale() {
+        let house = SceneList.house
+        let player = Game.player
+        let mum = house.mum2
+        let mumAtTable = { x: mum.x, yaw: 0, home: mum.home }
+        Game.lock += 1
+        wait for fadeOut(1)
+        house.laidTable = 1
+        house.figurineOnTable = 0
+        Object.assign(mum, { z: 4.4, yaw: 0, pose: "sits" })
+        Object.assign(player, { x: 1.85, y: 0, z: 5.72, yaw: 0.28, pitch: -0.22 })
+        wait for actOut(Talks.gameState.christmasEve.theySitDown)
+        wait for Sequences.shot("gameState-finale", {
+            calls: {
+                step1: () => {
+                    Sound.knockKnock()
+                },
+                step2: task () => {
+                    if Shots.cameraMoves.skipped { wait 1.6 }
+                },
+            },
+        })
+        wait for actOut(Talks.gameState.christmasEve.threeShort)
+        wait for fadeOut(1)
+        house.showDad = true
+        Object.assign(player, { x: 4.95, y: 0, z: 2.3, yaw: PI / 2, pitch: 0.06 })
+        Game.camera = { x: 4.95, y: 1.22, z: 2.3, yaw: PI / 2, pitch: 0.08 }
+        Sound.door()
+        Sound.backdrop("k_christmasEve", { fadeInTime: 2.5 })
+        wait for fadeOut(0)
+        /// A shot of the door where dad stands; meanwhile the conversation passed in goes on.
+        let greets = (talkScene) => Sequences.shot("gameState-finale-2", {
+            calls: {
+                step1: task () => {
+                    wait for talkScene()
+                },
+            },
+        })
+        wait for greets(task () => {
+            wait for actOut(Talks.gameState.christmasEve.dadEnters, {
+                mumGoesToHallway: () => Object.assign(mum, {
+                    x: 4.4,
+                    z: 1.95,
+                    yaw: PI / 2,
+                    home: PI / 2,
+                    pose: "standing",
+                }),
+            })
+        })
+        wait for fadeOut(1)
+        house.showDad = false
+        house.laidTable = 0
+        Object.assign(mum, {
+            x: mumAtTable.x,
+            z: 3.98,
+            yaw: mumAtTable.yaw,
+            home: mumAtTable.home,
+            pose: "standing",
+        })
+        wait for actOut(Talks.gameState.christmasEve.afterSupper)
+        Sound.backdrop(null, { tail: 5 })
+        State.stage = 5.5
+        Pasterka.start()
+        Game.lock -= 1
+        Sound.playSound("")
+        wait for goToScene("yard", "stairwell", "door")
+        Game.player.yaw = PI
+        wait for actOut(Talks.gameState.christmasEve.toPasterka)
+    },
+    /// Midnight in the bathroom: the carp says something, then the epilogue cards and the end credits.
+    task end() {
+        let house = SceneList.house
+        let flags = State.flags
+        if flags.warnedAboutAnimals {
+            let choice = wait for ask(Talks.gameState.end.shouldEnterBathroom)
+            if choice == 2 { return }
+            if choice == 1 { wait for actOut(Talks.gameState.end.coversEars) }
+        }
+        Game.lock += 1
+        Sound.click()
+        Game.inBathroom = 1
+        wait for actOut(Talks.gameState.end.carpSwimsUp)
+        house.carpSpeaks = 1
+        wait 1.6
+        house.carpSpeaks = 0
+        wait for actOut(Talks.gameState.end.carpSpeaks)
+        house.carpSpeaks = 1
+        wait 1.1
+        house.carpSpeaks = 0
+        for i in 0..3 {
+            play("droplet", 0.7, { tempo: 0.9 })
+            wait 0.62
+        }
+        wait for actOut(Talks.gameState.end.tapDrips)
+        wait for fadeOut(1)
+        Game.camera = null
+        Game.inBathroom = 0
+        Sound.playSound("carol")
+        wait for card([
+            Texts.gameState.epilogue.mumAsksAboutKompot,
+            Texts.gameState.epilogue.dadDidNotDrink,
+            ..flags.cigarettesForGrandpa ? Texts.gameState.epilogue.missingCigarette : []
+        ])
+        let settled = Notebook.count()
+        if flags.hasGrandpaNotebook and settled {
+            wait for card([
+                settled == 5
+                    ? Texts.gameState.epilogue.notebookWhole
+                    : insert(Texts.gameState.epilogue.notebookPart, { n: settled }),
+                ..flags.sB ? Texts.gameState.epilogue.halinkaWaltzes : []
+            ])
+        }
+        wait for actOut(Talks.gameState.end.epilogueChurch)
+        if flags.visitToWanda {
+            wait for card([
+                Texts.gameState.epilogue.glovesReturned,
+                flags.invitedWanda
+                    ? Texts.gameState.epilogue.gingerbreadAtWanda
+                    : Texts.gameState.epilogue.grubyAboutWoman
+            ])
+        }
+        wait for actOut(Talks.gameState.end.epilogueFigurine)
+        Game.lock -= 1
+        endCredits()
+    },
+    /// Dad at home speaks only in skits: pressing E by him does nothing.
+    task dad() {},
+}
+
+/// The ticking of the wound clock and the phone that rings every five seconds until Tomek answers.
+function watchClockAndPhoneAtHome(dt, scene, player, flags) {
+    if scene.id == "house" {
+        Game.toFullSecond = (Game.toFullSecond or 0) + dt
+        if flags.woundClock and Game.toFullSecond > 1 {
+            Game.toFullSecond = 0
+            Game.tickOrTock = not Game.tickOrTock
+            let distanceTo = distance(player.x - 1.55, player.z - 3.1)
+            if distanceTo < 5 { Sound.tickSound(Game.tickOrTock) }
+        }
+        if State.stage == 2 and not flags.answeredDadPhone {
+            Game.isRinging = (Game.isRinging == none ? 0 : Game.isRinging) - dt
+            if Game.isRinging <= 0 {
+                Game.isRinging = 5
+                Sound.doorbell()
+            }
+        }
+    }
+}
+
+/// The timer switches off the light on the stairs; the first few times the game hints at the switch and the torch.
+function watchStairwellLight(dt, scene) {
+    if scene.id == "stairwell" {
+        scene.time = (scene.time == none ? 40 : scene.time) - lightStep(scene, dt)
+        let brightness = scene.time > 0 ? 1 : 0
+        if scene.time > 0 and scene.time < 1.2 { brightness = Math.random() < 0.5 ? 1 : 0.2 }
+        if brightness == 0 and scene.lampBrightness > 0.1 {
+            Sound.click()
+            glimpseSomewhere("halfLanding")
+            if not State.flags.timerTurnedOffLight and not Game.menu {
+                State.flags.timerTurnedOffLight = 1
+                subtitle(Texts.gameState.hints.timerTurnedOff, 6)
+            } else if not Game.menu and
+                State.stuff.torch and
+                State.stuff.battery and
+                not Game.flash and
+                (State.flags.torchHints or 0) < 2 {
+                State.flags.torchHints = (State.flags.torchHints or 0) + 1
+                subtitle(
+                    forTouch ? Texts.gameState.hints.haveTorchTouch : Texts.gameState.hints.haveTorchKey,
+                    5
+                )
+            }
+        }
+        scene.lampBrightness = brightness
+    }
+}
+
+/// The Volga drives away when you approach it, comes back at dusk, and with the estate dark Tomek looks for the first star in the sky.
+function watchVolgaAndStar(dt, scene, player, flags) {
+    if scene.id == "yard" and not Game.menu {
+        let wolga = scene.wolga
+        if State.stage >= 1 and
+            State.stage < 2 and
+            wolga.visible and
+            not flags.volgaHasLeft and
+            not scene.drivingAway and
+            distance(player.x - wolga.x, player.z - wolga.z) < 15 {
+            scene.drivingAway = 0.01
+            Sound.engine(6)
+        }
+        if scene.drivingAway {
+            scene.drivingAway += dt
+            let rideTime = scene.drivingAway
+            wolga.ry = lerp(PI * 0.75, -PI / 2 + FULL_TURN, clamp(rideTime / 2.2, 0, 1))
+            wolga.x += Math.sin(wolga.ry) * dt * clamp(rideTime * 4, 0, 15)
+            wolga.z +=
+                Math.cos(wolga.ry) *
+                dt *
+                clamp(rideTime * 4, 0, 15) *
+                (wolga.z > 47.5 and Math.cos(wolga.ry) > 0 ? 0 : 1)
+            if wolga.z < 44 { wolga.z += dt * 3 }
+            if rideTime > 7 {
+                scene.drivingAway = 0
+                wolga.visible = false
+                flags.volgaHasLeft = 1
+                save()
+            }
+        }
+        if State.stage == 3 and not flags.volgaHasArrived and not Game.lock {
+            scene.stage3Time = (scene.stage3Time or 0) + dt
+            if player.z > 57 or player.x < -41 {
+                if scene.stage3Time > 45 {
+                    scene.stage3Time = 30
+                    subtitle(Texts.gameState.hints.returnToStairwell, 5)
+                }
+            } else if (
+                player.z > 14.5 and scene.stage3Time > (flags.saidByeToMietek ? 5 : 15) and player.z < 45
+            ) or
+                // you can stand by the stairwell only in the gap between the parked cars
+                (scene.stage3Time > 24 and (player.z > 9.9 or Math.abs(player.x - 0.7) < 7)) {
+                Actions.wolga().catch(console.error)
+            }
+        }
+        if State.stage == 4 and not flags.firstStar and not Game.lock {
+            let direction = STAR_DIRECTION
+            let alignment =
+                Graphics.forward
+                    ? Graphics.forward[0] * direction[0] +
+                        Graphics.forward[1] * direction[1] +
+                        Graphics.forward[2] * direction[2]
+                    : 0
+            scene.lookAt = alignment > 0.9 ? (scene.lookAt or 0) + dt : 0
+            scene.stage4Time = (scene.stage4Time or 0) + dt
+            if scene.stage4Time > 14 and not scene.alreadyHinted {
+                scene.alreadyHinted = 1
+                subtitle(Texts.gameState.hints.lookUp, 5)
+            }
+            if scene.lookAt > 0.7 { Actions.starShape().catch(console.error) }
+        }
+    }
+}
+
+// Incidents that depend on the player's position, called every frame. Other modules wrap this function and add their own.
+function story(dt) {
+    let scene = Game.scene
+    let player = Game.player
+    let flags = State.flags
+    if not scene { return }
+    watchClockAndPhoneAtHome(dt, scene, player, flags)
+    watchStairwellLight(dt, scene)
+    watchVolgaAndStar(dt, scene, player, flags)
+}
+/// Where in the sky the first star is: the look direction, length 1.
+const STAR_DIRECTION = (
+    () => {
+        let direction = [0.18, 0.6, 0.78]
+        let length = distance(..direction)
+        return direction.map((component) => component / length)
+    }
+)()
+
+/// The apparition that is happening right now: { id, time, isEnd(moment) } or null.
+let glimpse = null
+/// How much you would have to turn your head to look at the point (x, z): from 0 (straight ahead) to PI (behind your back).
+const angleTo = (x, z) => {
+    let player = Game.player
+    let angle = Math.atan2(x - player.x, -(z - player.z))
+    return Math.abs(((angle - player.yaw + PI * 5) % FULL_TURN) - PI)
+}
+/// Whether this apparition can happen now: it has been drawn, ordinary play is going on and a hundred seconds have passed since
+/// the previous one.
+const mayShow = (whichOnes) => (
+    State.hallucinations and
+    State.hallucinations.l.includes(whichOnes) and
+    not glimpse and
+    not Game.menu and
+    not Game.lock and
+    State.stage > 0 and
+    State.stage < 6 and
+    State.time > 90 and
+    State.time - State.hallucinations.t > 100
+)
+/// Crosses the apparition off the list and records when it happened.
+const useUp = (whichOnes) => {
+    State.hallucinations.l = State.hallucinations.l.filter((others) => others != whichOnes)
+    State.hallucinations.t = State.time
+}
+/// Starts one apparition, if allowed and if Tomek is standing in the right place. The function isEnd says when
+/// the apparition should end.
+function glimpseSomewhere(whichOnes) {
+    if not mayShow(whichOnes) { return }
+    let scene = Game.scene
+    let player = Game.player
+    let shadow = scene.shadow
+    let arrange = (x, y, z, rotation) => Object.assign(shadow, {
+        x,
+        y,
+        z,
+        yaw: rotation,
+        transparency: 0,
+        visible: 1,
+    })
+    if whichOnes == "streetLamp" {
+        let streetlamps = scene.lamps.filter(([x, z]) => {
+            let distanceTo = distance(x - player.x, z - player.z)
+            let angle = angleTo(x, z)
+            return distanceTo > 20 and distanceTo < 35 and angle > 0.24 and angle < 0.5
+        })
+        if not streetlamps.length { return }
+        let [x, z] = streetlamps[(Math.random() * streetlamps.length) | 0]
+        arrange(x + 0.7, 0, z + 0.5, Math.atan2(player.x - x, player.z - z))
+        glimpse = {
+            id: whichOnes,
+            time: 0,
+            isEnd: (moment) => (
+                angleTo(shadow.x, shadow.z) < 0.1 or
+                moment > 6 or
+                distance(shadow.x - player.x, shadow.z - player.z) < 16
+            ),
+        }
+    } else if whichOnes == "halfLanding" {
+        let floorNo = Math.floor((player.y + 1.45) / 2.8)
+        let y = floorNo * 2.8 + 1.4
+        if floorNo > 3 or y < player.y { return }
+        arrange(1.0, y, 5.45, PI)
+        glimpse = { id: whichOnes, time: 0, isEnd: (moment) => moment > 0.4 }
+    } else if whichOnes == "steps" {
+        glimpse = { id: whichOnes, time: 0, timesCount: 7, isEnd: () => glimpse.timesCount <= 0 }
+    } else if whichOnes == "ember" {
+        let spot =
+            [
+                [10.3, 11.4],
+                [0.8, 11.4],
+                [10.3, 0.8]
+            ].filter(
+                (
+                    [x, z]
+                ) => (
+                    angleTo(x, z) < 0.5 and
+                    distance(x - player.x, z - player.z) > 5 and
+                    not isOccluded(player.x, 1.2, player.z, x, 1.42, z, scene.builder.occluders)
+                )
+            )[0]
+        if not spot { return }
+        glimpse = { id: whichOnes, time: 0, x: spot[0], y: 1.42, z: spot[1], isEnd: (moment) => moment > 1.1 }
+    } else if whichOnes == "cough" {
+        Sound.cough(0.07)
+        glimpse = { id: whichOnes, time: 0, isEnd: (moment) => moment > 1 }
+    } else if whichOnes == "przescieradlo" {
+        if player.z > 2.6 or player.z < 1.9 or angleTo(5.2, 3.7) > 1.2 { return }
+        arrange(0.75, 0, 3.02, PI / 2)
+        glimpse = {
+            id: whichOnes,
+            time: 0,
+            glanceCount: 0,
+            isEnd: (moment) => (
+                moment > 12 or
+                distance(shadow.x - player.x, shadow.z - player.z) < 2.4 or
+                (angleTo(shadow.x, shadow.z) < 0.45 and ++glimpse.glanceCount > 38)
+            ),
+        }
+    } else if whichOnes == "hustawka" {
+        let distanceTo = distance(player.x - 22.3, player.z - 24)
+        if distanceTo < 14 or distanceTo > 34 { return }
+        glimpse = {
+            id: whichOnes,
+            time: 0,
+            isEnd: (moment) => moment > 25 or distance(player.x - 22.3, player.z - 24) < 8,
+        }
+    } else if whichOnes == "phone" {
+        if distance(player.x - 7, player.z - 2.8) < 2.5 { return }
+        play("telefon_dzwon", 0.16, { length: 0.3, decaying: 0.15 })
+        glimpse = { id: whichOnes, time: 0, isEnd: (moment) => moment > 1 }
+    } else if whichOnes == "tv" {
+        if distance(player.x - 3.7, player.z - 6.7) > 3.2 or angleTo(3.7, 6.7) > 0.45 { return }
+        glimpse = { id: whichOnes, time: 0, isEnd: (moment) => moment > 0.22 }
+    } else if whichOnes == "chair" {
+        State.flags.chairPulledOut = 1
+        glimpse = { id: whichOnes, time: 0, isEnd: () => true }
+    } else if whichOnes == "tickSound" {
+        if State.flags.woundClock or distance(player.x - 1.55, player.z - 3.1) > 2.6 { return }
+        for i in 0..3 { setTimeout(() => Sound.tickSound(i % 2), i * 1000) }
+        glimpse = { id: whichOnes, time: 0, isEnd: (moment) => moment > 3 }
+    }
+    useUp(whichOnes)
+}
+/// Which apparitions can start by themselves in a given scene.
+const APPARITION_SPOTS = {
+    yard: ["streetLamp", "hustawka"],
+    stairwell: ["steps", "cough"],
+    basement: ["ember", "cough"],
+    dryingRoom: ["przescieradlo"],
+    house: ["phone", "tv", "tickSound"],
+}
+/// Every frame: ends the current apparition, fades out the shadow and every half second draws whether to start a new one.
+function hallucinations(dt) {
+    if not Game.lock { State.time = (State.time or 0) + dt }
+    let scene = Game.scene
+    let shadow = scene.shadow
+    if glimpse {
+        glimpse.time += dt
+        if glimpse.isEnd(glimpse.time) {
+            if shadow and shadow.visible { shadow.visible = 2 }
+            glimpse = null
+        }
+    }
+    if shadow and shadow.visible and shadow.visible < 3 {
+        shadow.transparency = clamp(
+            (shadow.transparency or 0) + (shadow.visible == 1 ? dt * 5 : -dt * 7),
+            0,
+            0.7
+        )
+        if shadow.visible == 2 and shadow.transparency <= 0 { shadow.visible = 0 }
+    }
+    Game.blinkTime = (Game.blinkTime or 0) + dt
+    if Game.blinkTime > 0.5 {
+        Game.blinkTime = 0
+        let possibleOnes = APPARITION_SPOTS[scene.id]
+        if possibleOnes and Math.random() < 0.12 * Director.weight() {
+            glimpseSomewhere(possibleOnes[(Math.random() * possibleOnes.length) | 0])
+        }
+    }
+}

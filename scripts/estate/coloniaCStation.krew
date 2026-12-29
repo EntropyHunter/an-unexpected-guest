@@ -1,0 +1,1136 @@
+// Scene "stacja": Colonia C with the railway halt. Separate functions put up the blocks, the building site, CPN, the waste paper buyback,
+// houses, gardens and platform, and the scene at the end of the file puts it all together and moves the trains every frame. Larger building blocks
+// are in estate/coloniaCStructures.krew, the timetable in estate/trainsAndWaitingRoom.krew.
+
+/// What Tomek thinks when he looks past the edge of the estate.
+function describeStationViews() {
+    Landscape.addOutskirt("railStation", [107, 0, 322, 7.5], Texts.coloniaC.atStation.viewBeyondBlocks)
+    Landscape.addOutskirt("railStation", [317.5, 7.5, 322, 134], Texts.coloniaC.atStation.powerPlantView)
+    Landscape.addOutskirt("railStation", [107, 131.7, 188, 134], Texts.coloniaC.atStation.embankmentView)
+    Landscape.addOutskirt("railStation", [298, 130, 322, 134], Texts.coloniaC.atStation.trackView)
+}
+
+/// Two passages to our estate and the places where Tomek comes out from there.
+function addEstateExits(scene) {
+    scene.spot("ourEstate", () => goToScene("yard", "east"), { range: 4, nearPlayer: 1 })
+    scene.spot("ourEstate2", () => goToScene("yard", "east2"), { range: 4, nearPlayer: 1 })
+    scene.spawnPoints.west = [110, 0, 48, PI / 2]
+    scene.spawnPoints.west2 = [110, 0, 102, PI / 2]
+}
+
+/// A figure in the last window of the departing train.
+function buildWindowSilhouette(scene, train) {
+    return scene.propItem(model(
+        "buildWindowSilhouette"
+    ), {
+        large: 1,
+        condition: () => train.stage > 0 and ColoniaC.silhouetteTime > 0,
+        glowing: () => [0.5, 0.45, 0.4],
+    })
+}
+
+/// Ten identical cars; the further ones are copies of the first.
+function buildFreightCars(scene, firstCar) {
+    let freightCars = [firstCar]
+    for i in 1..10 {
+        let wagon = { ..firstCar }
+        scene.props.push(wagon)
+        freightCars.push(wagon)
+    }
+    return freightCars
+}
+
+/// Puffs of steam over the heating main, near Tomek.
+function steamAtPipes(scene, dt) {
+    if not scene.haze or (scene.haze -= dt) < 0 {
+        scene.haze = 0.8
+        if Math.random() < 0.7 {
+            let x = clamp(Game.player.x + Sound.randomly(-14, 14), 114, 320)
+            if Math.abs(Game.player.z - 90) < 24 {
+                Incidents.releaseSmoke(x, 1.2, 90.3, {
+                    sizing: 0.4,
+                    increment: 1.1,
+                    brightness: 0.035,
+                    lifetime: 3,
+                    motion: [0.12, 0.3, 0],
+                })
+            }
+        }
+    }
+}
+
+/// By the first house: a maluch under a tarp and a bird feeder.
+function coverMaluchWithTarp(place, onGround) {
+    onGround(214.6, 68, 0.06, (geometry) => {
+        car(geometry, "maluch", { paintwork: [0.4, 0.4, 0.42], snow: 0 })
+    })
+}
+
+/// The locomotive and cars follow freightTrain.x, each at its own embankment height.
+function setFreightCars(freightTrain, locomotive, freightCars) {
+    if freightTrain.on {
+        let direction = freightTrain.direction
+        let consistHeight = (x) => ColoniaC.embankmentHeight(x) + 0.2 + Math.sin(Game.time * 9 + x) * 0.01
+        Object.assign(locomotive, {
+            x: freightTrain.x,
+            y: consistHeight(freightTrain.x),
+            z: 140.95,
+            ry: (direction * PI) / 2,
+        })
+        freightCars.forEach((wagon, i) => {
+            let x = freightTrain.x - direction * (12.2 + i * 11.9)
+            Object.assign(wagon, { x, y: consistHeight(x), z: 140.95, ry: (direction * PI) / 2 })
+        })
+    }
+}
+
+/// Two boys who know nothing about any bang.
+function setFirecrackerBoys(scene) {
+    for [id, firstName, x, z, rotation, dialogueLines] in [
+        [
+            "sj_match",
+            Texts.coloniaC.atStation.boyWithMatches,
+            205.4,
+            40.4,
+            PI / 2,
+            Texts.coloniaC.atStation.matchBoyLines
+        ],
+        [
+            "sj_whistle",
+            Texts.coloniaC.atStation.kidWithFirecracker,
+            206.9,
+            40.9,
+            -PI / 2,
+            Texts.coloniaC.atStation.firecrackerKidLines
+        ]
+    ] {
+        scene.addCharacter(id, x, 0, z, rotation, {
+            name: firstName,
+            condition: () => State.stage < 4,
+            action: successiveLines(firstName, dialogueLines),
+        })
+    }
+}
+
+/// Light from the train windows on the platform, only when the train is there.
+function lightPlatformFromTrain(scene, train) {
+    /// The closer the train is to a lamp, the brighter; the windows move by in stripes.
+    let windowGlare = (x) => {
+        if not train.stage { return 0 }
+        let trainFront = train.x
+        let trainRear = train.x + 64.5
+        let fromTrain = x < trainFront ? trainFront - x : x > trainRear ? x - trainRear : 0
+        return clamp(1 - fromTrain / 5, 0, 1) * (0.82 + 0.18 * Math.abs(Math.sin((x - trainFront) * 0.9)))
+    }
+    for x in [210, 226, 242, 258, 272] {
+        scene.addFlickeringLamp(
+            x,
+            1.9,
+            133.9,
+            [1, 0.82, 0.52],
+            8.5,
+            1.15,
+            () => windowGlare(x),
+            { withShadows: 0 }
+        )
+    }
+}
+
+/// Walls that can't be seen: the estate borders and the way to the tracks.
+function boundColoniaC(scene) {
+    scene.rails = [140.95, 140.95]
+}
+
+/// Flash at the blast spot; it goes out together with ColoniaC.firecrackerFlash.
+function addFirecrackerFlash(scene, blastSpot) {
+    scene.halos.push({
+        x: blastSpot[0],
+        y: 0.4,
+        z: blastSpot[2],
+        w: 1,
+        prop sizing {
+            return 5 * (ColoniaC.firecrackerFlash or 0)
+        },
+        color: [1.2, 0.9, 0.5],
+        condition: () => ColoniaC.firecrackerFlash > 0.02,
+    })
+}
+
+/// Arm with a cap, waved by the figure in the last window.
+function buildArmsWithCap(scene, train) {
+    return scene.propItem(model(
+        "buildArmsWithCap"
+    ), { large: 1, condition: () => train.stage > 0 and ColoniaC.silhouetteTime > 0 })
+}
+
+/// Fence, tyres, a car and a man with a canister by the petrol station.
+function placeThingsAtCpn(scene, geometry, place, onGround) {
+    onGround(
+        141.5,
+        69.2,
+        PI / 2 - 0.1,
+        (geometry) => car(geometry, "maluch", { paintwork: [0.86, 0.72, 0.3], snow: 0 })
+    )
+    scene.halo(137, 2.75, 71.9, 0.7, [0.2, 0.32, 0.27], () => 1)
+    scene.person("canisterMan", {
+        condition: () => State.stage < 3,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.canisterMan),
+    })
+}
+
+/// The stationmaster raises an arm and turns to follow the train.
+function setStationmaster(scene) {
+    let stationmaster = scene.person("stationmaster", {
+        condition: () => State.stage < 5,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.stationmaster),
+    })
+    stationmaster.update = (
+        (usualMotion) => (dt, player) => {
+            usualMotion(dt, player)
+            let train = ColoniaC.passengerTrain
+            stationmaster.armPair =
+                train.stage == 1 or (train.stage == 3 and train.time < 3)
+                    ? [[-0.05, -0.1], [-2.5, -0.15]]
+                    : none
+            if train.stage {
+                stationmaster.home = train.stage == 1 ? PI / 2 - 0.3 : train.stage == 2 ? 0 : -PI / 2 + 0.4
+            } else {
+                stationmaster.home = 0
+            }
+        }
+    )(stationmaster.update.bind(stationmaster))
+}
+
+/// Someone inside the building site is smoking: a red dot grows on the inhale and travels to the mouth and back.
+function lightWatchmansCigarette(scene) {
+    let cigaretteEmber = {
+        w: 1,
+        prop x {
+            return State.flags.metSiteWatchman ? 0 : 267.2
+        },
+        prop y {
+            return (
+                State.flags.metSiteWatchman
+                    ? -9
+                    : 1.0 + 0.42 * ColoniaC.smoothOut((Math.sin(Game.time * 0.55) + 0.2) * 2.4)
+            )
+        },
+        z: 21.4,
+        prop sizing {
+            return 0.16 + 0.16 * ColoniaC.smoothOut(Math.sin(Game.time * 0.55) * 3 - 1.6)
+        },
+        prop color {
+            let brightness = 0.55 + 0.6 * ColoniaC.smoothOut(Math.sin(Game.time * 0.55) * 3 - 1.6)
+            return [1.1 * brightness, 0.28 * brightness, 0.06 * brightness]
+        },
+    }
+    scene.halos.push(cigaretteEmber)
+}
+
+/// Loudspeakers on posts and street lamps along the platform.
+function hangPlatformSpeakersAndLamps(scene, geometry) {
+    for [x, kind] in [
+        [199, "r"],
+        [215.4, "x"],
+        [229.4, "r"],
+        [250.6, "r"],
+        [265.6, "m"],
+        [281, "r"],
+        [291, "r"]
+    ] {
+        streetLamp(scene, geometry, x, 130.3, 1, kind)
+    }
+}
+
+/// A cat, a tin under a dripping valve and a notice about a missing cat.
+function layCatOnPipe(scene) {
+    addPettableCat(
+        scene,
+        "tabby",
+        "sj_kot",
+        220.6,
+        1.09,
+        90.05,
+        0.4,
+        "isLying",
+        Texts.coloniaC.atStation.petTheCat,
+        Texts.coloniaC.atStation.catOnPipe
+    )
+}
+
+/// Railings, benches, bins, a sand box and name boards.
+function placePlatformRailsAndBoards(geometry, place) {
+    for x in [206, 226, 254, 276] { geometry.at(x, 0.47, 130.9, 0, (geometry) => Props.bench(geometry)) }
+    for x in [211, 268] { place("basketU", x, 0.47, 130.7, 0) }
+}
+
+/// By the second house: a tree with lights on a cable from the house.
+function decorateGardenTree(scene) {
+    let xmasTreeX = 224.4
+    let xmasTreeZ = 60.6
+    /// Two sets of lights shine alternately, and sometimes one blinks from a power surge.
+    let lightTwinkle = (whichLights) => {
+        let brightness = (Game.time * 0.8 + whichLights * 0.5) % 1 < 0.55 ? 1.25 : 0.16
+        let vibration = Math.sin(Game.time * 23 + whichLights) > 0.94 ? 0.4 : 1
+        return brightness * vibration * Math.max(0.03, Game.electricity)
+    }
+    for whichLights in [0, 1] {
+        scene.propItem(ColoniaC.christmasLights(4.6, whichLights), {
+            x: xmasTreeX,
+            z: xmasTreeZ,
+            large: 1,
+            glowing: () => {
+                let brightness = lightTwinkle(whichLights)
+                return [brightness, brightness, brightness]
+            },
+        })
+    }
+    scene.addFlickeringLamp(
+        xmasTreeX,
+        1.6,
+        xmasTreeZ - 1.7,
+        [1, 0.5, 0.34],
+        6,
+        1.2,
+        () => lightTwinkle(0) * 0.7,
+        {
+            withShadows: 0,
+        }
+    )
+    scene.addFlickeringLamp(
+        xmasTreeX + 1.4,
+        2.4,
+        xmasTreeZ + 0.8,
+        [0.4, 0.7, 1],
+        6,
+        0.9,
+        () => lightTwinkle(1) * 0.7,
+        {
+            withShadows: 0,
+        }
+    )
+}
+
+/// Hands on both sides of the clock. The minute hand tries to jump to the eighth minute and keeps changing its mind.
+function addPlatformClockHands(scene) {
+    ColoniaC.clockMinute = 7
+    /// A hand on one side of the clock; the angle is computed by the function passed in.
+    let addHand = (length, halfSpan, handAngle, whichSide) => scene.propItem(
+        (geometry) => geometry.box(-halfSpan, -0.05, 0, halfSpan, length, 0.008, "shoes", {
+            color: [0.2, 0.2, 0.2],
+            pieceSide: 9,
+        }),
+        {
+            x: 243 + whichSide * 0.125,
+            y: 3.87,
+            z: 130.7,
+            ry: (whichSide * PI) / 2,
+            refresh: (clockHand) => {
+                clockHand.rz = -handAngle()
+            },
+        }
+    )
+    /// Every few seconds the minute hand twitches forward and goes back, until the train arrives.
+    let minuteHandAngle = () => {
+        let hesitation = ColoniaC.handHesitation()
+        return ((ColoniaC.clockMinute + (ColoniaC.clockJumped ? 0 : hesitation)) / 60) * FULL_TURN
+    }
+    for whichSide in [1, -1] {
+        addHand(0.34, 0.014, minuteHandAngle, whichSide)
+        addHand(0.22, 0.02, () => ((4 + ColoniaC.clockMinute / 60) / 12) * FULL_TURN, whichSide)
+    }
+}
+
+/// Match, bang, smoke and laughter.
+function setOffFirecracker(scene, blastSpot) {
+    Incidents.dz(
+        ..blastSpot,
+        (moment, exit, sources) => {
+            sources.playBack("matchstick", moment, exit, 0.5)
+            sources.playBack("firecracker", moment + 1.6, exit, 1.2)
+            sources.playBack("dzieci_smiech", moment + 2.3, exit, 0.7)
+        },
+        60
+    )
+    pause(1.6).then(() => {
+        if Game.scene != scene { return }
+        ColoniaC.firecrackerFlash = 1
+        Incidents.scatterParticles(..blastSpot, 9, { scaling: 2 })
+        for i in 0..3 {
+            Incidents.releaseSmoke(blastSpot[0] + (i - 1) * 0.2, 0.3 + i * 0.2, blastSpot[2], {
+                sizing: 0.3,
+                increment: 1,
+                brightness: 0.12,
+                lifetime: 2.4,
+                motion: [0.2, 0.35, 0],
+            })
+        }
+    })
+}
+
+/// Benches, carpet frame, rubbish shelter, sandpit, swings, trees and cars in front of the blocks.
+function furnishColoniaCYard(scene, place, onGround) {
+    onGround(140.5, 24.6, 0, (geometry) => Props.bench(geometry))
+    onGround(171.5, 24.6, 0, (geometry) => Props.bench(geometry))
+    onGround(208, 24.6, 0, (geometry) => Props.bench(geometry))
+    for whichSide in [-0.75, 0.75] {
+        Swings.placeSwing(scene, 228 + whichSide * Math.cos(0.2), 2.2, 38 - whichSide * Math.sin(0.2), 0.2)
+    }
+    for [x, z, rotation, model, color, isSnowedOver] in [
+        [134, 28.9, PI / 2, "maluch", [0.75, 0.55, 0.3], 1],
+        [138.6, 29, PI / 2, "fiat", [0.9, 0.87, 0.78], 1],
+        [167, 28.8, -PI / 2, "syrena", [0.35, 0.5, 0.42], 1],
+        [183, 29, PI / 2, "polonez", [0.35, 0.45, 0.6], 0],
+        [206.5, 28.9, PI / 2, "maluch", [0.5, 0.15, 0.14], 1],
+        [226, 28.8, PI / 2 + 0.1, "trabant", [0.6, 0.72, 0.75], 1]
+    ] {
+        onGround(x, z, rotation, (geometry) => car(geometry, model, { paintwork: color, snow: isSnowedOver }))
+    }
+}
+
+/// Street lamps, shelter, flower beds, trees and a car by the streets.
+function furnishColoniaCStreet(scene, geometry, place, onGround) {
+    for [x, kind] in [
+        [118, "s"],
+        [142, "s"],
+        [165, "x"],
+        [187, "s"],
+        [213, "s"],
+        [239, "x"],
+        [262, "s"],
+        [287, "s"],
+        [312, "s"]
+    ] {
+        streetLamp(scene, geometry, x, 44.4, 1, kind)
+    }
+    for [x, kind] in [
+        [116, "s"],
+        [140, "x"],
+        [163, "s"],
+        [187.4, "s"],
+        [212, "s"],
+        [235, "s"],
+        [262, "m"],
+        [288, "s"],
+        [313, "s"]
+    ] {
+        streetLamp(scene, geometry, x, 98.4, 1, kind)
+    }
+    for [x, z, kind] in [
+        [133, 24.9, "r"],
+        [152.6, 25, "r"],
+        [178.6, 25, "r"],
+        [211, 25, "r"],
+        [229, 25, "x"],
+        [189.6, 73, "s"],
+        [149, 71, "r"],
+        [205, 115, "r"],
+        [180, 62, "x"]
+    ] {
+        streetLamp(scene, geometry, x, z, x == 149 ? -1 : 1, kind)
+    }
+    onGround(221, 125.6, -0.4, (geometry) => car(geometry, "fiat", { paintwork: [0.82, 0.7, 0.3], snow: 0 }))
+}
+
+/// You can peek through the hole in the building site fence.
+function addFenceHole(scene) {
+    scene.addInteraction(
+        scene.hole[0],
+        1.1,
+        37.5,
+        Texts.coloniaC.atStation.fenceHole,
+        task () => {
+            wait for actOut(Talks.coloniaC.siteFenceHole, {
+                scareTomek: () => {
+                    Breath.fear = Math.max(Breath.fear or 0, 0.5)
+                },
+                coughInDark: () => {
+                    Incidents.dz(
+                        262,
+                        1.4,
+                        28,
+                        (moment, exit, sources) => {
+                            sources.playBack("kaszel_m", moment + 0.2, exit, 1)
+                            sources.playBack("step_concrete", moment + 1.6, exit, 0.7)
+                            sources.playBack("step_concrete", moment + 2.1, exit, 0.7)
+                        },
+                        30
+                    )
+                },
+            })
+        },
+        { range: 2 }
+    )
+}
+
+/// Each unit stands on two bogies, so it turns and tilts with the track.
+function setUnitsOnTrack(train, wagons, silhouette, capInHand) {
+    if train.stage {
+        wagons.forEach((trainUnit, i) => {
+            let center = train.x + 10.75 + i * 21.5
+            let frontTrack = ColoniaC.platformTrackPosition(center - 7.4)
+            let rearTrack = ColoniaC.platformTrackPosition(center + 7.4)
+            let frontHeight = ColoniaC.embankmentHeight(center - 7.4)
+            let backHeight = ColoniaC.embankmentHeight(center + 7.4)
+            let rotation = Math.atan2(frontTrack - rearTrack, 14.8)
+            let tilting = Math.atan2(backHeight - frontHeight, 14.8)
+            let swaying = train.speed > 0.3 ? Math.sin(Game.time * 7 + i * 2) * 0.006 : 0
+            let position = {
+                x: center,
+                y: (frontHeight + backHeight) / 2 + 0.2,
+                z: (frontTrack + rearTrack) / 2,
+            }
+            Object.assign(trainUnit, position, {
+                ry: rotation + (i == 2 ? PI : 0),
+                rz: i == 2 ? -tilting : tilting,
+                rx: swaying,
+            })
+            let facing = i == 2 ? -1 : 1
+            trainUnit.doorLeaves.forEach((wing, j) => {
+                let slideApart = (j ? 1 : -1) * 0.62 * train.door * facing
+                Object.assign(wing, {
+                    x: position.x + Math.cos(rotation) * slideApart,
+                    y: position.y,
+                    z: position.z - Math.sin(rotation) * slideApart,
+                    ry: trainUnit.ry,
+                    rz: trainUnit.rz,
+                    rx: swaying,
+                })
+            })
+            if i == 2 {
+                let windowFromCenter = 7.55
+                let paneX = position.x + Math.cos(rotation) * windowFromCenter
+                let windowZ = position.z - Math.sin(rotation) * windowFromCenter - 1.45
+                train.windowPane = paneX
+                let liftUp = ColoniaC.smoothOut(Math.sin(ColoniaC.silhouetteTime * 2.4) * 1.2) * 0.13
+                Object.assign(silhouette, { x: paneX, y: position.y + 2.3, z: windowZ + 0.02, ry: rotation })
+                Object.assign(capInHand, {
+                    x: paneX,
+                    y: position.y + 2.46 + liftUp,
+                    z: windowZ + 0.005,
+                    ry: rotation,
+                })
+            }
+        })
+    }
+}
+
+/// Fence of metal sheets and garage gates, with one hole you can look through.
+function fenceSite(scene, geometry, pickRandom) {
+    let square = [240.6, 5.4, 313, 37.4]
+    for [fenceAxis, position, startPoint, end] in [
+        ["x", square[3], square[0], 254],
+        ["x", square[3], 258.2, square[2]],
+        ["x", square[1], square[0], square[2]],
+        ["z", square[0], square[1], square[3]],
+        ["z", square[2], square[1], square[3]]
+    ] {
+        let spanCount = Math.round((end - startPoint) / 2.4)
+        let bayWidth = (end - startPoint) / spanCount
+        for i in 0..spanCount {
+            let bayFrom = startPoint + i * bayWidth
+            let y = 1.85 + (pickRandom() - 0.5) * 0.1
+            let tint = [0.62 + pickRandom() * 0.2, 0.7 + pickRandom() * 0.15, 0.66 + pickRandom() * 0.1]
+            let textureName = pickRandom() < 0.5 ? "garage" : "blachaF"
+            if fenceAxis == "x" and position == square[3] and i == 4 and startPoint == 258.2 {
+                scene.hole = [bayFrom + 1.2, position]
+                continue
+            }
+        }
+    }
+}
+
+/// Two locomotive headlights, at the front on the side it is heading.
+function lightFreightHeadlights(scene, freightTrain) {
+    let floodlight = (aboveRails, sizing, color) => ({
+        prop x {
+            return freightTrain.x + freightTrain.direction * 6.4
+        },
+        prop y {
+            return ColoniaC.embankmentHeight(freightTrain.x) + aboveRails
+        },
+        z: 140.95,
+        sizing,
+        momentState: 1,
+        w: 1,
+        color,
+        condition: () => freightTrain.on,
+    })
+    scene.halos.push(floodlight(4.2, 6, [0.95, 0.85, 0.6]), floodlight(1.75, 3, [0.8, 0.7, 0.5]))
+}
+
+/// Semaphores: red for everyone, green only for someone who is really going.
+function placeSemaphores(scene) {
+    ColoniaC.greenForPassenger = 0
+    for [x, z, rotation] in [[300.6, 133.9, PI / 2], [184.6, 144.4, -PI / 2]] {
+        let groundHeight = ColoniaC.embankmentHeight(x)
+        let beforePole = rotation > 0 ? 0.19 : -0.19
+        for [y, color, isShining] in [
+            [
+                5.15,
+                [0.3, 1.5, 0.6],
+                () => (
+                    (rotation > 0 and ColoniaC.greenForPassenger) or
+                    (rotation < 0 and ColoniaC.greenForFreight)
+                )
+            ],
+            [
+                4.5,
+                [1.7, 0.2, 0.12],
+                () => not (
+                    (rotation > 0 and ColoniaC.greenForPassenger) or
+                        (rotation < 0 and ColoniaC.greenForFreight)
+                )
+            ]
+        ] {
+            scene.propItem(model("placeSemaphores"), {
+                x: x + beforePole,
+                y: groundHeight + y,
+                z,
+                ry: rotation,
+                large: 1,
+                glowing: () => isShining() and Game.electricity > 0.3 ? color : [0.06, 0.06, 0.06],
+            })
+            scene.halos.push({
+                x: x + beforePole * 1.6,
+                y: groundHeight + y,
+                z,
+                sizing: 1.5,
+                momentState: 1,
+                color: color.map((component) => component * 0.5),
+                condition: () => isShining() and Game.electricity > 0.3,
+            })
+        }
+    }
+    scene.addFlickeringLamp(
+        299.4,
+        2.4,
+        132.8,
+        [1, 0.16, 0.1],
+        6,
+        0.8,
+        () => ColoniaC.greenForPassenger ? 0 : 0.8,
+        {
+            withShadows: 0,
+        }
+    )
+}
+
+/// Three units, each with doors in separate halves that slide apart.
+function buildPassengerTrain(scene, train) {
+    return [0, 1, 2].map((i) => {
+        let platformSide = i == 2 ? 1 : -1
+        let isVisible = () => train.stage > 0
+        let interiorLight = () => {
+            let brightness =
+                0.85 + 0.12 * Math.sin(Game.time * 31) * (Math.sin(Game.time * 1.7) > 0.6 ? 1 : 0)
+            return [1.15 * brightness, 1.05 * brightness, 0.86 * brightness]
+        }
+        let trainUnit = scene.propItem(
+            (geometry) => ColoniaC.buildUnit(geometry, i != 1, platformSide, i == 1, i == 2),
+            {
+                large: 1,
+                condition: isVisible,
+                glowing: interiorLight,
+            }
+        )
+        trainUnit.doorLeaves = [-1, 1].map(
+            (doorHalf) => scene.propItem(
+                (geometry) => {
+                    for x in [-5.3, 5.3] {
+                        let originX = x + (doorHalf < 0 ? -0.76 : 0)
+                        let endX = x + (doorHalf < 0 ? 0 : 0.76)
+                        let z = 1.45 * platformSide
+                        if platformSide > 0 {
+                            geometry.quad(
+                                [originX, 0.95, z],
+                                [endX, 0.95, z],
+                                [endX, 3.05, z],
+                                [originX, 3.05, z],
+                                "sj_eztd",
+                                {
+                                    uv: doorHalf < 0 ? [0, 0, 0.5, 1] : [0.5, 0, 1, 1],
+                                    pieceSide: 30,
+                                }
+                            )
+                        } else {
+                            geometry.quad(
+                                [endX, 0.95, z],
+                                [originX, 0.95, z],
+                                [originX, 3.05, z],
+                                [endX, 3.05, z],
+                                "sj_eztd",
+                                {
+                                    uv: doorHalf < 0 ? [0.5, 0, 1, 1] : [0, 0, 0.5, 1],
+                                    pieceSide: 30,
+                                }
+                            )
+                        }
+                    }
+                },
+                { large: 1, condition: isVisible }
+            )
+        )
+        return trainUnit
+    })
+}
+
+/// Fuel yard: heaps, booth, scales, a Żuk van and the coal man.
+function buildFuelYard(scene) {
+    scene.person("coalMan", {
+        condition: () => State.stage < 4,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.coalMan),
+    })
+}
+
+/// White at the front, red at the back.
+function lightTrain(scene, train) {
+    for sideways in [-0.93, 0.93] {
+        scene.halos.push({
+            prop x {
+                return train.x - 0.3
+            },
+            prop y {
+                return ColoniaC.embankmentHeight(train.x) + 1.95
+            },
+            prop z {
+                return ColoniaC.platformTrackPosition(train.x) + sideways
+            },
+            prop sizing {
+                return train.stage == 1 ? 3.4 + clamp((train.x - Game.player.x) / 40, 0, 5) : 2
+            },
+            momentState: 1,
+            w: 1,
+            color: [0.85, 0.78, 0.55],
+            condition: () => train.stage > 0,
+        })
+        scene.halos.push({
+            prop x {
+                return train.x + 64.6
+            },
+            prop y {
+                return ColoniaC.embankmentHeight(train.x + 64) + 1.95
+            },
+            prop z {
+                return ColoniaC.platformTrackPosition(train.x + 64.6) + sideways
+            },
+            sizing: 1.2,
+            momentState: 1,
+            w: 1,
+            color: [0.8, 0.1, 0.06],
+            condition: () => train.stage > 0,
+        })
+    }
+}
+
+/// By the fourth house: a kennel and a dog that barks only from far off.
+function placeKennelWithDog(scene) {
+    let dog = addAnimal(scene, "szarik", 270.4, 0, 58.7, PI, {
+        pose: "sits",
+        condition: () => State.stage < 7,
+    })
+    let untilBark = 3
+    /// The dog barks only from far off; up close it wags and sits.
+    dog.thought = (dt, player) => {
+        let towardTomek = dog.lookAt(player, dt, 8)
+        dog.wagging = towardTomek < 3 ? 1 : 0
+        untilBark -= dt
+        if towardTomek < 9 and towardTomek > 2.6 and untilBark < 0 {
+            untilBark = Sound.randomly(3, 9)
+            dog.pose = "standing"
+            Incidents.dz(
+                dog.x,
+                0.5,
+                dog.z,
+                (moment, exit, sources) => sources.playBack("dog_d", moment, exit, 0.8, { tempo: 1.1 }),
+                32
+            )
+        }
+        if towardTomek > 9 or towardTomek < 2.6 { dog.pose = "sits" }
+    }
+    let whichSentence = 0
+    scene.spot(
+        "dog",
+        task () => {
+            dog.wagging = 1
+            let sentences = Texts.coloniaC.atStation.dogAtKennel
+            wait for say("", sentences[whichSentence++ % 2])
+        },
+        { range: 2.2, condition: () => State.stage < 7 }
+    )
+}
+
+/// A man with a dog on a lead walks back and forth on the pavement.
+function releaseDogWalker(scene) {
+    let dogWalker = scene.person("dogWalker", {
+        condition: () => State.stage < 5,
+        leash: 1,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.dogWalker),
+    })
+    dogWalker.small = 1
+    let manEntry = scene.items.find((i) => i.character == dogWalker)
+    letFollow(manEntry, dogWalker, 1.3)
+    let mutt = addAnimal(scene, "mutt", 151, 0, 53.4, PI /
+        2, { condition: () => State.stage < 5, pose: "isWalking" })
+    takeOnLeash(dogWalker, mutt, 1.9)
+    let whichPoint = 0
+    let hold = 0
+    let route = [[186, 53], [186, 47.6], [118, 47.8], [118, 53]]
+    /// Walks a rectangle around the pavement, rests at the corners, and stops by Tomek.
+    dogWalker.update = (
+        (usualMotion) => (dt, player) => {
+            usualMotion(dt, player)
+            let towardTomek = distance(player.x - dogWalker.x, player.z - dogWalker.z)
+            if towardTomek < 2.4 or dogWalker.talk > 0 or (Game.lock and towardTomek < 5) {
+                dogWalker.pose = "standing"
+                mutt.pose = "sits"
+                dogWalker.looksAtTomek = Math.max(dogWalker.looksAtTomek or 0, 0.5)
+                return
+            }
+            hold -= dt
+            if hold > 0 {
+                dogWalker.pose = "standing"
+                mutt.pose = "wacha"
+                return
+            }
+            if stride(dogWalker, ..route[whichPoint], 0.95, dt) {
+                whichPoint = (whichPoint + 1) % route.length
+                hold = Sound.randomly(1.5, 4)
+            }
+            mutt.pose = "isWalking"
+        }
+    )(dogWalker.update.bind(dogWalker))
+    mutt.thought = (dt) => {
+        if mutt.pose != "isWalking" { return }
+        let direction = dogWalker.yaw + 0.35
+        mutt.to(
+            dogWalker.x + Math.sin(direction) * 1.15,
+            dogWalker.z + Math.cos(direction) * 1.15,
+            1.35,
+            dt,
+            6
+        )
+    }
+}
+
+/// Mr Walczak's window: bluish glow of the television and snowball marks all around.
+function lightWalczaksWindow(scene) {
+    scene.walczaksWindow = { x: 157, y: 8.55, z: 20.06, width: 1.7, height: 1.4 }
+    let windowSpot = scene.walczaksWindow
+    let tvFlicker = BLINK_PERIOD.television(3)
+    /// Tint of the TV screen on the pane; without power it almost goes out.
+    let afterglow = (strength) => () => {
+        let brightness = (0.35 + 0.75 * tvFlicker(Game.time)) * strength * Math.max(0.05, Game.electricity)
+        return [brightness * 0.62, brightness * 0.84, brightness * 1.25]
+    }
+    scene.propItem(model(
+        "lightWalczaksWindow"
+    ), { x: windowSpot.x, y: windowSpot.y, z: 20.035, large: 1, glowing: afterglow(0.92) })
+    scene.addFlickeringLamp(
+        windowSpot.x,
+        windowSpot.y,
+        21.1,
+        [0.42, 0.62, 1.1],
+        7,
+        1.1,
+        tvFlicker,
+        {
+            withShadows: 0,
+        }
+    )
+    scene.halo(windowSpot.x, windowSpot.y, 20.5, 2.6, [0.1, 0.16, 0.3], () => 1)
+}
+
+/// A private, a man back from working abroad and a granny with eggs, each with their luggage.
+function placeTravellers(scene) {
+    scene.person("privateSoldier", {
+        condition: () => State.stage < 3,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.privateSoldier),
+    })
+    /// The luggage stands by its owner and disappears with them from the third stage on.
+    let placeLuggage = (construct, x, y, z, ry) => scene.propItem(construct, {
+        x,
+        y,
+        z,
+        ry,
+        condition: () => State.stage < 3,
+    })
+    placeLuggage(
+        (geometry) => {
+            geometry.lathe(
+                [
+                    { y: 0, rx: 0.2, rz: 0.16 },
+                    { y: 0.3, rx: 0.22, rz: 0.17 },
+                    { y: 0.56, rx: 0.12, rz: 0.1 },
+                    { y: 0.64, radius: 0.03 }
+                ],
+                9,
+                "tarpaulin",
+                { lid: true, color: [1.1, 1.05, 0.8] }
+            )
+        },
+        255.2,
+        0.48,
+        131.2,
+        0.5
+    )
+    scene.person("manBackFromAbroad", {
+        condition: () => State.stage < 3,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.manBackFromAbroad),
+    })
+    placeLuggage(
+        (geometry) => {
+            geometry.box(-0.42, 0, -0.32, 0.42, 0.74, 0.32, "carton", { meters: 1.1, pieceSide: 9 })
+            geometry.box(-0.425, 0.3, -0.325, 0.425, 0.36, 0.325, "whiteness", {
+                color: [0.8, 0.6, 0.25],
+                pieceSide: 9,
+            })
+            faceSide(geometry, -0.25, 0.42, 0.25, 0.64, 0.326, "screenView", {
+                pieceSide: 9,
+                color: [0.8, 0.8, 0.9],
+            })
+            geometry.tube([-0.2, 0.74, 0], [0, 0.82, 0], 0.008, "rod", { sides: 3 })
+            geometry.tube([0, 0.82, 0], [0.2, 0.74, 0], 0.008, "rod", { sides: 3 })
+        },
+        227.7,
+        0,
+        107.4,
+        0.3
+    )
+    placeLuggage(
+        (geometry) => {
+            Furnishings.suitcase(geometry, [0.45, 0.5, 0.7], 0.7, 0.5)
+            geometry.at(
+                0,
+                0.5,
+                0,
+                0.2,
+                (geometry) => geometry.box(-0.24, 0, -0.14, 0.24, 0.26, 0.14, "carton", {
+                    color: [1.1, 0.4, 0.35],
+                    meters: 0.6,
+                })
+            )
+        },
+        225.4,
+        0,
+        107.3,
+        -0.2
+    )
+    scene.person("grannyWithEggs", {
+        condition: () => State.stage < 3,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.grannyWithEggs),
+    })
+    placeLuggage(
+        (geometry) => {
+            Furnishings.basket(geometry, [1, 1, 1], 0)
+            let pickRandom = randomDraw(12)
+            for i in 0..14 {
+                geometry.at(
+                    (pickRandom() - 0.5) * 0.26,
+                    0.25 + pickRandom() * 0.03,
+                    (pickRandom() - 0.5) * 0.2,
+                    0,
+                    (geometry) => geometry.lathe(
+                        [{ y: -0.028, radius: 0.012 }, { y: 0, radius: 0.024 }, { y: 0.03, radius: 0.01 }],
+                        6,
+                        "whiteness",
+                        { color: pickRandom() < 0.5 ? [1, 0.82, 0.66] : [1.05, 1, 0.92], lid: true }
+                    )
+                )
+            }
+        },
+        201.6,
+        0.46,
+        97.3,
+        0.3
+    )
+}
+
+/// Streets, paths and snowdrifts, and at the end borders that can't be crossed.
+function prepareColoniaCGround(scene, geometry) {
+    boundColoniaC(scene, geometry)
+}
+
+/// Two blocks, Mr Walczak's window and the stairwell intercom.
+function buildBlocksWithIntercoms(scene, geometry) {
+    scene.spawnPoints.blockL = [160, 0, 23.5, PI]
+    lightWalczaksWindow(scene, geometry)
+    scene.spot("intercom", () => Actions.intercomL(), { range: 1.6, priority: 1 })
+    scene.spot("stairwell", () => Actions.intercomL(), { range: 2 })
+}
+
+/// Halt building with lamps, a bench, a sled and a bike.
+function buildStopBuilding(scene, geometry, place, onGround) {
+    scene.halo(240.6, 2.95, 123.7, 0.9, [0.4, 0.27, 0.13], () => 1)
+    scene.addFlickeringLamp(
+        228.8,
+        2.6,
+        122.9,
+        [0.5, 0.8, 0.66],
+        5.5,
+        1,
+        BLINK_PERIOD.hornTube(4),
+        { withShadows: 0 }
+    )
+    onGround(237.4, 122.6, 0, (geometry) => Props.bench(geometry))
+    place("basketU", 239, 0, 123.4, 0)
+    onGround(243.8, 122.5, 0.1, (geometry) => Props.sled(geometry))
+}
+
+/// Yard in front of the blocks and a fenced building site with a hole in the fence.
+function furnishYardAndSite(scene, geometry, place, pickRandom, onGround, look) {
+    furnishColoniaCYard(scene, place, onGround)
+
+    // The building site has stood since 1981, because the money ran out, and then the political system.
+    fenceSite(scene, geometry, pickRandom)
+    lightWatchmansCigarette(scene)
+    addFenceHole(scene)
+    // the whole yard, the skeleton and flat 27 are in interiors/unfinishedSiteGrounds.krew
+    Construction.buildSite(scene, geometry, { place, onGround, look })
+}
+
+/// Petrol station and waste paper buyback on the other side of the street.
+function buildCpnAndBuyback(scene, geometry, place, onGround) {
+    placeThingsAtCpn(scene, geometry, place, onGround)
+}
+
+/// Six houses, and something different in every garden.
+function furnishFamilyHouses(scene, geometry, place, onGround) {
+    coverMaluchWithTarp(place, onGround)
+    decorateGardenTree(scene, geometry, onGround)
+    scene.person("cubeHouseMan", {
+        condition: () => State.stage < 4,
+        action: inTurn(Talks.coloniaC.coloniaCPeople.cubeHouseMan),
+    })
+    placeKennelWithDog(scene, onGround)
+}
+
+/// From the heating pipes through the vegetable plots to the fuel yard by the tracks.
+function furnishMainAndPlots(scene, geometry, place, onGround, layPavements, layPath) {
+    layCatOnPipe(scene, geometry)
+
+    buildFuelYard(scene, geometry, place, onGround, layPath)
+}
+
+/// Halt building, platform with its fittings and semaphores.
+function furnishRailHalt(scene, geometry, place, onGround) {
+    buildStopBuilding(scene, geometry, place, onGround)
+    scene.spawnPoints.waitingRoom = [240.6, 0.12, 123.4, PI]
+    scene.spawnPoints.platform = [240, 0.5, 131.5, PI]
+
+    placePlatformRailsAndBoards(geometry, place)
+    addPlatformClockHands(scene)
+    hangPlatformSpeakersAndLamps(scene, geometry)
+    placeSemaphores(scene, geometry)
+    scene.spot("zegarDworcowy", null, { values: () => ({ isSjForward: not not ColoniaC.clockJumped }) })
+    scene.spot("czekacNaPociag", () => Actions.platform(), { range: 3 })
+}
+
+/// Colonia C with the railway halt: blocks, building site, CPN, waste paper buyback, houses, gardens, platform and trains.
+scene("railStation", (scene, geometry) => {
+    geometry.finenessFactor = 1
+    geometry.fineness = 2.3
+    scene.isOutdoors = 1
+    scene.cellRange = [106, -0.2, -3, 323, 8.5, 143]
+    scene.lamps = []
+    scene.ambientLight = {
+        lightFromAbove: [0.46, 0.5, 0.62],
+        lightFromBelow: [0.2, 0.23, 0.33],
+        direction: { facing: MOON_DIRECTION, tint: [0.22, 0.2, 0.24] },
+    }
+    scene.ambientStrength = 0.74
+    let place = placer(geometry)
+    let pickRandom = randomDraw(1415)
+    let onGround = (x, z, rotation, construct, scaling) => geometry.at(x, 0, z, rotation, construct, scaling)
+    let look = (
+        x,
+        y,
+        z,
+        title,
+        dialogueLines,
+        r = 2.2
+    ) => scene.look(x, y, z, title, dialogueLines, { range: r })
+    let layPavements = (
+        x0,
+        z0,
+        x1,
+        z1,
+        textureName,
+        textureScale,
+        y = 0.02,
+        subdivision = 2.2
+    ) => plane(geometry, x0, z0, x1, z1, y, textureName, textureScale, { pieceSide: subdivision })
+    /// Trodden path: lighter snow and a floor that creaks differently.
+    let layPath = (x0, z0, x1, z1, y = 0.02) => {}
+    prepareColoniaCGround(scene, geometry, layPavements, layPath)
+
+    buildBlocksWithIntercoms(scene, geometry)
+
+    furnishYardAndSite(scene, geometry, place, pickRandom, onGround, look)
+
+    // CPN: there is petrol, only the man is missing.
+    buildCpnAndBuyback(scene, geometry, place, onGround, layPavements, layPath)
+
+    // Houses of broken plates, x from 200 to 315.
+    furnishFamilyHouses(scene, geometry, place, onGround, layPavements)
+
+    furnishMainAndPlots(scene, geometry, place, onGround, layPavements, layPath)
+
+    furnishRailHalt(scene, geometry, place, onGround, layPath)
+
+    furnishColoniaCStreet(scene, geometry, place, onGround)
+
+    addEstateExits(scene)
+
+    // people
+    setStationmaster(scene)
+    placeTravellers(scene, onGround)
+    setFirecrackerBoys(scene)
+    /// In how many seconds the boys will set off the next firecracker.
+    let untilBang = 12
+    let blastSpot = [206.2, 0.1, 43.4]
+    releaseDogWalker(scene)
+
+    // train
+    let train = ColoniaC.passengerTrain
+    let wagons = buildPassengerTrain(scene, train)
+    let silhouette = buildWindowSilhouette(scene, train)
+    let capInHand = buildArmsWithCap(scene, train)
+    lightTrain(scene, train)
+    lightPlatformFromTrain(scene, train)
+    // Freight train: electric locomotive and coal wagons, in the middle of the night, in the middle of the day, no timetable.
+    let freightTrain = ColoniaC.freightTrain
+    let locomotive = scene.propItem(model("railStation"), {
+        large: 1,
+        condition: () => freightTrain.on,
+        glowing: () => [1, 1, 1],
+    })
+    let firstCar = scene.propItem(model("railStation-2"), {
+        large: 1,
+        condition: () => freightTrain.on,
+    })
+    let freightCars = buildFreightCars(scene, firstCar)
+    lightFreightHeadlights(scene, freightTrain)
+    /// Every frame: train motion, clock, placing of the cars, the boys' firecrackers and steam from the pipes.
+    scene.sceneStep = (dt) => {
+        ColoniaC.trainsStep(dt)
+        Construction.step(dt)
+        // the clock remembers with the game save whether the train has already been
+        if not train.stage and not ColoniaC.ongoingArrival {
+            ColoniaC.clockJumped = State.flags.trainDidNotArrive ? 1 : 0
+            ColoniaC.clockMinute = 7 + ColoniaC.clockJumped
+        }
+        setUnitsOnTrack(train, wagons, silhouette, capInHand)
+        setFreightCars(freightTrain, locomotive, freightCars)
+        if not Game.lock and State.stage < 4 and (untilBang -= dt) < 0 {
+            untilBang = Sound.randomly(35, 80)
+            let towardTomek = distance(Game.player.x - blastSpot[0], Game.player.z - blastSpot[2])
+            if towardTomek < 70 { setOffFirecracker(scene, blastSpot) }
+        }
+        ColoniaC.firecrackerFlash = Math.max(0, (ColoniaC.firecrackerFlash or 0) - dt * 7)
+        steamAtPipes(scene, dt)
+    }
+    addFirecrackerFlash(scene, blastSpot)
+    describeStationViews()
+    shadowUnderThing(scene)
+})

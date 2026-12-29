@@ -1,0 +1,822 @@
+// The “Telegram” chapter (State.stage = 2.5): after the tablecloth, before the first star. State.chapter is the step: 1 opłatek for
+// mrs Stefania, 2 old boiler room, 3 mr Walczak, 4 stop, 5 home. Once someone already knocked at this home on
+// Christmas Eve. Three times. Nobody opened.
+// The Telegram object: chapter step, intercoms full of strangers, hitting mr Walczak's window and Janek on the first day of Christmas.
+overcoat("tg_kurtka", "#46566a", { scarf: "#a8483a", buttonColor: "#1d242c", pocket: 1 })
+personFace("gJanek", {
+    hairColor: "#5a4a3a",
+    moustacheColor: "#5a4a3a",
+    stubble: 1,
+    wrinkles: 1,
+    eyes: 3.2,
+    glassesColor: "#3a3a3a",
+    irisColor: "#4a6a4a",
+})
+/// Uncle Janek, mum's younger brother.
+PEOPLE.janek = {
+    face: "gJanek",
+    coat: "tg_kurtka",
+    legs: "dzins",
+    sleeve: "#46566a",
+    hair: ["#5a4a3a", "shortOnes"],
+    stature: 1.02,
+    withBag: 1,
+    bagLook: ["shoes", [2.0, 1.15, 0.7]],
+}
+Object.assign(VOICE_PITCH, {
+    "Pani Stefania": 196,
+    "Pan Walczak": 92,
+    Kasjerka: 212,
+    Janek: 124,
+    "W domofonie": 158,
+    "Głos w słuchawce": 210,
+})
+Object.assign(FACES, {
+    "Pani Stefania": "bk_stefania",
+    "Pan Walczak": "bl_walczak",
+    Kasjerka: "sj_cashier",
+    Janek: "janek",
+})
+/// Cards to read: telegram, letter from Malmö and grandpa's card from both sides.
+Object.assign(UnsignedLetter.paperNotes, {
+    tele: {
+        width: 440,
+        height: 330,
+        background: "#d8cfae",
+        letteringColor: "#2a2a30",
+        rows: Texts.telegram.janeksTelegram.content,
+    },
+    malmo: {
+        width: 380,
+        height: 470,
+        background: "#dfe2dc",
+        letteringColor: "#28407a",
+        rows: Texts.telegram.letterFromMalmo.content,
+    },
+    unopened: {
+        width: 360,
+        height: 500,
+        background: "#e6e0cc",
+        letteringColor: "#4a4a50",
+        grille: 1,
+        rows: Texts.telegram.grandpaCard.content,
+    },
+    flipSide: {
+        width: 360,
+        height: 240,
+        background: "#e6e0cc",
+        letteringColor: "#28407a",
+        grille: 1,
+        rows: Texts.telegram.grandpaCardBack.content,
+    },
+})
+/// Helper chapter matters. isChapterRunning says whether it's now, and chapterStep returns the step number or 0.
+const Telegram = {
+    isChapterRunning: () => State.stage == 2.5,
+    chapterStep: () => State.stage == 2.5 ? State.chapter or 1 : 0,
+    /// The way from the station is long, and I've walked it once already: it can be skipped.
+    task toHome() {
+        wait for actOut(Talks.telegram.returnFromStation, {
+            sprint: task () => {
+                try {
+                    wait for actOut(Talks.telegram.runHome.card)
+                    Game.brightness = 1
+                } finally {
+                    // the lock was switched on by a talk (the “gracz: stoi” step)
+                    Game.lock -= 1
+                }
+            },
+        })
+    },
+    function hintThrow() {
+        subtitle(forTouch ? Texts.telegram.howToThrow.forTouch : Texts.telegram.howToThrow.fromKeyboard, 9)
+    },
+}
+
+/// Intercom panel in block 11: few surnames, empty cards and buttons without cards (null).
+function layBlock11Buttons() {
+    let surnames = {
+        "1": Texts.telegram.block11Intercom.adamiak,
+        "2": "",
+        "4": Texts.telegram.block11Intercom.bak,
+        "7": "7",
+        "12": Texts.telegram.block11Intercom.cichoccy,
+        "16": "16",
+        "18": Texts.telegram.block11Intercom.drPyza,
+        "21": Texts.telegram.block11Intercom.kowalscy,
+        "22": Texts.telegram.block11Intercom.kowalski,
+        "28": "28",
+        "30": Texts.telegram.block11Intercom.doNotRing,
+        "36": "36",
+        "40": Texts.telegram.block11Intercom.zajac,
+        "43": Texts.telegram.block11Intercom.caretakerMan,
+    }
+    // on the panel from the top: the highest floor first, as in life
+    let knobs = []
+    for let floorNo = 10; floorNo >= 0; floorNo -= 1 {
+        for let i = 1; i <= 4; i += 1 {
+            let number = floorNo * 4 + i
+            knobs.push(has(surnames, number) ? surnames[number] : (number * 7) % 3 ? "" : null)
+        }
+    }
+    return knobs
+}
+
+// ---------- Mum gives the envelope ----------
+
+Object.assign(Actions, {
+    task letterEnvelope() {
+        wait for actOut(Talks.telegram.letterEnvelope)
+    },
+    // ---------- Passages between the colonies ----------
+
+    task untilMidnight() {
+        if wait for Telegram.canGoFurther() {
+            wait for actOut(Talks.telegram.passageToColoniaB.passes)
+        }
+    },
+    task toStation(furtherStreet) {
+        if wait for Telegram.canGoFurther() {
+            wait for goToScene("railStation", furtherStreet ? "west2" : "west")
+            if not State.flags.wasInColoniaC {
+                State.flags.wasInColoniaC = 1
+                save()
+                refreshSheet()
+            }
+        }
+    },
+
+    // ---------- Block 11, mrs Stefania ----------
+
+    /// Intercom in block 11: you have to hit the button of number 35. Whoever hits elsewhere talks to strangers.
+    task intercomK(stairwell = 2) {
+        if stairwell == 2 and State.flags.letIntoBlock11 and State.stage < 3 {
+            wait for goToScene("stairwellK", "outdoors", "door")
+            return
+        }
+        let knobs = layBlock11Buttons()
+        wait for actOut(Talks.telegram.block11Intercom.looksAtButtons)
+        for ;; {
+            let buttonKnob = wait for Intercom.show({
+                heading: insert(Texts.telegram.block11Intercom.heading, {
+                    x: ["", "I", "II", "III"][stairwell],
+                }),
+                columnTotal: 4,
+                knobs: knobs,
+            })
+            if not buttonKnob { return }
+            let floorNo = 10 - Math.floor((buttonKnob - 1) / 4)
+            let apartment = floorNo * 4 + ((buttonKnob - 1) % 4) + 1
+            wait for Intercom.doorbell(1)
+            if stairwell == 2 and apartment == 35 {
+                if Telegram.chapterStep() != 1 {
+                    wait for Intercom.talkScene([
+                        Texts.telegram.block11Intercom.mrsStefania,
+                        State.stage < 2.5
+                            ? Texts.telegram.block11Intercom.tooEarly
+                            : Texts.telegram.block11Intercom.alreadyVisited
+                    ])
+                    return
+                }
+                wait for Intercom.talkScene(Texts.telegram.block11Intercom.thinksItIsStanislaw)
+                let reply = wait for ask(Talks.telegram.block11Intercom.whoIsThere)
+                if reply == 1 {
+                    wait for Intercom.talkScene(
+                        Texts.telegram.block11Intercom.whoseAmI,
+                        Texts.telegram.block11Intercom.stanislawGrandson
+                    )
+                }
+                wait for Intercom.talkScene(
+                    Texts.telegram.block11Intercom.silence,
+                    Texts.telegram.block11Intercom.eighthFloor
+                )
+                wait for Intercom.openDoor()
+                State.flags.letIntoBlock11 = 1
+                save()
+                wait for goToScene("stairwellK", "outdoors", "door")
+                return
+            }
+            wait for Telegram.strangerAnswers(apartment, stairwell)
+        }
+    },
+    task toStefania() {
+        wait for actOut(Talks.telegram.toStefania, {
+            isChapterRunning: () => Telegram.chapterStep(),
+        })
+    },
+    task stefania() {
+        let flags = State.flags
+        wait for actOut(Talks.telegram.stefania, {
+            handedEnvelope: () => Telegram.chapterStep() > 1,
+            repeatClue: () => say(
+                "Pani Stefania",
+                Texts.telegram.stefania.clues[(flags.stefaniaLineNo = ((flags.stefaniaLineNo or 0) + 1) % 3)]
+            ),
+        })
+    },
+
+    // ---------- Boiler room ----------
+
+    task toBoilerHouse() {
+        wait for actOut(Talks.telegram.toBoilerHouse)
+    },
+    task stokerIn() {
+        let flags = State.flags
+        let step = Telegram.chapterStep()
+        wait for actOut(Talks.telegram.stoker, {
+            seeksHideout: () => step == 2,
+            knowsHideout: () => step > 2,
+            stokerSaying: () => say(
+                "Palacz",
+                Texts.telegram.stoker.sayings[(flags.stokerLineNo = ((flags.stokerLineNo or 0) + 1) % 3)]
+            ),
+        })
+    },
+    task stove() {
+        wait for actOut(Talks.telegram.stove)
+    },
+    task hidingPlace() {
+        wait for actOut(Talks.telegram.hidingPlace, {
+            hideoutEmpty: () => Telegram.chapterStep() != 2,
+            pullOutBrick: task () => {
+                try {
+                    play("skrobanie", 0.5, { tempo: 0.7, length: 1 })
+                    wait 1
+                } finally {
+                    // the lock was switched on by a talk
+                    Game.lock -= 1
+                }
+            },
+            hasKnockSound: () => Pr.recipes.knock_three,
+        })
+    },
+
+    // ---------- Block 14, mr Walczak ----------
+
+    /// Intercom in block 14. Mr Walczak doesn't open, so you have to find out about the snowball at the window.
+    task intercomL() {
+        let flags = State.flags
+        if flags.letIntoBlock14 and State.stage < 3 {
+            wait for goToScene("stairwellL", "outdoors", "door")
+            return
+        }
+        let tenants = [
+            "",
+            Texts.telegram.block14Intercom.sobczak,
+            Texts.telegram.block14Intercom.wojcik,
+            "",
+            "5",
+            Texts.telegram.block14Intercom.rybka,
+            "",
+            "W",
+            "9",
+            ""
+        ]
+        let step = Telegram.chapterStep()
+        for ;; {
+            let buttonKnob = wait for Intercom.show({
+                heading: Texts.telegram.block14Intercom.heading,
+                columnTotal: 2,
+                knobs: tenants.map((tenant, which) => which == 6 ? null : tenant),
+            })
+            if not buttonKnob { return }
+            wait for Intercom.doorbell(1)
+            if buttonKnob == 8 {
+                if wait for Telegram.ringWalczak(step) { return }
+                continue
+            }
+            if step == 3 and
+                not flags.knowsAboutSnowball and
+                (buttonKnob == 2 or buttonKnob == 3 or buttonKnob == 6 or buttonKnob == 9) {
+                flags.knowsAboutSnowball = 1
+                wait for Intercom.talkScene(
+                    Texts.telegram.block14Intercom.neighbourOnWalczak,
+                    Texts.telegram.block14Intercom.howToGetIn,
+                    Texts.telegram.block14Intercom.advisesSnowball
+                )
+                save()
+                refreshSheet(true)
+                Telegram.hintThrow()
+                return
+            }
+            wait for Telegram.strangerAnswers(buttonKnob, 4)
+        }
+    },
+    task toWalczak() {
+        wait for actOut(Talks.telegram.toWalczak, {
+            mayEnter: () => Telegram.chapterStep() >= 3,
+        })
+    },
+    task walczak() {
+        wait for actOut(Talks.telegram.walczak, {
+            alreadyTalked: () => Telegram.chapterStep() != 3,
+        })
+    },
+
+    // ---------- Stop ----------
+
+    task cashier() {
+        let flags = State.flags
+        let step = Telegram.chapterStep()
+        wait for actOut(Talks.telegram.cashier, {
+            waitsForJanek: () => step == 4,
+            goBackHome: () => Telegram.toHome(),
+            leftNote: () => step == 5,
+            cashierSaying: () => say(
+                "Kasjerka",
+                Texts.telegram.cashier.sayings[(flags.cashierLineNo = (flags.cashierLineNo or 0) ^ 1)]
+            ),
+        })
+    },
+    /// Tomek waits for the 16:08 train. The train arrives, but Janek doesn't get off.
+    task platform() {
+        let flags = State.flags
+        let step = Telegram.chapterStep()
+        if step != 4 {
+            wait for actOut(Talks.telegram.platform.platformEmpty, { leftNote: step == 5 })
+            return
+        }
+        if flags.trainDidNotArrive {
+            wait for actOut(Talks.telegram.platform.afterDeparture)
+            return
+        }
+        let player = Game.player
+        Game.lock += 1
+        try {
+            wait for actOut(Talks.telegram.platform.waitsForTrain)
+            wait for fadeOut(0, 0.8)
+            if Pr.recipes.gong_station { play("gong_station", 0.4) }
+            wait 1.6
+            if Pr.recipes.megaphone { play("megaphone", 0.5) }
+            wait for actOut(Talks.telegram.platform.megaphone)
+            Breath.fear = 0.5
+            if typeof(ColoniaC) != "undefined" and ColoniaC.arrival { wait for Telegram.watchTrainPullIn(player) }
+            wait 0.6
+        } finally {
+            Game.camera = null
+            Game.lock -= 1
+        }
+        player.yaw = PI
+        let hasCloseUps = typeof(TalkCamera) != "undefined" and TalkCamera.isOn()
+        let playthroughNo = Game.playthroughNo
+        if hasCloseUps {
+            Game.camera = { x: player.x, y: player.y + 1.22, z: player.z, yaw: PI, pitch: 0.02, fov: 1.08 }
+        }
+        try {
+            wait for actOut(Talks.telegram.platform.nobodyGotOff)
+        } finally {
+            if hasCloseUps and playthroughNo == Game.playthroughNo {
+                Game.camera = null
+                player.yaw = PI
+                player.pitch = 0
+            }
+        }
+        Sound.backdrop(null, { tail: 6 })
+        flags.trainDidNotArrive = 1
+        save()
+        refreshSheet(true)
+    },
+
+    // ---------- A phone booth that works ----------
+
+    /// The train stands: Tomek seen from behind, small, against the open door. Before departure the camera returns to his eyes.
+    task showOpenDoor(tomekEyes) {
+        let player = Game.player
+        let train = ColoniaC.passengerTrain
+        while train.stage == 1 or (train.stage == 2 and train.time < 0.6) { wait 0.05 }
+        if train.stage != 2 { return }
+        wait for ((goal) => Sequences.shot("telegram-showOpenDoor", {
+            points: {
+                player: () => player,
+                goal: () => goal,
+            },
+            calls: {
+                step1: () => {
+                    Shots.z.finalTurn = 0
+                    goal = [player.x + 0.2, player.y + 1.45, player.z + 2.4]
+                },
+                step2: task () => {
+                    while train.stage == 2 and not Shots.cameraMoves.skipped { wait 0.05 }
+                },
+            },
+        }))()
+        Game.camera = tomekEyes
+    },
+    task northBooth() {
+        wait for actOut(Talks.telegram.boothInColoniaB, {
+            listenToReceiver: task () => {
+                try {
+                    play("telefon_sygnal", 0.3, { length: 2 })
+                    wait 2.2
+                    Breath.fear = 0.75
+                    for i in 0..6 {
+                        play("zegar_tik", 0.3 + i * 0.05)
+                        wait 1
+                    }
+                } finally {
+                    // the lock was switched on by a talk
+                    Game.lock -= 1
+                }
+            },
+        })
+    },
+})
+Object.assign(Telegram, {
+    /// Whether Tomek can leave the estate now; if not, he says why himself.
+    task canGoFurther() {
+        return actOut(Talks.telegram.canGoFurther)
+    },
+    STRANGER_REPLIES: Texts.telegram.strangerOnIntercom.answers,
+    /// Someone else picks up the handset. Once in the game Tomek hears his own voice in it.
+    task strangerAnswers(apartment, stairwell) {
+        let flags = State.flags
+        let whichTime = (flags.strangerIntercoms = (flags.strangerIntercoms or 0) + 1)
+        if (stairwell == 2 and apartment == 33) or (stairwell != 2 and whichTime == 4) {
+            if not flags.ownVoiceOnIntercom {
+                flags.ownVoiceOnIntercom = 1
+                Breath.fear = 0.7
+                save()
+                wait for Intercom.talkScene(
+                    Texts.telegram.ownVoice.tomekStarts,
+                    Texts.telegram.ownVoice.echoStarts,
+                    Texts.telegram.ownVoice.tomekHello,
+                    Texts.telegram.ownVoice.echoHello,
+                    Texts.telegram.ownVoice.thatIsMyVoice
+                )
+                wait for actOut(Talks.telegram.strangerAnswers.ownVoice)
+                return
+            }
+        }
+        if stairwell == 1 and whichTime % 3 == 1 {
+            wait for Intercom.talkScene(Texts.telegram.ownVoice.wrongStairwell)
+            return
+        }
+        if apartment == 43 and stairwell < 4 {
+            wait for Intercom.talkScene(Texts.telegram.ownVoice.caretakerMan)
+            return
+        }
+        if whichTime % 4 == 0 {
+            wait for actOut(Talks.telegram.strangerAnswers.noAnswer)
+            return
+        }
+        let answers = self.STRANGER_REPLIES
+        let whichHour
+        repeat {
+            whichHour = (Math.random() * answers.length) | 0
+        } while whichHour == self.lastAnswer
+        self.lastAnswer = whichHour
+        wait for Intercom.talkScene(["W domofonie", answers[whichHour]])
+        if apartment > 35 and stairwell == 2 and whichTime % 3 == 0 {
+            wait for actOut(Talks.telegram.strangerAnswers.tooHigh)
+        } else if apartment < 35 and
+            stairwell == 2 and
+            whichTime % 3 == 0 { wait for actOut(Talks.telegram.strangerAnswers.tooLow) }
+    },
+})
+
+// ---------- Mum: telegram on the table ----------
+
+wrap task Actions.mum() {
+    if State.stage != 2.5 { return next() }
+    let flags = State.flags
+    let step = Telegram.chapterStep()
+    if step < 5 {
+        wait for actOut(Talks.telegram.mum.reminds, { envelopeNotHandedOver: step == 1 })
+        if step > 1 { wait for actOut(Talks.telegram.mum.notFinishedYet) }
+        return
+    }
+    wait for actOut(Talks.telegram.mum.readsTelegram)
+    wait for dialog(
+        ..Texts.telegram.mum.whatDidYouWrite,
+        [Texts.telegram.mum.tomek, Texts.telegram.mum.cardText[(flags.cardTextForJanek or 1) - 1]],
+        ["", Texts.telegram.mum.mumReply[(flags.cardTextForJanek or 1) - 1]],
+        ..Texts.telegram.mum.goForTheStar
+    )
+    flags.toldMumAboutJanek = 1
+    setStage(3)
+}
+
+// ---------- Places on the map ----------
+
+labelledBoard("zn_kolB", Texts.telegram.signposts.coloniaB, "#e2ddca", "#1f3f8a")
+labelledBoard("zn_kolC", Texts.telegram.signposts.coloniaC, "#e2ddca", "#1f3f8a")
+/// Signposts, passage to Kolonia B and street to Kolonia C.
+appendToScene("yard", (scene, geometry) => {
+    streetLamp(scene, geometry, 53.4, -1.6, -1, "r")
+    scene.spawnPoints.north = [49.5, 0, 1.4, PI]
+    scene.spawnPoints.east = [104.6, 0, 48, -PI / 2]
+    scene.spawnPoints.east2 = [104.6, 0, 102, -PI / 2]
+    scene.spot("passageToColoniaB", () => Actions.untilMidnight(), { range: 4, nearPlayer: 1 })
+    scene.spot("ulicaDoKoloniiC", () => Actions.toStation(0), { range: 4, nearPlayer: 1 })
+    scene.spot("ulicaDoKoloniiC2", () => Actions.toStation(1), { range: 4, nearPlayer: 1 })
+    Landscape.addOutskirt("yard", [-108, 0, -104.6, 134], Texts.telegram.yard.estateEnd)
+})
+
+// ---------- Snowball at mr Walczak's window ----------
+
+/// Every frame: whether any thrown snowball hit mr Walczak's window.
+wrap story(dt) {
+    next(dt)
+    let scene = Game.scene
+    if not scene or
+        scene.id != "railStation" or
+        Game.lock or
+        Telegram.chapterStep() != 3 or
+        State.flags.letIntoBlock14 or
+        not scene.walczaksWindow {
+        return
+    }
+    let windowPane = scene.walczaksWindow
+    for sphere in Arms.balls {
+        if sphere.visible and
+            not sphere.who and
+            distance(sphere.x - windowPane.x, sphere.z - windowPane.z) < 1.15 and
+            Math.abs(sphere.y - windowPane.y) < 1.1 {
+            sphere.visible = 0
+            Telegram.hitThePane(scene, windowPane, sphere).catch(console.error)
+            return
+        }
+    }
+}
+/// The snowball hit: mr Walczak looks out and drops the key in a sock.
+Telegram.hitThePane = task (scene, windowPane, sphere) => {
+    Game.lock += 1
+    let player = Game.player
+    try {
+        play("puk_szyba", 0.6)
+        Incidents.scatterParticles(sphere.x, sphere.y, sphere.z, 12, { momentum: 1.2 })
+        Game.camera = {
+            x: player.x,
+            y: player.y + 1.22,
+            z: player.z,
+            yaw: Math.atan2(windowPane.x - player.x, -(windowPane.z - player.z)),
+            pitch: Math.atan2(
+                windowPane.y - player.y - 1.22,
+                distance(windowPane.x - player.x, windowPane.z - player.z)
+            ),
+            fov: 0.7,
+            handheld: 1,
+        }
+        wait for actOut(Talks.telegram.hitThePane.throwsKey)
+        save()
+        refreshSheet(true)
+    } finally {
+        Game.camera = null
+        Game.lock -= 1
+    }
+}
+
+/// On 25 December someone rings: Janek waits in the flat invisible until he knocks on the first day of Christmas.
+appendToScene("house", (scene) => {
+    let janek = scene.person("wujekJanek", {
+        table: 1,
+        condition: () => not not janek.visible and not not Morning.nightFields.house,
+    })
+    janek.visible = 0
+    janek.small = 1
+    janek.options.bag = 0
+    Telegram.janek = janek
+    // Wet stain on the knee: a patch on the shin, moves together with the leg.
+    Telegram.wetPatch = meshFrom(model("telegram"))
+    let spot = scene.characters.indexOf(janek)
+    scene.characters.splice(spot, 1)
+    Morning.houseN.push(janek)
+})
+/// The flat on the first day of Christmas: mum and dad at the soup, Tomek opposite, Janek not there yet.
+function seatFamilyForSoup(morning, mum, dad) {
+    morning.plates = 1
+    SceneList.house.slipperInHallway = 0
+    SceneList.house.dinner = 1
+    morning.who(2)
+    morning.turnOn("house")
+    Game.scene = SceneList.house
+    Sound.scene("house")
+    Sound.playSound("")
+    Object.assign(mum, { x: 2.75, y: 0, z: 4.4, yaw: 0, home: 0, pose: "sits", visible: 1 })
+    Object.assign(dad, { x: 1.85, y: 0, z: 4.4, yaw: 0, home: 0, pose: "sits", visible: 1 })
+    Object.assign(Game.player, { x: 1.85, y: 0, z: 5.78, yaw: 0.3, pitch: 0 })
+}
+
+/// Janek in the open door with his bag, mum holding him by the sleeve; the camera looks at them from the hall.
+function standJanekInTheDoorway(janek, mum, flags) {
+    Object.assign(janek, {
+        x: 6.75,
+        y: 0,
+        z: 2.3,
+        yaw: -PI / 2,
+        home: -PI / 2,
+        pose: "standing",
+        visible: 1,
+    })
+    janek.options.bag = 2
+    janek.options.blot = (flags.sandingTheIce or 0) >= 2 ? 0 : Telegram.wetPatch
+    // mum holds him by the sleeve
+    Object.assign(mum, {
+        x: 6.2,
+        z: 2.6,
+        yaw: PI / 2,
+        home: PI / 2,
+        pose: "standing",
+        armPair: [[-0.8, -0.4, -0.25], [0.05, -0.14]],
+    })
+    Game.camera = {
+        x: 4.55,
+        y: 1.2,
+        z: 2.05,
+        yaw: PI / 2 + 0.06,
+        pitch: 0.02,
+        fov: 0.95,
+        handheld: 1,
+    }
+    Sound.door()
+}
+
+/// The train pulls in while the camera turns from the track up to its windows; the camera stays for what follows.
+Telegram.watchTrainPullIn = task (player) => {
+    let tomekX = player.x
+    let tomekZ = player.z
+    let height = player.y
+    let howFar = () => clamp((ColoniaC.passengerTrain.x - tomekX) / 40, 0, 1)
+    let tomekEyes = {
+        x: tomekX,
+        y: height + 1.22,
+        z: tomekZ,
+        prop yaw {
+            return lerp(PI, PI / 2 + 0.1, howFar())
+        },
+        // up close the gaze goes up, to the windows
+        prop pitch {
+            return lerp(0.2, 0.02, howFar())
+        },
+        fov: 1.08,
+    }
+    Game.camera = tomekEyes
+    Sound.backdrop("k_peron", { volume: 0.9, fadeInTime: 5 })
+    let departed = ColoniaC.arrival()
+    wait for Actions.showOpenDoor(tomekEyes)
+    wait for departed
+}
+
+/// Mr Walczak never opens: the first ring he only breathes, the second sends Tomek to look at the window. True when
+/// the panel should close.
+Telegram.ringWalczak = task (step) => {
+    let flags = State.flags
+    if step != 3 {
+        wait for Intercom.talkScene(Texts.telegram.block14Intercom.nobodyAnswers)
+        return true
+    }
+    flags.walczakRingCount = (flags.walczakRingCount or 0) + 1
+    Breath.fear = Math.max(Breath.fear, 0.45)
+    if Sound.on and
+        Pr.recipes.breath_stranger {
+        play("breath_stranger", 0.4, { length: 2.4, decaying: 0.4 })
+    }
+    if flags.walczakRingCount == 1 {
+        wait for Intercom.talkScene(
+            Texts.telegram.block14Intercom.breathingHeard,
+            Texts.telegram.block14Intercom.asksIfWalczak,
+            Texts.telegram.block14Intercom.hungUp
+        )
+    } else {
+        wait for Intercom.talkScene(
+            Texts.telegram.block14Intercom.asksToOpen,
+            Texts.telegram.block14Intercom.intercomBroken,
+            Texts.telegram.block14Intercom.andDoor,
+            Texts.telegram.block14Intercom.doorToo
+        )
+    }
+    if flags.walczakRingCount >= 2 {
+        wait for actOut(Talks.telegram.block14Intercom.looksAtPane)
+        save()
+        refreshSheet(true)
+        Telegram.hintThrow()
+        return true
+    }
+    return false
+}
+
+/// Rosół on the first day of Christmas. The intercom rings three times and Janek is at the door. Then the usual dinner goes on.
+wrap task Morning.dinner() {
+    let flags = State.flags
+    if flags.toldMumAboutJanek and flags.janekArrived {
+        Object.assign(Telegram.janek, {
+            x: 2.75,
+            y: 0,
+            z: 5.74,
+            yaw: PI,
+            home: PI,
+            pose: "sits",
+            visible: 1,
+        })
+    }
+    if not flags.toldMumAboutJanek or flags.janekArrived { return next() }
+    Game.lock += 1
+    let previousGlances = self.houseN.map((person) => person.look)
+    try {
+        let [mum, dad] = self.houseN
+        let janek = Telegram.janek
+        mum.look = (dad.look = (janek.look = false))
+        mum.headTurn = (janek.headTurn = 0)
+        wait for fadeOut(1)
+        seatFamilyForSoup(self, mum, dad)
+        wait for actOut(Talks.telegram.dinner.sitDownToTable)
+        wait 0.6
+        if Sound.on { play("intercom", 0.5) }
+        wait 1.8
+        if Sound.on { play("intercom", 0.5) }
+        wait 1.5
+        if Sound.on { play("intercom", 0.5) }
+        wait for actOut(Talks.telegram.dinner.intercomRings)
+        Breath.fear = 0.6
+        wait 0.8
+        play(Pr.recipes.knock_three ? "knock_three" : "puk_drzwi", 0.7)
+        wait for actOut(Talks.telegram.dinner.mumGoesToOpen)
+        wait for fadeOut(1)
+        standJanekInTheDoorway(janek, mum, flags)
+        wait 0.5
+        wait for fadeOut(0)
+        wait for dialog(
+            ..Texts.telegram.dinner.janekInDoorway,
+            [
+                Texts.telegram.dinner.whoSpeaks,
+                Texts.telegram.dinner.janekOnNote[(flags.cardTextForJanek or 1) - 1]
+            ],
+            ..flags.cardTextForJanek == 2
+                ? Texts.telegram.dinner.cameAnyway
+                : Texts.telegram.dinner.asksAboutDad
+        )
+        if typeof(Effects) != "undefined" { wait for dialog(..Effects.janek()) }
+        wait for actOut(Talks.telegram.dinner.talkWithJanek)
+        flags.janekArrived = 1
+        save()
+        wait for fadeOut(1)
+        janek.options.bag = 0
+        mum.armPair = none
+        Object.assign(janek, { x: 2.75, y: 0, z: 5.74, yaw: PI, home: PI, pose: "sits" })
+        Game.camera = null
+    } finally {
+        self.houseN.forEach((person, whichHour) => {
+            person.look = previousGlances[whichHour]
+        })
+        Telegram.janek.options.bag = 0
+        self.houseN[0].armPair = none
+        Game.lock -= 1
+    }
+    wait for next()
+}
+// ---------- ending: at the table and in the end credits ----------
+
+/// Adds cards about Janek, mr Walczak and mrs Stefania.
+wrap task Morning.finishes(ending) {
+    let flags = State.flags
+    if flags.toldMumAboutJanek {
+        // after returning from the menu during the ending the same cards would be added a second time
+        let allOurs = JSON.stringify(Object.values(Texts.telegram.titleCards))
+        State.queuedCards = (
+            State.queuedCards or []
+        ).filter((rows) => not allOurs.includes(JSON.stringify(rows)))
+        State.queuedCards.push(
+            ending == "roof" and not flags.janekArrived
+                ? Texts.telegram.titleCards.janekByStairwell
+                : Texts.telegram.titleCards.janekAtTable,
+            ..flags.invitedWalczak
+                ? Texts.telegram.titleCards.walczakCame
+                : Texts.telegram.titleCards.walczakAtNewYear,
+            Texts.telegram.titleCards.telegramFromStefania
+        )
+        if Telegram.janek { Telegram.janek.visible = 0 }
+    }
+    return next(ending)
+}
+/// Three lines of the tally about this chapter.
+afterLoad(() => {
+    wrap endCredits() {
+        next()
+        if not State.flags.toldMumAboutJanek or Morning.collects { return }
+        let rows = [
+            [
+                Texts.telegram.tally.threeTaps,
+                State.flags.janekArrived ? Texts.telegram.tally.openOnes : Texts.telegram.tally.openedFromRoof
+            ],
+            [
+                Texts.telegram.tally.lettersFromMalmo,
+                State.flags.lettersForMum == 2
+                    ? Texts.telegram.tally.underTablecloth
+                    : Texts.telegram.tally.inApron
+            ],
+            [
+                Texts.telegram.tally.mrWalczak,
+                State.flags.invitedWalczak ? Texts.telegram.tally.invited : Texts.telegram.tally.asked
+            ]
+        ]
+        for [title, result] in rows {
+            let row = document.createElement("div")
+            let caption = document.createElement("dt")
+            let value = document.createElement("dd")
+            caption.textContent = title
+            value.textContent = result
+            row.append(caption, value)
+            element("tally").append(row)
+        }
+    }
+})

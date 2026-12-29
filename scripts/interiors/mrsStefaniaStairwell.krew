@@ -1,0 +1,565 @@
+// Stairwell II in block 11 (scene "klatkaK"): ground floor, floor VIII, shaft and a lift without a door on the inside. The stairwell stands in two
+// places at once: ground floor at x = 0, floor VIII at x = 40. The cabin is in both, and the ride is faked by the shaft wall,
+// which moves before your eyes.
+
+/// Lamp with flies, button panel, plate, writing and litter on the floor.
+function decorateLiftCabin(scene, offset, floorNo) {
+    // lamp behind a grille, flies inside
+    let lampIndex = scene.addFlickeringLamp(
+        offset + 1.72,
+        1.98,
+        7.9,
+        [1, 0.83, 0.52],
+        3.3,
+        2.1,
+        (t) => StefaniaBlock.cabinBrightness(scene, floorNo, t),
+        { mainsPowered: 0, withShadows: 1 }
+    )
+}
+
+/// Door leaf with a pane that glows with whatever is on the other side, and the glow from the corridor.
+function hangLiftDoors(scene, offset, floorNo, lift) {
+    scene.propItem(model("hangLiftDoors"), {
+        x: offset + 2.1,
+        z: 6.972,
+        glowing: () => {
+            let brightness =
+                Game.player.z > 7.02
+                    ? floorNo ? scene.lampBrightness * 0.55 + 0.02 : 0.5
+                    : 0.04 + 0.85 * StefaniaBlock.cabinBrightness(scene, floorNo, Game.time)
+            return [brightness, brightness, brightness * 0.92]
+        },
+        refresh: (keepsake) => {
+            keepsake.ry = (lift.where == floorNo ? lift.opening : 0) * 1.72
+        },
+    })
+    scene.halo(
+        offset + 1.7,
+        1.28,
+        6.9,
+        0.55,
+        [0.24, 0.19, 0.1],
+        () => lift.where == floorNo and lift.light > 0.4 and lift.opening < 0.2 and Game.player.z < 6.8
+    )
+}
+
+/// The cabin and the lift stop, the same on the ground floor and floor VIII; "offset" says at which point of the world
+/// it stands.
+StefaniaBlock.buildCabin = (scene, geometry, offset, floorNo) => geometry.at(offset, 0, 0, 0, (geometry) => {
+    let lift = scene.lift
+    decorateLiftCabin(scene, offset, floorNo, geometry)
+    hangLiftDoors(scene, offset, floorNo, lift)
+})
+/// How brightly the cabin lamp shines seen from a given floor: apart from that floor and the ride it is dark.
+StefaniaBlock.cabinBrightness = (scene, floorNo, t) => {
+    let lift = scene.lift
+    return lift.where == floorNo or lift.riding ? lift.light * (0.94 + 0.06 * Math.sin(t * 31)) : 0
+}
+
+/// Stairwell II in block 11: ground floor and floor VIII with the lift between them.
+scene("stairwellK", (scene, geometry) => {
+    let height = 2.6
+    geometry.fineness = 0.8
+    scene.beams = 0
+    scene.tint = [1.0, 1.07, 1.05]
+    setGloom(scene, 0.3, [4, 20], [0.008, 0.011, 0.012], [0.5, 1.35])
+    scene.lampBrightness = 0
+    scene.time = 0
+    scene.lift = { where: 2, opening: 0, goal: 0, dolly: 0, riding: 0, light: 1, y: 0, untilClose: 0 }
+    StefaniaBlock.buildGroundFloor(scene, geometry, placer(geometry), height)
+    StefaniaBlock.buildEighthFloor(scene, geometry, placer(geometry), height)
+    StefaniaBlock.buildCabin(scene, geometry, 0, 0)
+    StefaniaBlock.buildCabin(scene, geometry, 40, 1)
+    StefaniaBlock.startLift(scene, geometry)
+    StefaniaBlock.groundFloorInteractions(scene)
+    StefaniaBlock.eighthFloorInteractions(scene)
+    StefaniaBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+})
+
+/// Pram room behind a padlocked grille: prams, a little bike, a sled, skis, tyres.
+function buildBlock11PramRoom(geometry) {
+    geometry.at(8.3, 0, 4.2, 1.2, (geometry) => Props.sled(geometry))
+    geometry.at(8.85, 0.5, 3.9, -PI / 2, (geometry) => Props.sled(geometry))
+}
+
+/// Two fluorescent tubes (one alive, the other hanging on one hook), a bulb in the porch and light in the pram room.
+function lightBlock11GroundFloor(scene) {
+    let lampIndex = scene.addFlickeringLamp(
+        2.9,
+        2.36,
+        4.3,
+        [0.76, 0.95, 1],
+        6.4,
+        2.5,
+        (t) => {
+            let moment = t % 13.7
+            return moment < 0.5 ? Math.sin(t * 61) > 0 ? 0.95 : 0.35 : 0.93 + 0.05 * Math.sin(t * 47)
+        },
+        { mainsPowered: 0 }
+    )
+    scene.halo(2.9, 2.5, 4.3, 1.3, [0.16, 0.21, 0.23])
+    scene.halo(2.5, 2.48, 0.9, 0.5, [0.3, 0.2, 0.08])
+}
+
+// ---------- ground floor: porch z 0–1.8, hall z 1.8–7 ----------
+StefaniaBlock.buildGroundFloor = (scene, geometry, place, height) => {
+    buildBlock11PramRoom(geometry, place)
+    lightBlock11GroundFloor(scene, geometry)
+    place("basketU", 0.4, 0, 2.15, 0)
+}
+
+/// Doors 33 and 35 on the south side (Mrs Stefania's window shines there), 34 and 36 on the north; under 35 a strip of warm light.
+function placeEighthFloorDoors(scene) {
+    scene.halo(52.2, 0.05, 5.32, 0.8, [0.2, 0.11, 0.04])
+}
+
+/// Timer lamps and red switches that can be seen in the dark.
+function lightEighthFloor(scene) {
+    scene.turnOn = [
+        [40.75, 1.25, 6.93, "nz"],
+        [42.15, 1.25, 5.268, "pz"],
+        [46.45, 1.25, 5.268, "pz"],
+        [51.72, 1.25, 6.93, "nz"],
+        [38.268, -0.1, 2.35, "px"]
+    ]
+    for [x, y, z, whichSide] in scene.turnOn {
+        scene.halo(
+            x + (whichSide == "px" ? 0.03 : 0),
+            y,
+            z + (whichSide == "nz" ? -0.03 : whichSide == "pz" ? 0.03 : 0),
+            0.2,
+            [0.55, 0.1, 0.03]
+        )
+    }
+}
+
+/// Sled, boots, Christmas tree, cylinders, a fern on a chair, a twig on Mrs Stefania's door, meter and cables.
+function placeEighthTenantsThings(geometry, place) {
+    geometry.at(45.7, 0, 5.42, 1.45, (geometry) => Props.sled(geometry))
+    place("basketU", 42.85, 0, 6.72, 0)
+}
+
+// ---------- floor VIII: corridor x 38.2–54, z 5.2–7; stairs in the south bay ----------
+StefaniaBlock.buildEighthFloor = (scene, geometry, place, height) => {
+    placeEighthFloorDoors(scene, geometry)
+    placeEighthTenantsThings(geometry, place)
+    lightEighthFloor(scene, geometry, height)
+}
+
+/// The corridor light stays on for 25 seconds, and flickers at the start and the end.
+function fadeTimerLight(scene, dt) {
+    scene.time = Math.max(0, scene.time - lightStep(scene, dt))
+    let brightness = scene.time > 0 ? 1 : 0
+    if scene.time > 0 and scene.time < 1.2 { brightness = Math.random() < 0.5 ? 1 : 0.2 }
+    if scene.time > 24.2 { brightness = Math.random() < 0.45 ? 0.25 : 1 }
+    if not brightness and scene.lampBrightness > 0.1 and Game.player.x > 20 { Sound.click() }
+    scene.lampBrightness = brightness
+}
+
+/// The shaft wall that moves before your eyes and layers of shadow above and below the cabin light.
+function buildMovingShaft(scene, lift, worldOffset) {
+    scene.propItem(model("buildMovingShaft"), {
+        x: 1.7,
+        z: 7.085,
+        condition: () => lift.riding,
+        glowing: () => {
+            let brightness = StefaniaBlock.cabinBrightness(scene, 0, Game.time) * 0.74 + 0.022
+            return [brightness, brightness * 0.88, brightness * 0.66]
+        },
+        refresh: (keepsake) => {
+            keepsake.x = worldOffset() + 1.7
+            keepsake.y = -lift.y
+        },
+    })
+    // the cabin lamp reaches only half way up the wall: the further up and down, the more thin layers of darkness
+    scene.propItem(model("buildMovingShaft-2"), {
+        x: 1.7,
+        z: 7.108,
+        transparentOnes: 1,
+        transparency: 0.17,
+        condition: () => lift.riding,
+        refresh: (keepsake) => {
+            keepsake.x = worldOffset() + 1.72
+        },
+    })
+}
+
+// ---------- lift and timer light ----------
+/// Lift motor: moving shaft in front of the cabin, closing the doors, obstacles by them and the timer light.
+StefaniaBlock.startLift = (scene, geometry) => {
+    let lift = scene.lift
+    let worldOffset = () => Game.player.x > 20 ? 40 : 0
+    let [lowerDoor, lowerLeaf, upperDoor, upperLeaf] = [0, 40].flatMap(
+        (offset) => [
+            [offset + 1.3, 6.94, offset + 2.1, 7.0],
+            [offset + 2.1, 6.16, offset + 2.17, 6.94]
+        ].map((dimensions) => {
+            geometry.solid(..dimensions)
+            return geometry.obstacles[geometry.obstacles.length - 1]
+        })
+    )
+    buildMovingShaft(scene, lift, worldOffset)
+    scene.sceneStep = (dt) => {
+        // someone quit to the menu in mid ride
+        if scene.playthroughNo != Game.playthroughNo {
+            scene.playthroughNo = Game.playthroughNo
+            Object.assign(lift, { dolly: 0, riding: 0, goal: 0, opening: 0, light: 1 })
+        }
+        lift.opening += clamp(lift.goal - lift.opening, -dt * 0.95, dt * 1.3)
+        let isOpen = (floorNo) => lift.where == floorNo and lift.opening > 0.75
+        toggleBlocker(lowerDoor, not isOpen(0))
+        toggleBlocker(upperDoor, not isOpen(1))
+        toggleBlocker(lowerLeaf, isOpen(0))
+        toggleBlocker(upperLeaf, isOpen(1))
+        if lift.goal and not lift.dolly and not Game.lock {
+            let x = lift.where * 40 + 1.7
+            let isNear = distance(Game.player.x - x, Game.player.z - 6.7) < 1.5
+            lift.untilClose = isNear ? 3.5 : (lift.untilClose or 0) - dt
+            if lift.untilClose <= 0 { StefaniaBlock.closeLift(scene) }
+        }
+        fadeTimerLight(scene, dt)
+        // in the dark the end of the corridor runs away
+        if not Breath.corridor {
+            Breath.lengthenCorridor({
+                os: "x",
+                facing: 1,
+                escapeEnd: 53.9,
+                from: 13,
+                once: "blokK",
+                max: 2.6,
+                exitGap: 2,
+                always: 1,
+                condition: () => (
+                    scene.lampBrightness < 0.2 and
+                    Game.player.x > 42 and
+                    Game.player.z > 5.1 and
+                    not Game.lock
+                ),
+            })
+        }
+    }
+}
+/// Lets go of the lift door; the clap is heard only when it arrives.
+StefaniaBlock.closeLift = (scene) => {
+    let lift = scene.lift
+    if not lift.goal { return }
+    lift.goal = 0
+    pause(0.95).then(() => SoundSources.hit("lift", "klap"))
+}
+/// Opens the lift door; it will close by itself when nobody is standing by it.
+StefaniaBlock.openLift = (scene) => {
+    let lift = scene.lift
+    lift.goal = 1
+    lift.untilClose = 5
+    SoundSources.hit("lift", "door")
+}
+/// Call button in the corridor: opens the door if the lift is there, and if not, fetches it from the other end.
+StefaniaBlock.callLift = (scene, floorNo) => (task () => {
+    let lift = scene.lift
+    if lift.dolly { return }
+    if lift.where == floorNo {
+        if lift.goal {
+            wait for actOut(Talks.mrsStefaniaBlock.callLift.doorAlreadyOpen)
+        } else {
+            StefaniaBlock.openLift(scene)
+        }
+        return
+    }
+    lift.dolly = 1
+    Sound.click()
+    lift.goal = 0
+    SoundSources.hit("lift", "drives", 4.2)
+    if not scene.liftAlreadyCalled {
+        scene.liftAlreadyCalled = 1
+        wait for actOut(Talks.mrsStefaniaBlock.callLift.liftStarts)
+    }
+    wait 4.2
+    lift.where = floorNo
+    lift.opening = 0
+    lift.dolly = 0
+    StefaniaBlock.openLift(scene)
+})
+/// The lift stops: the player jumps to the target floor, and on the eighth, the first time, it is dark.
+task exitBlock11Lift(scene, floorNo, lift, player, camera) {
+    SoundSources.hit("lift", "staje")
+    let jump = floorNo ? 40 : -40
+    lift.where = floorNo
+    lift.riding = 0
+    lift.light = 1
+    camera.x += jump
+    camera.y = StefaniaBlock.EYE_HEIGHT
+    camera.roll = 0
+    Object.assign(player, { x: camera.x, y: 0, z: camera.z, yaw: 0, pitch: 0 })
+    wait 0.35
+    Game.camera = null
+    Game.lock -= 1
+    lift.dolly = 0
+    StefaniaBlock.openLift(scene)
+    save()
+    if floorNo and scene.time <= 0 and not scene.saidItsDark {
+        scene.saidItsDark = 1
+        wait for actOut(Talks.mrsStefaniaBlock.rideLift.darkOnEighth)
+    }
+}
+
+/// Moves the shaft to the given height: speeding up, braking and a knock at every floor.
+task driveLiftToHeight(lift, camera, targetHeight, braking) {
+    let direction = Math.sign(targetHeight - lift.y)
+    let previousMoment = Game.time
+    for ;; {
+        wait 0.016
+        let dt = Math.min(0.05, Game.time - previousMoment)
+        previousMoment = Game.time
+        let remainder = Math.abs(targetHeight - lift.y)
+        if remainder < 0.004 { break }
+        lift.speed = Math.min(2.85, lift.speed + 2.6 * dt, Math.sqrt(2 * braking * remainder) + 0.012)
+        let previousFloorNo = Math.floor(lift.y / 2.8 + 0.5)
+        lift.y += direction * Math.min(remainder, lift.speed * dt)
+        if Math.floor(lift.y / 2.8 + 0.5) != previousFloorNo {
+            lift.jolt = 1
+            SoundSources.hit("lift", "prg")
+        }
+        lift.jolt = Math.max(0, (lift.jolt or 0) - dt * 7)
+        camera.y =
+            StefaniaBlock.EYE_HEIGHT +
+            (Math.sin(Game.time * 43) * 0.0035 * lift.speed) / 2.8 +
+            lift.jolt * 0.007
+        camera.roll = (Math.sin(Game.time * 2.3) * 0.004 * lift.speed) / 2.8
+        lift.light = 1 - lift.jolt * 0.12
+    }
+    lift.y = targetHeight
+    lift.speed = 0
+}
+
+/// The ride: the player stands in the cabin and the shaft moves. The first time going up, the lift stops between the sixth and seventh,
+/// by the chalk drawing.
+StefaniaBlock.rideLift = (scene, floorNo) => (task () => {
+    let lift = scene.lift
+    let player = Game.player
+    if lift.dolly or lift.where == floorNo { return }
+    lift.dolly = 1
+    Game.lock += 1
+    Sound.click()
+    let offset = player.x > 20 ? 40 : 0
+    let startPoint = { x: player.x, z: player.z, y: player.yaw, tilting: player.pitch }
+    let rotation = ((0 - player.yaw + PI * 5) % FULL_TURN) - PI
+    let motionStart = Game.time
+    let progress = 0
+    StefaniaBlock.closeLift(scene)
+    Game.camera = {
+        x: player.x,
+        y: player.y + StefaniaBlock.EYE_HEIGHT,
+        z: player.z,
+        yaw: player.yaw,
+        pitch: player.pitch,
+        fov: 1.1,
+    }
+    let camera = Game.camera
+    while progress < 1 {
+        progress = Math.min(1, (Game.time - motionStart) / 1.5)
+        let smoothly = progress * progress * (3 - 2 * progress)
+        camera.x = lerp(startPoint.x, offset + 1.68, smoothly)
+        camera.z = lerp(startPoint.z, 8.18, smoothly)
+        camera.yaw = startPoint.y + rotation * smoothly
+        camera.pitch = startPoint.tilting * (1 - smoothly)
+        wait 0.016
+    }
+    if floorNo and not State.flags.doorlessLift {
+        wait for actOut(Talks.mrsStefaniaBlock.rideLift.cabinHasNoDoor)
+    }
+    let eighthHeight = 8 * StefaniaBlock.FLOOR_HEIGHT
+    let start = floorNo ? 0 : eighthHeight
+    let rideGoal = floorNo ? eighthHeight : 0
+    let firstRide = floorNo and not State.flags.rodeBlock11Lift
+    Object.assign(lift, { y: start, riding: 1, speed: 0, opening: 0, light: 1 })
+    SoundSources.hit("lift", "drives", firstRide ? 7.3 : 9.2)
+    if Pr.recipes.lift_shaft {
+        play("lift_shaft", 0.3, { length: firstRide ? 7.2 : 9, fadeInTime: 0.6, decaying: 0.4 })
+    }
+    let driveTo = task (targetHeight, braking) => {
+        wait for driveLiftToHeight(lift, camera, targetHeight, braking)
+    }
+    if firstRide {
+        wait for driveTo(18.0 - 0.08, 11)
+        SoundSources.hit("lift", "staje")
+        motionStart = Game.time
+        let hasSaid = 0
+        if Pr.recipes.lift_chain { play("lift_chain", 0.5) }
+        while (progress = Game.time - motionStart) < 5.6 {
+            lift.y = 18.0 - 0.08 * Math.exp(-progress * 3.4) * Math.cos(progress * 15)
+            lift.light =
+                progress < 0.7
+                    ? Math.random() < 0.5 ? 0.15 : 0.8
+                    : 0.46 + 0.07 * Math.sin(progress * 9) + (Math.random() < 0.03 ? -0.2 : 0)
+            camera.y = StefaniaBlock.EYE_HEIGHT
+            camera.roll = 0
+            let zoomProgress = clamp((progress - 0.5) / 1.8, 0, 1)
+            let smoothly = zoomProgress * zoomProgress * (3 - 2 * zoomProgress)
+            camera.x = offset + lerp(1.68, 1.77, smoothly)
+            camera.z = lerp(8.18, 7.84, smoothly)
+            camera.pitch = 0
+            if progress > 0.3 { Breath.fear = Math.max(Breath.fear, 0.7 - Math.max(0, progress - 3) * 0.1) }
+            if progress > 2.2 and not hasSaid {
+                hasSaid = 1
+                wait for actOut(Talks.mrsStefaniaBlock.rideLift.chalkDrawing)
+            }
+            wait 0.016
+        }
+        State.flags.rodeBlock11Lift = 1
+        motionStart = Game.time
+        SoundSources.hit("lift", "moves", 3)
+        if Pr.recipes.lift_flap { play("lift_flap", 0.6) }
+        while (progress = Game.time - motionStart) < 0.35 {
+            lift.y = 18.0 - Math.sin((progress / 0.35) * PI) * 0.05
+            camera.y = StefaniaBlock.EYE_HEIGHT + Math.sin(progress * 70) * 0.02
+            lift.light = Math.random() < 0.5 ? 0.3 : 1
+            wait 0.016
+        }
+    }
+    wait for driveTo(rideGoal, 2.6)
+    if firstRide { camera.x = offset + 1.68 }
+    wait for exitBlock11Lift(scene, floorNo, lift, player, camera)
+})
+
+// ---------- what can be seen and what can be pressed ----------
+StefaniaBlock.groundFloorInteractions = (scene) => {
+    scene.addInteraction(
+        2.5,
+        1.2,
+        0.1,
+        Texts.mrsStefaniaBlock.groundFloorInteractions.exit,
+        () => goToScene("north", "blokK", "door"),
+        { range: 1.7 }
+    )
+    scene.addInteraction(
+        1.065,
+        1.13,
+        6.88,
+        () => (
+            scene.lift.where == 0
+                ? Texts.mrsStefaniaBlock.groundFloorInteractions.openTheLift
+                : Texts.mrsStefaniaBlock.groundFloorInteractions.summonLift
+        ),
+        StefaniaBlock.callLift(scene, 0),
+        { range: 1.7, priority: 1 }
+    )
+    scene.addInteraction(
+        2.34,
+        1.32,
+        7.62,
+        Texts.mrsStefaniaBlock.groundFloorInteractions.eighthFloorButton,
+        StefaniaBlock.rideLift(scene, 1),
+        {
+            range: 1.3,
+            priority: 1,
+            condition: () => Game.player.z > 7.05 and not scene.lift.dolly,
+        }
+    )
+    scene.spot("domofonOdSrodka", null)
+    scene.spot("crates", null)
+    scene.spot("skrzynkaNr35", null)
+    scene.spot("listaLokatorow", null)
+    scene.spot("ogloszenia", null)
+    scene.spot("wozkarnia", null)
+    scene.spot("komoraZsypu", null)
+    scene.spot("stairs", null)
+    scene.spot("tablicaPrzeciwpozarowa", null)
+    scene.spot("fern", null)
+    scene.spot("choinkaZBibuly", null)
+    scene.spot("fluorescentTube", null)
+    scene.spot("scianaKabiny", null, { condition: () => Game.player.z > 7.05 and not scene.lift.dolly })
+}
+StefaniaBlock.eighthFloorInteractions = (scene) => {
+    let offset = 40
+    scene.addInteraction(
+        offset + 1.065,
+        1.13,
+        6.88,
+        () => (
+            scene.lift.where == 1
+                ? Texts.mrsStefaniaBlock.eighthFloorInteractions.openTheLift
+                : Texts.mrsStefaniaBlock.eighthFloorInteractions.summonLift
+        ),
+        StefaniaBlock.callLift(scene, 1),
+        { range: 1.6, priority: 1 }
+    )
+    scene.addInteraction(
+        offset + 2.34,
+        1.32,
+        7.62,
+        Texts.mrsStefaniaBlock.eighthFloorInteractions.groundFloorButton,
+        StefaniaBlock.rideLift(scene, 0),
+        {
+            range: 1.3,
+            priority: 1,
+            condition: () => Game.player.z > 7.05 and not scene.lift.dolly,
+        }
+    )
+    for [x, y, z] in scene.turnOn {
+        scene.addInteraction(
+            x,
+            y,
+            z,
+            Texts.mrsStefaniaBlock.eighthFloorInteractions.light,
+            task () => {
+                if Pr.recipes.stair_switch {
+                    play("stair_switch", 0.6)
+                } else {
+                    Sound.click()
+                }
+                if scene.time <= 0 and
+                    Pr.recipes.fluorescent_start { play("fluorescent_start", 0.3, { length: 1 }) }
+                scene.time = 25
+            },
+            { range: 1.7, priority: 1 }
+        )
+    }
+    scene.addInteraction(
+        52.2,
+        1.3,
+        5.34,
+        Texts.mrsStefaniaBlock.eighthFloorInteractions.mrsStefaniaDoor,
+        () => Actions.toStefania(),
+        { range: 1.8, priority: 1 }
+    )
+    // at other people's doors you can hear the life of the home
+    let addDoorEavesdropping = (x, z, number, overheard) => {
+        let whichTime = 0
+        scene.addInteraction(
+            x,
+            1.3,
+            z,
+            insert(Texts.mrsStefaniaBlock.eighthFloorInteractions.neighborDoors, { nr: number }),
+            task () => {
+                let source = SoundSources.sources.find((source) => source.nr == number)
+                if Sound.on {
+                    SoundSources.ear = Sound.context.currentTime + 8
+                    SoundSources.earE = source
+                    Game.lock += 1
+                    wait 1.5
+                    Game.lock -= 1
+                }
+                let text = overheard[whichTime++ % overheard.length]
+                wait for (
+                    Sound.on and source and BehindDoor.TOPICS[source.currentNoise]
+                        ? BehindDoor.eavesdrop(source, source.currentNoise, text)
+                        : say("", text)
+                )
+            },
+            { lookOnly: 1, range: 1.7 }
+        )
+    }
+    addDoorEavesdropping(44.4, 5.34, 33, Texts.mrsStefaniaBlock.eighthFloorInteractions.overheardCartoon)
+    addDoorEavesdropping(47.2, 6.86, 34, Texts.mrsStefaniaBlock.eighthFloorInteractions.overheardTreeQuarrel)
+    addDoorEavesdropping(52.5, 6.86, 36, Texts.mrsStefaniaBlock.eighthFloorInteractions.overheardAccordion)
+    scene.spot("oknoNaKoncu", null)
+    scene.spot("zsyp", null)
+    scene.spot("grate", null)
+    scene.spot("sofaBed", null)
+    scene.spot("luksfery", null)
+    scene.spot("meterBox", null)
+    scene.spot("christmasTree", null)
+    scene.spot("chair", null)
+    scene.spot("sled", null)
+}

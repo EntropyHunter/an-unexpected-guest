@@ -1,0 +1,47 @@
+// The goal note. Story stages, their goals and side matters are in data/story.json, here only the choice of what
+// is visible now.
+
+/// Things data/story.json asks about that only the code knows (e.g. whether the school is open). Quest files add them.
+const StoryValues = {}
+
+/// The stage the story is at now. data/story.json decides the order: the first matching entry wins.
+const currentStage = () => Story.stages.find(
+    (stage) => (
+        stage.stage == State.stage and
+        (stage.chapter == none or stage.chapter == (State.chapter or 1)) and
+        fulfilled(stage.when, StoryValues)
+    )
+)
+
+/// Goals from the list visible on the note, as pairs [text, whether done].
+const visibleGoals = (goals) => goals.filter(
+    (goal) => fulfilled(goal.when, StoryValues)
+).map(
+    (goal) => [
+        insert(goal.text, StoryValues),
+        Boolean(goal.finished) and fulfilled(goal.finished, StoryValues)
+    ]
+)
+
+/// Adds a goal from a side matter: usually at the end of the note.
+function appendGoal(paperNote, goal) {
+    let [visible] = visibleGoals([goal])
+    if not visible { return }
+    if goal.spot == "na początku" {
+        paperNote.unshift(visible)
+    } else if goal.spot == "przed ostatnim" {
+        paperNote.splice(Math.max(0, paperNote.length - 1), 0, visible)
+    } else {
+        paperNote.push(visible)
+    }
+}
+
+/// The whole note: goals of the current stage and side matters, in the order from data/story.json.
+function goalList() {
+    let stage = currentStage()
+    let paperNote = visibleGoals(stage.goals).slice(stage.showLatest ? -stage.showLatest : 0)
+    for matter in Story.sideMatters {
+        if fulfilled(matter.when, StoryValues) { matter.goals.forEach((goal) => appendGoal(paperNote, goal)) }
+    }
+    return paperNote
+}

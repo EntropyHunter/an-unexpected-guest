@@ -1,0 +1,252 @@
+// Tomek's shadow in others' eyes. The shadows themselves are drawn by engine/lampShadows.krew; here is only the sum of how far the
+// strongest one reaches, because not only Tomek sees it: whoever stands with their back turned first sees the shadow, then looks round.
+// TomekShadow.place = { x, z, y – where the most visible part falls; sila – how clearly; czyNaScianie }
+const TomekShadow = {
+    spot: null,
+    lamp: null,
+    visibility: 0,
+    toChoose: 0,
+    STATURE: 1.36,
+    /// How strongly the lamp shines (with power and flicker).
+    function lampPower(scene, lamp) {
+        return (
+            (
+                (lamp.intensity or 1) *
+                    (lamp.mainsPowered ? Game.electricity : 1) *
+                    (lamp.lampIndex ? scene.flickeringLamps[lamp.lampIndex - 1].brightness or 0 : 1) *
+                    (lamp.color[0] + lamp.color[1] + lamp.color[2])
+            ) /
+            3
+        )
+    },
+    /// The lamp that casts the shadow and its share of all the light (0–0.78); null when none.
+    function chooseLamp(scene, player) {
+        let best = null
+        let bestPower = 0
+        let remainingLight = scene.isOutdoors ? 0.16 + 0.5 * (1 - Game.night) : 0.1
+        for lamp in scene.lights {
+            let dx = player.x - lamp.x
+            let dz = player.z - lamp.z
+            let horizontally = distance(dx, dz)
+            let howFar = distance(dx, lamp.y - player.y - 0.8, dz)
+            if howFar >= lamp.range { continue }
+            let proximity = 1 - howFar / lamp.range
+            let brightness =
+                self.lampPower(scene, lamp) * proximity * proximity * (horizontally < 0.5 ? 0.3 : 1)
+            if brightness < 0.015 { continue }
+            if brightness > bestPower and
+                lamp.y > player.y + 0.55 and
+                not isOccluded(
+                    lamp.x,
+                    lamp.y,
+                    lamp.z,
+                    player.x,
+                    player.y + 0.9,
+                    player.z,
+                    scene.builder.occluders
+                ) {
+                if best { remainingLight += bestPower * 0.7 }
+                best = lamp
+                bestPower = brightness
+            } else {
+                remainingLight += brightness * 0.7
+            }
+        }
+        return (
+            best and
+            {
+                lamp: best,
+                lampShare: clamp((bestPower / (bestPower + remainingLight)) * 1.25 - 0.28, 0, 0.78),
+            }
+        )
+    },
+    /// How far the shadow from the lamp reaches: direction, length, and when it hits a wall (isOnWall), also the height on it.
+    function computeShadow(scene, player, lamp) {
+        let stature = self.STATURE
+        let dx = player.x - lamp.x
+        let dz = player.z - lamp.z
+        let fromLamp = Math.max(0.35, distance(dx, dz))
+        let directionX = dx / fromLamp
+        let directionZ = dz / fromLamp
+        let lampAboveFloor = lamp.y - player.y
+        let lengthOnFloor =
+            lampAboveFloor > stature + 0.05 ? (stature * fromLamp) / (lampAboveFloor - stature) : 99
+        let longest = scene.isOutdoors ? 6 : 9
+        let toWall = 99
+
+        if not scene.isOutdoors {
+            for let fromTomek = 0.3; fromTomek < Math.min(longest, lengthOnFloor + 0.4); fromTomek += 0.22 {
+                if isOccluded(
+                    player.x,
+                    player.y + 0.25,
+                    player.z,
+                    player.x + directionX * fromTomek,
+                    player.y + 0.25,
+                    player.z + directionZ * fromTomek,
+                    scene.builder.occluders
+                ) {
+                    let closer = Math.max(0.02, fromTomek - 0.24)
+                    for ; closer < fromTomek and
+                        not isOccluded(
+                            player.x,
+                            player.y + 0.25,
+                            player.z,
+                            player.x + directionX * closer,
+                            player.y + 0.25,
+                            player.z + directionZ * closer,
+                            scene.builder.occluders
+                        ); closer += 0.03 {}
+                    toWall = closer - 0.03
+
+                    break
+                }
+            }
+        }
+        let length = Math.min(lengthOnFloor, toWall, longest)
+
+        let shadow = {
+            directionX,
+            directionZ,
+
+            length,
+            isOnWall: toWall < Math.min(lengthOnFloor, longest),
+        }
+        if shadow.isOnWall {
+            let height = stature + ((stature - lampAboveFloor) * toWall) / fromLamp
+            shadow.height = clamp(height, 0.15, 3.1)
+        }
+        return shadow
+    },
+    /// Every frame: picks the lamp, smoothly changes shadow visibility and records where it falls.
+    function step(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        let shouldCount =
+            scene and
+            shadowTotal() and
+            not Game.menu and
+            not Game.camera and
+            not Game.paused and
+            Graphics.eye and
+            scene.lights and
+            scene.id != "dream"
+        if self.previousScene != scene {
+            self.previousScene = scene
+            self.lamp = null
+            self.visibility = 0
+            self.spot = null
+        }
+        if (self.toChoose -= dt) <= 0 {
+            self.toChoose = scene and scene.isOutdoors ? 0.16 : 0.1
+            self.chosen = shouldCount ? self.chooseLamp(scene, player) : null
+        }
+        let chosen = shouldCount ? self.chosen : null
+        let targetVisibility = chosen and chosen.lamp == self.lamp ? chosen.lampShare : 0
+        self.visibility += clamp(targetVisibility - self.visibility, -dt * 3.2, dt * 2.2)
+        if self.visibility < 0.02 and chosen and chosen.lamp != self.lamp { self.lamp = chosen.lamp }
+        if not self.lamp or self.visibility < 0.02 {
+            self.spot = null
+            return
+        }
+        let shadow = self.computeShadow(scene, player, self.lamp)
+        let floorY =
+            player.y +
+            (scene.deepSnow and player.y < 1 ? Snowdrifts.depth(player.x, player.z) : 0) +
+            (Game.surface == "carpet" ? 0.028 : 0.018)
+
+        let toEnd = shadow.isOnWall ? shadow.length : shadow.length * 0.7
+        self.spot = {
+            x: player.x + shadow.directionX * toEnd,
+            z: player.z + shadow.directionZ * toEnd,
+            y: shadow.isOnWall ? player.y + Math.min(1.2, shadow.height * 0.6) : floorY,
+            strength: self.visibility,
+            isOnWall: shadow.isOnWall,
+        }
+    },
+    // Shot in which two shadows go from the same feet: his and some adult's (set by quests/kindergarten.krew).
+    secondShadow: null,
+    /// How clearly someone sees Tomek's shadow in front of them (0 – not at all).
+    function seenAmount(person, range = 5.5, fieldOfView = 1.05) {
+        let spot = self.spot
+        if not spot or spot.strength < 0.2 { return 0 }
+        let dx = spot.x - person.x
+        let dz = spot.z - person.z
+        let howFar = distance(dx, dz)
+        if howFar > range or Math.abs(spot.y - person.y) > 2.2 { return 0 }
+        let deviation = Math.abs(((Math.atan2(dx, dz) - person.yaw + PI * 5) % FULL_TURN) - PI)
+        if deviation > fieldOfView { return 0 }
+        if not Game.scene.isOutdoors and
+            isOccluded(
+                person.x,
+                person.y + 1.3,
+                person.z,
+                lerp(spot.x, Game.player.x, 0.06),
+                Math.max(spot.y, 0.1),
+                lerp(spot.z, Game.player.z, 0.06),
+                Game.scene.builder.occluders
+            ) {
+            return 0
+        }
+        return spot.strength * (1 - (howFar / range) * 0.6)
+    },
+}
+{
+    wrap Arms.step(dt) {
+        next(dt)
+        TomekShadow.step(dt)
+    }
+    // the first transparent pass of the frame is the place for shadows: after the scene, before tracks and halos
+    let lastFrame = -1
+    wrap Graphics.blend(currentMode, transparency) {
+        if currentMode == 1 and lastFrame != Game.frameNumber and Game.scene and Graphics.eye {
+            lastFrame = Game.frameNumber
+            LampShadows.paint(Game.scene)
+        }
+        return next(currentMode, transparency)
+    }
+    // people: whoever stands with their back to Tomek while the shadow passes under their nose first looks at the shadow, then turns round
+    wrap Person.prototype.update(dt, player) {
+        next(dt, player)
+        if not self.look or
+            self.ghost or
+            Game.lock or
+            Game.menu or
+            player != Game.player or
+            self.pose == "isWalking" or
+            (self.toReverse = (self.toReverse or 0) - dt) > 0 {
+            return
+        }
+        let dx = player.x - self.x
+        let dz = player.z - self.z
+        let howFar = distance(dx, dz)
+        if howFar > 7 or howFar < 0.7 {
+            self.shadowGazeAmount = 0
+            return
+        }
+        let deviation = ((Math.atan2(dx, dz) - self.yaw + PI * 5) % FULL_TURN) - PI
+        let shadowPlace = TomekShadow.spot
+        if (Math.abs(deviation) < 1.25 and not self.shadowGazeAmount) or not shadowPlace {
+            self.shadowGazeAmount = 0
+            return
+        }
+        if not self.shadowGazeAmount and TomekShadow.seenAmount(self, 5) < 0.16 { return }
+        self.shadowGazeAmount = (self.shadowGazeAmount or 0) + dt
+        if self.shadowGazeAmount < 1.25 {
+            let rotation = clamp(
+                (
+                    (Math.atan2(shadowPlace.x - self.x, shadowPlace.z - self.z) - self.yaw + PI * 5) %
+                        FULL_TURN
+                ) -
+                    PI,
+                -1.05,
+                1.05
+            )
+            self.headTurn += (rotation - self.headTurn) * Math.min(1, dt * 7)
+            self.headTilt += (0.32 - self.headTilt) * Math.min(1, dt * 6)
+        } else {
+            self.shadowGazeAmount = 0
+            self.toReverse = 25 + Math.random() * 20
+            if self.pose == "standing" { self.looksAtTomek = Math.max(self.looksAtTomek or 0, 2.6) }
+        }
+    }
+}

@@ -1,0 +1,719 @@
+// Variants of signs painted in the world: so that not every door has the same brush and the same note.
+// The file stands after all the textures, because each texture's seed depends on its order: ones added above
+// would repaint the rest of the game. Our stairwell keeps the originals (drzwistal, klatkadrzwi, skrzynki, ogloszenia);
+// the other stairwells and blocks get the variants. The start of a name says what it is: dw_ is basement doors, kd_ stairwell doors,
+// og_ notices, ds_ shop doors, sk_ letter boxes, gr_ writings on walls.
+
+// ---------- metal sheet doors ----------
+/// A metal sheet door without a sign: frame, two shades, rust and a handle.
+const metalSheetDoor = (canvasSurface, frameColor, dark, bright, rustAmount, handleX = 100) => {
+    rectangle(canvasSurface, frameColor)
+    rectangle(canvasSurface, dark, 6, 6, 116, 116)
+    rectangle(canvasSurface, bright, 10, 10, 108, 108)
+    stains(canvasSurface, rustAmount, ["#6b4a35", "#7a5030"], 3, 10, 0.5)
+    rectangle(canvasSurface, "#2b2e30", handleX, 66, 10, 18)
+}
+// A plate screwed to the door. The doors stretch the texture more than twice upwards, which is why the letters are flattened.
+const plaque = (canvasSurface, x, y, width, height, backgroundColor, frameColor, rows) => {
+    rectangle(canvasSurface, "rgba(0,0,0,.35)", x + 1, y + 2, width, height)
+    rectangle(canvasSurface, backgroundColor, x, y, width, height)
+    canvasSurface.strokeStyle = frameColor
+    canvasSurface.lineWidth = 1.5
+    canvasSurface.strokeRect(x + 2, y + 2, width - 4, height - 4)
+    for [content, rowHeight, magnitude, color] in rows {
+        canvasSurface.save()
+        canvasSurface.translate(x + width / 2, y + rowHeight)
+        canvasSurface.scale(1, 0.62)
+        textOnPoster(
+            canvasSurface,
+            content,
+            0,
+            0,
+            magnitude,
+            color or frameColor,
+            width - 10,
+            "Arial",
+            "bold"
+        )
+        canvasSurface.restore()
+    }
+    for offset in [4, width - 5] {
+        rectangle(canvasSurface, "#8a8d90", x + offset, y + height / 2, 1.5, 1.5)
+    }
+}
+const LETTERS_WITHOUT_BRIDGE = "I."
+// A stencil sign: each letter separately, with a bridge in the middle.
+const byStencil = (
+    canvasSurface,
+    content,
+    y,
+    height,
+    color,
+    backgroundColor,
+    gap
+) => [..content].forEach((letter, i, letters) => {
+    let x = 64 + (i - (letters.length - 1) / 2) * gap
+    canvasSurface.fillStyle = color
+    canvasSurface.font = "900 ${height}px ${POSTER_FONT}"
+    canvasSurface.textAlign = "center"
+    canvasSurface.textBaseline = "middle"
+    canvasSurface.fillText(letter, x, y, gap - 2.5)
+    if not LETTERS_WITHOUT_BRIDGE.includes(
+        letter
+    ) { rectangle(canvasSurface, backgroundColor, x - 0.8, y - height * 0.5, 1.6, height) }
+})
+texture("dw_l")
+texture("dw_h")
+texture("dw_g")
+// the back of the door: nobody writes on the inside where you have come in
+texture("dw_tyl")
+texture("dw_tech")
+texture("dw_goly")
+// a familok: a plank door, chalk from Epiphany
+texture("dw_fam")
+
+// ---------- stairwell entrances ----------
+/// A stairwell door: frame, glass (with muntins or wired), a board at the bottom and what is written on it.
+const doorWithSign = (
+    title,
+    frameColor,
+    bottomColor,
+    write,
+    options = {}
+) => texture(title)
+doorWithSign("kd_a", "#3b4c40", "#8a7350", (canvasSurface) => {
+    for i in 0..9 { rectangle(canvasSurface, "rgba(70,50,30,.25)", 12, 86 + i * 4 + randomFn(-1, 1), 104, 1) }
+    for [x, y] in [[15, 87], [111, 87], [15, 118], [111, 118]] {
+        disc(canvasSurface, "#3a2a1c", x, y, 1.5)
+    }
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.keepClosed,
+        64,
+        94,
+        9,
+        "#17110c",
+        "brush",
+        {
+            maxWidth: 84,
+            from: 3.6,
+            strokeThickness: 1.9,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.becauseDraughty,
+        64,
+        111,
+        9,
+        "#17110c",
+        "brush",
+        {
+            maxWidth: 94,
+            from: 3.4,
+            strokeThickness: 1.8,
+        }
+    )
+})
+doorWithSign("kd_b", "#54402e", "#3f2f22", (canvasSurface) => {
+    textLine(canvasSurface, "#1d2226", 16, 60, 44, 14, 1)
+    rectangle(canvasSurface, "#e9e3cf", 42, 24, 62, 46)
+    for x in [44, 98] { rectangle(canvasSurface, "rgba(200,190,150,.8)", x, 22, 6, 5) }
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.please,
+        73,
+        33,
+        8,
+        "#22304a",
+        "ballpoint",
+        {
+            maxWidth: 48,
+            strokeThickness: 1.4,
+            from: 3.2,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.not,
+        73,
+        46,
+        8.5,
+        "#a02c28",
+        "ballpoint",
+        {
+            strokeThickness: 1.8,
+            from: 3.4,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.toSlam,
+        73,
+        61,
+        8,
+        "#22304a",
+        "ballpoint",
+        {
+            maxWidth: 55,
+            strokeThickness: 1.4,
+            from: 3,
+        }
+    )
+})
+doorWithSign(
+    "kd_c",
+    "#4b545c",
+    "#59646d",
+    (canvasSurface) => {
+        for i in 0..90 {
+            let x = randomFn(12, 116)
+            let y = 76 - Math.abs(randomFn(-1, 1)) * 26
+            rectangle(canvasSurface, "rgba(225,234,242,.45)", x, y, randomFn(1, 5), 1.4)
+        }
+        handwrite(
+            canvasSurface,
+            Texts.signVariants.inscriptions.danka,
+            54,
+            95,
+            9,
+            "#e6eaee",
+            "scratch",
+            {
+                maxWidth: 62,
+                from: 3.6,
+            }
+        )
+        handwrite(
+            canvasSurface,
+            Texts.signVariants.inscriptions.plusJacek,
+            72,
+            111,
+            8.5,
+            "#d6dade",
+            "scratch",
+            {
+                maxWidth: 66,
+                from: 3.4,
+            }
+        )
+    },
+    { muntin: 1, glassColor: "#b9c2b4" }
+)
+doorWithSign(
+    "kd_d",
+    "#5e3a32",
+    "#74493e",
+    (canvasSurface) => {
+        textLine(canvasSurface, "#1d2226", 74, 74, 112, 40, 1)
+        handwrite(
+            canvasSurface,
+            Texts.signVariants.inscriptions.toWipe,
+            64,
+            94,
+            9,
+            "#fbf5e0",
+            "brush",
+            {
+                maxWidth: 86,
+                from: 3.5,
+                strokeThickness: 1.8,
+            }
+        )
+        handwrite(
+            canvasSurface,
+            Texts.signVariants.inscriptions.legsPair,
+            64,
+            111,
+            9,
+            "#fbf5e0",
+            "brush",
+            {
+                maxWidth: 50,
+                from: 4,
+                strokeThickness: 1.9,
+            }
+        )
+    },
+    { muntin: 1 }
+)
+texture("pramRoom")
+
+// ---------- notice boards ----------
+/// A board with pinned notes. A note: [x, y, width, height, color, lines…].
+const notice = (title, backgroundColor, paperNotes) => texture(title)
+notice("og_sp", "#4f5a4a", [
+    [
+        5,
+        5,
+        56,
+        42,
+        "#e6e0cc",
+        Texts.signVariants.inscriptions.toBeatCarpets,
+        Texts.signVariants.inscriptions.untilEightPm
+    ],
+    [
+        66,
+        7,
+        57,
+        36,
+        "#cfd6d8",
+        Texts.signVariants.inscriptions.fees,
+        Texts.signVariants.inscriptions.byTheTenth
+    ],
+    [
+        4,
+        53,
+        70,
+        34,
+        "#e2d29c",
+        Texts.signVariants.inscriptions.keyLost,
+        Texts.signVariants.inscriptions.padlockToo
+    ],
+    [
+        80,
+        50,
+        44,
+        44,
+        "#e6c9b8",
+        Texts.signVariants.inscriptions.not,
+        Texts.signVariants.inscriptions.toFeed,
+        Texts.signVariants.inscriptions.ofPigeons
+    ],
+    [
+        8,
+        93,
+        70,
+        31,
+        "#e6e0cc",
+        Texts.signVariants.inscriptions.ofTrees,
+        Texts.signVariants.inscriptions.notInChute
+    ]
+])
+notice("og_h", "#5a4438", [
+    [
+        5,
+        5,
+        74,
+        50,
+        "#e6e0cc",
+        Texts.signVariants.inscriptions.swapM2,
+        Texts.signVariants.inscriptions.withView,
+        Texts.signVariants.inscriptions.forAnything
+    ],
+    [
+        84,
+        10,
+        40,
+        34,
+        "#cfd6d8",
+        Texts.signVariants.inscriptions.willReturn,
+        Texts.signVariants.inscriptions.catFn
+    ],
+    [
+        8,
+        62,
+        50,
+        58,
+        "#e2d29c",
+        Texts.signVariants.inscriptions.catGot,
+        Texts.signVariants.inscriptions.hasFound,
+        Texts.signVariants.inscriptions.wontReturn
+    ],
+    [
+        66,
+        58,
+        56,
+        30,
+        "#d8cfae",
+        Texts.signVariants.inscriptions.kerosene,
+        Texts.signVariants.inscriptions.isAtMine
+    ],
+    [
+        66,
+        93,
+        58,
+        31,
+        "#e6c9b8",
+        Texts.signVariants.inscriptions.whoIsTapping,
+        Texts.signVariants.inscriptions.noHarm
+    ]
+])
+notice("og_win", "#63523a", [
+    [
+        4,
+        5,
+        62,
+        40,
+        "#e6e0cc",
+        Texts.signVariants.inscriptions.gathering,
+        Texts.signVariants.inscriptions.regarding,
+        Texts.signVariants.inscriptions.lifts
+    ],
+    [
+        72,
+        6,
+        52,
+        58,
+        "#e2d29c",
+        Texts.signVariants.inscriptions.willSwap,
+        Texts.signVariants.inscriptions.m3ForTwo,
+        Texts.signVariants.inscriptions.urgent,
+        Texts.signVariants.inscriptions.phone
+    ],
+    [
+        6,
+        51,
+        58,
+        34,
+        "#cfd6d8",
+        Texts.signVariants.inscriptions.retypes,
+        Texts.signVariants.inscriptions.onTypewriter
+    ],
+    [
+        70,
+        71,
+        52,
+        50,
+        "#d3dcc4",
+        Texts.signVariants.inscriptions.skis,
+        Texts.signVariants.inscriptions.forSale,
+        Texts.signVariants.inscriptions.twoLefts
+    ],
+    [
+        10,
+        91,
+        52,
+        32,
+        "#e6c9b8",
+        Texts.signVariants.inscriptions.lessons,
+        Texts.signVariants.inscriptions.inMaths
+    ]
+])
+notice("og_pr", "#4a4f58", [
+    [
+        5,
+        5,
+        54,
+        52,
+        "#e2d29c",
+        Texts.signVariants.inscriptions.trips,
+        Texts.signVariants.inscriptions.workInWestGermany,
+        Texts.signVariants.inscriptions.ownVisa
+    ],
+    [
+        66,
+        5,
+        57,
+        36,
+        "#e6e0cc",
+        Texts.signVariants.inscriptions.transport,
+        Texts.signVariants.inscriptions.byZukVan
+    ],
+    [
+        64,
+        47,
+        60,
+        34,
+        "#e6c9b8",
+        Texts.signVariants.inscriptions.wanted,
+        Texts.signVariants.inscriptions.engine126p
+    ],
+    [
+        6,
+        64,
+        52,
+        34,
+        "#cfd6d8",
+        Texts.signVariants.inscriptions.isSewing,
+        Texts.signVariants.inscriptions.fromCurtains
+    ],
+    [
+        62,
+        88,
+        60,
+        35,
+        "#d3dcc4",
+        Texts.signVariants.inscriptions.wasLost,
+        Texts.signVariants.inscriptions.oneGalosh
+    ],
+    [8, 102, 50, 22, "#e6e0cc", Texts.signVariants.inscriptions.accordion]
+])
+// a bus stop: instead of stairwell notices a timetable hangs
+texture("ro_114")
+
+// ---------- transformer station, shops, letter boxes ----------
+texture("trafoB")
+/// A shop door with a note behind the glass. A line: [content, y, size, color].
+const shopDoor = (title, frameColor, noteColor, rows, options = {}) => texture(title)
+shopDoor("ds_15", "#4f5f66", "#e6e0cc", [
+    [Texts.signVariants.inscriptions.openHours, 33, 10, "#22304a"],
+    [Texts.signVariants.inscriptions.today, 46, 8, "#22304a"],
+    [Texts.signVariants.inscriptions.untilThreePm, 59, 10, "#a02c28"]
+])
+shopDoor(
+    "ds_zam",
+    "#6a5140",
+    "#efe9d8",
+    [
+        [Texts.signVariants.inscriptions.closedSign, 40, 11.5, "#a02c28"],
+        [Texts.signVariants.inscriptions.afterHolidays, 57, 10, "#333"]
+    ],
+    { isPrinted: 1, glassColor: "#8a8468" }
+)
+shopDoor(
+    "ds_fer",
+    "#5c6a58",
+    "#dfe4d6",
+    [
+        [Texts.signVariants.inscriptions.winterBreak, 35, 12, "#23502e"],
+        [Texts.signVariants.inscriptions.untilJanuarySeventh, 54, 9, "#333"]
+    ],
+    { glassColor: "#77806f" }
+)
+shopDoor("ds_st", "#54584f", "#e6e0cc", [
+    [Texts.signVariants.inscriptions.door, 30, 7.5, "#22304a"],
+    [Texts.signVariants.inscriptions.byThemselves, 44, 7.5, "#22304a"],
+    [Texts.signVariants.inscriptions.wontClose, 59, 7.5, "#a02c28"]
+])
+/// Fifteen letter boxes; extra paints on each the number and what sets it apart.
+const crate = (title, backgroundColor, boxColor, extra) => texture(title)
+crate("sk_l", "#3f4a3e", "#6f7f6a", (canvasSurface, i, x, y) => {
+    rectangle(canvasSurface, "#e6dfc6", x + 9, y + 10, 20, 9)
+    textOnTexture(canvasSurface, String(i + 1), x + 19, y + 15, 8, "#22262a")
+    if i == 7 {
+        disc(canvasSurface, "#c9a54a", x + 34, y + 14, 2.6)
+        rectangle(canvasSurface, "rgba(30,24,10,.4)", x + 32, y + 16, 3, 5)
+    }
+})
+crate("sk_h", "#3c4650", "#8296a4", (canvasSurface, i, x, y) => {
+    textOnTexture(canvasSurface, String(i + 1), x + 19, y + 15, 9, "#1b2026")
+    if i == 12 {
+        for k in 0..90 {
+            rectangle(
+                canvasSurface,
+                "rgba(236,244,250,.75)",
+                x + randomFn(0, 37),
+                y + (k < 50 ? randomFn(0, 8) : randomFn(0, 20)),
+                randomFn(1, 3),
+                1
+            )
+        }
+    }
+    if i == 0 {
+        rectangle(canvasSurface, "#f1ecdc", x + 8, y + 1, 18, 8)
+        rectangle(canvasSurface, "#a02c28", x + 10, y + 3, 9, 1.5)
+    }
+})
+crate("sk_g", "#4a3a2c", "#8a6e50", (canvasSurface, i, x, y) => {
+    if [1, 3, 8, 9, 13].includes(i) {
+        rectangle(canvasSurface, "#17130f", x + 2, y + 2, 34, 17)
+        rectangle(canvasSurface, "#a88a66", x - 1, y + 2, 5, 18)
+        return
+    }
+    textOnTexture(canvasSurface, String(i + 1), x + 19, y + 15, 8.5, "#241a12")
+    if i == 5 {
+        for k in 0..6 {
+            rectangle(
+                canvasSurface,
+                ["#f1ecdc", "#dfe6ea", "#e6d3a8"][k % 3],
+                x + 6 + k * 4,
+                y - 2 + (k % 3),
+                8,
+                10
+            )
+        }
+    }
+})
+// a tower block: eighty letter boxes, with Chicago sticking out of one
+texture("sk_w")
+// carton captions: 2×2
+texture("cartons")
+// backs of the notice boards: 2 fields, one above the other
+texture("gr_tyly")
+
+// the second leaf of the school door: completes what the first one says
+doorWithSign(
+    "kd_d2",
+    "#5e3a32",
+    "#74493e",
+    (canvasSurface) => handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.both,
+        64,
+        102,
+        11,
+        "#fbf5e0",
+        "brush",
+        {
+            maxWidth: 56,
+            from: 4,
+            strokeThickness: 2.1,
+        }
+    ),
+    { muntin: 1 }
+)
+// block K: its own scrawls, so that they aren't a copy of ours
+addHandwritingTexture("gr_rysy2", 128, (canvasSurface) => {
+    let color = "#c4bfa9"
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.whoIsGoing,
+        62,
+        16,
+        12,
+        color,
+        "scratch",
+        {
+            maxWidth: 96,
+            from: 3,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.thisOneStands,
+        56,
+        35,
+        12,
+        color,
+        "scratch",
+        { maxWidth: 78, from: 3 }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.bartekNot,
+        62,
+        64,
+        10,
+        color,
+        "scratch",
+        {
+            maxWidth: 104,
+            from: 3,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.canWrite,
+        60,
+        80,
+        10,
+        color,
+        "scratch",
+        {
+            maxWidth: 90,
+            from: 3,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.iCan,
+        78,
+        106,
+        12,
+        color,
+        "scratch",
+        { maxWidth: 56, from: 3 }
+    )
+})
+addHandwritingTexture("gr_halik2", 80, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.iWasHereToo,
+        62,
+        22,
+        16,
+        "#e6e2d4",
+        "chalk",
+        {
+            maxWidth: 114,
+            strokeThickness: 2.5,
+            from: 3,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.halik,
+        66,
+        54,
+        19,
+        "#e6e2d4",
+        "chalk",
+        {
+            maxWidth: 70,
+            strokeThickness: 2.8,
+            from: 3,
+        }
+    )
+})
+addHandwritingTexture("gr_kjur", 70, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.theCure,
+        62,
+        20,
+        19,
+        "#2a2a30",
+        "spray",
+        {
+            maxWidth: 108,
+            tilting: 0.12,
+            from: 3.4,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.isAlive,
+        78,
+        50,
+        16,
+        "#2a2a30",
+        "spray",
+        {
+            maxWidth: 58,
+            from: 3.4,
+        }
+    )
+})
+addHandwritingTexture("gr_reksio", 84, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.whereIs,
+        62,
+        22,
+        18,
+        "#23242c",
+        "spray",
+        {
+            maxWidth: 108,
+            from: 3.2,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.signVariants.inscriptions.reksio,
+        58,
+        56,
+        22,
+        "#23242c",
+        "spray",
+        {
+            maxWidth: 92,
+            from: 3.2,
+        }
+    )
+    handwrite(canvasSurface, "?", 116, 56, 22, "#23242c", "spray", { strokeThickness: 3 })
+})
+
+// ---------- assignment: always by position in the world, never at random ----------
+const PaintedLabels = {
+    STAIRWELL_DOORS: ["klatkadrzwi", "kd_a", "kd_b", "kd_c", "kd_d"],
+    // Which estate: 0 the yard, 1 Kolonia B, 2 Kolonia C.
+    function whichEstate(building) {
+        let spot = building.toScene([0, 0, 0])
+        return spot[0] > 150 ? 2 : spot[2] < -50 ? 1 : 0
+    },
+    noticeBoard: (building) => ["og_sp", "og_win", "og_pr"][PaintedLabels.whichEstate(building)],
+    // The carton with the caption of this number.
+    carton: (number) => textureSlice(number & 3, 2),
+}

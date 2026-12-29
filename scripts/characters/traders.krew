@@ -1,0 +1,974 @@
+// Three gentlemen from the East, behind the stalls, by the pipes. One doesn't go, another sells from a car boot, the third has
+// three cups and one pea. They are there as long as the bazaar is. In the morning a carton is left after them. The Traders object: the cup game, the coat with watches and the shouting. Flags: shoutAtBazaar (they have already
+// shouted over each other), oplatekForTrader (the coat has been seen; a misleading name, but it sits in the saves), traderWatch
+// (that watch which doesn't go), cupGameRounds (rounds won), olympicBear (the teddy), sawThroughCupGame (the pea in my
+// pocket).
+// the coat lining: five rows of four watches; one (thisOneStands) is to stop forever
+texture("hd_zegarki")
+texture("hd_tabl")
+overcoat("hd_plaszcz", "#1f1a19", { collarColor: "#0e0b0b", buttonColor: "#6a6058", pocket: 1, grain: 9 })
+overcoat("hd_dres", "#24406f", {
+    collarColor: "#d9d4c6",
+    buttonColor: "#c9c4b6",
+    stripes: [[40, 5, "#e6e2d6"], [50, 5, "#a8302a"]],
+    grain: 14,
+})
+overcoat("hd_kufaj", "#5a5140", { quilted: 1, collarColor: "#33291f", buttonColor: "#2a231c", grain: 24 })
+personFace("gHdLeather", {
+    hairColor: "#17130f",
+    complexion: "#c99a78",
+    moustacheColor: "#17130f",
+    stubble: 1,
+    fringe: 32,
+    brows: "#120e0b",
+    browThickness: 4,
+    eyes: 2.6,
+    irisColor: "#2a2f33",
+    wrinkles: 1,
+})
+// a gold tooth: two rectangles drawn onto a finished face
+{
+    let entry = textureList[TEXTURE_INDEX.gHdLeather]
+    wrap entry.paint(canvasSurface) {
+        next(canvasSurface)
+        rectangle(canvasSurface, "#f0be3a", 67, 97, 4, 4)
+        rectangle(canvasSurface, "#fff0b8", 67, 97, 2, 1)
+    }
+}
+personFace("gHdLada", {
+    hairColor: "#8a5a34",
+    complexion: "#d08f72",
+    wrinkles: 1,
+    stubble: 1,
+    blush: 0.6,
+    nose: 1,
+    brows: "#6a4426",
+    browThickness: 5,
+    irisColor: "#6a8aa4",
+    eyes: 3,
+    fringe: 34,
+})
+personFace("gHdKubki", {
+    hairColor: "#b9945a",
+    complexion: "#d9ab8a",
+    freckles: 1,
+    fringe: 30,
+    brows: "#7a5a30",
+    eyes: 3.8,
+    irisColor: "#4a7a4a",
+    mouth: "#a8584a",
+})
+Object.assign(PEOPLE, {
+    hd_leath: {
+        face: "gHdLeather",
+        coat: "hd_plaszcz",
+        legs: "trousers",
+        skirt: 0.6,
+        hat: "flatCap",
+        sleeve: "#1f1a19",
+        stature: 1.01,
+    },
+    hd_counter: {
+        face: "gHdLada",
+        coat: "hd_kufaj",
+        legs: "trousers2",
+        hat: "uszanka",
+        sleeve: "#5a5140",
+        stature: 1.05,
+        girth: 1.3,
+    },
+    hd_cup: {
+        face: "gHdKubki",
+        coat: "hd_dres",
+        legs: "dzins",
+        hat: "pompon",
+        hatColor: "#a8302a",
+        sleeve: "#24406f",
+        stature: 0.97,
+        girth: 0.94,
+    },
+})
+Object.assign(VOICE_PITCH, { "Pan w skórze": 104, "Pan przy ładzie": 82, "Pan od kubków": 146 })
+Object.assign(FACES, {
+    "Pan w skórze": "hd_leath",
+    "Pan przy ładzie": "hd_counter",
+    "Pan od kubków": "hd_cup",
+})
+
+const Traders = {
+    cartonX: 32.2,
+    cartonZ: 87.0,
+    cartonHeight: 0.36,
+    cupSpacing: 0.15,
+    stall: null,
+    ongoingInPlaythrough: -1,
+    coatOpening: 0,
+    whichAnswer: 0,
+    /// Calls set(0…1) over the given number of seconds; stops along with the game's pause.
+    task moveSmoothly(seconds, arrange) {
+        let progress = 0
+        let previously = performance.now()
+        while progress < 1 {
+            wait 0.012
+            let timeNow = performance.now()
+            progress = Math.min(
+                1,
+                progress + (Math.min(0.07, (timeNow - previously) / 1000) * Game.tempo) / seconds
+            )
+            previously = timeNow
+            arrange(progress * progress * (3 - 2 * progress))
+        }
+    },
+    /// Close-up: the camera moves in, inProgress happens, and then the camera returns to the eyes.
+    task moveCameraCloser(whereFrom, forWhat, fieldOfView, inProgress) {
+        let episode = Game.playthroughNo
+        let player = Game.player
+        if Game.camera or Shots.z {
+            Game.lock += 1
+            try {
+                return wait for inProgress()
+            } finally {
+                if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            }
+        }
+        let eyes = {
+            x: player.x,
+            y: player.y + 1.22,
+            z: player.z,
+            yaw: player.yaw,
+            pitch: player.pitch,
+            fov: 1.1,
+            roll: 0,
+        }
+        let camera = (Game.camera = { ..eyes })
+        let closeUp = {
+            x: whereFrom[0],
+            y: whereFrom[1],
+            z: whereFrom[2],
+            ..Shots.angle(whereFrom, forWhat, player.yaw),
+            fov: fieldOfView,
+            roll: 0,
+        }
+        let moveCamera = (progress) => {
+            if Game.camera == camera {
+                for cellArea in Object.keys(eyes ?? {}) {
+                    camera[cellArea] = lerp(eyes[cellArea], closeUp[cellArea], progress)
+                }
+            }
+        }
+        Game.lock += 1
+        try {
+            wait for self.moveSmoothly(0.6, moveCamera)
+            return wait for inProgress()
+        } finally {
+            if episode == Game.playthroughNo {
+                wait for self.moveSmoothly(0.45, (u) => moveCamera(1 - u))
+                if Game.camera == camera { Game.camera = null }
+                Game.lock = Math.max(0, Game.lock - 1)
+                Game.afterTalk = performance.now()
+            }
+        }
+    },
+
+    // ---------- three cups ----------
+
+    /// The x coordinate of a spot in the row; 0 = the left one, seen from the player's side.
+    function cupSpot(spot) {
+        return self.cartonX + (1 - spot) * self.cupSpacing
+    },
+    /// Arranges the cups in a row and puts the man's hands on the outer ones.
+    function arrangeCups() {
+        let stall = self.stall
+        stall.mugs.forEach((mug, i) => {
+            mug.spot = i
+            mug.x = self.cupSpot(i)
+            mug.z = self.cartonZ
+            mug.under = 0
+        })
+        stall.cupWithPea = null
+        stall.cupsInHands = [stall.mugs[0], stall.mugs[2]]
+    },
+    task liftCup(mug, upwards) {
+        if (not not mug.under) == (not not upwards) { return }
+        if Sound.on and upwards { play("stuk_tepy", 0.16, { tempo: 1.7 }) }
+        wait for self.moveSmoothly(0.3, (u) => {
+            mug.under = upwards ? u : 1 - u
+        })
+        if not upwards and Sound.on { play("glassCup", 0.14, { tempo: 0.7 }) }
+    },
+    /// Two cups swap places, passing each other in an arc.
+    task swapCups(first, second, seconds) {
+        let whereFrom = self.cupSpot(first.spot)
+        let whereTo = self.cupSpot(second.spot)
+        let whichSide = Math.random() < 0.5 ? 1 : -1
+        self.stall.cupsInHands = whereFrom > whereTo ? [first, second] : [second, first]
+        if Sound.on { play("stuk_tepy", 0.1, { tempo: Sound.randomly(1.8, 2.3) }) }
+        wait for self.moveSmoothly(seconds, (progress) => {
+            let sideways = Math.sin(progress * PI) * 0.06 * whichSide
+            first.x = lerp(whereFrom, whereTo, progress)
+            second.x = lerp(whereTo, whereFrom, progress)
+            first.z = self.cartonZ - sideways
+            second.z = self.cartonZ + sideways
+        })
+        [first.spot, second.spot] = [second.spot, first.spot]
+        first.z = (second.z = self.cartonZ)
+    },
+    /// A round: the pea goes under a cup, the hand dances, a question. In the third one the pea disappears before the first cup moves.
+    task gameRound(roundNo) {
+        let stall = self.stall
+        let swapCount = [4, 7, 10][roundNo]
+        let swapSeconds = [0.78, 0.44, 0.3][roundNo]
+        self.arrangeCups()
+        let cupWithPea = (stall.cupWithPea = stall.mugs[Math.floor(Math.random() * 3)])
+        wait for self.liftCup(cupWithPea, 1)
+        wait roundNo ? 0.6 : 1
+        wait for self.liftCup(cupWithPea, 0)
+        if roundNo == 2 { stall.cupWithPea = null }
+        wait 0.25
+        for let i = 0, previousUntouched = -1; i < swapCount; i += 1 {
+            let untouched
+            repeat {
+                untouched = Math.floor(Math.random() * 3)
+            } while untouched == previousUntouched
+            previousUntouched = untouched
+            let [first, second] = stall.mugs.filter((mug) => mug.spot != untouched)
+            wait for self.swapCups(first, second, swapSeconds)
+            wait swapSeconds * 0.2
+        }
+        let choice = wait for ask(Talks.traders.cupRound.whereIsPea)
+        let pointedAt = stall.mugs.find((mug) => mug.spot == choice)
+        wait for self.liftCup(pointedAt, 1)
+        wait roundNo < 2 ? 0.5 : 0.7
+        if roundNo == 2 {
+            for mug in stall.mugs.filter((another) => another != pointedAt).sort((a, b) => a.spot - b.spot) {
+                wait for self.liftCup(mug, 1)
+                wait 0.75
+            }
+        }
+        return { isHit: pointedAt == stall.cupWithPea, mug: pointedAt }
+    },
+    /// The whole three-cup game: two rounds to win and a third, in which the pea is in Tomek's pocket.
+    task playCups() {
+        let flags = State.flags
+
+        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        if flags.sawThroughCupGame { return actOut(Talks.traders.cupGame.wontPlayAgain) }
+        if wait for ask(Talks.traders.cupGame.willYouPlay) {
+            return actOut(Talks.traders.cupGame.justWatching)
+        }
+        let gameRun = (self.ongoingInPlaythrough = Game.playthroughNo)
+        try {
+            wait for actOut(Talks.traders.cupGame.stake)
+            wait for self.moveCameraCloser(
+                [self.cartonX, 0.96, self.cartonZ - 0.56],
+                [self.cartonX, 0.31, self.cartonZ - 0.05],
+                0.74,
+                task () => {
+                    wait for actOut(Talks.traders.cupGame.startPoint)
+                    for let wins = flags.cupGameRounds or 0; wins < 2; {
+                        let result = wait for self.gameRound(wins)
+                        if not result.isHit {
+                            let givesUp = wait for ask(Talks.traders.cupGame.miss)
+                            wait for self.liftCup(result.mug, 0)
+                            if givesUp { return }
+                            continue
+                        }
+                        flags.cupGameRounds = ++wins
+                        if wins == 1 {
+                            wait for actOut(Talks.traders.cupGame.firstWin)
+                        } else {
+                            wait for actOut(Talks.traders.cupGame.secondWin)
+                        }
+                        save()
+                        wait for self.liftCup(result.mug, 0)
+                    }
+                    wait for actOut(Talks.traders.cupGame.lastRound)
+                    wait for self.gameRound(2)
+                    wait for actOut(Talks.traders.cupGame.checkPocket)
+                    if Sound.on { play("ubranie", 0.4) }
+                    wait for actOut(Talks.traders.cupGame.peaInPocket)
+                    flags.sawThroughCupGame = 1
+                    save()
+                    wait for Promise.all(self.stall.mugs.map((mug) => self.liftCup(mug, 0)))
+                }
+            )
+        } finally {
+            self.ongoingInPlaythrough = -1
+            if gameRun == Game.playthroughNo { self.arrangeCups() }
+        }
+    },
+
+    /// The coat: the man in leather opens his coat with watches; the second time he only replies.
+    task showWatches() {
+        let flags = State.flags
+        let speaker = Texts.traders.manInLeather.speaker
+        let pan = self.stall.manInLeather
+        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        if flags.oplatekForTrader {
+            let answers = Texts.traders.manInLeather.successiveReplies
+            return say(speaker, answers[self.whichAnswer++ % 3])
+        }
+        let gameRun = (self.ongoingInPlaythrough = Game.playthroughNo)
+        let openCoat = task (shouldOpenCoat) => {
+            if Sound.on { play("ubranie", 0.5, { tempo: 0.8 }) }
+            wait for self.moveSmoothly(shouldOpenCoat ? 0.7 : 1.1, (u) => {
+                self.coatOpening = shouldOpenCoat ? u : 1 - u
+            })
+        }
+        try {
+            wait for actOut(Talks.traders.manInLeather.accosts)
+            let sine = Math.sin(pan.yaw)
+            let cosine = Math.cos(pan.yaw)
+            pan.turnWhileShowing = pan.yaw
+            wait for self.moveCameraCloser(
+                [pan.x + sine * 1.5, 1.2, pan.z + cosine * 1.5],
+                [pan.x, 0.78, pan.z],
+                1,
+                task () => {
+                    wait for actOut(Talks.traders.manInLeather.watchesUnderCoat, {
+                        opensCoat: () => openCoat(1),
+                        buttonsCoat: () => openCoat(0),
+                        isCoatOpen: () => self.coatOpening,
+                    })
+                }
+            )
+        } finally {
+            self.ongoingInPlaythrough = -1
+            pan.turnWhileShowing = none
+            if gameRun == Game.playthroughNo { self.coatOpening = 0 }
+        }
+    },
+
+    /// A shout over my head: a caption and a voice, and the player can walk on.
+    function callLoudly(speaker, text, person) {
+        subtitle("${speaker}: „${text}”", 2.4 + text.length * 0.05)
+        person.talk = 1.6
+        let voicePitch = VOICE_PITCH[speaker]
+        if not AdultVoices.speak(speaker, text) and not Mumbling.speak(speaker, text) {
+            (
+                task () => {
+                    for let i = 0; i < text.length; i += 3 {
+                        Sound.voice(voicePitch, i)
+                        wait 0.065
+                    }
+                }
+            )()
+        }
+    },
+    /// The first approach to the bazaar: the men call to each other until they notice Tomek.
+    task shoutOverEachOther() {
+        let stall = self.stall
+        let episode = Game.playthroughNo
+        State.flags.shoutAtBazaar = 1
+        stall.manInLeather.home = Math.atan2(
+            stall.shopCounter.x - stall.manInLeather.x,
+            stall.shopCounter.z - stall.manInLeather.z
+        )
+        self.callLoudly(
+            Texts.traders.menAtBazaar.manInLeather,
+            Texts.traders.menAtBazaar.whatHour,
+            stall.manInLeather
+        )
+        wait 3
+        if episode != Game.playthroughNo { return }
+        if not Game.lock {
+            self.callLoudly(
+                Texts.traders.menAtBazaar.manAtCounter,
+                Texts.traders.menAtBazaar.youHaveFortyWatches,
+                stall.shopCounter
+            )
+        }
+        wait 3.8
+        if episode != Game.playthroughNo { return }
+        stall.manInLeather.home = stall.manInLeather.previousTurn
+        stall.manInLeather.looksAtTomek = (stall.shopCounter.looksAtTomek = 4)
+        if not Game.lock { wait for actOut(Talks.traders.menAtBazaar.spottedTomek) }
+    },
+}
+
+/// A plain car without the boot lid panel: while building, quad skips the panels that lie in its place.
+function drawCounterNoFlap(geometry, paintTint, z1) {
+    wrap geometry.quad(..args) {
+        return (
+            args.slice(0, 4).every((v) => v[2] <= z1 + 0.001 and v[1] > 0.79 and v[1] < 0.83)
+                ? self
+                : next(..args)
+        )
+    }
+    car(geometry, "fiat", { paintwork: paintTint, snow: 0 })
+    delete geometry.quad
+}
+
+/// A bearing lying on the boot floor.
+function layBearing(geometry, bootFloor) {
+    geometry.at(-0.05, bootFloor + 0.01, -1.6, 0, (geometry) => {
+        geometry.lathe(
+            [{ y: 0, radius: 0.07 }, { y: 0.035, radius: 0.07 }],
+            10,
+            "metal",
+            { lid: true, pieceSide: 9 }
+        )
+        geometry.lathe(
+            [{ y: 0.036, radius: 0.035 }, { y: 0.037, radius: 0.035 }],
+            8,
+            "shoes",
+            { lid: true, pieceSide: 9 }
+        )
+    })
+}
+
+/// The carton that serves as the game table.
+function placeCarton(scene, cartonX, cartonZ, cartonHeight, inTint, isCartonStanding) {
+    scene.propItem(model("placeCarton"), { x: cartonX, z: cartonZ, condition: isCartonStanding })
+}
+
+/// A folding fishing stool, so that he doesn't sit on air.
+function placeFishingStool(scene, areMenThere, cartonX, cartonZ, inTint) {
+    let tubeLook = inTint([0.42, 0.44, 0.46])
+    scene.propItem(model("placeFishingStool"), { x: cartonX, z: cartonZ + 0.62, condition: areMenThere })
+}
+
+/// Three gas masks with eyepieces and a filter.
+function layGasMasks(inTint, geometry, bootFloor) {
+    for [x, z, rotation, raise] in [
+        [-0.17, -1.84, 0.25, 0],
+        [-0.46, -1.8, -0.35, 0],
+        [-0.33, -1.6, 0.1, 0.05]
+    ] {
+        geometry.at(x, bootFloor + 0.01 + raise, z, rotation + PI, (geometry) => {
+            geometry.lathe(
+                [
+                    { y: 0, rx: 0.08, rz: 0.08 },
+                    { y: 0.07, rx: 0.105, rz: 0.1 },
+                    { y: 0.16, rx: 0.1, rz: 0.1 },
+                    { y: 0.22, rx: 0.05, rz: 0.06 }
+                ],
+                8,
+                "whiteness",
+                inTint([0.6, 0.66, 0.5], { lid: true })
+            )
+            for whichSide in [-1, 1] {
+                cylinder(
+                    geometry,
+                    [whichSide * 0.045, 0.13, 0.075],
+                    [whichSide * 0.052, 0.135, 0.112],
+                    0.032,
+                    "metal",
+                    {
+                        sides: 8,
+                        color: [0.5, 0.5, 0.5],
+                    }
+                )
+                cylinder(
+                    geometry,
+                    [whichSide * 0.052, 0.135, 0.112],
+                    [whichSide * 0.052, 0.135, 0.115],
+                    0.026,
+                    "szybaauto",
+                    { sides: 8 }
+                )
+            }
+            cylinder(
+                geometry,
+                [0, 0.05, 0.08],
+                [0, 0.035, 0.17],
+                0.034,
+                "metal",
+                { sides: 8, color: [0.42, 0.47, 0.4] }
+            )
+        })
+    }
+}
+
+/// An invisible speck that refreshes the solids every frame and watches for the first meeting with Tomek.
+function watchSolidsAndMeeting(scene, areMenThere, cartonX, cartonZ, stall) {
+    scene.propItem(model("invisibleSpeck"), {
+        x: cartonX,
+        z: cartonZ,
+        refresh: () => {
+            for renew in stall.untilRefresh { renew() }
+            let player = Game.player
+            if not State.flags.shoutAtBazaar and
+                areMenThere() and
+                not Game.lock and
+                not Game.camera and
+                not Game.menu and
+                not Game.paused and
+                Game.brightness > 0.97 and
+                distance(player.x - 33, player.z - 88.5) < 6.2 {
+                Traders.shoutOverEachOther()
+            }
+        },
+    })
+}
+
+/// The pea is visible only under a lifted cup.
+function layPea(scene, areMenThere, cartonHeight, inTint, stall) {
+    scene.propItem(model("layPea"), {
+        y: cartonHeight + 0.003,
+        condition: () => areMenThere() and not not stall.cupWithPea and stall.cupWithPea.under > 0,
+        refresh: (pea) => {
+            pea.x = stall.cupWithPea.x
+            pea.z = stall.cupWithPea.z
+        },
+    })
+}
+
+/// A candle in a jar on the corner of the carton: by it you can see the cups and the pea when it gets dark.
+function placeCandle(scene, x, y, z, isStanding) {
+    let candleGlow = () => {
+        let brightness = 1.05 + 0.1 * Math.sin(Game.time * 9) * Math.sin(Game.time * 2.3)
+        return [brightness, brightness * 0.72, brightness * 0.4]
+    }
+    scene.propItem(model("placeCandle"), { x, y, z, condition: isStanding })
+    scene.propItem(model(
+        "placeCandle-2"
+    ), { x, y, z, add: 1, condition: isStanding, glowing: () => [1, 1, 1] })
+    scene.halo(x, y + 0.07, z, 0.5, [0.34, 0.22, 0.09], isStanding)
+    // the glow on top of the carton
+    scene.propItem(model(
+        "placeCandle-3"
+    ), { x, y: y + 0.004, z, add: 1, condition: isStanding, glowing: candleGlow })
+}
+
+/// The hands hold the cups: two bones, one target.
+function layHandsOnCups(stall, cupMan) {
+    let stature = PEOPLE.hd_cup.stature
+    let tilting = 0.15
+    let shoulderArm = 0.29
+    let forearm = 0.3
+    let halfShoulders = 0.245 * PEOPLE.hd_cup.girth
+    let plainUpdate = cupMan.update.bind(cupMan)
+    let cosine = Math.cos(tilting)
+    let sine = Math.sin(tilting)
+    cupMan.tiltIt = tilting
+    cupMan.update = (dt, player) => {
+        plainUpdate(dt, player)
+        cupMan.armPair = [0, 1].map((whichArm) => {
+            let mug = stall.cupsInHands[whichArm]
+            let dx = -(mug.x - cupMan.x) / stature
+            let dz = -(mug.z + 0.05 - cupMan.z) / stature
+            let dy = (mug.y + 0.09) / stature - 0.36
+            let x = dx - (whichArm ? halfShoulders : -halfShoulders)
+            let y = dy * cosine + dz * sine - 0.47
+            let z = dz * cosine - dy * sine
+            let y0 = Math.max(0.01, distance(x, y))
+            let toHand = clamp(distance(y0, z), 0.16, shoulderArm + forearm - 0.01)
+            let elbowBend = -Math.acos(
+                clamp(
+                    (toHand * toHand - shoulderArm * shoulderArm - forearm * forearm) /
+                        (2 * shoulderArm * forearm),
+                    -1,
+                    1
+                )
+            )
+            return [
+                Math.atan2(-z, y0) -
+                    Math.atan2(forearm * Math.sin(elbowBend), shoulderArm + forearm * Math.cos(elbowBend)),
+                elbowBend,
+                Math.atan2(-x, -y)
+            ]
+        })
+    }
+}
+
+/// The flaps of the coat with watches and the man who looks around to see whether anyone is coming.
+function dressCoatWithWatches(scene, areMenThere, manInLeather) {
+    for whichSide in [1, -1] {
+        scene.propItem(
+            (geometry) => {
+                let corners = [
+                    [0, -0.62, 0],
+                    [whichSide * 0.5, -0.56, 0.05],
+                    [whichSide * 0.46, 0.36, 0.02],
+                    [0, 0.42, 0]
+                ]
+                let forward = whichSide > 0 ? corners : [corners[1], corners[0], corners[3], corners[2]]
+                geometry.quad(..forward, "hd_zegarki", { pieceSide: 9 })
+                let lining = forward.map(([x, y, z]) => [x, y, z - 0.01])
+                geometry.quad(lining[1], lining[0], lining[3], lining[2], "hd_plaszcz", {
+                    pieceSide: 9,
+                    uv: [0.55, 0.2, 0.9, 0.95],
+                })
+            },
+            {
+                condition: () => areMenThere() and Traders.coatOpening > 0.02,
+                refresh: (fields) => carries(
+                    manInLeather,
+                    fields,
+                    whichSide * 0.2,
+                    0.92,
+                    0.175,
+                    -whichSide * lerp(-2.7, 0.3, Traders.coatOpening)
+                ),
+            }
+        )
+    }
+    {
+        let plainUpdate = manInLeather.update.bind(manInLeather)
+        manInLeather.update = (dt, player) => {
+            plainUpdate(dt, player)
+            let spread = Traders.coatOpening
+            if manInLeather.turnWhileShowing != none { manInLeather.yaw = manInLeather.turnWhileShowing }
+            if spread > 0.02 {
+                manInLeather.armPair = [-1, 1].map(
+                    (whichSide) => [
+                        lerp(-0.5, -0.42, spread),
+                        lerp(-1.6, -0.75, spread),
+                        whichSide * lerp(0.3, -0.72, spread)
+                    ]
+                )
+                manInLeather.wereOpened = 1
+            } else if manInLeather.wereOpened {
+                manInLeather.wereOpened = 0
+                manInLeather.armPair = none
+            }
+            if State.flags.oplatekForTrader and manInLeather.looksAtTomek <= 0 {
+                let phase = manInLeather.time % 13
+                manInLeather.home =
+                    manInLeather.previousTurn +
+                    (
+                        phase > 9
+                            ? Math.sin(((phase - 9) / 4) * PI) * (manInLeather.time % 26 > 13 ? 0.9 : -0.9)
+                            : 0
+                    )
+            }
+        }
+    }
+}
+
+/// A road sign leaning against the side of the boot.
+function leanRoadSign(inTint, geometry, bootFloor) {
+    geometry.at(0.3, bootFloor + 0.01, -1.4, PI - 0.06, (geometry) => {
+        let triangle = (radius, z, tint) => {
+            let y0 = 0.24 - radius * 0.577
+            let y1 = y0 + radius * 1.73
+            let corners = [
+                [-radius, y0, z - y0 * 0.06],
+                [radius, y0, z - y0 * 0.06],
+                [0, y1, z - y1 * 0.06],
+                [0, y1, z - y1 * 0.06]
+            ]
+            geometry.quad(..corners, "whiteness", inTint(tint))
+            if not z {
+                let rearOnes = corners.map(([x, y, z]) => [x, y, z - 0.008])
+                geometry.quad(
+                    rearOnes[1],
+                    rearOnes[0],
+                    rearOnes[3],
+                    rearOnes[2],
+                    "metal",
+                    inTint([0.6, 0.6, 0.6])
+                )
+            }
+        }
+        triangle(0.38, 0, [0.78, 0.13, 0.1])
+        triangle(0.28, 0.012, [0.9, 0.7, 0.16])
+        for [down, topPart, halfTop] in [[0.13, 0.18, 0.026], [0.21, 0.42, 0.034]] {
+            geometry.quad(
+                [-0.026, down, 0.03 - down * 0.06],
+                [0.026, down, 0.03 - down * 0.06],
+                [halfTop, topPart, 0.03 - topPart * 0.06],
+                [-halfTop, topPart, 0.03 - topPart * 0.06],
+                "whiteness",
+                inTint([0.08, 0.08, 0.08])
+            )
+        }
+        geometry.quad(
+            [-0.1, 0.03, 0.03],
+            [0.12, 0.03, 0.03],
+            [0.09, 0.1, 0.024],
+            [-0.06, 0.09, 0.024],
+            "klepisko",
+            inTint([0.8, 0.7, 0.6])
+        )
+    })
+}
+
+/// Three enamel cups; they rise together with the lift field.
+function placeCups(scene, cartonHeight, inTint, stall, isCartonStanding) {
+    for i in 0..3 {
+        stall.mugs.push(
+            scene.propItem(model("placeCups"), {
+                under: 0,
+                y: cartonHeight + 0.004,
+                condition: isCartonStanding,
+                refresh: (mug) => {
+                    mug.y = cartonHeight + 0.004 + mug.under * 0.13
+                    mug.rx = mug.under * 0.35
+                },
+            })
+        )
+    }
+}
+
+/// A jar of "roe", that is, balls from a bearing.
+function placeMarbleJar(inTint, geometry, bootFloor) {
+    geometry.at(0.16, bootFloor + 0.01, -1.86, PI, (geometry) => {
+        geometry.lathe(
+            [{ y: 0, radius: 0.062 }, { y: 0.15, radius: 0.064 }, { y: 0.175, radius: 0.05 }],
+            9,
+            "whiteness",
+            inTint([0.2, 0.2, 0.23])
+        )
+        geometry.lathe(
+            [{ y: 0.172, radius: 0.056 }, { y: 0.2, radius: 0.056 }],
+            9,
+            "metal",
+            { lid: true, pieceSide: 9 }
+        )
+        for i in 0..12 {
+            let angle = i * 0.52
+            let height = 0.015 + ((i * 5) % 9) * 0.014
+            geometry.at(
+                Math.sin(angle) * 0.06,
+                height,
+                Math.cos(angle) * 0.06,
+                0,
+                (geometry) => geometry.lathe(
+                    [{ y: 0, radius: 0.002 }, { y: 0.009, radius: 0.009 }, { y: 0.018, radius: 0.002 }],
+                    5,
+                    "metal",
+                    inTint([0.7, 0.72, 0.76])
+                )
+            )
+        }
+        geometry.quad(
+            [-0.034, 0.06, 0.068],
+            [0.034, 0.06, 0.068],
+            [0.034, 0.125, 0.068],
+            [-0.034, 0.125, 0.068],
+            "whiteness",
+            inTint([0.85, 0.8, 0.66])
+        )
+    })
+}
+
+/// Goods in the boot: an iron, a jar of balls, three masks, a sign and a bearing.
+function layOutWares(inTint, geometry, bootFloor) {
+    geometry.at(0.5, bootFloor + 0.01, -1.82, 0.5, (b) => Furnishings.iron(b), 1.25)
+    placeMarbleJar(inTint, geometry, bootFloor)
+    layGasMasks(inTint, geometry, bootFloor)
+    leanRoadSign(inTint, geometry, bootFloor)
+    layBearing(geometry, bootFloor)
+}
+
+/// A Lada with an open boot full of goods.
+function placeCounter(scene, areMenThere, inTint, counterX, counterZ, counterAngle) {
+    scene.propItem(
+        (geometry) => {
+            let paintTint = [0.42, 0.5, 0.36]
+            let halfWidth = 0.8
+            let z0 = -2.1
+            let z1 = -1.25
+            let y = 0.82
+            let bootFloor = 0.52
+            let interior = inTint(paintTint.map((v) => v * 0.5))
+            drawCounterNoFlap(geometry, paintTint, z1)
+            geometry.quad(
+                [-halfWidth + 0.06, bootFloor, z1],
+                [halfWidth - 0.06, bootFloor, z1],
+                [halfWidth - 0.06, bootFloor, z0 + 0.05],
+                [-halfWidth + 0.06, bootFloor, z0 + 0.05],
+                "wool",
+                inTint([0.5, 0.43, 0.38])
+            )
+            geometry.quad(
+                [halfWidth - 0.06, bootFloor, z1],
+                [-halfWidth + 0.06, bootFloor, z1],
+                [-halfWidth + 0.06, y, z1],
+                [halfWidth - 0.06, y, z1],
+                "wool",
+                inTint([0.2, 0.2, 0.2])
+            )
+            geometry.quad(
+                [-halfWidth + 0.06, bootFloor, z0 + 0.05],
+                [halfWidth - 0.06, bootFloor, z0 + 0.05],
+                [halfWidth - 0.06, 0.79, z0 + 0.05],
+                [-halfWidth + 0.06, 0.79, z0 + 0.05],
+                "paintwork",
+                interior
+            )
+            for whichSide in [-1, 1] {
+                let partition = [
+                    [whichSide * (halfWidth - 0.06), bootFloor, z0 + 0.05],
+                    [whichSide * (halfWidth - 0.06), bootFloor, z1],
+                    [whichSide * (halfWidth - 0.06), 0.8, z1],
+                    [whichSide * (halfWidth - 0.06), 0.8, z0 + 0.05]
+                ]
+                geometry.quad(
+                    ..whichSide > 0 ? partition : [partition[1], partition[0], partition[3], partition[2]],
+                    "paintwork",
+                    interior
+                )
+                geometry.box(
+                    whichSide > 0 ? halfWidth - 0.06 : -halfWidth,
+                    0.79,
+                    z0,
+                    whichSide > 0 ? halfWidth : -halfWidth + 0.06,
+                    0.815,
+                    z1,
+                    "paintwork",
+                    inTint(paintTint)
+                )
+            }
+            geometry.box(
+                -halfWidth,
+                0.785,
+                z0 - 0.005,
+                halfWidth,
+                0.81,
+                z0 + 0.055,
+                "paintwork",
+                inTint(paintTint)
+            )
+            let hatchLid = [
+                [-halfWidth + 0.02, y, z1],
+                [halfWidth - 0.02, y, z1],
+                [halfWidth - 0.02, y + 0.76, z1 - 0.3],
+                [-halfWidth + 0.02, y + 0.76, z1 - 0.3]
+            ]
+            geometry.quad(..hatchLid, "paintwork", inTint(paintTint))
+            {
+                let [
+                    bottomLeft,
+                    bottomRight,
+                    topRight,
+                    topLeft
+                ] = hatchLid.map(([x, y, z]) => [x, y - 0.004, z - 0.012])
+                geometry.quad(bottomRight, bottomLeft, topLeft, topRight, "paintwork", interior)
+            }
+            geometry.quad(
+                [0.6, y + 0.12, z1 - 0.067],
+                [-0.6, y + 0.12, z1 - 0.067],
+                [-0.6, y + 0.64, z1 - 0.272],
+                [0.6, y + 0.64, z1 - 0.272],
+                "wool",
+                inTint([0.3, 0.27, 0.25])
+            )
+            geometry.tube(
+                [halfWidth - 0.1, 0.8, z1 - 0.12],
+                [halfWidth - 0.1, y + 0.5, z1 - 0.2],
+                0.009,
+                "metal",
+                { sides: 4 }
+            )
+            geometry.quad(
+                [0.26, 0.5, z0 - 0.075],
+                [-0.26, 0.5, z0 - 0.075],
+                [-0.26, 0.62, z0 - 0.075],
+                [0.26, 0.62, z0 - 0.075],
+                "hd_tabl",
+                { pieceSide: 9 }
+            )
+            layOutWares(inTint, geometry, bootFloor)
+        },
+        { x: counterX, z: counterZ, ry: counterAngle, large: 1, condition: areMenThere }
+    )
+}
+
+appendToScene("yard", (scene, geometry) => {
+    let areMenThere = () => State.stage < 4
+    let { cartonX, cartonZ, cartonHeight } = Traders
+    let inTint = tintLook
+    let stall = (Traders.stall = { mugs: [], cupWithPea: null, cupsInHands: null, untilRefresh: [] })
+    /// An obstacle that disappears together with the men (or with the carton).
+    let lump = (x0, z0, x1, z1, y1, isStanding = areMenThere) => {
+        geometry.solid(x0, z0, x1, z1, 0, y1)
+        let obstacle = geometry.obstacles[geometry.obstacles.length - 1]
+        let spot = { x0: obstacle.x0, z0: obstacle.z0, x1: obstacle.x1, z1: obstacle.z1 }
+        let previously
+        stall.untilRefresh.push(() => {
+            let timeNow = isStanding()
+            if timeNow != previously {
+                Object.assign(
+                    obstacle,
+                    (previously = timeNow) ? spot : { x0: -999, z0: -999, x1: -998, z1: -998 }
+                )
+            }
+        })
+    }
+
+    // ---------- the Lada with an open boot ----------
+
+    let counterX = 33.1
+    let counterZ = 91.5
+    let counterAngle = PI / 2 + 0.1
+    let atCounter = (x, z) => [
+        counterX + Math.cos(counterAngle) * x + Math.sin(counterAngle) * z,
+        counterZ - Math.sin(counterAngle) * x + Math.cos(counterAngle) * z
+    ]
+    placeCounter(scene, areMenThere, inTint, counterX, counterZ, counterAngle)
+    {
+        let corners = [[-0.8, -2.12], [0.8, -2.12], [-0.8, 2.1], [0.8, 2.1]].map(([x, z]) => atCounter(x, z))
+        let coordsX = corners.map((p) => p[0])
+        let coordsZ = corners.map((p) => p[1])
+        lump(
+            Math.min(..coordsX) + 0.1,
+            Math.min(..coordsZ) + 0.1,
+            Math.max(..coordsX) - 0.1,
+            Math.max(..coordsZ) - 0.1,
+            1.4
+        )
+    }
+    {
+        let [x, z] = atCounter(0.1, -1.9)
+        scene.spot("bagaznik", null, { x, z, condition: areMenThere })
+    }
+
+    // ---------- the carton and three cups ----------
+
+    let isCartonStanding = () => areMenThere() or State.stage == 7
+    placeCarton(scene, cartonX, cartonZ, cartonHeight, inTint, isCartonStanding)
+    lump(cartonX - 0.29, cartonZ - 0.15, cartonX + 0.29, cartonZ + 0.15, cartonHeight, isCartonStanding)
+    placeCups(scene, cartonHeight, inTint, stall, isCartonStanding)
+    Traders.arrangeCups()
+    layPea(scene, areMenThere, cartonHeight, inTint, stall)
+    placeCandle(scene, cartonX + 0.245, cartonHeight, cartonZ + 0.1, areMenThere)
+
+    // ---------- people ----------
+
+    let manInLeather = (
+        stall.manInLeather = scene.person("manInLeather", {
+            condition: areMenThere,
+            action: () => Traders.showWatches(),
+        })
+    )
+    manInLeather.previousTurn = manInLeather.home
+    {
+        let [x, z] = atCounter(-0.95, -2.5)
+        stall.shopCounter = scene.addCharacter("hd_counter", x, 0, z, Math.atan2(30 - x, 88.6 - z), {
+            name: "Pan przy ładzie",
+            condition: areMenThere,
+            action: inTurn(Talks.traders.bootAndCarton.manAtCounter),
+        })
+    }
+    let cupMan = scene.addCharacter("hd_cup", cartonX, 0, cartonZ + 0.6, PI, {
+        name: "Pan od kubków",
+        condition: areMenThere,
+        pose: "crouches",
+        action: () => Traders.playCups(),
+    })
+    {
+        let talkScene = scene.items[scene.items.length - 1]
+        talkScene.y = 0.8
+        talkScene.z = cartonZ + 0.35
+    }
+    placeFishingStool(scene, areMenThere, cartonX, cartonZ, inTint)
+    layHandsOnCups(stall, cupMan)
+
+    dressCoatWithWatches(scene, areMenThere, manInLeather)
+
+    // ---------- morning: the carton stands, and they are gone ----------
+
+    scene.addInteraction(
+        cartonX,
+        cartonHeight + 0.12,
+        cartonZ,
+        Texts.traders.carton.carton,
+        () => actOut(Talks.traders.bootAndCarton.cartonMorning),
+        { range: 1.9, condition: () => State.stage == 7 }
+    )
+
+    watchSolidsAndMeeting(scene, areMenThere, cartonX, cartonZ, stall)
+})

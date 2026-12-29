@@ -1,0 +1,1758 @@
+// Long-distance call: a call one waits for. Day (stage 1–3): above the phone hangs a note from the lady in flat six; whoever
+// dials 900 and gives the city with the number has booked it. Evening (stage 5): the lady from six sits by the phone on
+// her own chair, the phone may ring at any moment, and the call lasts three minutes on a cutting-out cord.
+// Night (stage 6): the exchange puts through a call that nobody here booked; it was booked on Christmas Eve 1978 by a boy at
+// the post office in Morąg, to his dad at the block 3 building site, because a barrack had the number 36-11 then. Morning (stage 7) the exchange calls to
+// cross it off. Flags: bookedCall 1 = right number, 2 = swapped digits, 3 = wrong city;
+// longDistanceStage 1 = waiting, 2 = happened, 3 = lost; talkWithSon 1 = much understood, 2 = only teeth, 3 =
+// stranger, 4 = never connected; nightPhone 1 = talk, 2 = knocking, 3 = hung up; knocksForIrek: the answer to
+// the third question; irekCallFate 1 = still in the queue, 2 = crossed out.
+
+/// Quiet mains hum, 100 Hz.
+function connectLineHum(exit, mainsHum, humVolume) {
+    mainsHum.type = "triangle"
+    mainsHum.frequency.value = 100
+    humVolume.gain.value = 0.012
+    mainsHum.connect(humVolume)
+    humVolume.connect(exit)
+}
+
+/// Other people's voices sound narrow, as in a receiver.
+function connectLineVoice(exit, voiceFilter, voiceVolume) {
+    voiceFilter.type = "bandpass"
+    voiceFilter.frequency.value = 1350
+    voiceFilter.Q.value = 0.9
+    voiceVolume.gain.value = 0
+    voiceFilter.connect(voiceVolume)
+    voiceVolume.connect(exit)
+}
+
+/// Line noise: white noise passed through a filter.
+function connectLineNoise(exit, noiseFill, noiseFilter, noiseVolume) {
+    noiseFill.buffer = Sound.white
+    noiseFill.loop = true
+    noiseFilter.type = "bandpass"
+    noiseFilter.frequency.value = 1750
+    noiseFilter.Q.value = 0.55
+    noiseVolume.gain.value = 0
+    noiseFill.connect(noiseFilter)
+    noiseFilter.connect(noiseVolume)
+    noiseVolume.connect(exit)
+}
+
+/// Coiled phone cord with a shadow and a sheen.
+function drawCoiledCord(canvasSurface, width, cordY) {
+    for [offsetY, thickness, color] in [[2, 6, "#000"], [0, 4.4, "#b9ad8c"], [-1, 1.4, "#e6dcc0"]] {
+        canvasSurface.strokeStyle = color
+        canvasSurface.globalAlpha = offsetY > 0 ? 0.4 : 1
+        canvasSurface.lineWidth = thickness
+        canvasSurface.beginPath()
+        for let x = 0; x <= width; x += 1.5 {
+            let y = cordY(x) + Math.sin(x * 0.62) * 6 + offsetY
+            if x {
+                canvasSurface.lineTo(x, y)
+            } else {
+                canvasSurface.moveTo(x, y)
+            }
+        }
+        canvasSurface.stroke()
+    }
+}
+
+/// Voice on the little screen: the better the contact, the less static.
+function drawVoiceWave(canvasSurface, width, situation) {
+    canvasSurface.fillStyle = "rgba(8,10,8,.72)"
+    canvasSurface.fillRect(40, 14, width - 80, 62)
+    canvasSurface.fillStyle = "rgba(120,220,140,.13)"
+    canvasSurface.fillRect(40, 44, width - 80, 1)
+    for let i = 0; i < (width - 84) / 4; i += 1 {
+        let x = 42 + i * 4
+        let wave = Math.abs(
+            Math.sin(situation.time * 5 + i * 0.23) *
+                Math.sin(situation.time * 2.1 + i * 0.071) *
+                Math.sin(i * 0.9 + situation.time * 8)
+        )
+        let voiceAmplitude = wave * 25 * situation.contact + 1
+        let noiseAmplitude = Math.random() * 24 * (1 - situation.contact)
+        canvasSurface.fillStyle = "rgba(150,240,165,${0.25 + situation.contact * 0.7})"
+        canvasSurface.fillRect(x, 45 - voiceAmplitude, 2, voiceAmplitude * 2)
+        canvasSurface.fillStyle = "rgba(200,205,190,${0.5 * (1 - situation.contact)})"
+        canvasSurface.fillRect(x, 45 - noiseAmplitude, 2, noiseAmplitude * 2)
+    }
+}
+
+/// Three dials, each is one minute of the call.
+function drawThreeMinutes(canvasSurface, width, time) {
+    for i in 0..3 {
+        let elapsed = clamp(time * 3 - i, 0, 1)
+        let x = width - 104 + i * 27
+        canvasSurface.fillStyle = "#0d0a08"
+        canvasSurface.beginPath()
+        canvasSurface.arc(x, 90, 9, 0, FULL_TURN)
+        canvasSurface.fill()
+        canvasSurface.fillStyle = "#cdbb86"
+        canvasSurface.beginPath()
+        canvasSurface.arc(x, 90, 8, 0, FULL_TURN)
+        canvasSurface.fill()
+        if elapsed {
+            canvasSurface.fillStyle = "rgba(60,34,20,.78)"
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(x, 90)
+            canvasSurface.arc(x, 90, 8, -PI / 2, -PI / 2 + elapsed * FULL_TURN)
+            canvasSurface.fill()
+        }
+    }
+}
+
+/// A spark where the cord cuts out.
+function drawSpark(canvasSurface, spark, canvasX, cordY) {
+    let x = canvasX(spark)
+    let y = cordY(x)
+    let brightness = 0.5 + Math.random() * 0.5
+    let afterglow = canvasSurface.createRadialGradient(x, y, 0, x, y, 24)
+    afterglow.addColorStop(0, "rgba(180,215,255,${0.75 * brightness})")
+    afterglow.addColorStop(1, "rgba(120,170,255,0)")
+    canvasSurface.fillStyle = afterglow
+    canvasSurface.fillRect(x - 24, y - 24, 48, 48)
+    canvasSurface.strokeStyle = "rgba(235,245,255,${brightness})"
+    canvasSurface.lineWidth = 1.4
+    for i in 0..4 {
+        let sparkAngle = Math.random() * FULL_TURN
+        let length = 6 + Math.random() * 10
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(x, y)
+        canvasSurface.lineTo(
+            x + Math.cos(sparkAngle) * length * 0.5 + 2,
+            y + Math.sin(sparkAngle) * length * 0.5
+        )
+        canvasSurface.lineTo(x + Math.cos(sparkAngle) * length, y + Math.sin(sparkAngle) * length)
+        canvasSurface.stroke()
+    }
+}
+
+/// Sky, a horizon with bushes and falling snow.
+function drawNightField(canvasSurface, situation, width, height, pickRandom) {
+    let sky = canvasSurface.createLinearGradient(0, 0, 0, height)
+    sky.addColorStop(0, "#070a14")
+    sky.addColorStop(0.72, "#141a2a")
+    sky.addColorStop(1, "#20283a")
+    canvasSurface.fillStyle = sky
+    canvasSurface.fillRect(0, 0, width, height)
+    canvasSurface.fillStyle = "#2a3348"
+    for let x = 0; x < width; x += 2 {
+        let y = 92 + Math.sin(x * 0.021) * 4 + Math.sin(x * 0.07 + 2) * 1.5
+        canvasSurface.fillRect(x, y, 2, height - y)
+    }
+    canvasSurface.fillStyle = "#0d1220"
+    for i in 0..34 {
+        let x = pickRandom() * width
+        let treeHeight = 3 + pickRandom() * 6
+        canvasSurface.fillRect(x, 92 + Math.sin(x * 0.021) * 4 - treeHeight, 2 + pickRandom() * 3, treeHeight)
+    }
+    for i in 0..40 {
+        let x = (pickRandom() * width + Math.sin(situation.time * 0.7 + i) * 6 + situation.time * 5) % width
+        let y = (pickRandom() * height + situation.time * (7 + pickRandom() * 8)) % height
+        canvasSurface.fillStyle = "rgba(210,220,240,${0.15 + pickRandom() * 0.3})"
+        canvasSurface.fillRect(x | 0, y | 0, 1, 1)
+    }
+}
+
+/// Tomek's three fingers on the cord.
+function drawFingersOnCord(canvasSurface, situation, canvasX, cordY) {
+    let x = canvasX(situation.x)
+    let y = cordY(x)
+    let leather = "#d9a384"
+    let skinShadow = "#a8714f"
+    let drawFinger = (fingerX, y0, y1, fingerWidth, topPart) => {
+        canvasSurface.fillStyle = skinShadow
+        canvasSurface.beginPath()
+        canvasSurface.roundRect(
+            fingerX - fingerWidth / 2 - 1.5,
+            Math.min(y0, y1),
+            fingerWidth + 3,
+            Math.abs(y1 - y0),
+            7
+        )
+        canvasSurface.fill()
+        canvasSurface.fillStyle = leather
+        canvasSurface.beginPath()
+        canvasSurface.roundRect(
+            fingerX - fingerWidth / 2,
+            Math.min(y0, y1),
+            fingerWidth,
+            Math.abs(y1 - y0) - 1,
+            6
+        )
+        canvasSurface.fill()
+        canvasSurface.fillStyle = "#f0cdb6"
+        canvasSurface.beginPath()
+        canvasSurface.roundRect(
+            fingerX - fingerWidth / 2 + 3.5,
+            topPart ? y1 - 11 : y1 + 3,
+            fingerWidth - 7,
+            8,
+            3
+        )
+        canvasSurface.fill()
+    }
+    drawFinger(x - 1, y + 74, y + 5, 19, 0)
+    drawFinger(x + 17, y + 78, y + 13, 16, 0)
+    drawFinger(x + 32, y + 80, y + 20, 15, 0)
+}
+
+/// Eight poles with insulators and two wires between them.
+function drawPolesAndWires(canvasSurface, poleX) {
+    for metalWire in 0..2 {
+        canvasSurface.strokeStyle = "#3c465c"
+        canvasSurface.lineWidth = 1
+        canvasSurface.beginPath()
+        for let i = -1; i < 8; i += 1 {
+            let leftX = poleX(i)
+            let rightX = poleX(i + 1)
+            let y = 44 + metalWire * 7
+            canvasSurface.moveTo(leftX, y)
+            canvasSurface.quadraticCurveTo((leftX + rightX) / 2, y + 11, rightX, y)
+        }
+        canvasSurface.stroke()
+    }
+    for i in 0..8 {
+        let x = poleX(i)
+        canvasSurface.fillStyle = "#0a0d15"
+        canvasSurface.fillRect(x - 1.5, 36, 3, 62)
+        canvasSurface.fillRect(x - 9, 43, 18, 2)
+        canvasSurface.fillRect(x - 9, 50, 18, 2)
+        canvasSurface.fillStyle = "#9fb0bd"
+        for insulator in [-8, 7] {
+            canvasSurface.fillRect(x + insulator, 41, 2, 2)
+            canvasSurface.fillRect(x + insulator, 48, 2, 2)
+        }
+    }
+}
+
+/// Click of a relay on the line: three contacts, one after another, each weaker.
+function clickRelay(context, exit, strength) {
+    let moment = context.currentTime + 0.01
+    for [lag, attenuation] in [[0, 1], [0.028, 0.6], [0.075, 0.35]] {
+        Sound.noise(
+            moment + lag,
+            0.018,
+            2300 * Sound.randomly(0.85, 1.15),
+            2.4,
+            0.22 * strength * attenuation,
+            "bandpass",
+            exit
+        )
+        Sound.tone(
+            moment + lag,
+            0.03,
+            420 * Sound.randomly(0.9, 1.1),
+            0.05 * strength * attenuation,
+            "square",
+            exit
+        )
+    }
+}
+
+/// The order in which the letters of the sentence are revealed in the minigame.
+function shuffleLetterOrder(sentence, pickRandom) {
+    let indexes = [..sentence].map((_, i) => i)
+    for let i = indexes.length - 1; i > 0; i -= 1 {
+        let j = (pickRandom() * (i + 1)) | 0
+        [indexes[i], indexes[j]] = [indexes[j], indexes[i]]
+    }
+    return indexes
+}
+
+/// The sentence in quotation marks, with dots instead of the letters not yet heard; exposedAmount is a fraction from 0 to 1.
+function dotOutSentence(sentence, letterOrder, exposedAmount) {
+    let visibleLetters = new Set(letterOrder.slice(0, Math.round(exposedAmount * sentence.length)))
+    let text = "„"
+    [..sentence].forEach((letter, i) => {
+        text += regex(r"[ ,.?!]").test(letter) or visibleLetters.has(i) ? letter : "·"
+    })
+    return text + "”"
+}
+
+const LongDistanceGame = {
+    exchangeName: Texts.longDistanceCall.firstNames.exchange,
+    phonePlace: [7.02, 0.92, 2.8],
+    /// The phone ringing now: { rodzaj, doDzwonka, ile } or null.
+    doorbell: null,
+    /// The receiver in Tomek's hand at night: { numerRozgrywki, podniesienie, czyOdlozona, stukniecie } or null.
+    handset: null,
+    /// Whether a call is in progress, see summon().
+    lasts: 0,
+    /// Seconds until the next call at night and in the morning.
+    time: 0,
+    /// Seconds since the lady from six arrived.
+    eveningTime: 0,
+    /// Random delay of the son's call.
+    rng: 0,
+    /// What has already happened that evening.
+    eveningMemory: {},
+    /// How many times the exchange rang in vain in the morning.
+    morningAttempts: 0,
+    playthroughNo: -1,
+    ladyFromSix: null,
+    function exchangeLine(text) {
+        return [self.exchangeName, text]
+    },
+    /// Every game frame: minds the ring, counts the time to the next call and resets everything after another
+    /// save is loaded.
+    function step(dt) {
+        if self.playthroughNo != Game.playthroughNo {
+            self.playthroughNo = Game.playthroughNo
+            self.doorbell = (self.handset = null)
+            self.lasts = (self.time = (self.eveningTime = (self.morningAttempts = 0)))
+            self.eveningMemory = {}
+            self.rng = Sound.randomly(0, 18)
+            if self.ladyFromSix { self.sit() }
+        }
+        let flags = State.flags
+        let stage = State.stage
+        let doorbell = self.doorbell
+        if Game.menu or Game.paused { return }
+        if stage > 5 and flags.bookedCall and not (flags.longDistanceStage > 1) {
+            flags.longDistanceStage = 3
+            flags.talkWithSon = 4
+        }
+        if not Game.scene or Game.scene.id != "house" {
+            self.doorbell = null
+            self.time = 0
+            return
+        }
+        if doorbell {
+            doorbell.untilRing -= dt
+            if doorbell.untilRing <= 0 {
+                doorbell.untilRing = 4.3
+                self.clinkTubes()
+            }
+            if not Game.lock and not Game.camera {
+                doorbell.count -= dt
+                if doorbell.count <= 0 {
+                    self.doorbell = null
+                    self.unanswered(doorbell.kind)
+                }
+            }
+            return
+        }
+        if Game.lock or Game.camera or self.lasts { return }
+        if stage == 5 and flags.bookedCall and not (flags.longDistanceStage > 1) {
+            self.evening(dt)
+        } else if stage == 6 and not flags.nightPhone {
+            self.time += dt
+            if self.time > 27 { self.bell("night") }
+        } else if stage == 7 and
+            flags.gotUpEarly and
+            flags.nightPhone and
+            not flags.morningExchangeCall and
+            self.morningAttempts < 2 {
+            self.time += dt
+            if self.time > 7 { self.bell("inMorning") }
+        }
+    },
+    /// One ring of the phone in the hallway.
+    function clinkTubes() {
+        Incidents.dz(
+            ..self.phonePlace,
+            (moment, exit, recordings) => recordings.playBack(
+                "telefon_dzwon",
+                moment,
+                exit,
+                State.stage == 6 ? 0.75 : 0.95
+            ),
+            17
+        )
+    },
+    /// Starts ringing: the song boy, the son of the lady from six, the night call or the exchange in the morning.
+    function bell(kind) {
+        self.time = 0
+        self.doorbell = { kind, untilRing: 0, count: { night: 42, inMorning: 24, lad: 20, son: 15 }[kind] }
+        if kind != "night" {
+            subtitle(Texts.longDistanceCall.bell.phone, 3)
+        } else {
+            subtitle(Texts.longDistanceCall.bell.phoneAtNight, 4)
+            refreshSheet()
+        }
+    },
+    /// Nobody picked up.
+    task unanswered(kind) {
+        let flags = State.flags
+        if kind == "night" {
+            flags.nightPhone = 3
+            save()
+            refreshSheet()
+            wait 1.6
+            if not Game.lock { wait for actOut(Talks.longDistanceCall.missedCall.nightly) }
+        } else if kind == "lad" {
+            flags.songBoy = 1
+            self.eveningTime = 40
+            wait for actOut(Talks.longDistanceCall.missedCall.songBoy)
+        } else if kind == "inMorning" {
+            self.morningAttempts += 1
+            self.time = -30
+        } else {
+            flags.talkWithSon = 4
+            save()
+            wait for self.summon(task () => {
+                wait for actOut(Talks.longDistanceCall.missedCall.son, {
+                    ladyLeaves: () => self.exit(),
+                })
+            })
+        }
+    },
+    /// Blocks the player for the duration of the call and always gives control back, unless another save was loaded meanwhile.
+    task summon(activity) {
+        let episode = Game.playthroughNo
+        if self.lasts { return }
+        self.lasts = 1
+        Game.lock += 1
+        try {
+            wait for activity.call(self)
+        } finally {
+            if episode == Game.playthroughNo {
+                self.lasts = 0
+                self.handset = null
+                Game.lock = Math.max(0, Game.lock - 1)
+            }
+        }
+    },
+    /// Tomek picks up the receiver; the kind of ring says what the call will be about.
+    task answer() {
+        let doorbell = self.doorbell
+        if not doorbell or self.lasts { return }
+        self.doorbell = null
+        self.time = 0
+        refreshSheet()
+        wait for self.summon(task () => {
+            Sound.click()
+            play("stuk_metal", 0.16, { tempo: 1.5 })
+            wait 0.25
+            wait for self[doorbell.kind]()
+        })
+    },
+
+    // ---------- Day ----------
+
+    /// Tomek reads the note from the lady in flat six.
+    task paperNote() {
+        wait for actOut(Talks.longDistanceCall.paperNote)
+    },
+    /// Tomek dialled 900 and is booking a call for the lady from six. He may get the number or the city wrong.
+    task bookCall(fromHome) {
+        let flags = State.flags
+        let stage = State.stage
+        let exchange = (text) => self.exchangeLine(text)
+        let tomek = (text) => [Texts.longDistanceCall.booking.tomek, text]
+        if not fromHome {
+            wait for Dial.dialTones(3)
+            return actOut(Talks.longDistanceCall.booking.notFromBooth)
+        }
+        if stage >= 6 {
+            wait for Dial.dialTones(4)
+            return actOut(Talks.longDistanceCall.booking.noAnswer)
+        }
+        wait for Dial.dialTones(2)
+        wait for say(..exchange(Texts.longDistanceCall.booking.exchangeListening))
+        if flags.bookedCall {
+            return dialog(
+                tomek(Texts.longDistanceCall.booking.itsMeAgain),
+                ..Texts.longDistanceCall.booking.sameQueue
+            )
+        }
+        if stage >= 4 { return actOut(Talks.longDistanceCall.booking.tooLate) }
+        wait for say(..exchange(Texts.longDistanceCall.booking.cityAndNumber))
+        if not flags.noteFromLadyInSix {
+            return dialog(
+                tomek(Texts.longDistanceCall.booking.justChecking),
+                ..Texts.longDistanceCall.booking.hereSinceMorning
+            )
+        }
+        let bookings = [
+            [Texts.longDistanceCall.booking.elblagSwappedDigits, 2],
+            [Texts.longDistanceCall.booking.lebork, 3],
+            [Texts.longDistanceCall.booking.elblagRight, 1]
+        ]
+        let choice = wait for inquire("", Texts.longDistanceCall.booking.sheIsInHurry, [
+            ..bookings.map((orderRequest) => orderRequest[0]),
+            Texts.longDistanceCall.booking.justAMoment
+        ])
+        if choice == 3 {
+            wait for actOut(Talks.longDistanceCall.booking.glancesAtNote)
+            choice = wait for inquire(
+                "",
+                Texts.longDistanceCall.booking.tapsFaster,
+                bookings.map((orderRequest) => orderRequest[0])
+            )
+        }
+        flags.bookedCall = bookings[choice][1]
+        save()
+        wait for dialog(
+            tomek(insert(Texts.longDistanceCall.booking.givesNumbers, { x: bookings[choice][0] })),
+            ..Texts.longDistanceCall.booking.asksAboutSite,
+            exchange(Texts.longDistanceCall.booking.iveNotedIt),
+            tomek(Texts.longDistanceCall.booking.howLong),
+            ..Texts.longDistanceCall.booking.untilItWorks
+        )
+        refreshSheet(true)
+    },
+
+    // ---------- Evening ----------
+
+    /// Evening schedule: the lady comes, the phone rings a floor above, then the song boy, and finally the son.
+    function evening(dt) {
+        let flags = State.flags
+        let memory = self.eveningMemory
+        // a save from the moment the lady from six was already saying goodbye: the call happened, the phone doesn't ring a second time
+        if flags.talkWithSon {
+            flags.longDistanceStage = flags.talkWithSon == 4 ? 3 : 2
+            return
+        }
+        if not flags.longDistanceStage {
+            flags.longDistanceStage = 1
+            save()
+        }
+        if not memory.started {
+            memory.started = 1
+            self.eveningTime = flags.songBoy ? 38 : 0
+        }
+        self.eveningTime += dt
+        let moment = self.eveningTime
+        if moment > 1.8 and not memory.ladyCame {
+            memory.ladyCame = 1
+            subtitle(Texts.longDistanceCall.evening.ladyCame, 6)
+        } else if moment > 17 and not memory.rangUpstairs and not flags.songBoy {
+            memory.rangUpstairs = 1
+            self.topPart()
+        } else if moment > 33 and not flags.songBoy {
+            self.bell("lad")
+        } else if moment > 62 + self.rng { self.bell("son") }
+    },
+    /// The lady from six sits down by the phone.
+    function sit() {
+        let lady = self.ladyFromSix
+        Object.assign(lady, { x: 7.2, z: 1.98, yaw: -0.35, home: -0.35, pose: "sits" })
+        lady.armPair = none
+    },
+    /// Whether the lady from six is sitting at ours waiting for the call.
+    function exists() {
+        return State.stage == 5 and not not State.flags.bookedCall and not (State.flags.longDistanceStage > 1)
+    },
+    /// The phone rings a floor above; the lady from six gets up and sits down again.
+    task topPart() {
+        let person = self.ladyFromSix
+        for y in [0, 1] {
+            Incidents.dz(
+                6.4,
+                3.5,
+                2.2,
+                (moment, exit, recordings) => recordings.playBack("telefon_dzwon", moment, exit, 0.8, {
+                    tempo: 0.97,
+                }),
+                13
+            )
+            if not y {
+                wait 0.7
+                if self.lasts { return }
+                person.pose = "standing"
+                person.z = 2.2
+                wait for actOut(Talks.longDistanceCall.floorAbove.ringsUpstairs)
+            }
+            wait 3.4
+        }
+        if not self.lasts {
+            self.sit()
+            play("skrzyp_drewno", 0.16)
+        }
+    },
+    /// Spoken to, the lady from six says something different each time.
+    task lady() {
+        let lineNumber = (self.eveningMemory.lineNumber = ((self.eveningMemory.lineNumber or 0) + 1) % 4)
+        wait for actOut(Talks.longDistanceCall.ladyFromSix, {
+            firstTime: () => lineNumber == 1,
+            secondTime: () => lineNumber == 2,
+            thirdTime: () => lineNumber == 3,
+        })
+    },
+    /// a wrong number that won't get off the line
+    task lad() {
+        let lad = (text) => [Texts.longDistanceCall.lad.firstName, text]
+        let answers = Texts.longDistanceCall.lad.answers
+        let flags = State.flags
+        wait for dialog(
+            lad(Texts.longDistanceCall.lad.requestShow),
+            ..Texts.longDistanceCall.lad.mistake,
+            lad(Texts.longDistanceCall.lad.illWait),
+            ..Texts.longDistanceCall.lad.blocksLine
+        )
+        let choice = wait for inquire("", Texts.longDistanceCall.lad.sitsComfortably, answers)
+        if choice == 2 {
+            wait for dialog(
+                ..Texts.longDistanceCall.lad.disconnectCall,
+                lad(Texts.longDistanceCall.lad.imWaitingToo)
+            )
+            choice = wait for inquire("", Texts.longDistanceCall.lad.cantWaitItOut, answers.slice(0, 2))
+        }
+        if choice == 0 {
+            Incidents.speaks(0, "", ..self.phonePlace, 300, 7)
+            wait for dialog(
+                ..Texts.longDistanceCall.lad.iSing,
+                lad(Texts.longDistanceCall.lad.pretty),
+                ..Texts.longDistanceCall.lad.hungUp
+            )
+        } else {
+            wait for dialog(
+                ..Texts.longDistanceCall.lad.youWon,
+                lad(Texts.longDistanceCall.lad.reallyMum),
+                ..Texts.longDistanceCall.lad.heRan
+            )
+        }
+        Sound.click()
+        flags.songBoy = 1
+        self.eveningTime = 40
+        save()
+    },
+    /// The son calls (or a stranger, if the number was wrong): minigame with the cord, then a summary.
+    task son() {
+        let flags = State.flags
+        let lady = self.ladyFromSix
+        let player = Game.player
+        let orderRequest = flags.bookedCall
+        wait for say(..self.exchangeLine(Texts.longDistanceCall.son.callIsThrough))
+        wait for actOut(Talks.longDistanceCall.son.ladyPicksUpReceiver)
+        wait for fadeOut(1, 0.3)
+        self.sit()
+        lady.look = false
+        lady.armPair = [[-0.55, -0.75], [-1.25, -1.9, -0.2]]
+        self.eveningMemory.isReceiver = 1
+        Object.assign(player, { x: 6.35, z: 2.3 })
+        wait for actOut(Talks.longDistanceCall.son.cordCutsOut)
+        let { understoodSentences, helloCount } = wait for self.three(orderRequest)
+        wait for say(..self.exchangeLine(Texts.longDistanceCall.son.wereFinishing))
+        Sound.click()
+        self.eveningMemory.isReceiver = 0
+        lady.armPair = none
+        lady.look = true
+        let timesCount =
+            Texts.longDistanceCall.son.timesCount[Math.min(10, helloCount)] +
+            (helloCount > 10 ? Texts.longDistanceCall.son.atLeast : "")
+        if orderRequest != 1 {
+            flags.talkWithSon = 3
+            wait for actOut(Talks.longDistanceCall.son.itsNotHim, { otherLebork: orderRequest == 3 })
+        } else if understoodSentences >= 4 {
+            flags.talkWithSon = 1
+            wait for actOut(Talks.longDistanceCall.son.sheUnderstoodALot, {
+                timesHello: timesCount,
+                onceToo: helloCount == 2 ? Texts.longDistanceCall.son.too : "",
+            })
+        } else {
+            flags.talkWithSon = 2
+            wait for actOut(Talks.longDistanceCall.son.justSoThat, { timesHello: timesCount })
+        }
+        save()
+        wait for self.exit()
+        wait for actOut(Talks.longDistanceCall.son.badge)
+    },
+    /// The lady from six gathers her things and leaves.
+    task exit() {
+        let flags = State.flags
+        wait for actOut(Talks.longDistanceCall.ladyLeaves, {
+            endWaiting: () => {
+                flags.longDistanceStage = flags.talkWithSon == 4 ? 3 : 2
+                save()
+            },
+            soundOn: () => Sound.on,
+            seatLady: () => {
+                self.sit()
+            },
+        })
+    },
+    /// we sit down at the table, and she is still waiting
+    task table(previousAction) {
+        let flags = State.flags
+        return actOut(Talks.longDistanceCall.sittingDownToTable, {
+            ladyWaits: () => self.exists(),
+            sitToDinner: () => previousAction(),
+            phoneRings: () => self.doorbell,
+            speedUpPhone: () => {
+                self.eveningTime = Math.max(self.eveningTime, flags.songBoy ? 56 + self.rng : 30)
+            },
+            ladyLeaves: () => self.summon(() => self.exit()),
+        })
+    },
+
+    // ---------- Night ----------
+
+    /// Line: noise, hum, crackles and other people's calls; goes silent by itself when the session changes.
+    function textLine() {
+        let doNothing = () => {}
+        if self.phoneLine { self.phoneLine.stop() }
+        if not Sound.on or not Sound.context {
+            return (
+                self.phoneLine = {
+                    noiseFill: doNothing,
+                    voice: doNothing,
+                    slam: doNothing,
+                    volume: doNothing,
+                    stop: doNothing,
+                }
+            )
+        }
+        let context = Sound.context
+        let episode = Game.playthroughNo
+        let exit = context.createGain()
+        let noiseFill = context.createBufferSource()
+        let noiseFilter = context.createBiquadFilter()
+        let noiseVolume = context.createGain()
+        let mainsHum = context.createOscillator()
+        let humVolume = context.createGain()
+        let voiceFilter = context.createBiquadFilter()
+        let voiceVolume = context.createGain()
+        let voice = null
+        let interference = 0
+        let ended = 0
+        exit.gain.value = 0.85
+        exit.connect(Sound.effects)
+        connectLineNoise(exit, noiseFill, noiseFilter, noiseVolume)
+        connectLineHum(exit, mainsHum, humVolume)
+        connectLineVoice(exit, voiceFilter, voiceVolume)
+        noiseFill.start()
+        mainsHum.start()
+        let textLine = {
+            noiseFill: (strength, transitionTime = 0.2) => {
+                interference = strength
+                noiseVolume.gain.setTargetAtTime(strength * 0.16, context.currentTime, transitionTime)
+            },
+            volume: (
+                strength,
+                transitionTime = 0.08
+            ) => voiceVolume.gain.setTargetAtTime(strength, context.currentTime, transitionTime),
+            voice: (recording, volume = 0.4, tempo = 1) => {
+                if voice {
+                    try {
+                        voice.stop()
+                    } catch {}
+                    voice = null
+                }
+                if recording {
+                    voice = context.createBufferSource()
+                    voice.buffer = GrandpaRadio.stationRecording(recording)
+                    voice.loop = true
+                    voice.playbackRate.value = tempo
+                    voice.connect(voiceFilter)
+                    voice.start(0, Sound.randomly(0, 1.5))
+                }
+                textLine.volume(recording ? volume : 0)
+            },
+            slam: (strength = 1) => clickRelay(context, exit, strength),
+            stop: () => {
+                if ended { return }
+                ended = 1
+                clearInterval(clock)
+                if LongDistanceGame.phoneLine == textLine { LongDistanceGame.phoneLine = null }
+                exit.gain.setTargetAtTime(0, context.currentTime, 0.05)
+                setTimeout(
+                    () => {
+                        try {
+                            noiseFill.stop()
+                            mainsHum.stop()
+                            if voice { voice.stop() }
+                            exit.disconnect()
+                        } catch {}
+                    },
+                    400
+                )
+            },
+        }
+        let clock = setInterval(
+            () => {
+                if episode != Game.playthroughNo { return textLine.stop() }
+                exit.gain.setTargetAtTime(Game.paused ? 0 : 0.85, context.currentTime, 0.04)
+                if not Game.paused and Math.random() < 0.1 + interference * 0.5 {
+                    Sound.noise(
+                        context.currentTime + 0.005,
+                        Sound.randomly(0.004, 0.016),
+                        Sound.randomly(1400, 3600),
+                        1.2,
+                        Sound.randomly(0.02, 0.1) * (0.3 + interference),
+                        "bandpass",
+                        exit
+                    )
+                }
+            },
+            95
+        )
+        return (self.phoneLine = textLine)
+    },
+    /// Cities on the way: name, recording of someone's call, its tempo and caption.
+    CITIES: [
+        [Texts.longDistanceCall.towns.czestochowa, "m2", 1, Texts.longDistanceCall.towns.callCzestochowa],
+        [Texts.longDistanceCall.towns.lodz, "m1", 1.05, Texts.longDistanceCall.towns.callLodz],
+        [Texts.longDistanceCall.towns.kutno, "carol", 1, Texts.longDistanceCall.towns.callKutno],
+        [Texts.longDistanceCall.towns.torun, "m3", 0.95, Texts.longDistanceCall.towns.callTorun],
+        [Texts.longDistanceCall.towns.grudziadz, "", 1, Texts.longDistanceCall.towns.callGrudziadz],
+        [Texts.longDistanceCall.towns.malbork, "m4", 1, Texts.longDistanceCall.towns.callMalbork],
+        ["", "", 1, Texts.longDistanceCall.towns.noiseContinues]
+    ],
+    /// Full-screen overlay with a canvas and caption; the mode picks the style.
+    function prepareOverlay(currentMode, width, height) {
+        let overlay = element("longDistance")
+        if not overlay {
+            overlay = document.createElement("div")
+            overlay.id = "longDistance"
+            overlay.innerHTML = "<canvas></canvas><output></output><p></p>"
+            document.body.append(overlay)
+        }
+        let image = overlay.querySelector("canvas")
+        if width {
+            image.width = width
+            image.height = height
+        }
+        overlay.querySelector("output").textContent = ""
+        overlay.querySelector("p").textContent = ""
+        overlay.className = "on " + currentMode
+        return overlay
+    },
+    /// shared frame of the overlays: step(dt) returns something other than undefined when it's over
+    function showOverlay(overlay, step, knock, move) {
+        return new Promise((finish) => {
+            let episode = Game.playthroughNo
+            let tapOnce = () => {
+                if not Game.paused and knock { knock() }
+            }
+            let previousMoment = performance.now()
+            let takenDown = 0
+            let tap = (incident) => {
+                incident.preventDefault()
+                if move { move(incident.changedTouches[0].clientX, 0) }
+                tapOnce()
+            }
+            let offset = (incident) => {
+                incident.preventDefault()
+                if move { move(incident.changedTouches[0].clientX, 0) }
+            }
+            let click = (incident) => {
+                incident.preventDefault()
+                incident.stopPropagation()
+                tapOnce()
+            }
+            let mouseMotion = (incident) => {
+                if move and
+                    not Game.paused {
+                    move(incident.clientX, document.pointerLockElement ? incident.movementX : 0)
+                }
+            }
+            let takeDown = () => {
+                takenDown = 1
+                overlay.removeEventListener("touchstart", tap)
+                overlay.removeEventListener("touchmove", offset)
+                overlay.removeEventListener("mousedown", click)
+                document.removeEventListener("mousemove", mouseMotion)
+                if nextLine == tapOnce { nextLine = null }
+                overlay.className = ""
+            }
+            overlay.addEventListener("touchstart", tap, { passive: false })
+            overlay.addEventListener("touchmove", offset, { passive: false })
+            overlay.addEventListener("mousedown", click)
+            document.addEventListener("mousemove", mouseMotion)
+            nextLine = tapOnce
+            let stairwell = (timeNow) => {
+                if takenDown { return }
+                if episode != Game.playthroughNo { return takeDown() }
+                requestAnimationFrame(stairwell)
+                let dt = Math.min(0.12, (timeNow - previousMoment) / 1000) * Game.tempo
+                previousMoment = timeNow
+                if Game.paused { return }
+                if nextLine != tapOnce and not element("dialog").className { nextLine = tapOnce }
+                let result = step(dt)
+                if result != none {
+                    takeDown()
+                    Game.afterTalk = performance.now()
+                    finish(result)
+                }
+            }
+            requestAnimationFrame(stairwell)
+        })
+    },
+    /// the poles go north, with a city lamp on each
+    function poles(canvasSurface, situation, viewWidth = 420) {
+        canvasSurface.setTransform(1, 0, 0, 1, 0, 0)
+        let scrollTarget = clamp(
+            24 +
+                (
+                    situation.cityNumber +
+                        (situation.cityNumber < 0 ? 1 : Math.min(1, situation.timeAtCity / 0.5))
+                ) *
+                    56 -
+                viewWidth / 2,
+            0,
+            420 - viewWidth
+        )
+        situation.offsetX =
+            situation.offsetX == none
+                ? scrollTarget
+                : situation.offsetX + (scrollTarget - situation.offsetX) * 0.12
+        canvasSurface.translate(-Math.round(situation.offsetX), 0)
+        let width = 420
+        let height = 118
+        let pickRandom = randomDraw(5)
+        let poleX = (i) => 24 + i * 56
+        drawNightField(canvasSurface, situation, width, height, pickRandom)
+        drawPolesAndWires(canvasSurface, poleX)
+        // the current runs to the next pole
+        if situation.cityNumber >= 0 {
+            let xFrom = poleX(situation.cityNumber)
+            let xTo = poleX(situation.cityNumber + 1)
+            let progress = Math.min(1, situation.timeAtCity / 0.5)
+            let x = lerp(xFrom, xTo, progress)
+            let y = 44 + 22 * progress * (1 - progress)
+            if progress < 1 {
+                canvasSurface.fillStyle = "rgba(255,214,130,.35)"
+                canvasSurface.fillRect(x - 5, y - 2, 10, 5)
+                canvasSurface.fillStyle = "#fff2c8"
+                canvasSurface.fillRect(x - 1.5, y - 1.5, 3, 3)
+            }
+        }
+        canvasSurface.textAlign = "center"
+        canvasSurface.font = "700 10px Arial,sans-serif"
+        for i in 0..8 {
+            let x = poleX(i)
+            let shines =
+                i == 0 or
+                i - 1 < situation.cityNumber or
+                (i - 1 == situation.cityNumber and situation.timeAtCity > 0.5)
+            let nowConnecting = i - 1 == situation.cityNumber and shines
+            let brightness =
+                nowConnecting
+                    ? 0.8 + Math.sin(situation.time * 23) * 0.1 - (Math.random() < 0.05 ? 0.4 : 0)
+                    : shines
+                        ? 0.34
+                        : 0
+            canvasSurface.fillStyle = "#1c2230"
+            canvasSurface.fillRect(x - 3, 29, 6, 7)
+            if brightness {
+                let shine = canvasSurface.createRadialGradient(x, 32, 0, x, 32, 18)
+                shine.addColorStop(0, "rgba(255,190,90,${brightness * 0.7})")
+                shine.addColorStop(1, "rgba(255,170,60,0)")
+                canvasSurface.fillStyle = shine
+                canvasSurface.fillRect(x - 18, 14, 36, 36)
+                canvasSurface.fillStyle = "rgba(255,226,160,${0.3 + brightness * 0.7})"
+                canvasSurface.fillRect(x - 2, 30, 4, 5)
+            }
+            let title = i ? self.CITIES[i - 1][0] : Texts.longDistanceCall.poles.ourLamp
+            if title and shines {
+                canvasSurface.fillStyle = nowConnecting ? "#ffe9bd" : "#8d93a3"
+                canvasSurface.fillText(title, clamp(x, 26, width - 26), i % 2 ? 110 : 20)
+            }
+        }
+    },
+    /// Night road across Poland: city lamps light up one after another, and other people's calls are heard in the receiver.
+    function switchOver(textLine) {
+        let viewWidth = innerWidth < innerHeight ? 230 : 420
+        let overlay = self.prepareOverlay("night", viewWidth, 118)
+        let canvasSurface = overlay.querySelector("canvas").getContext("2d")
+        let caption = overlay.querySelector("output")
+        let situation = { cityNumber: -1, timeAtCity: 0, time: 0, lastingTime: 1.1 }
+        let towns = self.CITIES
+        textLine.noiseFill(0.35)
+        overlay.querySelector(
+            "p"
+        ).textContent =
+            forTouch
+                ? Texts.longDistanceCall.connecting.continueByTouch
+                : Texts.longDistanceCall.connecting.continueByKey
+        return self.showOverlay(
+            overlay,
+            (dt) => {
+                situation.time += dt
+                situation.timeAtCity += dt
+                if situation.cityNumber >= 0 and situation.timeAtCity > 0.5 and not situation.alreadyHeard {
+                    situation.alreadyHeard = 1
+                    let city = towns[situation.cityNumber]
+                    textLine.slam(1)
+                    textLine.voice(city[1], city[0] ? 0.34 : 0, city[2])
+                    textLine.noiseFill(city[0] ? 0.3 + (situation.cityNumber % 3) * 0.12 : 0.55, 0.3)
+                    caption.textContent = city[3]
+                }
+                if situation.timeAtCity > situation.lastingTime or
+                    (situation.further and situation.timeAtCity > 0.8) {
+                    if situation.cityNumber == towns.length - 1 {
+                        textLine.voice("")
+                        return 1
+                    }
+                    situation.cityNumber += 1
+                    situation.timeAtCity = (situation.alreadyHeard = (situation.further = 0))
+                    situation.lastingTime = 1.7 + towns[situation.cityNumber][3].length * 0.048
+                    textLine.voice("")
+                    textLine.slam(0.6)
+                }
+                self.poles(canvasSurface, situation, viewWidth)
+            },
+            () => {
+                if situation.alreadyHeard { situation.further = 1 }
+            }
+        )
+    },
+    /// Night phone: Tomek walks up in the dark, the exchange connects, and on the other end is Irek from 1978.
+    task night() {
+        let flags = State.flags
+        let player = Game.player
+        let irek = (text) => [Texts.longDistanceCall.night.irek, text]
+        let tomek = (text) => [Texts.longDistanceCall.night.tomek, text]
+        let narration = (text) => ["", text]
+        let initialX = player.x
+        let initialZ = player.z
+        let initialRotation = player.yaw
+        let initialLean = player.pitch
+        let xAtPhone = 6.72
+        let zAtPhone = 2.32
+        let rotationToPhone = initialRotation + ((-PI / 2 - 0.1 - initialRotation + PI * 5) % FULL_TURN) - PI
+        let textLine = null
+        let disconnect = () => {
+            if textLine { textLine.stop() }
+        }
+        self.handset = { playthroughNo: Game.playthroughNo, raise: 0, isPutDown: 0, knocking: 0 }
+        Game.camera = {
+            x: initialX,
+            y: player.y + 1.22,
+            z: initialZ,
+            yaw: initialRotation,
+            pitch: initialLean,
+            fov: 1.15,
+        }
+        for let i = 1; i <= 26; i += 1 {
+            let motion = i / 26
+            let progress = motion * motion * (3 - 2 * motion)
+            Object.assign(Game.camera, {
+                x: lerp(initialX, xAtPhone, progress),
+                z: lerp(initialZ, zAtPhone, progress),
+                yaw: lerp(initialRotation, rotationToPhone, progress),
+                pitch: lerp(initialLean, -0.05, progress),
+            })
+            self.handset.raise = progress
+            wait 0.032
+        }
+        Object.assign(player, { x: xAtPhone, z: zAtPhone, yaw: rotationToPhone, pitch: 0 })
+        textLine = self.textLine()
+        textLine.noiseFill(0.2)
+        wait for dialog(
+            narration(Texts.longDistanceCall.night.pickingUp),
+            self.exchangeLine(Texts.longDistanceCall.night.oneSaysConnecting)
+        )
+        wait for dialog(
+            narration(
+                flags.talkWithSon == 1 or flags.talkWithSon == 2 or flags.talkWithSon == 3
+                    ? Texts.longDistanceCall.night.ladyAlreadyTalked
+                    : flags.talkWithSon == 4
+                        ? Texts.longDistanceCall.night.onemightExpect
+                        : Texts.longDistanceCall.night.nobodyBooked
+            ),
+            tomek(Texts.longDistanceCall.night.helloMaam),
+            narration(Texts.longDistanceCall.night.onlySwitches)
+        )
+        wait for self.switchOver(textLine)
+        textLine.noiseFill(0.28)
+        Breath.fear = Math.max(Breath.fear, 0.35)
+        play("breath", 0.35, { tempo: 1.35 })
+        wait 0.9
+        let choice = wait for ask(Talks.longDistanceCall.night.someoneBreathes)
+        if choice == 2 {
+            flags.nightPhone = 3
+            save()
+            self.handset.isPutDown = 1
+            wait 0.3
+            disconnect()
+            Sound.click()
+            play("stuk_metal", 0.2)
+            self.handset = null
+            wait for dialog(narration(Texts.longDistanceCall.night.puttingItBack))
+            wait for actOut(Talks.longDistanceCall.night.chimedAfterHangUp)
+        } else if choice == 0 {
+            wait for self.talkScene(textLine, irek, tomek, narration)
+        } else {
+            wait for self.silence(textLine, irek, tomek, narration)
+        }
+        disconnect()
+        if self.handset { self.handset.isPutDown = 1 }
+        wait 0.45
+        self.handset = null
+        Game.camera = null
+        save()
+        Director.changePhase("breath", 60)
+        wait for actOut(Talks.longDistanceCall.night.badge)
+    },
+    /// Talk with Irek, who thinks he has reached the barrack at the building site.
+    task talkScene(textLine, irek, tomek, narration) {
+        let flags = State.flags
+        wait for dialog(
+            tomek(Texts.longDistanceCall.talkWithIrek.halo),
+            irek(Texts.longDistanceCall.talkWithIrek.daddy),
+            tomek(Texts.longDistanceCall.talkWithIrek.notTomek),
+            irek(Texts.longDistanceCall.talkWithIrek.sittingAtPostOffice),
+            tomek(Texts.longDistanceCall.talkWithIrek.meAsWell),
+            narration(Texts.longDistanceCall.talkWithIrek.waitingTogether),
+            irek(Texts.longDistanceCall.talkWithIrek.iAmIrek),
+            narration(Texts.longDistanceCall.talkWithIrek.itsPastMidnight),
+            irek(Texts.longDistanceCall.talkWithIrek.isItBarrack),
+            tomek(Texts.longDistanceCall.talkWithIrek.itsAFlat),
+            irek(Texts.longDistanceCall.talkWithIrek.noFloor),
+            narration(Texts.longDistanceCall.talkWithIrek.lookingDown),
+            irek(Texts.longDistanceCall.talkWithIrek.mrStaszekIsThere)
+        )
+        let choice = wait for ask(Talks.longDistanceCall.talkWithIrek.asksAboutGrandpa)
+        if choice == 1 {
+            wait for dialog(
+                tomek(Texts.longDistanceCall.talkWithIrek.thatsMyGrandpa),
+                irek(Texts.longDistanceCall.talkWithIrek.noGrandchildren)
+            )
+        } else if choice == 2 {
+            wait for dialog(
+                tomek(Texts.longDistanceCall.talkWithIrek.wentOut),
+                irek(Texts.longDistanceCall.talkWithIrek.lastOneTurnsOffLight),
+                narration(Texts.longDistanceCall.talkWithIrek.lastOneTurnedOff)
+            )
+        } else {
+            wait for dialog(
+                tomek(Texts.longDistanceCall.talkWithIrek.heIsNotThere),
+                irek(Texts.longDistanceCall.talkWithIrek.willMakeItForWigilia)
+            )
+        }
+        textLine.noiseFill(0.45)
+        wait for dialog(
+            irek(Texts.longDistanceCall.talkWithIrek.andBlockStands),
+            tomek(Texts.longDistanceCall.talkWithIrek.standing),
+            irek(Texts.longDistanceCall.talkWithIrek.whole),
+            tomek(Texts.longDistanceCall.talkWithIrek.weLiveInIt),
+            irek(Texts.longDistanceCall.talkWithIrek.illTellMum),
+            narration(Texts.longDistanceCall.talkWithIrek.handOnWall),
+            self.exchangeLine(Texts.longDistanceCall.talkWithIrek.wereFinishing),
+            irek(Texts.longDistanceCall.talkWithIrek.tellDad)
+        )
+        textLine.slam(1)
+        textLine.stop()
+        flags.nightPhone = 1
+        save()
+        wait 0.8
+        wait for dialog(narration(Texts.longDistanceCall.talkWithIrek.crack))
+    },
+    /// Tomek is silent, Irek asks, and only knocking on the receiver answers him: once yes, twice no.
+    task silence(textLine, irek, tomek, narration) {
+        let flags = State.flags
+        let chooseLine = (count, dialogueLines) => dialogueLines[count > 2 ? 3 : count]
+        wait for dialog(
+            self.exchangeLine(Texts.longDistanceCall.knockingForIrek.oneSays),
+            narration(Texts.longDistanceCall.knockingForIrek.oneDoesntSay),
+            irek(Texts.longDistanceCall.knockingForIrek.dadItsIrek)
+        )
+        wait for dialog(irek(Texts.longDistanceCall.knockingForIrek.mouthpieceFreezes))
+        let knocks = wait for self.knockTimes()
+        wait for say(..irek(chooseLine(knocks, Texts.longDistanceCall.knockingForIrek.afterFirstQuestion)))
+        wait for say(..irek(Texts.longDistanceCall.knockingForIrek.areYouColdThere))
+        knocks = wait for self.knockTimes()
+        wait for say(..irek(chooseLine(knocks, Texts.longDistanceCall.knockingForIrek.afterColdQuestion)))
+        textLine.noiseFill(0.45)
+        wait for say(..irek(Texts.longDistanceCall.knockingForIrek.andBlockStands))
+        knocks = (flags.knocksForIrek = wait for self.knockTimes())
+        wait for say(
+            ..irek(
+                chooseLine(knocks, [
+                    Texts.longDistanceCall.knockingForIrek.goOutAndTouch,
+                    Texts.longDistanceCall.knockingForIrek.illTellMum,
+                    Texts.longDistanceCall.knockingForIrek.putUpAfterHolidays,
+                    insert(Texts.longDistanceCall.knockingForIrek.thatsAlreadyHigh, {
+                        x: Texts.longDistanceCall.knockingForIrek.floorCount[knocks - 3],
+                    })
+                ])
+            )
+        )
+        if not knocks { wait for actOut(Talks.longDistanceCall.knockingForIrek.blockStands) }
+        wait for dialog(
+            self.exchangeLine(Texts.longDistanceCall.knockingForIrek.wereFinishing),
+            irek(Texts.longDistanceCall.knockingForIrek.merryChristmas)
+        )
+        textLine.slam(1)
+        textLine.stop()
+        flags.nightPhone = 2
+        save()
+        wait 0.8
+        wait for dialog(
+            narration(Texts.longDistanceCall.knockingForIrek.itsNotMe),
+            narration(Texts.longDistanceCall.knockingForIrek.iSaidNothing)
+        )
+    },
+    /// Waits for the knocks and returns their number, from zero to five.
+    function knockTimes() {
+        let overlay = self.prepareOverlay("knock")
+        let caption = overlay.querySelector("output")
+        let situation = { tapCount: 0, time: 0, lastKnock: -1 }
+        let startPoint = performance.now()
+        overlay.querySelector("p").textContent = insert(Texts.longDistanceCall.knockTimes.ruleText, {
+            x:
+                forTouch
+                    ? Texts.longDistanceCall.knockTimes.howOnPhone
+                    : Texts.longDistanceCall.knockTimes.howOnKeyboard,
+        })
+        let shownDots = ""
+        return self.showOverlay(
+            overlay,
+            (dt) => {
+                situation.time += dt
+                let dots = "•".repeat(situation.tapCount) or " "
+                if dots != shownDots { caption.textContent = (shownDots = dots) }
+                if situation.tapCount
+                    ? situation.time - situation.lastKnock > 1.5 or
+                        (situation.tapCount >= 5 and situation.time - situation.lastKnock > 0.5)
+                    : situation.time > 7 {
+                    return situation.tapCount
+                }
+            },
+            () => {
+                if performance.now() - startPoint < 250 or situation.tapCount >= 5 { return }
+                situation.tapCount += 1
+                situation.lastKnock = situation.time
+                if self.handset { self.handset.knocking = 1 }
+                play("stuk_metal", 0.26, { tempo: 1.7 })
+                play("puk_drewno", 0.16, { tempo: 1.7 })
+            }
+        )
+    },
+    /// Sentences from the minigame: 1 the son speaks, 2 a stranger.
+    sentences: Texts.longDistanceCall.sentences.throughCord,
+    /// Three-minute minigame: keep your fingers where the cord sparks to hear the son's sentences. Returns how many sentences
+    /// were understandable and how many times „halo” was said.
+    function three(orderRequest) {
+        let width = innerWidth < innerHeight ? 270 : 420
+        let height = 176
+        let overlay = self.prepareOverlay("three", width, height)
+        let image = overlay.querySelector("canvas")
+        let canvasSurface = image.getContext("2d")
+        let caption = overlay.querySelector("output")
+        let sentences = self.sentences[orderRequest == 1 ? 1 : 2]
+        let situation = {
+            time: 0,
+            sentenceNumber: 0,
+            sentenceTime: 0,
+            x: 0,
+            contact: 0,
+            caughtWords: 0,
+            understoodSentences: 0,
+            helloCount: 0,
+            noContactTime: 0,
+            helloFlash: 0,
+            letterOrder: null,
+        }
+        let textLine = self.textLine()
+        let sentenceTime = 5
+        let sentenceCount = sentences.length
+        let pickRandom = randomDraw(17)
+        let shownText = ""
+        textLine.voice(orderRequest == 1 ? "m3" : "m1", 0, 1.02)
+        overlay.querySelector(
+            "p"
+        ).textContent =
+            forTouch
+                ? Texts.longDistanceCall.threeMinutes.howOnPhone
+                : Texts.longDistanceCall.threeMinutes.howOnKeyboard
+        situation.letterOrder = shuffleLetterOrder(sentences[0], pickRandom)
+        return self.showOverlay(
+            overlay,
+            (dt) => {
+                situation.time += dt
+                situation.sentenceTime += dt
+                situation.x = clamp(
+                    situation.x +
+                        ((Keys.KeyD or Keys.ArrowRight ? 1 : 0) - (Keys.KeyA or Keys.ArrowLeft ? 1 : 0)) *
+                            dt *
+                            1.7,
+                    -1,
+                    1
+                )
+                let spark =
+                    0.6 * Math.sin(situation.time * 0.62 + 0.5) + 0.3 * Math.sin(situation.time * 1.37 + 2)
+                let contact = clamp(1.7 - Math.abs(spark - situation.x) / 0.2, 0, 1)
+                situation.contact += (contact - situation.contact) * Math.min(1, dt * 9)
+                textLine.noiseFill(1 - situation.contact * 0.82, 0.05)
+                textLine.volume(situation.contact * 0.62 + 0.02, 0.05)
+                let sentence = sentences[situation.sentenceNumber]
+                situation.caughtWords += dt * situation.contact
+                let exposedAmount = clamp(situation.caughtWords / 2.5, 0, 1)
+                let text = dotOutSentence(sentence, situation.letterOrder, exposedAmount)
+                if text != shownText { caption.textContent = (shownText = text) }
+                if situation.contact < 0.35 {
+                    situation.noContactTime += dt
+                    if situation.noContactTime > 1.5 {
+                        situation.noContactTime = 0
+                        situation.helloCount += 1
+                        situation.helloFlash = 1
+                        Incidents.speaks(0, "", 7.2, 1.1, 2, 204, 2)
+                    }
+                } else {
+                    situation.noContactTime = Math.max(0, situation.noContactTime - dt)
+                }
+                situation.helloFlash = Math.max(0, situation.helloFlash - dt * 0.8)
+                if situation.sentenceTime > sentenceTime {
+                    if exposedAmount > 0.72 {
+                        situation.understoodSentences += 1
+                    } else if situation.sentenceNumber == 0 { situation.helloCount += 1 }
+                    situation.sentenceNumber += 1
+                    situation.sentenceTime = (situation.caughtWords = 0)
+                    if situation.sentenceNumber >= sentenceCount {
+                        textLine.stop()
+                        return {
+                            understoodSentences: situation.understoodSentences,
+                            helloCount: situation.helloCount + 2,
+                        }
+                    }
+                    situation.letterOrder = shuffleLetterOrder(
+                        sentences[situation.sentenceNumber],
+                        pickRandom
+                    )
+                    textLine.slam(0.3)
+                }
+                self.clothesline(
+                    canvasSurface,
+                    width,
+                    height,
+                    situation,
+                    spark,
+                    (situation.sentenceNumber + situation.sentenceTime / sentenceTime) / sentenceCount
+                )
+            },
+            null,
+            (mouseX, dx) => {
+                if dx {
+                    situation.x = clamp(situation.x + dx * 0.0052, -1, 1)
+                    return
+                }
+                let frameBorder = image.getBoundingClientRect()
+                if frameBorder.width and not document.pointerLockElement {
+                    situation.x = clamp(((mouseX - frameBorder.left) / frameBorder.width - 0.5) / 0.36, -1, 1)
+                }
+            }
+        )
+    },
+    /// Draws the cutting-out cord: voice wave, three watches, a spark and Tomek's fingers.
+    function clothesline(canvasSurface, width, height, situation, spark, time) {
+        let center = width / 2
+        let canvasX = (position) => center + position * width * 0.36
+        let cordY = (x) => (
+            118 +
+            Math.sin(((x - 20) / (width - 40)) * PI) * 15 +
+            Math.sin(situation.time * 3 + x * 0.02) * 0.8
+        )
+        canvasSurface.fillStyle = "#1a1310"
+        canvasSurface.fillRect(0, 0, width, height)
+        for let x = 0; x < width; x += 35 {
+            canvasSurface.fillStyle = (x / 35) % 2 ? "#33211a" : "#2e1d17"
+            canvasSurface.fillRect(x, 0, 34, height)
+        }
+        drawVoiceWave(canvasSurface, width, situation)
+        drawThreeMinutes(canvasSurface, width, time)
+        drawCoiledCord(canvasSurface, width, cordY)
+        canvasSurface.globalAlpha = 1
+        drawSpark(canvasSurface, spark, canvasX, cordY)
+        drawFingersOnCord(canvasSurface, situation, canvasX, cordY)
+        if situation.helloFlash > 0 {
+            canvasSurface.globalAlpha = Math.min(1, situation.helloFlash * 2)
+            canvasSurface.font = "600 16px Caveat,cursive"
+            canvasSurface.textAlign = "left"
+            canvasSurface.fillStyle = "#f3e6c6"
+            canvasSurface.fillText(Texts.longDistanceCall.clothesline.halo[situation.helloCount % 3], 46, 94)
+            canvasSurface.globalAlpha = 1
+        }
+    },
+    /// Phone receiver with a piece of cord, built once.
+    function lump() {
+        if self.receiverMesh { return self.receiverMesh }
+        let tint = [0.85, 0.8, 0.65]
+        return (
+            self.receiverMesh =
+                meshFrom((geometry) => {
+                    let options = { color: tint, pieceSide: 9 }
+                    for i in 0..6 {
+                        let segmentX = -0.075 + i * 0.025
+                        let arcY = (pointX) => -0.016 * Math.pow(pointX / 0.075, 2)
+                        geometry.tube(
+                            [segmentX, arcY(segmentX), 0],
+                            [segmentX + 0.026, arcY(segmentX + 0.025), 0],
+                            0.0125,
+                            "enamel",
+                            { sides: 7, ..options }
+                        )
+                    }
+                    for whichSide in [-1, 1] {
+                        geometry.at(
+                            whichSide * 0.086,
+                            -0.03,
+                            0,
+                            0,
+                            (geometry) => geometry.lathe(
+                                [
+                                    { y: -0.022, radius: 0.026 },
+                                    { y: -0.016, radius: 0.029 },
+                                    { y: 0.004, radius: 0.027 },
+                                    { y: 0.016, radius: 0.015 },
+                                    { y: 0.02, radius: 0.001 }
+                                ],
+                                10,
+                                "enamel",
+                                { ..options, lid: true }
+                            )
+                        )
+                    }
+                    geometry.tube(
+                        [0.1, -0.05, 0],
+                        [0.13, -0.12, 0.03],
+                        0.0045,
+                        "shoes",
+                        { sides: 5, pieceSide: 9 }
+                    )
+                    geometry.tube(
+                        [0.13, -0.12, 0.03],
+                        [0.12, -0.3, 0.1],
+                        0.0045,
+                        "shoes",
+                        { sides: 5, pieceSide: 9 }
+                    )
+                }).geometry
+        )
+    },
+    /// Hand with the receiver in frame while Tomek talks at night.
+    function arm(scene, surroundTint, lampsTint) {
+        let handset = self.handset
+        if not handset { return }
+        if handset.playthroughNo != Game.playthroughNo or not Game.camera {
+            self.handset = null
+            return
+        }
+        if typeof(TalkCamera) != "undefined" and
+            TalkCamera.shotFromPlan and
+            not TalkCamera.shotFromPlan.shot.eyes {
+            return
+        }
+        handset.knocking = Math.max(0, handset.knocking - 0.07)
+        handset.dropDown =
+            (handset.dropDown or 0) +
+            ((handset.isPutDown ? 1 : 1 - handset.raise) - (handset.dropDown or 0)) *
+                (handset.isPutDown ? 0.16 : 1)
+        let dropDown = handset.dropDown
+        let position = [
+            0.232 * clamp(innerWidth / innerHeight / 1.5, 0.56, 1) + Math.sin(Game.time * 0.9) * 0.002,
+            -0.075 - dropDown * 0.36 + Math.sin(Game.time * 1.7) * 0.002,
+            -0.29 - handset.knocking * 0.012
+        ]
+        let light = scene.lightAtPoint(
+            Game.camera.x,
+            1.0,
+            Game.camera.z,
+            surroundTint,
+            lampsTint
+        ).map((component) => component * 1.15 + 0.06)
+        Draw.depthRange(0, 0.04)
+        Graphics.nofog(1)
+        Arms.palm(
+            1,
+            position,
+            [0.4, 0.6, -1.4 + handset.knocking * 0.07],
+            "gripHand",
+            not Arms.cold(),
+            light,
+            lampsTint,
+            self.lump(),
+            [0, -0.03, -0.055],
+            [0, 0, 0]
+        )
+        Graphics.nofog(0)
+        Draw.depthRange(0, 1)
+    },
+
+    /// In the morning the exchange calls to cross off the night call.
+    task inMorning() {
+        let narration = (text) => ["", text]
+        wait for actOut(Talks.longDistanceCall.inMorning, {
+            exchangeRings: () => dialog(
+                ..Texts.longDistanceCall.inMorning.halo,
+                self.exchangeLine(Texts.longDistanceCall.inMorning.nightOf1978)
+            ),
+            talkAfterPhone: () => dialog(
+                narration(Texts.longDistanceCall.inMorning.siteHadNumber),
+                narration(Texts.longDistanceCall.inMorning.grandpaDidntWriteDown)
+            ),
+        })
+    },
+}
+Object.assign(VOICE_PITCH, { Międzymiastowa: 206.5, Irek: 332.5, "Chłopak od piosenki": 312.5 })
+
+// ---------- Note, chair and the lady from six ----------
+
+texture("mz_kartka")
+appendToScene("house", (scene) => {
+    let longDistance = LongDistanceGame
+    let flags = () => State.flags
+    let isNoteHanging = () => (
+        (State.stage >= 1 and State.stage < 4) or
+        (State.stage >= 4 and State.stage < 5 and not not flags().bookedCall) or
+        longDistance.exists()
+    )
+    scene.propItem(model(
+        "longDistanceCall"
+    ), { x: 6.97, y: 1.2, z: 2.914, ry: PI, rz: 0.04, condition: isNoteHanging })
+    scene.propItem(model("longDistanceCall-2"), { x: 6.773, y: 0.77, z: 2.702, condition: isNoteHanging })
+    scene.spot(
+        "kartkaOdPaniZSzostki",
+        () => longDistance.paperNote(),
+        { range: 1.7, condition: isNoteHanging }
+    )
+    longDistance.ladyFromSix = scene.person("ladyFromSix", {
+        condition: () => longDistance.exists() or longDistance.eveningMemory.isReceiver,
+        action: () => longDistance.lady(),
+    })
+    scene.propItem(model("longDistanceCall-3"), {
+        x: 7.2,
+        z: 1.96,
+        ry: -0.35,
+        condition: () => longDistance.exists() or not not longDistance.eveningMemory.isReceiver,
+    })
+    scene.propItem(
+        () => {},
+        {
+            large: 1,
+            condition: () => not not longDistance.eveningMemory.isReceiver,
+            // receiver at the ear of the lady from six
+            refresh: (handset) => {
+                handset.geometry = longDistance.lump()
+                let lady = longDistance.ladyFromSix
+                let sine = Math.sin(lady.yaw)
+                let cosine = Math.cos(lady.yaw)
+                let offset = [-0.13, 1.14, 0.1]
+                Object.assign(handset, {
+                    x: lady.x + cosine * offset[0] + sine * offset[2],
+                    y: offset[1],
+                    z: lady.z - sine * offset[0] + cosine * offset[2],
+                    ry: lady.yaw + PI,
+                    rz: -PI / 2,
+                })
+            },
+        }
+    )
+    let photoCamera = scene.items.find((activity) => activity.label == "Telefon")
+    if photoCamera {
+        photoCamera.label = () => (
+            longDistance.doorbell
+                ? Texts.longDistanceCall.phoneAtHome.answerPhone
+                : Texts.longDistanceCall.phoneAtHome.phone
+        )
+        let previousPriority = photoCamera.priority
+        photoCamera.priority = () => (
+            longDistance.doorbell
+                ? 3
+                : previousPriority and previousPriority.call
+                    ? previousPriority()
+                    : previousPriority or 0
+        )
+    } else {
+        console.warn("rozmowa międzymiastowa: brak telefonu w domu")
+    }
+})
+
+// ---------- Hook-ups ----------
+
+Dial.NUMBERS.priceTag = Texts.longDistanceCall.booking.numberInDirectory
+wrap Dial.isKnown(key) {
+    return key == "priceTag" ? not not State.flags.noteFromLadyInSix : next(key)
+}
+wrap Dial.isFullNumber(number) {
+    return number == "900" or next(number)
+}
+Dial.TALKS.priceTag = (number, fromHome) => LongDistanceGame.bookCall(fromHome)
+/// Before the supper the lady from six is still waiting, and at night by the carp the phone rings.
+function attachPhoneToTableAndCarp() {
+    let previousTable = Actions.table
+    Actions.table = () => LongDistanceGame.table(previousTable)
+    wrap Actions.carp() {
+        return actOut(Talks.longDistanceCall.carpAndPhone.isPhoneRinging, {
+        talkInProgress: () => LongDistanceGame.lasts,
+        checkOnCarp: () => next(),
+        phoneRings: () => LongDistanceGame.doorbell,
+        ringBell: () => {
+            LongDistanceGame.bell("night")
+        },
+    })
+    }
+}
+
+/// In the morning the home phone is also to take the call from the exchange.
+function attachPhoneToMorning() {
+    wrap Morning.registry(scene, sceneId) {
+        let actions = next(scene, sceneId)
+        if sceneId == "house" {
+            for activity in actions {
+                let title = ""
+                try {
+                    title = typeof(activity.label) == "function" ? activity.label() : activity.label
+                } catch {}
+                if (title != "Telefon" and title != "Odbierz telefon") or
+                    activity.exchangeWatches { continue }
+                let previousAction = activity.action
+                activity.exchangeWatches = 1
+                activity.label = () => (
+                    LongDistanceGame.doorbell
+                        ? Texts.longDistanceCall.phoneAtHome.answerPhone
+                        : Texts.longDistanceCall.phoneAtHome.phone
+                )
+                activity.action = () => (
+                    LongDistanceGame.doorbell ? LongDistanceGame.answer() : previousAction()
+                )
+            }
+        }
+        return actions
+    }
+}
+
+/// Phone in the hallway: answering and a warning that dialling ties up the line.
+function attachLongDistanceToPhone() {
+    wrap task Actions.phone() {
+        let longDistance = LongDistanceGame
+        let flags = State.flags
+        if longDistance.doorbell { return longDistance.answer() }
+        if not (longDistance.exists() and flags.longDistanceStage == 1) { return next() }
+        if longDistance.lasts { return }
+        let choice = wait for ask(Talks.longDistanceCall.occupyingLine.askDial)
+        if choice == 0 { return }
+        let attemptNumber = (
+            longDistance.eveningMemory.occupation = (longDistance.eveningMemory.occupation or 0) + 1
+        )
+        wait for next()
+        if attemptNumber < 3 {
+            longDistance.eveningTime = Math.min(longDistance.eveningTime, flags.songBoy ? 44 : 20)
+        } else if longDistance.exists() {
+            flags.talkWithSon = 4
+            save()
+            wait for longDistance.summon(task () => {
+                wait for actOut(Talks.longDistanceCall.missedPhone, {
+                    ladyLeaves: () => longDistance.exit(),
+                })
+            })
+        }
+    }
+}
+
+/// Voices in the receiver should sound narrow, as through a diaphragm. They are recognised by a pitch with a half (206.5 or 332.5).
+function narrowReceiverVoices() {
+    /// Narrow band as in a receiver diaphragm; built once, on first use.
+    let receiverFilter = (sound) => {
+        if not sound.receiverFilter {
+            let context = sound.context
+            let highpass = context.createBiquadFilter()
+            let lowPass = context.createBiquadFilter()
+            let boost = context.createGain()
+            highpass.type = "highpass"
+            highpass.frequency.value = 420
+            lowPass.type = "lowpass"
+            lowPass.frequency.value = 2900
+            boost.gain.value = 1.15
+            highpass.connect(lowPass)
+            lowPass.connect(boost)
+            boost.connect(sound.voiceBus)
+            sound.receiverFilter = highpass
+        }
+        return sound.receiverFilter
+    }
+    wrap Sound.voice(height, i, quiet) {
+        if not self.on or height % 1 != 0.5 { return next(height, i, quiet) }
+        let handset = receiverFilter(self)
+        let previousVoiceBus = self.voiceBus
+        let previousQuietBus = self.quietVoiceBus
+        self.voiceBus = (self.quietVoiceBus = handset)
+        try {
+            return next(height, i, quiet)
+        } finally {
+            self.voiceBus = previousVoiceBus
+            self.quietVoiceBus = previousQuietBus
+        }
+    }
+    wrap AdultVoices.speak(speaker, ..args) {
+        self.exchangeSpeaks = speaker == LongDistanceGame.exchangeName
+        return next(speaker, ..args)
+    }
+    wrap AdultVoices.throughDoor(source) {
+        if self.exchangeSpeaks and not self.masonry { return source.connect(receiverFilter(Sound)) }
+        return next(source)
+    }
+}
+
+afterLoad(() => {
+    attachLongDistanceToPhone()
+    attachPhoneToTableAndCarp()
+    narrowReceiverVoices()
+    attachPhoneToMorning()
+})
+wrap story(dt) {
+    next(dt)
+    LongDistanceGame.step(dt)
+}
+wrap Arms.paint(scene, surroundTint, lampsTint, ..args) {
+    let result = next(scene, surroundTint, lampsTint, ..args)
+    if LongDistanceGame.handset and
+        scene and
+        not Game.menu { LongDistanceGame.arm(scene, surroundTint, lampsTint) }
+    return result
+}
+/// Whether the night phone is ringing: needed by the goal card.
+StoryValues.nightPhoneRings = () => (
+    Boolean(LongDistanceGame.doorbell) and LongDistanceGame.doorbell.kind == "night"
+)
+
+// ---------- What is left of it ----------
+
+Epilogue.PANELS.splice(2, 0, [
+    "nightPhone",
+    () => (
+        State.flags.nightPhone == 1
+            ? Texts.longDistanceCall.noteAndEpilog.epilogAfterTalk
+            : State.flags.nightPhone == 2
+                ? Texts.longDistanceCall.noteAndEpilog.epilogAfterKnocking
+                : State.flags.irekCallFate == 2
+                    ? Texts.longDistanceCall.noteAndEpilog.epilogCrossedOut
+                    : Texts.longDistanceCall.noteAndEpilog.epilogInQueue
+    )
+])
+Epilogue.PANELS.splice(10, 0, [
+    "talkWithSon",
+    () => [
+        Texts.longDistanceCall.noteAndEpilog.epilogMuchUnderstood,
+        Texts.longDistanceCall.noteAndEpilog.epilogJustSoThat,
+        [
+            insert(Texts.longDistanceCall.noteAndEpilog.epilogSomeStranger, {
+                x:
+                    State.flags.bookedCall == 3
+                        ? Texts.longDistanceCall.noteAndEpilog.leborkGenitive
+                        : Texts.longDistanceCall.noteAndEpilog.elblagGenitive,
+            })
+        ],
+        Texts.longDistanceCall.noteAndEpilog.epilogNeverConnected
+    ][State.flags.talkWithSon - 1]
+])
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.talkWithSon {
+        rows.push([
+            Texts.longDistanceCall.tally.talkOfLadyInSix,
+            Texts.longDistanceCall.tally.sonCallResult[flags.talkWithSon - 1]
+        ])
+    }
+    if flags.nightPhone {
+        rows.push([
+            Texts.longDistanceCall.tally.irekCall,
+            flags.nightPhone == 1
+                ? Texts.longDistanceCall.tally.connected
+                : flags.nightPhone == 2
+                    ? Texts.longDistanceCall.tally.tappedOut
+                    : flags.irekCallFate == 2
+                        ? Texts.longDistanceCall.tally.crossedOut
+                        : Texts.longDistanceCall.tally.stillInQueue
+        ])
+    }
+    return rows
+}

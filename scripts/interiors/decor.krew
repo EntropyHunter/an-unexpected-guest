@@ -1,0 +1,975 @@
+// Decor: posters on walls, openable cupboards, kiosk, shop windows and small details with real depth.
+
+// ---------- textures ----------
+/// A slice of a texture divided into a grid of countPerRow × countPerRow pictures, with a small margin at the edges.
+const textureSlice = (number, countPerRow = 4) => {
+    let x = number % countPerRow
+    let y = Math.floor(number / countPerRow) % countPerRow
+    let reserve = 0.006
+    return [
+        x / countPerRow + reserve,
+        y / countPerRow + reserve,
+        (x + 1) / countPerRow - reserve,
+        (y + 1) / countPerRow - reserve
+    ]
+}
+
+/// Sixteen packages from the shop, 32×32 pixels each.
+texture("wares")
+
+/// A 4×4 grid: covers of newspapers and magazines, and in the last row notes from the kiosk hatch.
+texture("pressPaper")
+
+/// A frosty pane: clear, frost in the corners.
+texture("szybak")
+
+/// A board with writing, on which keys hang.
+texture("klucznik")
+
+/// "Wesołych Świąt" and stars cut from paper, stuck to the pane.
+texture("witnap")
+
+// ---------- helpers ----------
+/// Adds something to a scene described in another file: the new construction runs right after the existing one.
+const appendToScene = (sceneId, buildExtra) => {
+    let sceneDescription = SceneList[sceneId]
+    wrap sceneDescription.buildIt(scene, geometry) {
+        next(scene, geometry)
+        buildExtra(scene, geometry)
+    }
+}
+
+/// Converts a position relative to a piece of furniture (rotated by ry) into scene coordinates.
+const toWorld = (referencePoint, x, z) => [
+    referencePoint.x + x * Math.cos(referencePoint.ry) + z * Math.sin(referencePoint.ry),
+    referencePoint.z - x * Math.sin(referencePoint.ry) + z * Math.cos(referencePoint.ry)
+]
+/// One package on a shelf; number from the "towary" texture, y is the bottom.
+const merchandise = (geometry, x, y, z, width, height, depth, packageNumber, options = {}) => geometry.box(
+    x - width / 2,
+    y,
+    z - depth / 2,
+    x + width / 2,
+    y + height,
+    z + depth / 2,
+    "wares",
+    {
+        uv: textureSlice(packageNumber),
+        pieceSide: 9,
+        skip: "nynz",
+        ..options,
+    }
+)
+/// A shelf from x0 to x1 filled with goods: a few of one kind, a gap, the next.
+function fillShelfWithWares(geometry, x0, x1, y, z, maxHeight, pickRandom, options = {}) {
+    let x = x0
+    while x < x1 - 0.06 {
+        let packageNumber = Math.floor(pickRandom() * 16)
+        let width = 0.07 + pickRandom() * 0.08
+        let height = Math.min(maxHeight, 0.11 + pickRandom() * 0.16)
+        let pieceCount = 1 + Math.floor(pickRandom() * 4)
+        for let i = 0; i < pieceCount and x + width < x1; i += 1 {
+            x += width + 0.008
+        }
+        x += pickRandom() < 0.3 ? 0.1 : 0.02
+    }
+}
+
+/// Icicles along the roof edge, from x0 to x1.
+function icicles() {}
+
+// ---------- kiosk ----------
+
+/// A crate of beer bottles and a broom at the side of the kiosk.
+function placeCrateAndBroom(geometry) {
+    geometry.box(1.62, 0, 0.2, 2.0, 0.3, 0.74, "rdza", { meters: 1, collision: 1 })
+    geometry.tube([1.6, 0, -0.5], [1.56, 1.35, -0.62], 0.014, "wood")
+    geometry.box(1.54, 0, -0.6, 1.72, 0.22, -0.38, "hay", { meters: 0.4 })
+}
+
+/// Display behind the panes: three shelves on each side of the hatch.
+function setKioskDisplay(geometry, pickRandom) {
+    for [x0, x1] in [[-1.42, -0.4], [0.94, 1.42]] {
+        for y in [0.98, 1.35, 1.72] {
+            geometry.box(x0, y -
+                0.025, 0.82, x1, y, 1.08, "whiteness", { color: [0.72, 0.74, 0.7], pieceSide: 9 })
+        }
+        fillShelfWithWares(geometry, x0 + 0.02, x1, 0.98, 0.98, 0.26, pickRandom)
+        fillShelfWithWares(geometry, x0 + 0.02, x1, 1.35, 0.96, 0.28, pickRandom)
+        fillShelfWithWares(geometry, x0 + 0.02, x1, 1.72, 0.96, 0.3, pickRandom)
+        geometry.quad(
+            [x0, 0.95, 1.15],
+            [x1, 0.95, 1.15],
+            [x1, 2.12, 1.15],
+            [x0, 2.12, 1.15],
+            "szybak",
+            {
+                transparentOnes: 1,
+                pieceSide: 9,
+            }
+        )
+    }
+    let smallPostX = -0.9
+    geometry.box(smallPostX -
+        0.02, 0.96, 1.12, smallPostX + 0.02, 2.12, 1.18, "kiosk", { meters: 1, color: [1.25, 1.25, 1.2] })
+}
+
+/// Racks on the back wall of the kiosk and at the sides.
+function setKioskShelves(geometry, pickRandom, interiorTint) {
+    for y in [0.55, 0.95, 1.33, 1.71] {
+        geometry.box(-1.42, y - 0.03, -1.14, 1.42, y, -0.88, "wood", { meters: 1, ..interiorTint })
+        fillShelfWithWares(geometry, -1.38, 1.4, y, -1.0, 0.3, pickRandom, interiorTint)
+    }
+    for x in [-1.42, 1.2] {
+        for y in [0.98, 1.36, 1.74] {
+            geometry.box(x, y - 0.025, -0.7, x + 0.22, y, 0.55, "wood", { meters: 1, ..interiorTint })
+            geometry.at(
+                x + 0.11,
+                0,
+                0,
+                x < 0 ? PI / 2 : -PI / 2,
+                (shelfMesh) => fillShelfWithWares(
+                    shelfMesh,
+                    x < 0 ? -0.52 : -0.68,
+                    x < 0 ? 0.68 : 0.52,
+                    y,
+                    0,
+                    0.28,
+                    pickRandom,
+                    interiorTint
+                )
+            )
+        }
+    }
+    geometry.box(-1.0, 0.12, 0.5, -0.45, 0.9, 0.72, "wood", { meters: 1 })
+}
+
+/// Walls, floor, ceiling and front of the kiosk with an opening for the hatch.
+function placeKioskSkeleton(geometry) {
+    geometry.box(-1.56, 0, -1.26, 1.56, 0.12, 1.26, "concrete", { meters: 1.4 })
+    geometry.box(-1.5, 0.12, -1.2, 1.5, 2.3, -1.14, "kiosk", { meters: 2.2, occluders: 1 })
+    for x in [
+        -1.5,
+        1.44
+    ] { geometry.box(x, 0.12, -1.2, x + 0.06, 2.3, 1.2, "kiosk", { meters: 2.2, occluders: 1 }) }
+    plane(geometry, -1.44, -1.14, 1.44, 1.14, 0.125, "wood", 1.2)
+    ceiling(geometry, -1.44, -1.14, 1.44, 1.14, 2.28, "kiosk", 1.4, { color: [1.3, 1.3, 1.2] })
+    geometry.solid(-1.5, -1.2, 1.5, 1.2)
+    geometry.solid(-0.36, 1.2, 0.92, 1.5)
+    // bottom of the front with strips, posts, lintel
+    geometry.box(-1.5, 0.12, 1.12, 1.5, 0.92, 1.18, "kiosk", { meters: 2.2, occluders: 1 })
+    for let x = -1.44; x < 1.5; x += 0.144 {
+        geometry.box(x, 0.16, 1.18, x +
+            0.05, 0.88, 1.205, "kiosk", { meters: 1, color: [1.2, 1.2, 1.15], skip: "nz" })
+    }
+    for x in [-1.5, -0.36, 0.86, 1.44] {
+        geometry.box(x, 0.92, 1.1, x + 0.06, 2.3, 1.2, "kiosk", { meters: 1, color: [1.25, 1.25, 1.2] })
+    }
+    geometry.box(-1.5, 2.12, 1.1, 1.5, 2.3, 1.22, "kiosk", { meters: 1.4, color: [1.15, 1.15, 1.1] })
+    geometry.box(-1.5, 0.9, 1.06, 1.5, 0.96, 1.22, "metal", { color: [0.8, 0.82, 0.84] })
+}
+
+/// Roof with snow, sign, fluorescent tubes and icicles.
+function roofKiosk(geometry) {
+    geometry.box(-1.8, 2.3, -1.5, 1.8, 2.4, 1.72, "metal", { meters: 2, color: [0.7, 0.72, 0.74] })
+    geometry.box(-1.84, 2.4, -1.54, 1.84, 2.52, 1.76, "snow", { meters: 2 })
+    geometry.box(
+        -1.3,
+        2.52,
+        1.34,
+        1.3,
+        3.07,
+        1.42,
+        { all: "kiosk", pz: "kioskszyld", nz: "kioskszyld" },
+        { wholeTextureOn: ["pz", "nz"] }
+    )
+    for x in [-1.1, 1.1] { geometry.tube([x, 2.5, 1.0], [x, 2.98, 1.36], 0.015, "metal") }
+    geometry.box(-0.7, 2.2, 0.1, 0.8, 2.25, 0.18, "whiteness", {
+        glowing: 2,
+        color: [1.2, 1.12, 0.85],
+        pieceSide: 9,
+    })
+    geometry.box(-1.2, 2.28, 1.45, 1.2, 2.3, 1.55, "whiteness", {
+        glowing: 2,
+        color: [1, 0.85, 0.55],
+        pieceSide: 9,
+    })
+}
+
+/// Magazines pinned behind the pane and newspapers on a wire under the hatch.
+function hangKioskPapers(geometry) {
+    let pinMagazine = (
+        x,
+        y,
+        z,
+        coverNumber,
+        height = 0.3,
+        rotation = 0
+    ) => geometry.at(
+        x,
+        y,
+        z,
+        rotation,
+        (geometry) => geometry.quad(
+            [-height * 0.37, -height / 2, 0.02],
+            [height * 0.37, -height / 2, 0.02],
+            [height * 0.37, height / 2, 0],
+            [-height * 0.37, height / 2, 0],
+            "pressPaper",
+            { uv: textureSlice(coverNumber), pieceSide: 9 }
+        )
+    )
+    [[-1.28, 3], [-1.03, 5], [-0.74, 9], [-0.52, 6]].forEach(([x, n]) => pinMagazine(x, 1.12, 1.11, n, 0.27))
+    pinMagazine(1.07, 1.13, 1.11, 10, 0.27)
+    pinMagazine(1.3, 1.12, 1.11, 4, 0.27)
+    pinMagazine(-1.3, 1.95, 1.12, 12, 0.2)
+    pinMagazine(1.18, 1.98, 1.12, 14, 0.2)
+    pinMagazine(0.74, 2.01, 1.12, 15, 0.17)
+    geometry.tube([-1.42, 0.86, 1.25], [-0.42, 0.86, 1.25], 0.006, "metal")
+    [
+        [-1.27, 0],
+        [-1.0, 1],
+        [-0.73, 8],
+        [-0.52, 11]
+    ].forEach(([x, n], i) => pinMagazine(x, 0.68, 1.235 + i * 0.004, n, 0.36, ((i % 2) - 0.5) * 0.1))
+    geometry.tube([0.96, 0.86, 1.25], [1.42, 0.86, 1.25], 0.006, "metal")
+    pinMagazine(1.08, 0.69, 1.235, 2, 0.34)
+    pinMagazine(1.31, 0.69, 1.24, 7, 0.34, 0.06)
+}
+
+/// A counter sticking out through the hatch, a raised pane, change on a tray and lollipops in a jar.
+function placeKioskCounter(geometry) {
+    geometry.box(-0.36, 0.94, 0.74, 0.92, 0.99, 1.5, "wood", { meters: 0.8, color: [1.5, 1.35, 1.1] })
+    geometry.box(-0.36, 0.84, 1.44, 0.92, 0.94, 1.5, "kiosk", { meters: 1 })
+    for x in [-0.28, 0.8] { geometry.tube([x, 0.5, 1.2], [x, 0.92, 1.44], 0.02, "metal") }
+    geometry.box(-0.3, 1.86, 1.1, 0.86, 1.9, 1.16, "metal", { color: [0.8, 0.8, 0.82] })
+    geometry.quad(
+        [-0.3, 1.9, 1.13],
+        [0.86, 1.9, 1.13],
+        [0.86, 2.12, 1.13],
+        [-0.3, 2.12, 1.13],
+        "szybak",
+        {
+            transparentOnes: 1,
+            pieceSide: 9,
+        }
+    )
+    geometry.box(0.56, 0.99, 1.18, 0.84, 1.012, 1.38, "metal", { color: [0.7, 0.7, 0.72] })
+    for [x, z] in [[0.63, 1.25], [0.7, 1.3], [0.74, 1.24]] {
+        geometry.cylinder(x, 1.012, z, 0.014, 0.006, 6, "whiteness", { color: [0.8, 0.66, 0.35] })
+    }
+    for i in 0..5 {
+        merchandise(
+            geometry,
+            -0.27 + (i % 2) * 0.01,
+            0.99 + i * 0.032,
+            1.05,
+            0.15,
+            0.03,
+            0.11,
+            13,
+            { skip: "ny" }
+        )
+    }
+    geometry.at(-0.12, 0.99, 0.98, 0, (geometry) => {
+        geometry.lathe(
+            [{ y: 0, radius: 0.06 }, { y: 0.14, radius: 0.06 }],
+            8,
+            "whiteness",
+            { color: [0.65, 0.75, 0.78] }
+        )
+        for i in 0..7 {
+            let stickAngle = i * 0.9
+            geometry.tube(
+                [Math.cos(stickAngle) * 0.02, 0.06, Math.sin(stickAngle) * 0.02],
+                [Math.cos(stickAngle) * 0.05, 0.24, Math.sin(stickAngle) * 0.05],
+                0.004,
+                "whiteness"
+            )
+            geometry.at(
+                Math.cos(stickAngle) * 0.05,
+                0.23,
+                Math.sin(stickAngle) * 0.05,
+                0,
+                (geometry) => geometry.lathe(
+                    [{ y: 0, radius: 0.008 }, { y: 0.018, radius: 0.02 }, { y: 0.036, radius: 0.008 }],
+                    5,
+                    "whiteness",
+                    {
+                        color: [[0.9, 0.2, 0.15], [0.95, 0.75, 0.2], [0.3, 0.7, 0.3]][i % 3],
+                    }
+                )
+            )
+        }
+    })
+}
+
+/// A kiosk in the yard with goods visible through the panes. Middle at (0, 0), front facing +z.
+function kiosk(geometry) {
+    let pickRandom = randomDraw(77)
+    let interiorTint = { color: [0.9, 0.82, 0.66] }
+    placeKioskSkeleton(geometry)
+    placeKioskCounter(geometry)
+    // interior: racks on the back wall and at the sides
+    setKioskShelves(geometry, pickRandom, interiorTint)
+    // display behind the panes: three shelves on each side
+    setKioskDisplay(geometry, pickRandom)
+    // magazines pinned behind the pane and newspapers on a wire under the hatch
+    hangKioskPapers(geometry)
+    // roof, fluorescent tube, sign, icicles
+    roofKiosk(geometry, pickRandom)
+    // beer crate and broom at the side
+    placeCrateAndBroom(geometry)
+}
+
+// ---------- shop pavilion ----------
+
+/// The shop pavilion in the yard: three windows with goods, the entrance and neons. Front at z = 0, x from -7 to 7.
+function pavilion() {}
+
+// ---------- garages ----------
+/// A single brick garage, 2.94 m wide, front at z = 0. By garage i = 1 lie tyres; number 0 gives a garage without a
+/// plaque.
+function garage(geometry, i, garageNumber = 10 + i) {}
+
+// ---------- stairwell entrance ----------
+
+// ---------- openable cupboards. Only the player moves them ----------
+/// One door leaf, flap or drawer. Opens slowly when the flag sz_<nazwa> is set.
+/// furniture: { x, y, z, ry }. spec: { x, y, z, width, height } of the leaf relative to the furniture, frontTexture and uv,
+/// side (material of the sides), thickness, angle (how far it opens), rate, extras (what is on the leaf) and type: L left,
+/// P right, D lowered down, S drawer pulled out by pullOut (with fields depth and bottom).
+function wing(scene, title, furniturePiece, description) {
+    let thickness = description.thickness or 0.022
+    let [mapX, mapZ] = toWorld(furniturePiece, description.x, description.z)
+    let sideMaterial = description.side or "gloss"
+    let width = description.width
+    let height = description.height
+    return scene.propItem(
+        (geometry) => {
+            let [
+                x0,
+                x1
+            ] =
+                description.type == "L"
+                    ? [0, width]
+                    : description.type == "P"
+                        ? [-width, 0]
+                        : [-width / 2, width / 2]
+            geometry.box(x0, 0, -thickness, x1, height, 0, sideMaterial, { meters: 0.8, skip: "pz" })
+            geometry.quad(
+                [x0, 0, 0],
+                [x1, 0, 0],
+                [x1, height, 0],
+                [x0, height, 0],
+                description.frontTexture,
+                {
+                    uv: description.uv or [0, 0, 1, 1],
+                }
+            )
+            if description.type == "S" {
+                let depth = description.depth
+                geometry.quad(
+                    [x0 + 0.01, 0.02, 0],
+                    [x1 - 0.01, 0.02, 0],
+                    [x1 - 0.01, 0.02, -depth],
+                    [x0 + 0.01, 0.02, -depth],
+                    description.bottom or "wood"
+                )
+                for x in [x0 + 0.004, x1 - 0.012] {
+                    geometry.box(x, 0.01, -depth, x +
+                        0.008, height * 0.8, 0, "wood", { meters: 0.5, color: [1.3, 1.2, 1] })
+                }
+                geometry.box(-0.05, height *
+                    0.42, 0, 0.05, height * 0.56, 0.025, "metal", { color: [1.2, 0.95, 0.45] })
+            }
+            if description.extras { description.extras(geometry) }
+        },
+        {
+            x: mapX,
+            y: furniturePiece.y + description.y,
+            z: mapZ,
+            ry: furniturePiece.ry,
+            refresh: (wing, moment, dt) => {
+                let openTarget = State.flags["sz_" + title] ? 1 : 0
+                if wing.ajar == none or wing.gameState != State {
+                    wing.ajar = openTarget
+                    wing.gameState = State
+                }
+                wing.ajar += (openTarget - wing.ajar) * Math.min(1, dt * (description.rate or 5.5))
+                let swing = wing.ajar * (description.angle or 1.6)
+                if description.type == "L" {
+                    wing.ry = furniturePiece.ry - swing
+                } else if description.type == "P" {
+                    wing.ry = furniturePiece.ry + swing
+                } else if description.type == "D" {
+                    wing.rx = swing
+                } else {
+                    let [
+                        x,
+                        z
+                    ] = toWorld(
+                        furniturePiece,
+                        description.x,
+                        description.z + wing.ajar * description.pullOut
+                    )
+                    wing.x = x
+                    wing.z = z
+                }
+            },
+        }
+    )
+}
+
+/// A pair of doors with an interior: back, shelf and a picture of the contents. The furniture body must have the front removed.
+/// spec: side (door material), back (interior material), backZ (where the back wall is).
+function insertDoorPair(
+    geometry,
+    scene,
+    title,
+    furniturePiece,
+    x0,
+    x1,
+    y0,
+    y1,
+    frontZ,
+    frontTexture,
+    interiorTexture,
+    description = {}
+) {
+    let width = (x1 - x0) / 2
+    let height = y1 - y0
+    let shared = {
+        y: y0 + 0.004,
+        z: frontZ,
+        height: height - 0.008,
+        width: width - 0.004,
+        frontTexture,
+        side: description.side,
+    }
+    wing(scene, title, furniturePiece, { ..shared, x: x0, type: "L", uv: [0, 0, 0.495, 1] })
+    wing(scene, title, furniturePiece, { ..shared, x: x1, type: "P", uv: [0.495, 0, 1, 1] })
+}
+
+/// A place where the cupboard of the given name is opened and closed. After opening someone says the next of the lines; a line is
+/// text or [who, text], and lines can be a function.
+function cache(scene, title, x, y, z, label, lines, options = {}) {
+    let flag = "sz_" + title
+    let whichOpening = 0
+    return scene.addInteraction(
+        x,
+        y,
+        z,
+        () => State.flags[flag] ? Texts.decor.openableCabinets.closeIt : label,
+        task () => {
+            if State.flags[flag] {
+                State.flags[flag] = 0
+                Sound.cupboard(options.sound or "drzwiczki", 0)
+                save()
+                return
+            }
+            State.flags[flag] = 1
+            Sound.cupboard(options.sound or "drzwiczki", 1)
+            save()
+            Game.lock += 1
+            try {
+                wait 0.6
+            } finally {
+                Game.lock -= 1
+            }
+            let texts = typeof(lines) == "function" ? lines() : lines
+            let text = texts[whichOpening++ % texts.length]
+            wait for say(..Array.isArray(text) ? text : ["", text])
+        },
+        options
+    )
+}
+
+// =================== FLAT ===================
+
+/// Cupboard in Tomek's room.
+function insertTomekCabinet(scene, geometry) {
+    let tomekCabinet = { x: 7.1, y: 0, z: 3.45, ry: 0 }
+    insertDoorPair(
+        geometry,
+        scene,
+        "tomek",
+        tomekCabinet,
+        -0.4,
+        0.4,
+        0,
+        0.8,
+        0,
+        "mebl",
+        "w_klocki",
+        { backZ: -0.37 }
+    )
+    cache(
+        scene,
+        "tomek",
+        7.1,
+        0.5,
+        3.47,
+        Texts.decor.tomekFlat.myCabinet,
+        Texts.decor.tomekFlat.myCabinetDescription,
+        { range: 1.7 }
+    )
+}
+
+/// Sideboard in the kitchen: pots at the bottom, supplies at the top.
+function insertKitchenCabinets(scene, geometry) {
+    let sideboard = { x: 0.34, y: 0, z: 2.42, ry: PI / 2 }
+    let whiteSides = { side: "enamel", back: "enamel" }
+    insertDoorPair(
+        geometry,
+        scene,
+        "pots",
+        sideboard,
+        -0.46,
+        0.46,
+        0,
+        0.85,
+        0.24,
+        "sideboard",
+        "w_garnki",
+        {
+            ..whiteSides,
+            backZ: -0.26,
+        }
+    )
+    cache(
+        scene,
+        "pots",
+        0.62,
+        0.45,
+        2.42,
+        Texts.decor.tomekFlat.potCabinet,
+        Texts.decor.tomekFlat.potsDescription,
+        { range: 1.6 }
+    )
+    insertDoorPair(
+        geometry,
+        scene,
+        "zapasy",
+        sideboard,
+        -0.46,
+        0.46,
+        1.35,
+        2.05,
+        0.04,
+        "sideboard",
+        "w_zapasy",
+        {
+            ..whiteSides,
+            backZ: -0.26,
+        }
+    )
+    cache(
+        scene,
+        "zapasy",
+        0.42,
+        1.62,
+        2.42,
+        Texts.decor.tomekFlat.sideboard,
+        Texts.decor.tomekFlat.sideboardDescription,
+        { range: 1.7, sound: "sideboard" }
+    )
+}
+
+/// A fridge with a lit interior and a bottle shelf in the door.
+function insertFridge(scene, geometry) {
+    let fridge = { x: 2.22, y: 0, z: 0.42, ry: -PI / 2 }
+    wing(scene, "fridge", fridge, {
+        x: -0.3,
+        y: 0,
+        z: 0.3,
+        width: 0.6,
+        height: 1.45,
+        type: "L",
+        frontTexture: "fridge",
+        side: "enamel",
+        thickness: 0.05,
+        angle: 1.52,
+        extras: (geometry) => {
+            for y in [0.3, 0.8] { geometry.box(0.05, y, -0.13, 0.55, y + 0.1, -0.05, "enamel", { meters: 1 }) }
+            geometry.at(0.16, 0.82, -0.09, 0, (bottleMesh) => Props.bottle(bottleMesh, [0.85, 0.88, 0.88]))
+            geometry.at(0.3, 0.82, -0.09, 0, (bottleMesh) => Props.bottle(bottleMesh, [0.35, 0.55, 0.35]))
+        },
+    })
+    cache(
+        scene,
+        "fridge",
+        2.0,
+        1.1,
+        0.42,
+        Texts.decor.tomekFlat.fridge,
+        () => [
+            State.stage < 5 ? Texts.decor.tomekFlat.mumAboutFridge : Texts.decor.tomekFlat.fridgeLight,
+            Texts.decor.tomekFlat.fridgeDescription
+        ],
+        { range: 1.7, sound: "fridge" }
+    )
+}
+
+/// The top drawer slides out with its contents; the torch shows only once it is half out.
+function insertGrandpaDrawer(scene) {
+    let grandpaCupboard = { x: 5.1, y: 0, z: 4.335, ry: PI / 2 }
+    let drawerDescription = {
+        x: 0,
+        y: 0.39,
+        z: 0,
+        width: 0.425,
+        height: 0.126,
+        type: "S",
+        depth: 0.3,
+        pullOut: 0.25,
+        frontTexture: "szuflady",
+        uv: [0, 0, 1, 0.25],
+        bottom: "w_szuflada",
+        rate: 5,
+    }
+    let drawer = wing(scene, "grandpa", grandpaCupboard, drawerDescription)
+    scene.propItem(model("insertGrandpaDrawer"), {
+        x: 5,
+        y: 0.415,
+        z: 4.24,
+        ry: 0.5,
+        highlight: 0.16,
+        condition: () => not State.stuff.torch and State.stage >= 1 and drawer.ajar > 0.5,
+        refresh: (thing) => {
+            thing.x = drawer.x - 0.13
+        },
+    })
+}
+
+/// A light board with hooks; the big basement key with a red tag hangs until Tomek takes it.
+function hangKeyRack(scene) {
+    scene.propItem(model("hangKeyRack"), {
+        x: 7.03,
+        y: 1.535,
+        z: 1.722,
+        highlight: 0.42,
+        condition: () => not State.stuff.basementKey,
+        refresh: (thing, moment) => {
+            thing.rz = Math.sin(moment * 1.3) * 0.035
+        },
+    })
+}
+
+/// Two bottom cupboards and a drinks cabinet with a mirror in which the bottles appear double.
+function openWallUnitCabinets(scene, geometry) {
+    let wallUnitPlacement = { x: 0.08, y: 0, z: 6.3, ry: PI / 2 }
+    insertDoorPair(geometry, scene, "papers", wallUnitPlacement, 0.8, 1.6, 0, 0.78, 0.5, "mebl", "w_papiery")
+    cache(
+        scene,
+        "papers",
+        0.6,
+        0.45,
+        5.1,
+        Texts.decor.tomekFlat.paperCabinet,
+        Texts.decor.tomekFlat.papersDescription,
+        { range: 1.7 }
+    )
+    insertDoorPair(geometry, scene, "bedding", wallUnitPlacement, 1.6, 2.4, 0, 0.78, 0.5, "mebl", "w_posciel")
+    cache(
+        scene,
+        "bedding",
+        0.6,
+        0.45,
+        4.3,
+        Texts.decor.tomekFlat.beddingCabinet,
+        Texts.decor.tomekFlat.beddingDescription,
+        { range: 1.7 }
+    )
+    wing(scene, "drinksCabinet", wallUnitPlacement, {
+        x: 2,
+        y: 0.784,
+        z: 0.362,
+        width: 0.79,
+        height: 0.826,
+        type: "D",
+        angle: PI / 2,
+        frontTexture: "gloss",
+        rate: 4,
+        extras: (geometry) => geometry.box(-0.05, 0.74, 0, 0.05, 0.76, 0.02, "metal", {
+            color: [1.2, 0.95, 0.45],
+        }),
+    })
+    cache(
+        scene,
+        "drinksCabinet",
+        0.5,
+        1.25,
+        4.3,
+        Texts.decor.tomekFlat.drinksCabinet,
+        Texts.decor.tomekFlat.minibarDescription,
+        { range: 1.8, sound: "drinksCabinet" }
+    )
+}
+
+/// Furniture in Tomek's flat that can be opened, and the key rack in the hallway.
+appendToScene("house", (scene, geometry) => {
+    // grandpa's cupboard: the top drawer slides out with its contents
+    insertGrandpaDrawer(scene, geometry)
+
+    // wall unit: two bottom cupboards and a drinks cabinet with a mirror
+    openWallUnitCabinets(scene, geometry)
+    // kitchen: sideboard and fridge
+    insertKitchenCabinets(scene, geometry)
+    insertFridge(scene, geometry)
+    // Tomek's cupboard
+    insertTomekCabinet(scene, geometry)
+    // key rack: a light board, hooks and a big key with a red tag
+    hangKeyRack(scene, geometry)
+})
+
+// =================== MRS HALINKA ===================
+/// A cupboard with herbs and medicines.
+appendToScene("halina", (scene, geometry) => {
+    let halinkaCabinet = { x: 4.1, y: 0, z: 3.6, ry: -PI / 2 }
+    insertDoorPair(
+        geometry,
+        scene,
+        "ziola",
+        halinkaCabinet,
+        -0.5,
+        0.5,
+        0,
+        0.78,
+        0.3,
+        "mebl",
+        "w_ziola",
+        {
+            backZ: -0.18,
+        }
+    )
+    cache(
+        scene,
+        "ziola",
+        3.8,
+        0.5,
+        3.6,
+        Texts.decor.mrsHalinkaFlat.mrsHalinkaCabinet,
+        () => (
+            State.stuff.poppySeed
+                ? Texts.decor.mrsHalinkaFlat.halinkaWhenIHavePoppySeed
+                : Texts.decor.mrsHalinkaFlat.halinkaAboutMedicines
+        ),
+        { range: 1.8 }
+    )
+})
+
+// =================== STAIRWELL ===================
+/// A poster on the wall; without a label it can't be looked at. options: height in meters, color (how faded it is),
+/// skew in radians, viewing range.
+const posterOnWall = (scene, geometry, x, y, z, direction, textureName, label, descriptions, options = {}) => {
+    let beforeWall = { pz: [0, 0.06], nz: [0, -0.06], px: [0.06, 0], nx: [-0.06, 0] }[direction]
+    if label {
+        scene.look(x +
+            beforeWall[0], y, z + beforeWall[1], label, descriptions, { range: options.range or 1.35 })
+    }
+}
+
+/// Letterbox no. 11 opens; inside lies a Christmas card to grandpa.
+function insertMailbox(scene) {
+    let mailbox = { x: 2.414, y: 0, z: 5.25, ry: -PI / 2 }
+    wing(scene, "mail", mailbox, {
+        x: -0.133,
+        y: -0.197,
+        z: 0.018,
+        width: 0.266,
+        height: 0.127,
+        type: "L",
+        frontTexture: "crates",
+        uv: [0.352, 0.617, 0.648, 0.781],
+        side: "metal",
+        thickness: 0.006,
+        angle: 1.9,
+    })
+    cache(
+        scene,
+        "mail",
+        2.38,
+        -0.13,
+        5.25,
+        Texts.decor.staircase.mailboxNo11,
+        () => Texts.decor.staircase[State.stage >= 7 ? "opisSkrzynkiRano" : "opisSkrzynki"],
+        { range: 1.6, sound: "crate" }
+    )
+}
+
+/// Writing scratched and daubed on the stairwell walls.
+function scratchStairwellWriting(onFloor, wallWriting) {
+    wallWriting(
+        0.068,
+        onFloor(0) + 2.35,
+        5.15,
+        1.0,
+        1.0,
+        "px",
+        "gr_rysy",
+        Texts.decor.staircase.scratchedInPaint,
+        Texts.decor.staircase.scratchingDescription
+    )
+    wallWriting(
+        2.53,
+        onFloor(0) + 2.35,
+        5.15,
+        1.05,
+        0.8,
+        "nx",
+        "gr_halik",
+        Texts.decor.staircase.chalkWriting,
+        Texts.decor.staircase.tonyHalik
+    )
+    wallWriting(
+        0.068,
+        onFloor(1) + 1.95,
+        3.1,
+        1.15,
+        0.72,
+        "px",
+        "gr_wrona",
+        Texts.decor.staircase.paintedOverWriting,
+        Texts.decor.staircase.cronWillDie
+    )
+    wallWriting(
+        0.068,
+        onFloor(3) + 3.12,
+        5.2,
+        1.1,
+        0.7,
+        "px",
+        "gr_depesze",
+        Texts.decor.staircase.subtitle,
+        Texts.decor.staircase.dispatches
+    )
+}
+
+/// One poster per floor: at the bottom the oldest and most faded, the higher, the newer the times.
+function hangStairwellPosters(onFloor, eyeHeight, poster) {
+    poster(
+        1.72,
+        onFloor(-1) + eyeHeight,
+        0.068,
+        "pz",
+        "pl_stonka",
+        Texts.decor.staircase.beetlePoster,
+        Texts.decor.staircase.beetleDescription,
+        { height: 0.74, color: [0.66, 0.62, 0.54], skew: -0.03 }
+    )
+    poster(
+        0.2,
+        onFloor(0) + eyeHeight,
+        0.068,
+        "pz",
+        "pl_kosmos",
+        Texts.decor.staircase.russianPoster,
+        Texts.decor.staircase.cosmonautDescription,
+        { height: 0.78, color: [0.76, 0.73, 0.66], skew: 0.02 }
+    )
+    poster(
+        2.3,
+        onFloor(1) + eyeHeight,
+        0.068,
+        "pz",
+        "pl_rosla",
+        Texts.decor.staircase.arrowPoster,
+        Texts.decor.staircase.arrowDescription,
+        { height: 0.78, color: [0.84, 0.81, 0.75], skew: -0.02 }
+    )
+    poster(
+        0.2,
+        onFloor(2) + eyeHeight,
+        0.068,
+        "pz",
+        "pl_obwiesz",
+        Texts.decor.staircase.proclamation,
+        Texts.decor.staircase.proclamationDescription,
+        { height: 0.66, color: [0.92, 0.9, 0.85] }
+    )
+    poster(
+        2.34,
+        onFloor(3) + eyeHeight - 0.03,
+        0.076,
+        "pz",
+        "pl_prezydent",
+        Texts.decor.staircase.posterOnPoster,
+        Texts.decor.staircase.posterOnPosterDescription,
+        { height: 0.76, skew: 0.02 }
+    )
+    poster(
+        0.2,
+        onFloor(4) + eyeHeight,
+        0.068,
+        "pz",
+        "pl_angielski",
+        Texts.decor.staircase.courseNotice,
+        Texts.decor.staircase.courseDescription,
+        { height: 0.58, skew: -0.04 }
+    )
+}
+
+/// Posters, wall writing and letterbox in the stairwell.
+appendToScene("stairwell", (scene, geometry) => {
+    let onFloor = (floorNo) => floorNo * 2.8
+    let eyeHeight = 1.5
+    let poster = (..args) => posterOnWall(scene, geometry, ..args)
+    let wallWriting = (x, y, z, width, height, direction, textureName, label, descriptions) => {
+        if label {
+            let beforeWallX = direction == "px" ? 0.06 : direction == "nx" ? -0.06 : 0
+            let beforeWallZ = direction == "pz" ? 0.06 : direction == "nz" ? -0.06 : 0
+            scene.look(x + beforeWallX, y, z + beforeWallZ, label, descriptions, { range: 1.5 })
+        }
+    }
+    // one poster per floor: at the bottom the oldest and most faded, the higher, the newer the times
+    hangStairwellPosters(onFloor, eyeHeight, poster)
+    // writings
+    scratchStairwellWriting(onFloor, wallWriting)
+    // letterbox no. 11 opens
+    insertMailbox(scene, geometry)
+})
+
+// =================== BASEMENT ===================
+/// An arrow to the shelter and numbers on the cellar doors.
+appendToScene("basement", (scene, geometry) => {})
+
+// =================== DRYING ROOM ===================
+appendToScene("dryingRoom", (scene, geometry) => {
+    posterOnWall(
+        scene,
+        geometry,
+        3.2,
+        1.45,
+        0.068,
+        "pz",
+        "pl_dni",
+        Texts.decor.dryingRoom.filmPoster,
+        Texts.decor.dryingRoom.posterDescription,
+        { range: 1.6 }
+    )
+})
+
+// =================== SHOP ===================
+
+/// Racks, an eagle on the wall, a poster with a tin, a tray and jars on the counter.
+appendToScene("shop", (scene, geometry) => {
+    posterOnWall(
+        scene,
+        geometry,
+        10.93,
+        1.6,
+        3.4,
+        "nx",
+        "pl_puszka",
+        Texts.decor.shop.advert,
+        Texts.decor.shop.advertDescription,
+        { range: 1.6, height: 0.95 }
+    )
+})
+
+// =================== YARD ===================
+
+/// Yard details: advertising pillar, writing on walls, stairwell entrances, transformer station, booth and grounds with a different
+/// footstep sound.
+appendToScene("yard", (scene, geometry) => {})

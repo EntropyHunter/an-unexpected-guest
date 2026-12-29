@@ -1,0 +1,322 @@
+// Candle signs on the walls. In December of eighty-one grandpa carried food to the old boiler room in the
+// dark and marked his way with wax, to find it by finger. In ordinary light nothing can be seen. It shows under a torch, and from
+// the side, when the light slides along the wall. Whoever stands straight in front will see a wall.
+// The most important object: WaxSigns. State.flags.waxSigns is a mask of the found signs (bit = sign number).
+
+// Sign textures: arrows with three strokes and grandpa's writing in two halves.
+{
+    /// Draws lines with wax: dot by dot, with gaps, like with a candle on a rough wall.
+    let wax = (canvasSurface, lines, thickness = 5) => {
+        for textLine in lines {
+            for let i = 0; i + 3 < textLine.length; i += 2 {
+                let [x0, y0, x1, y1] = textLine.slice(i, i + 4)
+                let dotCount = Math.ceil(distance(x1 - x0, y1 - y0) / 1.6)
+                for let dotNumber = 0; dotNumber <= dotCount; dotNumber += 1 {
+                    if randomForTextures() < 0.1 { continue }
+                    let progress = dotNumber / dotCount
+                    let x = lerp(x0, x1, progress) + randomFn(-0.7, 0.7)
+                    let y = lerp(y0, y1, progress) + randomFn(-0.7, 0.7)
+                    disc(
+                        canvasSurface,
+                        randomForTextures() < 0.3 ? "#ffffff" : "#efe6cf",
+                        x,
+                        y,
+                        thickness * randomFn(0.35, 0.55)
+                    )
+                }
+            }
+        }
+    }
+    let clearAll = (canvasSurface) => canvasSurface.clearRect(0, 0, 128, 128)
+    let threeStrokes = (x, y) => [0, 1, 2].map((i) => [x + i * 9, y + randomFn(-2, 2), x + i * 9 + 2, y + 20])
+    texture("wos_l")
+    texture("wos_r")
+    texture("wos_d")
+    texture("wos_x")
+    let grandpaWriting = [
+        [Texts.waxSigns.grandpaWriting.tomorrowChristmasEve, 24, 22],
+        [Texts.waxSigns.grandpaWriting.knockAsAlways, 62, 21],
+        [Texts.waxSigns.grandpaWriting.openingPart, 102, 26]
+    ]
+    for half in [0, 1] {
+        texture("wos_n" + half)
+    }
+    texture("wos_t")
+}
+/// The wax itself: a see-through plate just off the wall, which shows only in slanting torch light.
+function paintSign(scene, sign, at, rotation, textureNames, side, isAllowed) {
+    let normal = sign.normal
+    let halfWidth = (side * textureNames.length) / 2
+    let onWall = scene.propItem(
+        (geometry) => textureNames.forEach((textureName, i) => {
+            let x0 = -halfWidth + i * side
+            geometry.quad(
+                [x0, -side / 2, 0],
+                [x0 + side, -side / 2, 0],
+                [x0 + side, side / 2, 0],
+                [x0, side / 2, 0],
+                textureName,
+                { glowing: 1, pieceSide: 9 }
+            )
+        }),
+        {
+            x: at.x + normal[0] * 0.006,
+            y: at.y,
+            z: at.z + normal[2] * 0.006,
+            ry: rotation,
+            transparentOnes: 1,
+            large: 1,
+            condition: () => isAllowed() and sign.visibility > 0.02,
+            glowing: () => {
+                let visibility = sign.visibility * 1.15
+                return [visibility, visibility * 0.97, visibility * 0.86]
+            },
+            refresh: () => {
+                sign.visibility +=
+                    (WaxSigns.visibleCount(sign) - sign.visibility) * Math.min(1, (Game.dt or 0.016) * 9)
+                onWall.transparency = 0.36 + sign.visibility * 0.6
+            },
+        }
+    )
+    // The condition also raises the visibility: a hidden thing gets no refresh, so it could never appear by itself.
+    onWall.condition = () => {
+        if not isAllowed() { return false }
+        let visibility = WaxSigns.visibleCount(sign)
+        if visibility > 0.02 and sign.visibility < 0.03 { sign.visibility = 0.03 }
+        return visibility > 0.02 or sign.visibility > 0.03
+    }
+}
+
+const WaxSigns = {
+    // which way the wall faces (axis and sign) → a vector perpendicular to it
+    wallNormals: { pz: [0, 0, 1], nz: [0, 0, -1], px: [1, 0, 0], nx: [-1, 0, 0] },
+    // In turn: scene, x, y, z, where the wall faces, textures, side, sign number, texts.
+    signs: [
+        [
+            "stairwell",
+            0.26,
+            2.8 * 3 + 1.12,
+            0.06,
+            "pz",
+            ["wos_d"],
+            0.34,
+            0,
+            Texts.waxSigns.signs.stairwellThirdFloor
+        ],
+        [
+            "stairwell",
+            1.28,
+            -2.8 + 1.12,
+            0.06,
+            "pz",
+            ["wos_l"],
+            0.34,
+            1,
+            Texts.waxSigns.signs.stairwellToBasement
+        ],
+        ["basement", 0.06, 1.06, 2.3, "px", ["wos_l"], 0.4, 2, Texts.waxSigns.signs.basementThreeStrokes],
+        ["basement", 0.42, 1.18, 11.94, "nz", ["wos_x"], 0.4, 3, Texts.waxSigns.signs.basementBrickedDoor],
+        ["boilerHouse", 9.7, 1.3, 9.135, "pz", ["wos_r"], 0.4, 4, Texts.waxSigns.signs.boilerRoomFingerMark],
+        [
+            "boilerHouse",
+            9.9,
+            -0.02,
+            23.7,
+            "nz",
+            ["wos_r"],
+            0.4,
+            5,
+            Texts.waxSigns.signs.boilerRoomFourStrokes
+        ],
+        [
+            "boilerHouse",
+            1.212,
+            0.72,
+            24.72,
+            "px",
+            ["wos_n0", "wos_n1"],
+            0.56,
+            6,
+            Texts.waxSigns.signs.hideoutTomorrowEve
+        ]
+    ],
+    onWalls: [],
+    /// How many of the seven signs Tomek has already found.
+    function count() {
+        let count = 0
+        for i in 0..7 {
+            if (State.flags.waxSigns >> i) & 1 { count += 1 }
+        }
+        return count
+    },
+    /// How much is visible: the torch cone times how much from the side I am looking
+    function visibleCount(sign) {
+        if not Game.flash or Game.camera { return 0 }
+        let player = Game.player
+        let toSignX = sign.x - player.x
+        let toSignY = sign.y - player.y - 1.22
+        let toSignZ = sign.z - player.z
+        let far = distance(toSignX, toSignY, toSignZ)
+        if far > 4.2 or far < 0.2 { return 0 }
+        let pitchCosine = Math.cos(player.pitch)
+        let torchForward = [
+            Math.sin(player.yaw) * pitchCosine,
+            Math.sin(player.pitch),
+            -Math.cos(player.yaw) * pitchCosine
+        ]
+        let inCone = (toSignX * torchForward[0] + toSignY * torchForward[1] + toSignZ * torchForward[2]) / far
+        if inCone < 0.8 { return 0 }
+        let normal = sign.normal
+        let straightAhead = -(toSignX * normal[0] + toSignY * normal[1] + toSignZ * normal[2]) / far
+        if straightAhead <= 0.02 { return 0 }
+        let fromSide = clamp((Math.acos(Math.min(1, straightAhead)) - 0.62) / 0.42, 0, 1)
+        return fromSide * clamp((inCone - 0.8) / 0.12, 0, 1) * clamp((4.2 - far) / 1.2, 0, 1)
+    },
+    /// There is no power and no torch: Tomek searches by hand.
+    isDark: (scene) => Game.electricity < 0.15 and not Game.flash and not scene.isOutdoors,
+    /// Reads a sign on the wall: the first time remembers it, and at grandpa's writing there is a moment of silence.
+    task readSign(sign) {
+        let flags = State.flags
+        let newOne = not ((flags.waxSigns >> sign.number) & 1)
+        let first = not flags.waxSigns
+        wait for actOut(Talks.waxSigns.signOnWall, {
+            isNew: () => newOne,
+            nextSentence: () => sign.content[(
+                sign.sentenceNumber = ((sign.sentenceNumber or 0) + 1) % sign.content.length
+            )],
+            recordSign: () => {
+                flags.waxSigns = (flags.waxSigns or 0) | (1 << sign.number)
+            },
+            isInBlackout: () => self.isDark(Game.scene),
+            isFirst: () => first,
+            readIt: () => dialog(..sign.content.map((sentence) => ["", sentence])),
+            isGrandpaWriting: () => sign.number == 6,
+            silenceMoment: task () => {
+                try {
+                    Director.changePhase("breath", 60)
+                    wait 1.2
+                } finally {
+                    Game.lock -= 1
+                }
+            },
+            torchFlickers: () => {
+                Game.blink = 0.5
+            },
+            foundCount: () => {
+                subtitle(
+                    self.count() == 1
+                        ? Texts.waxSigns.signCount.first
+                        : Texts.waxSigns.signCount.subsequent + self.count() + " z 7",
+                    5
+                )
+            },
+        })
+    },
+    /// The night after pasterka: the eighth sign, at home. Fresh.
+    task eighthSign() {
+        wait for actOut(Talks.waxSigns.freshSign, {
+            breathBehindBack: () => {
+                Director.changePhase("breath", 60)
+            },
+        })
+    },
+    /// Puts a sign on the wall together with the spot from which it can be read.
+    function place(scene, x, y, z, whereLooking, textureNames, side, content, number, options = {}) {
+        let normal = self.wallNormals[whereLooking]
+        let sign = { x, y, z, normal: normal, content: content, number: number, visibility: 0 }
+        let rotation = { pz: 0, px: PI / 2, nz: PI, nx: -PI / 2 }[whereLooking]
+        let isAllowed = () => not options.condition or options.condition()
+        paintSign(scene, sign, { x, y, z }, rotation, textureNames, side, isAllowed)
+        scene.addInteraction(
+            x + normal[0] * 0.1,
+            y,
+            z + normal[2] * 0.1,
+            () => (
+                WaxSigns.isDark(scene)
+                    ? Texts.waxSigns.signCaption.inTheDark
+                    : Texts.waxSigns.signCaption.inLight
+            ),
+            options.action or (() => WaxSigns.readSign(sign)),
+            {
+                range: options.range or 1.9,
+                condition: () => (
+                    isAllowed() and
+                    (
+                        WaxSigns.visibleCount(sign) > 0.3 or
+                            (WaxSigns.isDark(scene) and distance(Game.player.x - x, Game.player.z - z) < 1.1)
+                    )
+                ),
+            }
+        )
+        self.onWalls.push(sign)
+        return sign
+    },
+}
+for sceneName in ["stairwell", "basement", "boilerHouse"] {
+    appendToScene(sceneName, (scene) => {
+        for [where, x, y, z, whereLooking, textureNames, side, number, content] in WaxSigns.signs {
+            if where == sceneName {
+                WaxSigns.place(scene, x, y, z, whereLooking, textureNames, side, content, number, {
+                    condition: () => (
+                        State.stage >= 1 and
+                        State.stage < 7 and
+                        (number < 5 or sceneName != "boilerHouse" or State.flags.palletMoved)
+                    ),
+                })
+            }
+        }
+    })
+}
+appendToScene(
+    "house",
+    (scene) => WaxSigns.place(
+        scene,
+        6.95,
+        1.12,
+        1.67,
+        "pz",
+        ["wos_t"],
+        0.36,
+        [],
+        7,
+        {
+            condition: () => State.stage == 6 and WaxSigns.count() >= 3,
+            action: () => WaxSigns.eighthSign(),
+        }
+    )
+)
+
+// ---------- what comes of it later ----------
+
+// Janek at the door, after nine years
+wrap Effects.janek() {
+    let dialogueLines = next()
+    let flags = State.flags
+    if (flags.waxSigns >> 6) & 1 {
+        dialogueLines.push(
+            Texts.waxSigns.janekOnSigns.tomekOnWriting,
+            Texts.waxSigns.janekOnSigns.janekWhere,
+            Texts.waxSigns.janekOnSigns.tomekOnWall,
+            Texts.waxSigns.janekOnSigns.uncleLooksAtShoes,
+            Texts.waxSigns.janekOnSigns.janekFeltUnderHand
+        )
+    } else if WaxSigns.count() >= 3 {
+        dialogueLines.push(
+            Texts.waxSigns.janekOnSigns.tomekOnWay,
+            Texts.waxSigns.janekOnSigns.janekOnCandles
+        )
+    }
+    return dialogueLines
+}
+// a row in the game summary
+wrap Effects.tally() {
+    let rows = next()
+    let count = WaxSigns.count()
+    if count {
+        rows.push([
+            Texts.waxSigns.signSummary.caption,
+            (State.flags.waxSigns >> 6) & 1 ? Texts.waxSigns.signSummary.openingPart : count + " z 7"
+        ])
+    }
+    return rows
+}

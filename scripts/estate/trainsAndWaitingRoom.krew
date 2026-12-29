@@ -1,0 +1,711 @@
+// Trains at the halt in Colonia C, the "poczekalnia" scene and the sounds of both places (SOURCES.railStation, SOURCES.waitingRoom).
+// The train motion is added to the ColoniaC object; the car solids are in estate/coloniaCStructures.krew, the platform in estate/coloniaCStation.krew.
+
+Object.assign(ColoniaC, {
+    /// Suburban train. x is the front of the train (side −x), speed in m/s, stage: 0 not there, 1 pulling in, 2 standing,
+    /// 3 departing; door from 0 to 1; windowPane is the x of the last window, the one with the silhouette.
+    passengerTrain: {
+        x: 420,
+        speed: 0,
+        stage: 0,
+        time: 0,
+        door: 0,
+        windowPane: 0,
+        haltSpot: 212,
+        length: 64.5,
+    },
+    /// Freight train: "on" says whether it is running, direction is 1 or −1, untilNext is seconds until the next run.
+    freightTrain: { on: 0, x: 0, direction: 1, speed: 13, untilNext: 70 },
+    silhouetteTime: 0,
+    ongoingArrival: null,
+    /// Arrival, silence, departure. The promise resolves when the last car disappears from the platform (approx. 30 s).
+    function arrival() {
+        if self.ongoingArrival { return self.ongoingArrival }
+        if not SceneList.railStation.built or Game.scene != SceneList.railStation { return Promise.resolve() }
+        let train = self.passengerTrain
+        Object.assign(self.freightTrain, { on: 0, untilNext: 150 })
+        Object.assign(train, {
+            stage: 1,
+            time: 0,
+            speed: 17.5,
+            x: train.haltSpot + 134,
+            door: 0,
+            braking: 0,
+            finished: {},
+        })
+        self.greenForPassenger = 1
+        self.silhouetteTime = 0
+        Incidents.dz(
+            300,
+            5,
+            134,
+            (moment, exit, sources) => sources.playBack("semafor", moment, exit, 1),
+            120
+        )
+        Incidents.dz(
+            train.x,
+            4,
+            140,
+            (moment, exit, sources) => sources.playBack("pociag_gwizd", moment + 0.5, exit, 1.1),
+            320
+        )
+        return (
+            self.ongoingArrival = new Promise((fulfil) => {
+                self.notifyDeparture = fulfil
+            })
+        )
+    },
+    /// The train has passed Tomek: resolves the promise from arrival().
+    function endArrival() {
+        let notify = self.notifyDeparture
+        self.notifyDeparture = null
+        self.ongoingArrival = null
+        if notify { notify() }
+    },
+    /// Does something at most once per train arrival.
+    function doOnce(title, deed) {
+        let finished = self.passengerTrain.finished
+        if finished[title] { return }
+        finished[title] = 1
+        deed()
+    },
+    /// The train's sound comes from the spot of the train nearest to Tomek, unless x is given.
+    function playAtTrain(recording, volume, options = {}, x) {
+        let train = self.passengerTrain
+        Incidents.dz(
+            x == none ? clamp(Game.player.x, train.x, train.x + 64) : x,
+            1.4,
+            135.4,
+            (moment, exit, sources) => sources.playBack(
+                recording,
+                moment + (options.lag or 0),
+                exit,
+                volume,
+                options
+            ),
+            options.range or 90
+        )
+    },
+    /// Motion of both trains: braking to the halt spot, doors, whistle and departure with a silhouette in the last window.
+    function trainsStep(dt) {
+        let train = self.passengerTrain
+        let freightTrain = self.freightTrain
+        dt = Math.min(dt, 0.1)
+        if train.stage { train.time += dt }
+        if train.stage == 1 {
+            let toHalt = train.x - train.haltSpot
+            let braking = 1.62
+            train.speed = Math.min(17.5, Math.sqrt(2 * braking * Math.max(0, toHalt)) + 0.12)
+            if train.speed < 17 { self.doOnce("ham", () => self.playAtTrain("pociag_hamuje", 0.9)) }
+            train.x -= train.speed * dt
+            if train.x <= train.haltSpot + 0.02 {
+                train.x = train.haltSpot
+                train.speed = 0
+                train.stage = 2
+                train.time = 0
+                self.clockMinute = 8
+                self.clockJumped = 1
+            }
+        } else if train.stage == 2 {
+            if train.time > 0.8 { self.doOnce("openHand", () => self.playAtTrain("pociag_drzwi", 1)) }
+            train.door =
+                train.time < 5.4
+                    ? self.smoothOut((train.time - 0.9) / 0.8)
+                    : 1 - self.smoothOut((train.time - 5.4) / 0.8)
+            if train.time >
+                5.2 { self.doOnce("closing", () => self.playAtTrain("pociag_drzwi", 0.9, { tempo: 1.06 })) }
+            if train.time > 6.4 {
+                self.doOnce(
+                    "gw",
+                    () => Incidents.dz(
+                        247.6,
+                        1.8,
+                        132.6,
+                        (moment, exit, sources) => {
+                            sources.playBack("gwizdanie", moment, exit, 0.8, { tempo: 1.7, length: 0.7 })
+                            sources.playBack("pociag_gwizd", moment + 0.5, exit, 0.6)
+                        },
+                        80
+                    )
+                )
+            }
+            if train.time > 7.2 {
+                train.stage = 3
+                train.time = 0
+                self.playAtTrain("pociag_rusza", 1)
+            }
+        } else if train.stage == 3 {
+            train.speed = Math.min(15, train.speed + 0.95 * dt)
+            train.x -= train.speed * dt
+            let nearTomek = clamp(Game.player.x, 222, 268)
+            let toWindow = train.windowPane - nearTomek
+            // silhouette in the last window: 1 = it can be seen, 2 = it has passed
+            if toWindow < 5.5 and not train.finished.silhouette { train.finished.silhouette = 1 }
+            if train.finished.silhouette == 1 {
+                self.silhouetteTime += dt
+                if self.silhouetteTime > 1.3 or toWindow < -8 {
+                    self.silhouetteTime = 0
+                    train.finished.silhouette = 2
+                }
+            }
+            if train.time > 3 { self.greenForPassenger = 0 }
+            if self.notifyDeparture and train.windowPane < nearTomek - 18 { self.endArrival() }
+            if train.x < -40 { train.stage = 0 }
+        }
+        if freightTrain.on {
+            freightTrain.x += freightTrain.direction * freightTrain.speed * dt
+            if freightTrain.direction > 0 ? freightTrain.x > 520 : freightTrain.x < -40 {
+                freightTrain.on = 0
+                self.greenForFreight = 0
+                freightTrain.untilNext = Sound.randomly(150, 320)
+            }
+        } else if not train.stage and
+            not self.ongoingArrival and
+            not Game.lock and
+            (freightTrain.untilNext -= dt) < 0 {
+            self.runFreight()
+        }
+    },
+    /// Sends out a freight train, in a random direction if none is given.
+    function runFreight(direction = Math.random() < 0.5 ? 1 : -1) {
+        let freightTrain = self.freightTrain
+        Object.assign(freightTrain, {
+            on: 1,
+            direction: direction,
+            x: direction > 0 ? 0 : 400,
+            speed: Sound.randomly(11.5, 14),
+        })
+        self.greenForFreight = direction > 0
+        Incidents.dz(
+            freightTrain.x,
+            4,
+            141,
+            (moment, exit, sources) => sources.playBack("pociag_gwizd", moment +
+                0.4, exit, 1.1, { tempo: 0.92 }),
+            320
+        )
+    },
+})
+
+/// Three fluorescent tubes, of which one and a half work: the first blinks, the second shines, the third is out.
+function lightWaitingRoom(scene, geometry, height) {
+    let blinkNo = scene.addFlickeringLamp(
+        2.6,
+        height - 0.4,
+        3.4,
+        [0.74, 0.96, 0.84],
+        7.4,
+        1.5,
+        BLINK_PERIOD.hornTube(1),
+        { withShadows: 0 }
+    )
+}
+
+/// A man with a ticket for tomorrow sleeps on the bench, next to a suitcase and newspapers.
+function seatSleepingMan(scene) {
+    let person = scene.person("sleepingMan", { look: false })
+    // breathes in their sleep: head and torso rise slowly, hands lie on the belly
+    person.update = (
+        (usualMotion) => (dt, player) => {
+            usualMotion(dt, player)
+            person.headTilt = 0.62 + Math.sin(person.time * 1.1) * 0.05
+            person.headTurn = 0.3
+            person.tiltIt = 0.16 + Math.sin(person.time * 1.1) * 0.02
+            person.armPair = [[-0.55, -1.0], [-0.55, -1.0]]
+        }
+    )(person.update.bind(person))
+    scene.spot(
+        "sleepingMan",
+        task () => {
+            wait for actOut(Talks.coloniaC.sleepingMan, {
+                sleeperRemark: () => takeText(Texts.coloniaC.inWaitingRoom.aboutSleepingMan, "sjSp"),
+            })
+        },
+        { range: 1.9 }
+    )
+}
+
+/// Standing ashtray full of butts and a bin by the door.
+function placeWaitingRoomAshtray(geometry, place) {
+    place("basketU", 8.75, 0, 6.2, 0)
+}
+
+/// Stove with a pipe across half the room, a bucket of coal and drying gloves.
+function placeWaitingRoomStove(scene) {
+    scene.halo(11.05, 0.36, 1.2, 0.8, [0.6, 0.24, 0.07], () => 1, 1)
+}
+
+/// Clock over the ticket office. Stopped at 16.07: the minute hand tries to move every 7,3 s and drops back; it jumps only when
+/// the train arrives.
+function hangWaitingRoomClock(scene, geometry) {
+    ColoniaC.clockMinute = ColoniaC.clockMinute or 7
+    for [length, halfSpan, handAngle] in [
+        [
+            0.27,
+            0.011,
+            () => (
+                ((ColoniaC.clockMinute + (ColoniaC.clockJumped ? 0 : ColoniaC.handHesitation())) / 60) *
+                FULL_TURN
+            )
+        ],
+        [0.18, 0.016, () => ((4 + ColoniaC.clockMinute / 60) / 12) * FULL_TURN]
+    ] {
+        scene.propItem(
+            (geometry) => geometry.box(-halfSpan, -0.04, 0, halfSpan, length, 0.006, "shoes", {
+                color: [0.2, 0.2, 0.2],
+                pieceSide: 9,
+            }),
+            {
+                x: 2.35,
+                y: 2.55,
+                z: 0.138,
+                refresh: (clockHand) => {
+                    clockHand.rz = -handAngle()
+                },
+            }
+        )
+    }
+}
+
+/// The hen keeps looking round in different directions and sometimes pecks.
+function seatHenInBasket(scene) {
+    scene.propItem(model("seatHenInBasket"), {
+        x: 7.3,
+        y: 0.62,
+        z: 3.46,
+        ry: 0.5,
+        refresh: (hen, moment) => {
+            let lookingAround = (Math.floor(moment * 0.7) * 91.7) % 7
+            hen.ry = 0.5 + Math.sin(lookingAround) * 0.7
+            hen.rx = Math.sin(moment * 2.3) > 0.8 ? 0.22 : 0
+        },
+    })
+}
+
+/// Window with a net curtain, and behind it the cashier's little room.
+function furnishTicketOffice(scene) {
+    scene.person("cashier", { action: () => Actions.cashier(), brightness: 1.15 })
+}
+
+/// A lady taking a hen to her sister, and a basket beside her.
+function seatLadyWithHen(scene) {
+    scene.person("ladyWithHen", { action: inTurn(Talks.coloniaC.ladyWithHen.talkWithLady) })
+    seatHenInBasket(scene)
+    scene.spot(
+        "hen",
+        task () => {
+            wait for actOut(Talks.coloniaC.ladyWithHen.looksAtHen, {
+                henClucks: () => {
+                    SoundSources.hit("sj_hen", 1)
+                },
+                henRemark: () => takeText(Texts.coloniaC.inWaitingRoom.aboutHen, "sjKu"),
+            })
+        },
+        { range: 1.6 }
+    )
+}
+
+/// Halt waiting room: ticket office, benches, stove, a sleeping man and a lady with a hen.
+scene("waitingRoom", (scene, geometry) => {
+    let depth = 6.6
+    let height = 3.4
+    let place = placer(geometry)
+    let pickRandom = randomDraw(1608)
+    geometry.fineness = 0.8
+    furnishTicketOffice(scene, geometry, depth, height, place, pickRandom)
+    placeWaitingRoomStove(scene, geometry, height, place)
+    placeWaitingRoomAshtray(geometry, place, pickRandom)
+    hangWaitingRoomClock(scene, geometry)
+    seatSleepingMan(scene, geometry, place)
+    seatLadyWithHen(scene, geometry)
+    lightWaitingRoom(scene, geometry, height)
+    scene.spot("clock", null, { values: () => ({ isSjForward: not not ColoniaC.clockJumped }) })
+
+    shadowUnderThing(scene)
+})
+
+// What can be heard here: how often something random sounds, volume, background, reverb and sounds loaded in advance.
+Object.assign(SoundSources.PAUSE, { railStation: [5, 13], waitingRoom: [5, 12] })
+Object.assign(SoundSources.power, { railStation: 3.6, waitingRoom: 2.6 })
+Object.assign(Sound.PLACE_AMBIENCES, {
+    railStation: { wind: 0.36, city: [0.13, 800] },
+    waitingRoom: { stairwell_amb: 0.12, wind: [0.1, 420] },
+})
+Object.assign(Sound.PLACE_REVERBS, { railStation: ["outdoors", 0.3], waitingRoom: ["hallName", 0.42] })
+Object.assign(Sound.PLACE_PRELOADS, {
+    railStation: [
+        "step_snow",
+        "step_packed",
+        "step_ice",
+        "dog_d",
+        "train",
+        "pociag_gwizd",
+        "sniezka_rzut",
+        "sniezka_traf"
+    ],
+    waitingRoom: ["step_concrete", "step_stoneFloor", "rubberStamp", "zegar_dworzec", "megaphone"],
+})
+SOURCES.railStation = [
+    // passenger train wheels on rail joints: the faster, the denser, and from far away just a rumble
+    {
+        key: "sj_osob",
+        livePosition: (player) => {
+            let train = ColoniaC.passengerTrain
+            return [
+                clamp(player.x, train.x, train.x + 64),
+                1,
+                ColoniaC.platformTrackPosition(clamp(player.x, train.x, train.x + 64))
+            ]
+        },
+        range: 150,
+        volume: 1.1,
+        reverbStrength: 1,
+        freshScale: 1,
+        constant: 1,
+        condition: () => ColoniaC.passengerTrain.stage > 0 and ColoniaC.passengerTrain.speed > 1.2,
+        function what(moment, source) {
+            let speed = clamp(ColoniaC.passengerTrain.speed / 17, 0.15, 1)
+            let tempo = 0.62 + 0.4 * speed
+            SoundPlayer.playSound("train", {
+                moment: moment,
+                exit: source.exit,
+                volume: 0.35 + 0.55 * speed,
+                variant: 0,
+                tempo: tempo,
+                from: 3,
+                length: 2.2 / tempo,
+                fadeInTime: 0.3,
+                decaying: 0.5,
+            })
+            return 1.7 / tempo
+        },
+    },
+    {
+        key: "sj_stoi",
+        livePosition: (player) => [
+            clamp(player.x, ColoniaC.passengerTrain.x, ColoniaC.passengerTrain.x + 64),
+            1.6,
+            136
+        ],
+        range: 40,
+        volume: 0.8,
+        condition: () => (
+            ColoniaC.passengerTrain.stage == 2 or
+            (ColoniaC.passengerTrain.stage == 3 and ColoniaC.passengerTrain.time < 3)
+        ),
+        loops: [["pociag_stoi", 0.8]],
+    },
+    // freight train wheels
+    {
+        key: "sj_tow",
+        livePosition: (player) => {
+            let freightTrain = ColoniaC.freightTrain
+            let trainFront = freightTrain.x + freightTrain.direction * 6
+            let trainRear = freightTrain.x - freightTrain.direction * 118
+            return [
+                clamp(player.x, Math.min(trainFront, trainRear), Math.max(trainFront, trainRear)),
+                1.4,
+                141
+            ]
+        },
+        range: 150,
+        volume: 1.2,
+        reverbStrength: 1,
+        freshScale: 1,
+        constant: 1,
+        condition: () => ColoniaC.freightTrain.on,
+        function what(moment, source) {
+            let tempo = ColoniaC.freightTrain.speed / 14.5
+            SoundPlayer.playSound("train", {
+                moment: moment,
+                exit: source.exit,
+                volume: 0.8,
+                variant: 0,
+                tempo: tempo,
+                from: 3,
+                length: 3.1 / tempo,
+                fadeInTime: 0.5,
+                decaying: 0.6,
+            })
+            return 2.64 / tempo
+        },
+    },
+    // the building site creaks by itself
+    {
+        position: [300, 9, 25],
+        range: 48,
+        volume: 0.7,
+        reverbStrength: 1.4,
+        onlyFromAfar: 1,
+        loops: [["foil_wind", 0.5]],
+        what: [12, 30],
+        noises: [
+            ["dzwigary", 0.8],
+            ["linka_maszt", 0.7],
+            ["skrzyp_metal", 0.6, { tempo: [0.5, 0.7] }],
+            ["stuk_metal", 0.4, { tempo: [0.55, 0.7] }]
+        ],
+    },
+    // someone inside the unfinished block
+    {
+        position: [267, 1.4, 22],
+        range: 26,
+        volume: 0.7,
+        reverbStrength: 1.4,
+        condition: () => not State.flags.metSiteWatchman,
+        what: [20, 44],
+        noises: [
+            ["kaszel_m", 0.7],
+            ["step_concrete", 0.5, { timesCount: [3, 6], from: [0.5, 0.7], tempo: [0.8, 0.9] }]
+        ],
+    },
+    // a drop into a tin
+    {
+        key: "sj_kapie",
+        position: [222, 0.4, 90.4],
+        range: 9,
+        volume: 0.9,
+        freshScale: 1,
+        constant: 1,
+        function what(moment, source) {
+            SoundPlayer.playSound("droplet", {
+                moment: moment,
+                exit: source.exit,
+                volume: 0.5,
+                tempo: Sound.randomly(1.15, 1.4),
+            })
+            SoundPlayer.playSound("stuk_metal", {
+                moment: moment + 0.01,
+                exit: source.exit,
+                volume: 0.1,
+                tempo: 1.8,
+            })
+            return Sound.randomly(1.1, 2.4)
+        },
+    },
+    // water in the main
+    {
+        livePosition: (player) => [clamp(player.x, 113, 320), 1, 90.4],
+        range: 11,
+        volume: 0.5,
+        loops: [["rury_szum", 0.55]],
+    },
+    // Mr Walczak's television through the pane
+    {
+        position: [157, 8.5, 21],
+        range: 24,
+        volume: 0.75,
+        masonry: 900,
+        mainsPowered: 1,
+        loops: [["bedtimeCartoon", 0.7]],
+    },
+    {
+        position: [215, 6, 21],
+        range: 26,
+        volume: 0.6,
+        masonry: 1200,
+        onlyFromAfar: 1,
+        condition: () => State.stage < 5,
+        what: [18, 40],
+        noises: [["uproar_window", 0.7], ["dog_balcony", 0.7], ["plates", 0.5], ["trzepak_echo", 0.6]],
+    },
+    // houses
+    {
+        livePosition: (player) => [clamp(player.x, 210, 306), 3, 64],
+        range: 22,
+        volume: 0.6,
+        masonry: 1400,
+        onlyFromAfar: 1,
+        what: [16, 36],
+        noises: [
+            ["talkScene", 0.5],
+            ["radio_szum", 0.3, { length: [2, 4] }],
+            ["drzwi_zam", 0.5],
+            ["pot", 0.3, { length: [2, 3] }]
+        ],
+    },
+    // announcement of which only the vowels are left
+    {
+        position: [247, 3, 131],
+        range: 34,
+        volume: 0.75,
+        reverbStrength: 1.4,
+        mainsPowered: 1,
+        condition: () => not ColoniaC.ongoingArrival,
+        what: [38, 85],
+        noises: [
+            (moment, source) => (
+                SoundPlayer.playSound("gong_station", { moment: moment, exit: source.exit, volume: 0.7 }) +
+                SoundPlayer.playSound("megaphone", { moment: moment + 1.7, exit: source.exit, volume: 0.8 }) +
+                1.7
+            )
+        ],
+    },
+    {
+        position: [243, 3.8, 130.7],
+        range: 8,
+        volume: 0.7,
+        freshScale: 1,
+        constant: 1,
+        function what(moment, source) {
+            SoundPlayer.playSound("zegar_dworzec", { moment: moment, exit: source.exit, volume: 0.4 })
+            return 7.3
+        },
+    },
+    {
+        livePosition: (player) => [clamp(player.x, 190, 298), 7, 138],
+        range: 26,
+        volume: 0.5,
+        mainsPowered: 1,
+        loops: [["druty", 0.4]],
+    },
+    { position: [300, 5, 134], range: 20, volume: 0.5, mainsPowered: 1, loops: [["trafo", 0.35]] },
+    {
+        position: [228, 2.2, 122.6],
+        range: 6,
+        volume: 0.6,
+        mainsPowered: 1,
+        loops: [["fluorescentTube", 0.7]],
+        what: [6, 18],
+        noises: [["fluorescent_start", 0.6]],
+    },
+    {
+        position: [165, 9, 122],
+        range: 60,
+        volume: 0.6,
+        onlyFromAfar: 1,
+        condition: () => State.stage < 4,
+        what: [22, 50],
+        noises: [["gawrony", 0.8], ["crow", 0.6, { timesCount: [2, 3], from: [0.6, 1.1] }]],
+    },
+    {
+        livePosition: (player) => [player.x + 40, 6, player.z - 30],
+        range: 80,
+        volume: 0.5,
+        reverbStrength: 1.4,
+        onlyFromAfar: 1,
+        what: [40, 90],
+        noises: [["syrena_dal", 0.5], ["pies_wycie", 0.4], ["auto_przejazd", 0.5], ["dzwon_daleki", 0.5]],
+    }
+]
+SOURCES.waitingRoom = [
+    {
+        position: [2.6, 3.1, 3.4],
+        range: 8,
+        volume: 0.55,
+        mainsPowered: 1,
+        loops: [["fluorescentTube", 1]],
+        what: [5, 16],
+        noises: [["fluorescent_start", 0.5], ["zarowka_trzask", 0.3]],
+    },
+    {
+        position: [8.6, 3.1, 3.4],
+        range: 6,
+        volume: 0.25,
+        mainsPowered: 1,
+        loops: [["fluorescentTube", 0.8, { tempo: 0.94 }]],
+    },
+    // stove
+    {
+        position: [11.1, 0.6, 1],
+        range: 6,
+        volume: 0.8,
+        loops: [["fire", 0.6]],
+        what: [14, 34],
+        noises: [["stuk_metal", 0.3, { tempo: [0.6, 0.8] }], ["blacha_dach", 0.3]],
+    },
+    {
+        position: [2.35, 2.5, 0.2],
+        range: 8,
+        volume: 0.7,
+        freshScale: 1,
+        constant: 1,
+        function what(moment, source) {
+            SoundPlayer.playSound("zegar_dworzec", { moment: moment, exit: source.exit, volume: 0.35 })
+            return 7.3
+        },
+    },
+    {
+        position: [-1, 1.2, 2.8],
+        range: 8,
+        volume: 0.8,
+        what: [9, 24],
+        noises: [
+            ["rubberStamp", 0.7, { timesCount: [1, 3], from: [0.4, 0.8] }],
+            ["papier_stos", 0.5],
+            ["glassCup", 0.3],
+            ["till", 0.3],
+            ["telegraph", 0.4]
+        ],
+    },
+    {
+        position: [-2.1, 1.3, 1.6],
+        range: 5,
+        volume: 0.3,
+        masonry: 1600,
+        mainsPowered: 1,
+        loops: [["bedtimeCartoon", 0.6]],
+    },
+    // sleeping man
+    {
+        position: [5, 1.1, 0.5],
+        range: 7,
+        volume: 0.8,
+        freshScale: 1,
+        constant: 1,
+        function what(moment, source) {
+            SoundPlayer.playSound("kot_mrucz", {
+                moment: moment,
+                exit: source.exit,
+                volume: 0.3,
+                tempo: 0.52,
+                length: 1.4,
+                fadeInTime: 0.6,
+                decaying: 0.4,
+            })
+            SoundPlayer.playSound("breath", {
+                moment: moment + 1.9,
+                exit: source.exit,
+                volume: 0.5,
+                tempo: 0.72,
+            })
+            return Sound.randomly(4.6, 6)
+        },
+    },
+    {
+        key: "sj_hen",
+        position: [7.3, 0.8, 3.5],
+        range: 7,
+        volume: 0.7,
+        function whenHit(moment, source) {
+            SoundPlayer.playSound("hen", { moment: moment, exit: source.exit, volume: 0.7 })
+        },
+        what: [12, 30],
+        noises: [["hen", 0.45, { timesCount: [1, 2], from: [0.7, 1.2] }]],
+    },
+    // departure board flaps
+    {
+        position: [5.6, 2.6, 0.2],
+        range: 8,
+        volume: 0.6,
+        mainsPowered: 1,
+        what: [16, 40],
+        noises: [["stair_switch", 0.3, { timesCount: [4, 9], from: [0.06, 0.1], tempo: [1.5, 1.8] }]],
+    },
+    {
+        position: [6, 2.8, 6.4],
+        range: 12,
+        volume: 0.6,
+        masonry: 1300,
+        reverbStrength: 1.2,
+        what: [34, 80],
+        noises: [
+            (moment, source) => (
+                SoundPlayer.playSound("gong_station", { moment: moment, exit: source.exit, volume: 0.5 }) +
+                SoundPlayer.playSound("megaphone", { moment: moment + 1.7, exit: source.exit, volume: 0.7 }) +
+                1.7
+            )
+        ],
+    },
+    { position: [7.4, 1, 6.5], range: 5, volume: 0.5, reverbStrength: 0.8, loops: [["wind_gap", 0.8]] }
+]

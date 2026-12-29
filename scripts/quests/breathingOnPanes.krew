@@ -1,0 +1,459 @@
+// Breathing on panes. A finger leaves grease on the glass that cannot be seen until the pane fogs up. That is why sometimes
+// a letter waits on a cold pane, and the steam is the envelope. One texture layer, painted anew at every
+// breath. State.flags.breathedPanes = { pane: how many times }, State.flags.drawingOnPane = what Tomek drew at
+// home (1 stick figure, 2 “KIEDY?”). At night there is an answer to it.
+
+/// A steam puff: thick in the middle, scattered into droplets at the edge.
+function paintSteamPuff(canvasSurface, rng) {
+    for let j = 0; j < 128; j += 2 {
+        for let i = 0; i < 128; i += 2 {
+            let fromCenter =
+                Math.pow(Math.pow(Math.abs(i - 64) / 63, 3) + Math.pow(Math.abs(j - 64) / 62, 3), 1 / 3) +
+                Math.sin(i * 0.11 + 2) * 0.045 +
+                Math.sin(j * 0.13) * 0.045
+            if fromCenter > 1 or (fromCenter > 0.86 and rng() < (fromCenter - 0.86) / 0.14) { continue }
+            let brightness = (196 + rng() * 26) | 0
+            canvasSurface.fillStyle = "rgb(${brightness - 14},${brightness - 2},${brightness + 6})"
+            canvasSurface.fillRect(i, j, 2, 2)
+        }
+    }
+}
+
+/// Tools for drawing with a finger: line, circle, writing, a trickling drop, stick figure and house.
+function drawingTools(canvasSurface, rng) {
+    let finger = {
+        dash: (points, thickness = 5) => {
+            canvasSurface.lineWidth = thickness
+            canvasSurface.beginPath()
+            points.forEach(([x, y], i) => i ? canvasSurface.lineTo(x, y) : canvasSurface.moveTo(x, y))
+            canvasSurface.stroke()
+        },
+        smallWheel: (x, y, radius, thickness = 5, isFull) => {
+            canvasSurface.lineWidth = thickness
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y, radius, 0, FULL_TURN)
+            if isFull {
+                canvasSurface.fill()
+            } else {
+                canvasSurface.stroke()
+            }
+        },
+        subtitle: (words, x, y, height, options = {}) => {
+            canvasSurface.save()
+            canvasSurface.translate(x, y)
+            canvasSurface.rotate(options.angle or 0)
+            handwrite(canvasSurface, words, 0, 0, height, "#000", "brush", {
+                maxWidth: options.maxWidth or 104,
+                strokeThickness: options.strokeThickness or Math.max(2.2, height * 0.14),
+            })
+            canvasSurface.restore()
+        },
+        /// A drop that has run down from a letter.
+        trickle: (x, y, length) => {
+            canvasSurface.lineWidth = 2.4
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(x, y)
+            for i in 1..7 { canvasSurface.lineTo(x + (rng() - 0.5) * 2.4, y + (length * i) / 6) }
+            canvasSurface.stroke()
+        },
+        /// A stick figure standing at point (x, y); a flat cap in the options.
+        function stickFigure(x, y, height, options = {}) {
+            let headRadius = height * 0.17
+            self.smallWheel(x, y - height + headRadius, headRadius, 4)
+            self.dash([[x, y - height + headRadius * 2], [x, y - height * 0.34]], 4)
+            self.dash([[x - height * 0.2, y], [x, y - height * 0.34], [x + height * 0.2, y]], 4)
+            self.dash(
+                [
+                    [x - height * 0.26, y - height * 0.42],
+                    [x, y - height * 0.58],
+                    [x + height * 0.26, y - height * 0.42]
+                ],
+                4
+            )
+            if options.isFlatCap {
+                self.dash(
+                    [
+                        [x - headRadius * 1.5, y - height + headRadius * 0.4],
+                        [x + headRadius * 1.5, y - height + headRadius * 0.4]
+                    ],
+                    5
+                )
+            }
+        },
+        /// A house with a chimney.
+        function smallHouse(x, y, width) {
+            let height = width * 0.62
+            self.dash(
+                [
+                    [x - width / 2, y],
+                    [x - width / 2, y - height],
+                    [x, y - height - width * 0.46],
+                    [x + width / 2, y - height],
+                    [x + width / 2, y],
+                    [x - width / 2, y]
+                ],
+                4
+            )
+            self.dash(
+                [
+                    [x - width * 0.1, y],
+                    [x - width * 0.1, y - height * 0.52],
+                    [x + width * 0.12, y - height * 0.52],
+                    [x + width * 0.12, y]
+                ],
+                3.4
+            )
+            self.dash(
+                [
+                    [x + width * 0.22, y - height * 0.85],
+                    [x + width * 0.22, y - height - width * 0.42],
+                    [x + width * 0.34, y - height - width * 0.42],
+                    [x + width * 0.34, y - height * 1.05]
+                ],
+                3.4
+            )
+        },
+    }
+    return finger
+}
+
+/// The panes one can breathe on, and what is visible on them.
+const Glazing = {
+    /// After how many seconds the steam vanishes.
+    VISIBLE_DURATION: 11,
+    /// The pane fogged up now: { id, scena, czas }, or null.
+    foggedUp: null,
+    /// A 128 × 128 image on which the steam is painted.
+    picture: null,
+    isNight: () => State.stage >= 5.5 and State.stage < 7,
+    /// Paints the steam on a 128 × 128 image (y from the top); finger strokes cut the drawing out of it.
+    function paintSteam(paint, isReversed) {
+        let picture =
+            self.picture or
+            (self.picture = Object.assign(document.createElement("canvas"), { width: 128, height: 128 }))
+        let canvasSurface = picture.getContext("2d", { willReadFrequently: true })
+        let rng = randomDraw((Game.time * 997) | 0)
+        canvasSurface.globalCompositeOperation = "source-over"
+        canvasSurface.setTransform(1, 0, 0, 1, 0, 0)
+        canvasSurface.clearRect(0, 0, 128, 128)
+        paintSteamPuff(canvasSurface, rng)
+        canvasSurface.globalCompositeOperation = "destination-out"
+        canvasSurface.lineCap = (canvasSurface.lineJoin = "round")
+        canvasSurface.strokeStyle = (canvasSurface.fillStyle = "#000")
+        if isReversed {
+            canvasSurface.translate(128, 0)
+            canvasSurface.scale(-1, 1)
+        }
+        let finger = drawingTools(canvasSurface, rng)
+        paint(finger, canvasSurface)
+        canvasSurface.setTransform(1, 0, 0, 1, 0, 0)
+        canvasSurface.globalCompositeOperation = "source-over"
+        Graphics.replacePicture(TEXTURE_INDEX.sz_steam, picture, TEXTURE_SIDE)
+    },
+    /// What is on which pane. paint: the finger drawing, thoughts: what Tomek says about it, mirror: mirrored writing, fear:
+    /// by how much he gets scared, canAddToDrawing: whether there is room for something from him.
+    DRAWINGS: {
+        function house() {
+            let flags = State.flags
+            let smokingHouse = (finger) => {
+                finger.smallHouse(44, 92, 46)
+                finger.dash([[58, 40], [54, 32], [60, 26], [55, 18]], 3.4)
+            }
+            if State.stage >= 7 {
+                return {
+                    paint: (finger) => {
+                        smokingHouse(finger)
+                        finger.stickFigure(88, 92, 34)
+                        finger.stickFigure(106, 92, 24)
+                        finger.stickFigure(74, 94, 28)
+                    },
+                    thoughts: Texts.breathingOnPanes.DRAWINGS.homeAfterHolidays,
+                }
+            }
+            if Glazing.isNight() and flags.drawingOnPane == 1 {
+                return {
+                    paint: (finger) => {
+                        smokingHouse(finger)
+                        finger.stickFigure(82, 92, 26)
+                        finger.stickFigure(106, 93, 42, { isFlatCap: 1 })
+                        finger.dash([[89, 80], [96, 78]], 4)
+                    },
+                    thoughts: Texts.breathingOnPanes.DRAWINGS.replyToStickFigure,
+                    fright: 0.6,
+                }
+            }
+            if Glazing.isNight() and flags.drawingOnPane == 2 {
+                return {
+                    paint: (finger) => {
+                        smokingHouse(finger)
+                        finger.subtitle(Texts.breathingOnPanes.DRAWINGS.when, 93, 62, 14, {
+                            maxWidth: 43,
+                            strokeThickness: 2.2,
+                        })
+                        finger.subtitle(Texts.breathingOnPanes.DRAWINGS.answerWhen, 63, 105, 13, {
+                            maxWidth: 62,
+                            strokeThickness: 2.1,
+                        })
+                    },
+                    thoughts: Texts.breathingOnPanes.DRAWINGS.answerQuestion,
+                    fright: 0.6,
+                }
+            }
+            return {
+                paint: (finger) => {
+                    smokingHouse(finger)
+                    if flags.drawingOnPane == 1 { finger.stickFigure(82, 92, 26) }
+                    if flags.drawingOnPane == 2 {
+                        finger.subtitle(Texts.breathingOnPanes.DRAWINGS.when, 93, 62, 14, {
+                            maxWidth: 43,
+                            strokeThickness: 2.2,
+                        })
+                    }
+                },
+                thoughts:
+                    flags.drawingOnPane
+                        ? [
+                            [
+                                "",
+                                flags.drawingOnPane == 1
+                                    ? Texts.breathingOnPanes.DRAWINGS.houseAndStickFigure
+                                    : Texts.breathingOnPanes.DRAWINGS.whenUnanswered
+                            ]
+                        ]
+                        : Texts.breathingOnPanes.DRAWINGS.grandpaHouse,
+                canAddToDrawing: not flags.drawingOnPane and State.stage < 5.5,
+            }
+        },
+        function stairwell() {
+            if Glazing.isNight() or State.stage == 4 {
+                return {
+                    mirror: 1,
+                    paint: (finger) => {
+                        finger.subtitle(Texts.breathingOnPanes.DRAWINGS.cold, 64, 58, 34)
+                        finger.trickle(38, 70, 26)
+                        finger.trickle(88, 70, 34)
+                    },
+                    thoughts: Texts.breathingOnPanes.DRAWINGS.onStairwellAtNight,
+                    fright: 0.8,
+                }
+            }
+            return {
+                paint: (finger) => {
+                    finger.subtitle(Texts.breathingOnPanes.DRAWINGS.sylwek, 62, 40, 23)
+                    finger.subtitle(Texts.breathingOnPanes.DRAWINGS.thatIsSilly, 66, 64, 21)
+                    finger.subtitle(Texts.breathingOnPanes.DRAWINGS.sillyYourself, 62, 90, 16, {
+                        angle: -0.08,
+                    })
+                },
+                thoughts: Texts.breathingOnPanes.DRAWINGS.onStairwell,
+            }
+        },
+        shop: () => ({
+            paint: (finger) => {
+                for i in 0..24 {
+                    let whichFive = (i / 5) | 0
+                    let whichTick = i % 5
+                    let x = 20 + whichFive * 19
+                    let y = 34
+                    if whichTick < 4 {
+                        finger.dash([[x + whichTick * 3.6, y], [x + whichTick * 3.6, y + 15]], 2.2)
+                    } else {
+                        finger.dash([[x - 2, y + 13], [x + 13, y + 2]], 2.2)
+                    }
+                }
+                finger.subtitle(Texts.breathingOnPanes.DRAWINGS.whatAreTheySelling, 62, 68, 20)
+                finger.subtitle(Texts.breathingOnPanes.DRAWINGS.dunnoJustQueuing, 66, 92, 14)
+            },
+            thoughts: Texts.breathingOnPanes.DRAWINGS.inShop,
+        }),
+        hotel: () => ({
+            paint: (finger) => {
+                [
+                    [Texts.breathingOnPanes.DRAWINGS.lomza190, 28],
+                    [Texts.breathingOnPanes.DRAWINGS.przemysl410, 46],
+                    [Texts.breathingOnPanes.DRAWINGS.toWife260, 64],
+                    [Texts.breathingOnPanes.DRAWINGS.farFromHome, 82]
+                ].forEach(([writingOnPane, y]) => finger.subtitle(writingOnPane, 62, y, 14, { maxWidth: 92 }))
+                finger.subtitle("S.  0 km", 66, 102, 15)
+            },
+            thoughts: Texts.breathingOnPanes.DRAWINGS.inHotel,
+        }),
+        highRise: () => ({
+            paint: (finger) => {
+                finger.smallWheel(82, 88, 17, 4)
+                finger.dash([[36, 40], [66, 74]], 4)
+                finger.dash([[54, 72], [68, 76], [66, 61]], 4)
+                finger.subtitle(Texts.breathingOnPanes.DRAWINGS.livesHere, 60, 28, 13, { maxWidth: 84 })
+            },
+            thoughts: Texts.breathingOnPanes.DRAWINGS.inHighRise,
+        }),
+        booth: () => ({
+            paint: (finger) => {
+                finger.subtitle(Texts.breathingOnPanes.DRAWINGS.not, 64, 38, 30)
+                finger.subtitle(Texts.breathingOnPanes.DRAWINGS.pickUp, 64, 68, 24)
+                finger.trickle(30, 80, 24)
+            },
+            thoughts:
+                State.flags.oldTicketFromSeat
+                    ? Texts.breathingOnPanes.DRAWINGS.inBoothAgain
+                    : Texts.breathingOnPanes.DRAWINGS.inBooth,
+            fright: 0.5,
+        }),
+        waitingRoom: () => ({
+            paint: (finger) => {
+                finger.subtitle("16:08", 62, 34, 25)
+                finger.subtitle("16:28", 66, 58, 25)
+                finger.dash([[36, 34], [92, 33]], 4)
+                finger.subtitle(Texts.breathingOnPanes.DRAWINGS.ridesCalmly, 64, 88, 14)
+            },
+            thoughts: Texts.breathingOnPanes.DRAWINGS.inWaitingRoom,
+        }),
+    },
+    /// Tomek chooses what to add on the kitchen pane: a stick figure or “KIEDY?”.
+    task addDrawingOnPane(flags) {
+        let choice = wait for ask(Talks.breathingOnPanes.addToDrawing.whatToAddToDrawing)
+        if choice < 2 {
+            flags.drawingOnPane = choice + 1
+            self.foggedUp.time = 0
+            if Sound.on { play("glassCup", 0.25, { tempo: 2.2, length: 0.3 }) }
+            self.paintSteam(self.DRAWINGS.house().paint)
+            wait 0.9
+            wait for actOut(Talks.breathingOnPanes.addToDrawing.afterAddingDrawing, {
+                hasWritten: not not choice,
+            })
+        }
+    },
+    /// Tomek breathes on the pane: steam, drawing and what he thinks about it. At home he can add something.
+    task breatheOn(whichHour) {
+        if Game.lock or self.isBreathing { return }
+        self.isBreathing = 1
+        let flags = State.flags
+        let drawing = self.DRAWINGS[whichHour]()
+        let scene = Game.scene
+        Game.lock += 1
+        try {
+            if Arms.gesture { Arms.gesture("breathesOn", 1.7, {}) }
+            if Sound.on { play("breath", 0.8, { tempo: 1.05 }) }
+            wait 0.55
+            self.paintSteam(drawing.paint, drawing.mirror)
+            self.foggedUp = { id: whichHour, scene, time: 0 }
+            wait 1.5
+            if drawing.fright {
+                Breath.fear = Math.max(Breath.fear, drawing.fright)
+                if Sound.on { play("whisper", 0.14, { tempo: 0.8, length: 0.5 }) }
+            }
+            wait for dialog(..drawing.thoughts)
+            let breathedOn = flags.breathedPanes or (flags.breathedPanes = {})
+            breathedOn[whichHour] = (breathedOn[whichHour] or 0) + 1
+            if whichHour == "booth" { flags.oldTicketFromSeat = 1 }
+            if drawing.canAddToDrawing {
+                wait for self.addDrawingOnPane(flags)
+            }
+            if whichHour == "house" and self.isNight() and flags.drawingOnPane { flags.replyOnPane = 1 }
+            save()
+        } finally {
+            Game.lock -= 1
+            self.isBreathing = 0
+        }
+    },
+    /// How strongly the steam is visible now (0–0,9): appears quickly, fades slowly.
+    function visibility() {
+        let glassPane = self.foggedUp
+        if not glassPane { return 0 }
+        let time = glassPane.time
+        return 0.9 * clamp(time / 1.1, 0, 1) * clamp((self.VISIBLE_DURATION - time) / 4, 0, 1)
+    },
+    /// Adds to the scene a pane one can breathe on: center, rotation (0 = facing +z) and size of the steam puff.
+    function addToScene(scene, whichHour, x, y, z, angle, width, height, options = {}) {
+        let steam = scene.propItem(
+            (geometry) => geometry.quad(
+                [-width / 2, -height / 2, 0],
+                [width / 2, -height / 2, 0],
+                [width / 2, height / 2, 0],
+                [-width / 2, height / 2, 0],
+                "sz_steam",
+                {
+                    glowing: options.glowing or 0.55,
+                    pieceSide: 9,
+                }
+            ),
+            {
+                x,
+                y,
+                z,
+                ry: angle,
+                transparentOnes: 1,
+                transparency: 0.01,
+                large: 1,
+                condition: () => (
+                    Glazing.foggedUp and
+                    Glazing.foggedUp.id == whichHour and
+                    Glazing.foggedUp.scene == scene and
+                    Glazing.visibility() > 0.02
+                ),
+            }
+        )
+        steam.refresh = (thing) => {
+            thing.transparency = Math.max(0.01, Glazing.visibility())
+        }
+        scene.addInteraction(
+            x + Math.sin(angle) * 0.05,
+            y + (options.dy or 0),
+            z + Math.cos(angle) * 0.05,
+            Texts.breathingOnPanes.addToScene.breathePrompt,
+            () => Glazing.breatheOn(whichHour),
+            { range: options.range or 1.7, condition: options.condition }
+        )
+    },
+}
+/// A place for the steam among the textures; empty at first, the image is swapped by Glazing.paintSteam.
+texture("sz_steam")
+appendToScene("house", (s) => Glazing.addToScene(s, "house", 6.28, 1.6, 7.17, PI, 0.55, 0.62, { dy: 0.22 }))
+appendToScene("stairwell", (s) => Glazing.addToScene(s, "stairwell", 1.55, 2.95, 5.88, PI, 0.66, 0.8))
+appendToScene(
+    "shop",
+    (s) => Glazing.addToScene(s, "shop", 8.05, 1.98, 6.02, PI, 0.8, 0.7, { range: 2.1, glowing: 0.4 })
+)
+appendToScene(
+    "hotel",
+    (s) => Glazing.addToScene(s, "hotel", 0.05, 1.6, 16.38, PI / 2, 0.66, 0.8, { range: 2 })
+)
+appendToScene(
+    "highRise",
+    (s) => Glazing.addToScene(s, "highRise", 34.8, 1.6, 0.04, 0, 0.66, 0.72, { range: 2 })
+)
+appendToScene(
+    "waitingRoom",
+    (s) => Glazing.addToScene(s, "waitingRoom", 4.05, 1.9, 6.54, PI, 0.9, 0.8, { range: 2.2 })
+)
+appendToScene(
+    "north",
+    (s) => Glazing.addToScene(s, "booth", 9.85, 1.5, -110.4, -PI /
+        2, 0.7, 0.7, { range: 1.6, condition: () => State.stage < 5 })
+)
+/// Every frame: the steam fades, and during a talk about the drawing it waits.
+wrap story(dt) {
+    next(dt)
+    let glassPane = Glazing.foggedUp
+    if glassPane {
+        if glassPane.scene != Game.scene {
+            Glazing.foggedUp = null
+        } else if not Game.lock or glassPane.time < 1.4 {
+            glassPane.time += dt
+            if glassPane.time > Glazing.VISIBLE_DURATION { Glazing.foggedUp = null }
+        }
+    }
+}
+/// A row in the summary at the end of the game: what the reply on the pane was.
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.replyOnPane {
+        rows.push(
+            flags.drawingOnPane == 1
+                ? Texts.breathingOnPanes.tally.stickFigureOnPane
+                : Texts.breathingOnPanes.tally.when
+        )
+    }
+    return rows
+}

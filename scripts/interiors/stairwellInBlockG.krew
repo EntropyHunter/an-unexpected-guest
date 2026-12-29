@@ -1,0 +1,459 @@
+// The block G stairwell (scene „klatkaG”): walls and stairs, lamps on a timer, the new tenants' things and people
+// who got stuck because of the wardrobe. The Cabinet object is in interiors/wardrobeOnLanding.krew, and the people's movement in interiors/wardrobeConducting.krew.
+// Dimensions: z = 1,7 is the platform edge, 4,5 the landing edge, 5,8 the wall on the yard side; a floor is 2,8 m.
+
+/// The stairwell walls in block G: flights of stairs, platforms, landing windows, lobby and dado.
+Cabinet.walls = (scene, geometry) => {}
+
+/// From the threshold of number six you can see the hallway and a bright room at the end.
+Cabinet.beyondThreshold = (scene, geometry) => {}
+/// The lamps of stairwell G (on a timer), a bulb on a cable and four switches.
+Cabinet.lightList = (scene, geometry) => {
+    for y in [4.04, 6.84] {
+        scene.halo(1.3, y - 0.2, 0.85, 0.7, [0.55, 0.4, 0.18], () => scene.lampBrightness > 0.1)
+    }
+    scene.halo(1.3, 2.46, 4.9, 0.6, [0.5, 0.36, 0.16], () => scene.lampBrightness > 0.1)
+    scene.propItem(model("lightList"), {
+        x: 1.3,
+        y: 5.46,
+        z: 5.0,
+        refresh: (bulb, moment) => {
+            let swayingAmount = Cabinet.lampSwinging
+            bulb.rz = Math.sin(moment * 5.2) * (0.03 + swayingAmount * 0.5)
+            bulb.rx = Math.cos(moment * 4.4) * swayingAmount * 0.35
+        },
+    })
+    scene.halo(1.3, 4.98, 5.0, 0.8, [0.6, 0.44, 0.2], () => scene.lampBrightness > 0.1)
+    for [x, y, z, whichSide] in [
+        [0.3, 1.2, 5.734, "nz"],
+        [2.2, 2.6, 0.066, "pz"],
+        [2.2, 5.4, 0.066, "pz"],
+        [2.3, 4, 5.734, "nz"]
+    ] {
+        let facing = whichSide == "pz" ? 1 : -1
+        scene.addInteraction(
+            x,
+            y,
+            z + facing * 0.05,
+            Texts.wardrobeOnLanding.lightSignature.light,
+            () => {
+                play("stair_switch", 0.6)
+                scene.time = 60
+                scene.lampBrightness = 1
+            },
+            { range: 1.75 }
+        )
+    }
+}
+/// Ground floor: three pairs of doors with doormats and the engineer's technical drawing.
+function furnishGroundFloorG(scene) {
+    scene.spot("mieszkanieNr1", null)
+    scene.spot("mieszkanieNr2", null)
+    scene.spot("mieszkanieNr3", null)
+    scene.spot("rysunekTechniczny", null)
+}
+
+/// Lobby: letter boxes, notes on the wall, a carton and the new tenants' rug.
+function furnishLobbyG(scene, geometry, putUp, paperNote, isAfterCarryIn) {
+    scene.addInteraction(
+        1.3,
+        1.15,
+        5.66,
+        Texts.wardrobeOnLanding.stairwellLabels.toOutside,
+        () => goToScene("yard", "stairwellG", "door"),
+        { range: 1.7 }
+    )
+    scene.spot("skrzynkiNaListy", null)
+    scene.spot("listaLokatorow", null)
+    scene.spot("ogloszenieSpoldzielni", null)
+    scene.spot("basement", null)
+    scene.spot("dywanWRulonie", null)
+    scene.spot("pusteKrzeslo", null, { condition: isAfterCarryIn })
+}
+
+/// You can't get higher: the furniture went in faster than the people.
+function blockStairsWithFurniture(scene) {
+    scene.spot("meble", null)
+    scene.spot("aquarium", null)
+}
+
+/// First floor: the open door of number six, behind which the wardrobe is to go.
+function furnishFirstFloorG(scene, geometry, putUp, isBefore, isAfterCarryIn) {
+    scene.spot("windowPane", null, { condition: isAfterCarryIn })
+    scene.spot("mieszkanieNr4", null)
+    scene.spot("mieszkanieNr5", null)
+    scene.spot("doorNo6", null, { condition: isBefore })
+    scene.spot("flatNo6", null, { condition: isBefore })
+    scene.addInteraction(
+        2.5,
+        5.3,
+        0.85,
+        () => (
+            State.flags.stageInBlockG
+                ? Texts.wardrobeOnLanding.stairwellLabels.flatNo6
+                : Texts.wardrobeOnLanding.stairwellLabels.enterFirst
+        ),
+        () => goToScene("houseMove", "prg", "door"),
+        { range: 1.8, condition: isAfterCarryIn, priority: 1 }
+    )
+    scene.spot("kartonIKwiatek", null)
+}
+
+/// Things on the stairwell: lobby, flat doors, and higher up furniture you can't get through.
+Cabinet.junk = (scene, geometry, putUp) => {
+    let paperNote = (x, y, z, width, height, whichSide, number) => wallPicture(
+        geometry,
+        x,
+        y,
+        z,
+        width,
+        height,
+        whichSide,
+        "sf_kart",
+        front2(number)
+    )
+    let isBefore = () => Cabinet.setting() < 8
+    let isAfterCarryIn = () => Cabinet.setting() >= 8
+    furnishLobbyG(scene, geometry, putUp, paperNote, isAfterCarryIn)
+    furnishGroundFloorG(scene, geometry, paperNote)
+    furnishFirstFloorG(scene, geometry, putUp, isBefore, isAfterCarryIn)
+    blockStairsWithFurniture(scene, geometry, putUp)
+}
+/// The block G stairwell with the stuck wardrobe.
+scene("stairwellG", (scene, geometry) => {
+    geometry.fineness = 0.9
+    scene.ambientStrength = 0.5
+    scene.core = [0.6, 1.3]
+    scene.tint = [1.1, 1.05, 0.96]
+    scene.lampBrightness = 1
+    scene.time = 50
+    scene.beams = 0
+    let putUp = placer(geometry)
+    Cabinet.lightList(scene, geometry)
+    Cabinet.junk(scene, geometry, putUp)
+    Cabinet.people(scene)
+    Cabinet.herring(scene)
+    geometry.solid(1.4, 3.9, 2.6, 4.6, 2, 6)
+    scene.obstacleOnStairs = geometry.obstacles[geometry.obstacles.length - 1]
+    geometry.solid(0, 4.42, 2.6, 5.8, 2.5, 5.4)
+    scene.obstacleOnLanding = geometry.obstacles[geometry.obstacles.length - 1]
+    geometry.solid(0, 2.6, 1.2, 4.5, 2.7, 5.4)
+    scene.obstacleUnderStairs = geometry.obstacles[geometry.obstacles.length - 1]
+    geometry.solid(0, 0, 1.32, 0.68, 4.1, 6.3)
+    scene.obstacleUpstairs = geometry.obstacles[geometry.obstacles.length - 1]
+    Cabinet.onlyWhenVisible(scene)
+    shadowUnderThing(scene)
+    scene.sceneStep = (dt) => Cabinet.stairwell(scene, dt)
+})
+
+// ---------- who got stuck ----------
+/// Characters get a spot every frame, so the talk point (interaction) has to follow them.
+Cabinet.herring = (scene) => {
+    for person in scene.characters {
+        let interaction = scene.items.find((someOne) => someOne.character == person)
+        if not interaction { continue }
+        let heightAbovePerson = interaction.y + 40
+        for [k, reading] in [
+            ["x", () => person.x],
+            ["z", () => person.z],
+            ["y", () => person.y + heightAbovePerson - (person.pose == "sits" ? 0.38 : 0)]
+        ] {
+            Object.defineProperty(interaction, k, { get: reading })
+        }
+    }
+}
+
+/// Things in the scene can be examined only when the ceiling or a wall doesn't hide them.
+Cabinet.onlyWhenVisible = (scene) => hideBehindWalls(
+    scene,
+    scene.items.filter((interaction) => not interaction.character)
+)
+
+/// The wardrobe in two versions: closed and ajar.
+function placeDorotkaWardrobe(scene, stage, setting) {
+    for halfOpen in [0, 1] {
+        scene.propItem(
+            (geometry) => Cabinet.wardrobe(geometry, halfOpen),
+            {
+                large: 1,
+                condition: () => stage() == 0 and (not not Cabinet.ajarWardrobe) == (not not halfOpen),
+                refresh: (wardrobe) => Object.assign(
+                    wardrobe,
+                    Cabinet.position or Cabinet.positions[setting()]
+                ),
+            }
+        )
+    }
+}
+
+/// A bucket with a carp in a neighbour's hand; every so often the carp moves and the bucket sways.
+function placeCarpBucket(scene, isHouseMove, manWithBucket) {
+    scene.propItem(model("carpW"), {
+        refresh: (bucket) => {
+            carries(manWithBucket, bucket, 0.3, 0.28, 0.06, 0, [[0, 0.46, 0], null])
+            bucket.rz = Math.sin(Game.time * 7) * Math.max(0, Math.sin(Game.time * 0.9)) * 0.06
+        },
+        condition: isHouseMove,
+    })
+}
+
+/// A pot in a neighbour's hands, steam above it.
+function placeBorschtPot(scene, isHouseMove, isHouseMoveOrEnd, ladyWithBorscht) {
+    scene.propItem(model("pot"), {
+        condition: isHouseMoveOrEnd,
+        refresh: (pot) => {
+            carries(ladyWithBorscht, pot, 0, 0.98, 0.32, 0, Cabinet.POT_HANDLES)
+            pot.y += Math.sin(Game.time * 1.7) * 0.006
+            Object.assign(steam, { x: pot.x, y: pot.y + 0.3 + Math.sin(Game.time * 2) * 0.03, z: pot.z })
+        },
+    })
+    scene.halo(0, -40, 0, 0.3, [0.06, 0.06, 0.065], isHouseMove)
+    let steam = scene.halos[scene.halos.length - 1]
+}
+
+/// StarMan's sack stands on the landing, and after the wardrobe is carried in it moves onto the stairs.
+function placeStarManSack(scene, setting, isHouseMoveOrEnd) {
+    scene.propItem(model("placeStarManSack"), {
+        refresh: (sack) => Object.assign(
+            sack,
+            setting() < 8
+                ? { x: 0.34, y: 2.8, z: 5.5 }
+                : { x: 0.33, y: Cabinet.upperFlightHeight(3.42), z: 3.42 }
+        ),
+        condition: isHouseMoveOrEnd,
+    })
+}
+
+/// From below you can squeeze under the wardrobe, from above you can conduct.
+function addPassagesUnderWardrobe(scene, setting) {
+    let isUpstairs = () => (
+        (Game.player.z < 4.4 and Game.player.y > 2.9 and Game.player.x < 1.3) or Game.player.y > 3.6
+    )
+    scene.addInteraction(
+        1.95,
+        3.55,
+        3.95,
+        () => (
+            State.flags.passedUnderWardrobe
+                ? Texts.wardrobeOnLanding.peopleOnStairwell.underWardrobeUp
+                : Texts.wardrobeOnLanding.peopleOnStairwell.wardrobe
+        ),
+        () => Cabinet.requestedOne(scene),
+        { range: 1.7, priority: 1, condition: () => setting() < 8 and not isUpstairs() and not Cabinet.on }
+    )
+    let conducting = scene.addInteraction(
+        0.8,
+        4,
+        4.4,
+        Texts.wardrobeOnLanding.peopleOnStairwell.toConduct,
+        () => Cabinet.conduct(scene),
+        {
+            range: 2.3,
+            priority: 1,
+            condition: () => setting() < 8 and isUpstairs() and not not State.flags.passedUnderWardrobe,
+        }
+    )
+    Object.defineProperty(conducting, "y", { get: () => setting() == 7 ? 4.3 : 3.8 })
+    Object.defineProperty(conducting, "z", { get: () => setting() == 7 ? 2.9 : 4.4 })
+    scene.addInteraction(
+        1.16,
+        3.4,
+        4.2,
+        Texts.wardrobeOnLanding.peopleOnStairwell.downUnderWardrobe,
+        () => Cabinet.go(scene, 0),
+        {
+            range: 1.7,
+            condition: () => setting() < 7 and isUpstairs(),
+        }
+    )
+    scene.spot("barszczGora", null, { condition: () => setting() == 0 and not Cabinet.on })
+}
+
+/// The dog waits for a walk: fidgets by the door, then goes down after his master.
+function addPikus(scene, stage, setting, isHouseMoveOrEnd, dogWalker) {
+    let pikus = (
+        Cabinet.pikus = addAnimal(scene, "mutt", 0.95, 4.2, 1.0, 0, {
+            condition: isHouseMoveOrEnd,
+        })
+    )
+    animalVoice("stairwellG", "pikus", pikus, { barkPitch: 620 })
+    takeOnLeash(dogWalker, pikus, 1.3)
+    pikus.thought = (dt, person, dog) => {
+        let period = stage() == 3 ? 2 : setting() < 8 ? 0 : 1
+        let moment = Game.time
+        if period == 0 {
+            let circlingAngle = moment * 1.1
+            let isCircling = Math.sin(moment * 0.5) > 0.2
+            Object.assign(dog, {
+                x: 0.98 + Math.sin(circlingAngle) * (isCircling ? 0.16 : 0),
+                y: 4.2,
+                z: 1.02 + Math.cos(circlingAngle * 1.3) * (isCircling ? 0.1 : 0),
+                pose: isCircling ? "isWalking" : "sits",
+            })
+            dog.steer(isCircling ? Math.cos(circlingAngle) * 1.2 : 0.6, dt)
+        } else {
+            Object.assign(
+                dog,
+                period == 1
+                    ? { x: 0.62, y: 2.8, z: 5.05, yaw: PI, pose: "isWalking" }
+                    : { x: 1.9, y: 0, z: 4.55, yaw: -0.6, pose: "sits" }
+            )
+        }
+    }
+}
+
+/// Dorotka's Dad, Mum and Grandma, and StarMan, who got stuck together with them.
+function addDorotkaFamily(scene, addPerson, speaksInTurn, isHouseMove, isHouseMoveOrEnd) {
+    Cabinet.T = addPerson(
+        "sf_dad",
+        Texts.wardrobeOnLanding.peopleOnStairwell.dorotkaDad,
+        task () => {
+            wait for actOut(Talks.wardrobeOnLanding.talkWithDorotkaDad, {
+                wardrobeAlreadyIn: () => Cabinet.setting() >= 8,
+                requestToConduct: () => Cabinet.requestedOne(scene),
+            })
+        },
+        { condition: isHouseMove }
+    )
+    Cabinet.M = addPerson(
+        "sf_mum",
+        Texts.wardrobeOnLanding.peopleOnStairwell.dorotkaMum,
+        speaksInTurn(
+            Texts.wardrobeOnLanding.peopleOnStairwell.dorotkaMum,
+            Texts.wardrobeOnLanding.peopleOnStairwell.mumBeforeWardrobe,
+            Texts.wardrobeOnLanding.peopleOnStairwell.mumAfterCarryIn
+        ),
+        { condition: isHouseMove }
+    )
+    Cabinet.granny = addPerson(
+        "sf_grandma",
+        Texts.wardrobeOnLanding.peopleOnStairwell.grandmaWladzia,
+        speaksInTurn(
+            Texts.wardrobeOnLanding.peopleOnStairwell.grandmaWladzia,
+            Texts.wardrobeOnLanding.peopleOnStairwell.grandmaBeforeWardrobe,
+            Texts.wardrobeOnLanding.peopleOnStairwell.grandmaAfterCarryIn
+        ),
+        { condition: isHouseMove }
+    )
+    Cabinet.G = addPerson(
+        "santa",
+        Texts.wardrobeOnLanding.peopleOnStairwell.starMan,
+        speaksInTurn(
+            Texts.wardrobeOnLanding.peopleOnStairwell.starMan,
+            Texts.wardrobeOnLanding.peopleOnStairwell.starManBeforeWardrobe,
+            Texts.wardrobeOnLanding.peopleOnStairwell.starManAfterCarryIn,
+            Texts.wardrobeOnLanding.peopleOnStairwell.starManAtEnd
+        ),
+        { condition: isHouseMoveOrEnd }
+    )
+    Cabinet.G.options.brightness = 1.1
+}
+
+/// Dorotka's family and the neighbours who got stuck because of the wardrobe, together with what they hold.
+Cabinet.people = (scene) => {
+    let stage = () => State.flags.stageInBlockG or 0
+    let setting = Cabinet.setting
+    let addPerson = (appearance, firstName, activity, options = {}) => {
+        let person = scene.addCharacter(appearance, 0, -40, 0, 0, {
+            name: firstName,
+            action: activity,
+            ..options,
+        })
+        person.condition = options.condition
+        return person
+    }
+    /// The person spoken to says their lines in turn and round again, separately before the wardrobe is carried in, after it and at the very end.
+    let speaksInTurn = (speaker, linesBefore, linesAfter, linesAtEnd) => {
+        let number = 0
+        let previousPeriod = -1
+        return task () => {
+            let period = setting() < 8 ? 0 : State.flags.wardrobeCompleted ? 2 : 1
+            let dialogueLines =
+                [linesBefore, linesAfter or linesBefore, linesAtEnd or linesAfter or linesBefore][period]
+            if period != previousPeriod {
+                previousPeriod = period
+                number = 0
+            }
+            let line = dialogueLines[number]
+            number = (number + 1) % dialogueLines.length
+            if Array.isArray(line) {
+                wait for dialog(..line)
+            } else {
+                wait for say(speaker, line)
+            }
+        }
+    }
+    let isHouseMove = () => stage() == 0
+    let isHouseMoveOrEnd = () => stage() == 0 or stage() == 3
+    addDorotkaFamily(scene, addPerson, speaksInTurn, isHouseMove, isHouseMoveOrEnd)
+    let engineer = (
+        Cabinet.I = addPerson(
+            "sf_eng",
+            Texts.wardrobeOnLanding.peopleOnStairwell.mrEngineer,
+            speaksInTurn(
+                Texts.wardrobeOnLanding.peopleOnStairwell.mrEngineer,
+                Texts.wardrobeOnLanding.peopleOnStairwell.engineerBeforeWardrobe,
+                Texts.wardrobeOnLanding.peopleOnStairwell.engineerAfterCarryIn,
+                Texts.wardrobeOnLanding.peopleOnStairwell.engineerAtEnd
+            ),
+            { condition: isHouseMoveOrEnd }
+        )
+    )
+    let ladyWithBorscht = (
+        Cabinet.Z = addPerson(
+            "sf_borscht",
+            Texts.wardrobeOnLanding.peopleOnStairwell.ladyWithBorscht,
+            speaksInTurn(
+                Texts.wardrobeOnLanding.peopleOnStairwell.ladyWithBorscht,
+                Texts.wardrobeOnLanding.peopleOnStairwell.borschtBeforeWardrobe,
+                Texts.wardrobeOnLanding.peopleOnStairwell.borschtAfterCarryIn,
+                Texts.wardrobeOnLanding.peopleOnStairwell.borschtAtEnd
+            ),
+            { condition: isHouseMoveOrEnd }
+        )
+    )
+    let dogWalker = (
+        Cabinet.dogWalker = addPerson(
+            "sf_dog",
+            Texts.wardrobeOnLanding.peopleOnStairwell.dogWalker,
+            speaksInTurn(
+                Texts.wardrobeOnLanding.peopleOnStairwell.dogWalker,
+                Texts.wardrobeOnLanding.peopleOnStairwell.dogBeforeWardrobe,
+                Texts.wardrobeOnLanding.peopleOnStairwell.dogAfterCarryIn,
+                Texts.wardrobeOnLanding.peopleOnStairwell.dogAtEnd
+            ),
+            { condition: isHouseMoveOrEnd, leash: 1 }
+        )
+    )
+    let manWithBucket = (
+        Cabinet.manWithBucket = addPerson(
+            "sf_bucket",
+            Texts.wardrobeOnLanding.peopleOnStairwell.manWithBucket,
+            speaksInTurn(
+                Texts.wardrobeOnLanding.peopleOnStairwell.manWithBucket,
+                Texts.wardrobeOnLanding.peopleOnStairwell.carpBeforeWardrobe,
+                Texts.wardrobeOnLanding.peopleOnStairwell.carpAfterCarryIn
+            ),
+            { condition: isHouseMove }
+        )
+    )
+    placeCarpBucket(scene, isHouseMove, manWithBucket)
+    addPikus(scene, stage, setting, isHouseMoveOrEnd, dogWalker)
+    placeDorotkaWardrobe(scene, stage, setting)
+    placeBorschtPot(scene, isHouseMove, isHouseMoveOrEnd, ladyWithBorscht)
+    Cabinet.wanderingMug = scene.propItem(model("mug"), {
+        x: 0.8,
+        y: 4,
+        z: 4.6,
+        condition: () => setting() == 0 and not Cabinet.on and stage() == 0,
+    })
+    scene.propItem(model("gauge"), {
+        condition: isHouseMove,
+        refresh: (gauge) => {
+            carries(engineer, gauge, 0.22, 0.9, 0.34, 0, [[0, 0, 0], null])
+            gauge.rz = Math.sin(Game.time * 1.4) * 0.05
+        },
+    })
+    placeStarManSack(scene, setting, isHouseMoveOrEnd)
+    addPassagesUnderWardrobe(scene, setting)
+}

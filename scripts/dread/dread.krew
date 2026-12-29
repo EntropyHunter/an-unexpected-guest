@@ -1,0 +1,467 @@
+// Dread: incidents that last a few seconds and leave nothing behind. Each once per game, with a long break. Nothing here
+// punishes and nothing chases. Tomek always has some explanation for it, and the game doesn't correct him. An incident is
+// a generator in the Dread object: every frame it gets through yield the time that has passed.
+
+/// The crack of a bulb and a knock on the pole.
+function lampGoesOut(player, nx, nz, distanceTo) {
+    Incidents.dz(
+        player.x + nx * distanceTo,
+        5,
+        player.z + nz * distanceTo,
+        (moment, exit, sources) => {
+            sources.playBack("zarowka_trzask", moment, exit, 1, { tempo: 0.7 })
+            sources.playBack("stuk_metal", moment, exit, 0.35, { tempo: 0.6 })
+        },
+        70
+    )
+}
+
+/// Click, and the tube light buzzes again.
+function lampReturns(player, nx, nz) {
+    Incidents.dz(
+        player.x + nx * 12,
+        6,
+        player.z + nz * 12,
+        (moment, exit, sources) => {
+            sources.playBack("click", moment, exit, 1.2, { tempo: 0.5 })
+            sources.playBack("fluorescent_start", moment + 0.05, exit, 0.8)
+        },
+        60
+    )
+}
+
+/// The steps fade, the door creaks, the light clicks.
+function leavesBasement(doorX, doorZ) {
+    Incidents.dz(
+        doorX,
+        1,
+        doorZ,
+        (moment, exit, sources) => {
+            for i in 0..4 {
+                sources.playBack("step_earth", moment + i * 0.6, exit, 0.7 - i * 0.1, { tempo: 0.78 })
+            }
+            sources.playBack("skrzyp_metal", moment + 2.6, exit, 0.6, { tempo: 0.8 })
+            sources.playBack("click", moment + 3.2, exit, 0.8)
+        },
+        24
+    )
+}
+
+/// Second tracks: seventy-four centimetres to the side, a bit bigger.
+function drawSecondTracks(scene, player, lastTracks, footState) {
+    lastTracks.forEach(([x, z, angle]) => {
+        for offset in [0, 0.31] {
+            Tracks.footShape(
+                scene,
+                "me",
+                footState,
+                x + Math.cos(angle) * 0.74 - Math.sin(angle) * offset,
+                z + Math.sin(angle) * 0.74 + Math.cos(angle) * offset,
+                angle,
+                player.y,
+                "bootShape",
+                1.06
+            )
+        }
+    })
+}
+
+/// Dread incidents and their state. Fields attached separately: scene – the last scene, lampBrightness – brightness of the basement lamps
+/// before the incident, ringingBooth – the booth that is ringing now. In the State.dread save: l – what has happened, t – when.
+const Dread = {
+    /// Time since the last check whether to start something (once a second).
+    time: 0,
+    /// The ongoing incident or nothing.
+    z: null,
+    /// For the graphics: beyond which line the lamps have already gone out [direction x, direction z, distance, edge softness].
+    fading: null,
+    /// Tomek's last thirty steps [x, z, angle, whether snow].
+    trace: [],
+    function wasThere(title) {
+        return State.dread and State.dread.l.includes(title)
+    },
+    /// Whether an incident may start: it hasn't happened yet, nothing else is going on, and eighty seconds have passed
+    /// since the previous one.
+    function maybe(title) {
+        let saved = State.dread or (State.dread = { l: [], t: -60 })
+        return (
+            not self.z and
+            not glimpse and
+            not saved.l.includes(title) and
+            not Game.lock and
+            not Game.menu and
+            not Game.camera and
+            (State.time or 0) > 100 and
+            State.time - saved.t > 80
+        )
+    },
+    /// Records that the incident has happened. Also pushes back the illusions for a while.
+    function recordUse(title) {
+        let saved = State.dread or (State.dread = { l: [], t: 0 })
+        if not saved.l.includes(title) { saved.l.push(title) }
+        saved.t = State.time or 0
+        if State.hallucinations { State.hallucinations.t = Math.max(State.hallucinations.t, saved.t - 40) }
+    },
+    /// Every frame hands the graphics the dying lamps and the weaker power.
+    function image(surroundings) {
+        if Game.menu { return }
+        if self.fading { surroundings.fading = self.fading }
+        if Director.electricity <
+            1 {
+            surroundings.lampsTint = surroundings.lampsTint.map(
+                (component) => component * Director.electricity
+            )
+        }
+    },
+    /// Whether the last thirteen steps were on snow.
+    function trackOk() {
+        let lastTracks = self.trace.slice(-13)
+        return lastTracks.length > 12 and lastTracks.every(([_pomin, _pomin2, _pomin3, onSnow]) => onSnow)
+    },
+    /// On a scene change leaves the light as it was.
+    function clearAll() {
+        self.z = null
+        self.fading = null
+        self.ringingBooth = null
+        let scene = self.scene
+        if self.lampBrightness != none and scene {
+            scene.lampBrightness = self.lampBrightness
+        }
+        self.lampBrightness = none
+    },
+    /// A point behind Tomek's back.
+    pointBehind: (distanceTo) => [
+        Game.player.x - Math.sin(Game.player.yaw) * distanceTo,
+        Game.player.z + Math.cos(Game.player.yaw) * distanceTo
+    ],
+
+    // ---------- the lamps go out one by one, towards me ----------
+    /// The lamps go out from the farthest to the nearest, and at the end someone whispers my name behind my back.
+    generator lamps() {
+        let player = Game.player
+        let nx = Math.sin(player.yaw)
+        let nz = -Math.cos(player.yaw)
+        let y = player.y
+        let distanceTo = 58
+        let fading = (self.fading = [nx, nz, 0, 3])
+        let positionAlong = () => player.x * nx + player.z * nz
+        fading[2] = positionAlong() + distanceTo
+        Breath.fear = 0.4
+        while distanceTo > 7 {
+            lampGoesOut(player, nx, nz, distanceTo)
+            distanceTo -= 9.5
+            fading[2] = Math.min(fading[2], positionAlong() + distanceTo)
+            Breath.fear = Math.max(Breath.fear, 0.9 - distanceTo / 90)
+            let time = 0
+            let intermission = 0.55 + distanceTo / 90
+            while time < intermission { time += yield }
+        }
+        let time = 0
+        let hasWhispered = 0
+        Breath.fear = 0.95
+        while time < 5 {
+            time += yield
+            if time > 2.8 and not hasWhispered {
+                hasWhispered = 1
+                let [x, z] = self.pointBehind(1.6)
+                Incidents.dz(
+                    x,
+                    y + 1.3,
+                    z,
+                    (moment, exit, sources) => sources.playBack("szept_imie", moment, exit, 0.5),
+                    9
+                )
+            }
+        }
+        lampReturns(player, nx, nz)
+        self.fading = null
+        time = 0
+        while time < 1.2 { time += yield }
+        if not Game.lock { subtitle(Texts.dread.lamps.thought, 5) }
+    },
+    // ---------- extra tracks ----------
+    /// Next to Tomek's tracks a second set appears. The thought comes when he looks at them.
+    generator tracks() {
+        let scene = Game.scene
+        let player = Game.player
+        let lastTracks = self.trace.slice(-13)
+        if not self.trackOk() { return 0 }
+        Breath.fear = 0.25
+        let footState = {}
+        drawSecondTracks(scene, player, lastTracks, footState)
+        let time = 0
+        let watchingFor = 0
+        let secondToLast = lastTracks[lastTracks.length - 2]
+        while time < 45 and watchingFor < 0.55 {
+            let elapsed = yield
+            time += elapsed
+            if distance(player.x - secondToLast[0], player.z - secondToLast[1]) < 9 and
+                angleTo(lastTracks[4][0], lastTracks[4][1]) < 0.7 and
+                player.pitch < 0.2 {
+                watchingFor += elapsed
+            }
+            if distance(player.x - secondToLast[0], player.z - secondToLast[1]) > 26 { break }
+        }
+        if watchingFor >= 0.55 {
+            Breath.fear = 0.8
+            subtitle(Texts.dread.tracks.thought, 5.5)
+        }
+    },
+    // ---------- basement: someone stands behind the door and listens ----------
+    /// In the basement someone stands in the doorway and listens. The quieter Tomek stands, the sooner they leave.
+    generator silence() {
+        let scene = Game.scene
+        let player = Game.player
+        let doorX = 0.8
+        let doorZ = 1
+        self.lampBrightness = scene.lampBrightness
+        scene.lampBrightness = 0.16
+        Incidents.dz(
+            player.x,
+            1.8,
+            player.z,
+            (moment, exit, sources) => sources.playBack("zarowka_trzask", moment, exit, 0.8),
+            10
+        )
+        Breath.fear = 0.7
+        let time = 0
+        while time < 1.2 { time += yield }
+        Incidents.dz(
+            doorX,
+            1,
+            doorZ,
+            (moment, exit, sources) => {
+                sources.playBack("skrzyp_metal", moment, exit, 0.8, { tempo: 0.7 })
+                for i in 0..4 {
+                    sources.playBack("step_earth", moment + 1.2 + i * 0.75, exit, 0.9, { tempo: 0.78 })
+                }
+            },
+            26
+        )
+        subtitle(forTouch ? Texts.dread.silence.forTouch : Texts.dread.silence.onKeyboard, 5)
+        time = 0
+        let quiet = 0
+        let motion = 0
+        let silenceAmount = 6
+        Breath.fear = 0.9
+        while time < 22 and quiet < silenceAmount {
+            let elapsed = yield
+            time += elapsed
+            Breath.fear = Math.max(Breath.fear, 0.8)
+            if time < 4 { continue }
+            if Breath.isHeld and Breath.speed < 2.2 {
+                quiet += elapsed * 1.5
+            } else {
+                quiet += elapsed * 0.4
+                if Breath.speed > 2.4 and motion < 1 {
+                    motion = 1
+                    silenceAmount += 2
+                    Incidents.dz(
+                        lerp(doorX, player.x, 0.4),
+                        1,
+                        lerp(doorZ, player.z, 0.4),
+                        (moment, exit, sources) => {
+                            sources.playBack("step_earth", moment, exit, 1, { tempo: 0.74 })
+                            sources.playBack("breath_stranger", moment + 0.8, exit, 0.8)
+                        },
+                        22
+                    )
+                }
+            }
+        }
+        leavesBasement(doorX, doorZ)
+        time = 0
+        while time < 3.3 { time += yield }
+        scene.lampBrightness = self.lampBrightness
+        self.lampBrightness = none
+        time = 0
+        while time < 1.4 { time += yield }
+        if not Game.lock { subtitle(Texts.dread.silence.allOver, 5) }
+    },
+    // ---------- the booth rings as I pass it ----------
+    /// The phone in the booth rings until Tomek answers, walks away or forty seconds pass.
+    generator booth() {
+        let scene = Game.scene
+        let player = Game.player
+        let booth = scene.items.find((i) => i.action and i.boothThatRings)
+        if not booth { return 0 }
+        let time = 0
+        let untilRing = 0
+        self.ringingBooth = booth
+        while time < 40 and self.ringingBooth {
+            let elapsed = yield
+            time += elapsed
+            untilRing -= elapsed
+            if untilRing <= 0 {
+                untilRing = 3.6
+                Incidents.dz(
+                    booth.x,
+                    1.6,
+                    booth.z,
+                    (moment, exit, sources) => {
+                        sources.playBack("telefon_dzwon", moment, exit, 0.8, { tempo: 0.93 })
+                    },
+                    46
+                )
+            }
+            let distanceTo = distance(player.x - booth.x, player.z - booth.z)
+            if distanceTo < 7 { Breath.fear = Math.max(Breath.fear, 0.4) }
+            if distanceTo > 42 { break }
+        }
+        self.ringingBooth = null
+    },
+    /// Tomek picks up the receiver in the booth.
+    task answer() {
+        wait for actOut(Talks.dread.silentCall, {
+            stopsRinging: () => {
+                self.ringingBooth = null
+            },
+            breathingHeard: task () => {
+                try {
+                    Sound.click()
+                    if Sound.on { play("breath_stranger", 0.35) }
+                    wait 2.2
+                } finally {
+                    Game.lock -= 1
+                }
+            },
+        })
+    },
+
+    /// A place-dependent incident: for now only the booth before midnight. The rest, when and what, is decided by the director
+    /// (Director).
+    function fromSpot() {
+        let scene = Game.scene
+        let player = Game.player
+        if scene.id != "north" or
+            State.stage != 2.5 or
+            not self.maybe("booth") or
+            not Director.freeOnes() { return null }
+        let booth = scene.items.find((i) => i.boothThatRings)
+        let distanceTo = booth ? distance(player.x - booth.x, player.z - booth.z) : 99
+        return distanceTo < 26 and distanceTo > 9 ? "booth" : null
+    },
+    /// Every frame: remembers the tracks on the snow and runs the ongoing incident.
+    function step(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        if self.scene != scene {
+            self.clearAll()
+            self.scene = scene
+            self.trace = []
+            self.afterEntering(scene)
+        }
+        if Game.paused { return }
+        if scene.isOutdoors {
+            let last = self.trace[self.trace.length - 1]
+            if not last or distance(last[0] - player.x, last[1] - player.z) > 0.62 {
+                self.trace.push([
+                    player.x,
+                    player.z,
+                    last ? Math.atan2(player.x - last[0], -(player.z - last[1])) : player.yaw,
+                    Game.surface == "snow" or Game.surface == "packed"
+                ])
+                if self.trace.length > 30 { self.trace.shift() }
+            }
+        }
+        if self.z {
+            let result = self.z.next(dt)
+            if result.done {
+                self.z = null
+                self.fading = null
+            }
+            return
+        }
+        self.time += dt
+        if self.time < 1 { return }
+        self.time = 0
+        if Game.lock or FearAttack.lasts or Math.random() > 0.3 { return }
+        let title = self.fromSpot()
+        if title { self.launch(title) }
+    },
+    /// Starts the incident with this name, unless it backs out at once.
+    function launch(title) {
+        if self.z { return }
+        let course = self[title]()
+        let firstStep = course.next(0)
+        if firstStep.done { return }
+        self.recordUse(title)
+        self.z = course
+    },
+    /// Corridors whose end recedes, each once per game: os and facing are the direction, od – from how far, max – how many times
+    /// longer.
+    function afterEntering(scene) {
+        if scene.id == "basement" and State.stage >= 1 {
+            Breath.lengthenCorridor({
+                os: "z",
+                facing: -1,
+                escapeEnd: 0.3,
+                from: 9,
+                once: "basement",
+                max: 2.3,
+                exitGap: 2,
+                condition: () => Game.player.x < 1.7 and not not self.z,
+            })
+        }
+        if scene.id == "highRise" {
+            Breath.lengthenCorridor({
+                os: "x",
+                facing: 1,
+                escapeEnd: 41.4,
+                from: 8,
+                once: "wiez",
+                max: 2.1,
+                exitGap: 2,
+                condition: () => Game.player.x > 33 and not not State.flags.viewFromHighRise,
+            })
+        }
+        if scene.id == "yard" and State.stage == 2.5 {
+            Breath.lengthenCorridor({
+                os: "z",
+                facing: -1,
+                escapeEnd: -5,
+                from: 12,
+                once: "clearance",
+                max: 1.9,
+                exitGap: 2,
+                condition: () => Game.player.x > 43 and Game.player.x < 57 and Game.player.z < 8,
+            })
+        }
+        if scene.id == "north" and State.stage == 2.5 and (State.chapter or 1) >= 2 {
+            Breath.lengthenCorridor({
+                os: "z",
+                facing: 1,
+                escapeEnd: -11.5,
+                from: 22,
+                once: "wiadukt",
+                max: 2.2,
+                exitGap: 2.4,
+                always: 1,
+                condition: () => Game.player.x > 42 and Game.player.x < 58,
+            })
+        }
+    },
+}
+/// Places where second tracks may appear. Before midnight also the booth that rings.
+for sceneId in ["yard", "north", "railStation"] {
+    if SceneList[sceneId] {
+        appendToScene(sceneId, (scene) => {
+            scene.mayAddTracks = 1
+            if sceneId == "north" {
+                let booth = scene.items.find(
+                    (i) => regex(r"budk|telefon", "i").test(typeof(i.label) == "string" ? i.label : "")
+                )
+                if booth {
+                    booth.boothThatRings = 1
+                    wrap booth.action() {
+                        return Dread.ringingBooth ? Dread.answer() : next()
+                    }
+                }
+            }
+        })
+    }
+}
+wrap story(dt) {
+    next(dt)
+    Dread.step(dt)
+}

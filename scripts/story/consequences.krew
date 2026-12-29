@@ -1,0 +1,612 @@
+// The estate remembers. A small thing done at noon comes back in the evening, at night or only the next morning, and nobody says it is for that.
+// Gloves for the snowman, crumbs for the crow, a key handed under the maluch, sand on the slides, a snowball at someone's pane and what
+//    was said to mum afterwards. At the end, in the summary, there is “What came of what”.
+// Shortened names of consequences in the game save (State.flags.deedConsequences): bal = the snowman got gloves, rek = what Tomek
+// told mum about them (1 snowman, 2 lost), rekM = taken off the door handle, klam = steps behind the door, zimno = hands freeze,
+// szyba = what he said about the snowball (1 lied, 2 confessed), sniezka = returned at night, wr = the crow got the crust,
+// wrZ = Tomek ate it himself, guz = button from the crow, kol = the carolers came, mal = the maluch drove through, upadek = someone sat down
+// on the ice, pl_… = news already told.
+const Effects = {
+    snowmanSpot: [5.2, 23.6],
+    crowSpot: [7.6, 18.6],
+    /// Whether it is already remembered.
+    function isRemembered(id) {
+        return not not (State.flags.deedConsequences or (State.flags.deedConsequences = {}))[id]
+    },
+    /// Remembers a consequence and saves the game.
+    function remember(id, value = 1) {
+        (State.flags.deedConsequences or (State.flags.deedConsequences = {}))[id] = value
+        save()
+    },
+    remembers: (id) => (State.flags.deedConsequences or {})[id] or 0,
+
+    // ---------- news items: someone already knows where I have been ----------
+    // “ps2” is not a flag, just at least two sanded slides
+
+    newsItems: {
+        mum: [
+            ["hostelCompleted", () => Texts.consequences.newsItems.mumOnHotel],
+            ["wardrobeCompleted", () => Texts.consequences.newsItems.mumOnWardrobe],
+            ["siteCompleted", () => Texts.consequences.newsItems.mumOnSite],
+            ["cinemaCompleted", () => Texts.consequences.newsItems.mumOnCinema],
+            ["schoolCompleted", () => Texts.consequences.newsItems.mumOnSchool]
+        ],
+        mietek: [
+            ["radioCompleted", () => Texts.consequences.newsItems.mietekOnRadio],
+            ["wardrobeCompleted", () => Texts.consequences.newsItems.mietekOnWardrobe],
+            ["ps2", () => Texts.consequences.newsItems.mietekOnSand]
+        ],
+    },
+    function wasThere(flagName) {
+        return flagName == "ps2" ? (State.flags.sandingTheIce or 0) >= 2 : not not State.flags[flagName]
+    },
+    /// Mum or mr Mietek says one new piece of news about where Tomek has been.
+    task tellNews(whoSpeaks) {
+        let newsItem = self.newsItems[whoSpeaks].find(
+            (entry) => self.wasThere(entry[0]) and not self.isRemembered("pl_" + whoSpeaks + entry[0])
+        )
+        if not newsItem { return }
+        self.remember("pl_" + whoSpeaks + newsItem[0])
+        wait for dialog(..newsItem[1]())
+    },
+    /// Mum asks about the gloves and the pane. What I say stays.
+    task mumAsks() {
+        let flags = State.flags
+        if self.remembers("ball") == 1 and not self.remembers("rek") {
+            wait for actOut(Talks.consequences.mumAsks.whereGloves)
+            let reply = wait for ask(Talks.consequences.mumAsks.answerAboutGloves)
+            self.remember("rek", reply + 1)
+            if reply == 0 {
+                wait for actOut(Talks.consequences.mumAsks.snowmanHadSticks)
+            } else {
+                wait for actOut(Talks.consequences.mumAsks.lostGloves)
+            }
+            return 1
+        }
+        if flags.hitWindowWithSnowball and not self.remembers("glassPane") {
+            wait for actOut(Talks.consequences.mumAsks.neighborHasComplained)
+            let reply = wait for ask(Talks.consequences.mumAsks.answerAboutSnowball)
+            self.remember("glassPane", reply + 1)
+            if reply == 0 {
+                wait for actOut(Talks.consequences.mumAsks.liedAboutSnowball)
+            } else {
+                wait for actOut(Talks.consequences.mumAsks.iConfessed)
+            }
+            return 1
+        }
+    },
+
+    // ---------- snowman ----------
+
+    task snowman() {
+        let stage = State.stage
+        wait for actOut(Talks.consequences.snowman, {
+            hasGloves: () => self.remembers("ball"),
+            lookAtSnowman: () => say(
+                "",
+                stage < 2.5
+                    ? Texts.consequences.snowman.atNoon[Sound.rng("skb", 2)]
+                    : stage < 4
+                        ? Texts.consequences.snowman.inAfternoon
+                        : Texts.consequences.snowman.inTheDark
+            ),
+            returnGloves: () => {
+                self.remember("ball")
+            },
+            isSoundPlaying: () => Sound.on,
+        })
+    },
+    // ---------- crow ----------
+
+    task crow(later) {
+        wait for actOut(Talks.consequences.crow, {
+            isEvening: () => later,
+            isFed: () => self.remembers("wr"),
+            didIEatIt: () => self.remembers("wrZ"),
+            crowGetsCrust: () => {
+                self.remember("wr")
+                self.pecking = 3
+            },
+            isSoundPlaying: () => Sound.on,
+            eatCrust: () => {
+                self.remember("wrZ")
+            },
+        })
+    },
+
+    // ---------- at the table and at night ----------
+
+    task carolers() {
+        let flags = State.flags
+        self.remember("kol")
+        Game.lock += 1
+        try {
+            Incidents.dz(
+                1.9,
+                -4,
+                11,
+                (time, exit, instruments) => instruments.choir(
+                    time,
+                    exit,
+                    SoundSources.NIGHT_SILENCE.slice(0, flags.gaveToCarolers ? 12 : 6),
+                    0.46,
+                    64,
+                    1.1,
+                    [0, 0, 1]
+                ),
+                40
+            )
+            wait for actOut(Talks.consequences.carolersUnderWindow.singingFromBelow)
+        } finally {
+            Game.lock -= 1
+        }
+        save()
+    },
+    task gloves() {
+        wait for actOut(Talks.consequences.glovesOnHandle, {
+            isAlreadyCollected: () => self.remembers("rekM"),
+            takeOffHandle: task () => {
+                wait for actOut(Talks.consequences.returnedGloves.firstLook, {
+                    didILieAboutLoss: self.remembers("rek") == 2,
+                    didITellAboutSnowman: self.remembers("rek") == 1,
+                })
+                self.remember("rekM")
+            },
+        })
+    },
+    task buttonKnob() {
+        wait for actOut(Talks.consequences.buttonFromCrow, {
+            hasButton: () => self.remembers("guz"),
+            takeButton: () => {
+                self.remember("guz")
+            },
+        })
+    },
+    /// On Christmas Day the uncle says how he got there; returns a list of lines.
+    function janek() {
+        let flags = State.flags
+        let slideCount = Sand.ICE_SLIDES.filter((_, i) => not flags["ps_s" + i]).length
+        return [
+            Texts.consequences.howJanekArrived.dadOnTrain,
+            Texts.consequences.howJanekArrived.janekOnTrain,
+            ..flags.mentionedThirteen
+                ? Texts.consequences.howJanekArrived.maluchGaveLift
+                : Texts.consequences.howJanekArrived.wentOnFoot,
+            ..(flags.sandingTheIce or 0) >= 2
+                ? Texts.consequences.howJanekArrived.sandAtStairwell
+                : [
+                    [
+                        "",
+                        insert(Texts.consequences.howJanekArrived.wetKnee, {
+                            x:
+                                slideCount == 1
+                                    ? Texts.consequences.howJanekArrived.oneSlide
+                                    : insert(Texts.consequences.howJanekArrived.severalSlides, {
+                                        x: slideCount == 2 ? "dwie" : "trzy",
+                                    }),
+                        })
+                    ]
+                ],
+            ..self.remembers("ball") ? Texts.consequences.howJanekArrived.snowmanByEntrance : []
+        ]
+    },
+    /// The “What came of what” rows for the end credits: pairs [deed, consequence].
+    function tally() {
+        let flags = State.flags
+        let exists = (consequence) => self.remembers(consequence)
+        let rows = []
+        if exists("ball") { rows.push(Texts.consequences.whatLedToWhat.gloves) }
+        if exists("wr") {
+            rows.push([
+                Texts.consequences.whatLedToWhat.crust,
+                exists("guz")
+                    ? Texts.consequences.whatLedToWhat.crustButton
+                    : Texts.consequences.whatLedToWhat.crustSomethingOnSill
+            ])
+        }
+        if flags.mentionedThirteen {
+            rows.push([
+                Texts.consequences.whatLedToWhat.thirteen,
+                flags.janekArrived
+                    ? Texts.consequences.whatLedToWhat.thirteenGaveLift
+                    : Texts.consequences.whatLedToWhat.thirteenWasLit
+            ])
+        }
+        if flags.gaveToCarolers { rows.push(Texts.consequences.whatLedToWhat.carol) }
+        if (flags.sandingTheIce or 0) >= 2 { rows.push(Texts.consequences.whatLedToWhat.sand) }
+        if exists("snowball") or exists("glassPane") == 2 {
+            rows.push([
+                Texts.consequences.whatLedToWhat.snowball,
+                exists("snowball")
+                    ? Texts.consequences.whatLedToWhat.snowballReturned
+                    : Texts.consequences.whatLedToWhat.snowballAdmitted
+            ])
+        }
+        if flags.invitedMietek { rows.push(Texts.consequences.whatLedToWhat.fourthPlate) }
+        return rows
+    },
+}
+if VOICE_PITCH { VOICE_PITCH["Głos z dołu"] = 330 }
+texture("sk_plama")
+
+// ---------- yard ----------
+
+appendToScene("yard", (scene) => {
+    let [snowmanX, snowmanZ] = Effects.snowmanSpot
+    let [crowX, crowZ] = Effects.crowSpot
+    let byDay = () => State.stage >= 1 and State.stage < 6
+    scene.items = scene.items.filter(
+        (thing) => thing.label != "Bałwan" or distance(thing.x - snowmanX, thing.z - snowmanZ) > 2
+    )
+    scene.addInteraction(
+        snowmanX,
+        1,
+        snowmanZ,
+        Texts.consequences.yard.snowman,
+        () => Effects.snowman(),
+        {
+            range: 1.7,
+            condition: () => State.stage < 6,
+        }
+    )
+    scene.propItem(model("consequences"), {
+        x: snowmanX,
+        y: 0,
+        z: snowmanZ,
+        condition: () => byDay() and Effects.remembers("ball"),
+        refresh: (gloves) => {
+            gloves.ry = State.stage >= 2.5 ? Math.atan2(-(12 - snowmanZ), -snowmanX) : 0
+        },
+    })
+    scene.propItem(model("crowSolids"), {
+        x: crowX,
+        z: crowZ,
+        condition: () => State.stage >= 1 and State.stage < 2.5,
+        refresh: (bird) => {
+            Effects.pecking = Math.max(0, (Effects.pecking or 0) - 0.016)
+            let gameMoment = Game.time
+            let cyclePart = (gameMoment * 0.21) % 1
+            bird.y =
+                Snowdrifts.depth(bird.x, bird.z, scene) +
+                (cyclePart < 0.12 ? Math.abs(Math.sin(cyclePart * 78)) * 0.05 : 0)
+            if cyclePart < 0.12 {
+                let freshTurn = Math.sin(Math.floor(gameMoment * 0.21) * 2.4) * 2.6
+                bird.ry += (freshTurn - bird.ry) * 0.06
+            }
+            bird.rx = Effects.pecking > 0 or gameMoment % 5 < 0.7 ? 0.5 + Math.sin(gameMoment * 16) * 0.3 : 0
+        },
+    })
+    scene.addInteraction(
+        crowX,
+        0.3,
+        crowZ,
+        Texts.consequences.yard.crow,
+        () => Effects.crow(0),
+        {
+            range: 2,
+            condition: () => State.stage >= 1 and State.stage < 2.5,
+        }
+    )
+    let crowReturned = () => State.stage >= 2.5 and State.stage < 6 and Effects.remembers("wr")
+    scene.propItem(model("crowSolids"), {
+        x: -5.1,
+        y: 0.47,
+        z: 17.62,
+        ry: 2.6,
+        condition: crowReturned,
+        refresh: (bird) => {
+            bird.rx = Game.time % 7 < 0.4 ? 0.4 : 0
+        },
+    })
+    scene.spot(
+        "taSamaWrona",
+        () => Effects.crow(1),
+        {
+            range: 1.6,
+            condition: crowReturned,
+        }
+    )
+})
+// ---------- home ----------
+
+appendToScene("house", (scene) => {
+    let returnedAtNight = () => State.stage >= 6 and Effects.remembers("ball")
+    scene.propItem(model(
+        "consequences-2"
+    ), { x: 7.46, y: 1.06, z: 1.96, condition: () => returnedAtNight() and not Effects.remembers("rekM") })
+    scene.spot(
+        "cosNaKlamce",
+        () => Effects.gloves(),
+        {
+            range: 1.5,
+            condition: () => returnedAtNight() and not Effects.remembers("rekM"),
+        }
+    )
+    scene.propItem(model("consequences-3"), {
+        x: 1.92,
+        y: 1.72,
+        z: 7.08,
+        ry: PI,
+        condition: () => State.stage >= 6 and Effects.remembers("snowball"),
+    })
+    scene.spot("glassPane", null, { condition: () => State.stage >= 6 and Effects.remembers("snowball") })
+    scene.propItem(model("consequences-4"), {
+        x: 1.45,
+        y: 0.93,
+        z: 7.0,
+        condition: () => State.stage >= 7 and Effects.remembers("wr"),
+    })
+    scene.spot(
+        "cosNaParapecie",
+        () => Effects.buttonKnob(),
+        {
+            range: 1.4,
+            condition: () => State.stage >= 7 and Effects.remembers("wr"),
+        }
+    )
+})
+
+// ---------- the maluch on three bolts ----------
+
+SCENES.threeBolts = {
+    group: "car",
+    stages: [3, 4],
+    /// The maluch drives up, stops by Tomek, and after a moment drives on.
+    generator course(scene) {
+        let maluch = scene.thing(
+            "malZ",
+            (geometry) => car(geometry, "maluch", { paintwork: [0.86, 0.72, 0.3], snow: 0 })
+        )
+        let headlights = [0, 1].map(() => scene.halo([0.95, 0.85, 0.55], 1.1, 1))
+        let player = Game.player
+        let busStop = clamp(player.x + 1, -8, 14)
+        let x = -44
+        let hold = 0
+        let untilKnock = 0
+        let said = 0
+        maluch.ry = PI / 2
+        let placeMaluch = () => {
+            let moment = Game.time
+            Object.assign(maluch, {
+                x,
+                y: Math.abs(Math.sin(moment * 23)) * 0.012,
+                z: 9.8,
+                rz: Math.sin(moment * 19) * 0.008,
+            })
+            headlights.forEach(
+                (floodlight, i) => Object.assign(floodlight, {
+                    x: x + 1.55,
+                    y: 0.58,
+                    z: 9.8 + (i ? 0.42 : -0.42),
+                    sizing: 1 + Math.sin(moment * 31) * 0.06,
+                })
+            )
+        }
+        Sound.engine(7)
+        while x < busStop {
+            let dt = yield
+            x += dt * clamp((busStop - x) * 0.9, 0.9, 8.5)
+            untilKnock -= dt
+            if untilKnock < 0 {
+                untilKnock = Sound.randomly(1.2, 3)
+                self.dz(
+                    x - 1.5,
+                    0.4,
+                    9.8,
+                    (time, exit, instruments) => {
+                        instruments.playBack("stuk_tepy", time, exit, 0.8, { tempo: 1.6 })
+                        instruments.playBack("sheetMetal", time + 0.03, exit, 0.25, { tempo: 1.4 })
+                    },
+                    40
+                )
+                self.releaseSmoke(x - 1.6, 0.3, 9.8, {
+                    sizing: 0.2,
+                    increment: 0.9,
+                    brightness: 0.09,
+                    lifetime: 1.8,
+                    motion: [-0.6, 0.15, 0],
+                })
+            }
+            placeMaluch()
+        }
+        self.speaks(
+            "Pan spod malucha",
+            State.stage >= 4
+                ? Texts.consequences.maluchOnThreeBolts.lightingForYou
+                : Texts.consequences.maluchOnThreeBolts.drives,
+            x,
+            1.1,
+            9.8,
+            96,
+            16
+        )
+        while hold < 11 {
+            let dt = yield
+            hold += dt
+            placeMaluch()
+            if hold > 5 and not said {
+                said = 1
+                subtitle(Texts.consequences.maluchOnThreeBolts.manInFull, 5)
+            }
+        }
+        Sound.engine(5)
+        while x < 62 {
+            let dt = yield
+            x += dt * Math.min(9, 1.5 + (x - busStop) * 0.8)
+            placeMaluch()
+        }
+        Effects.remember("smallFiat")
+    },
+}
+
+// ---------- every frame ----------
+
+{
+    /// What comes back in the yard: the maluch, frozen hands and someone who sat down on the ice.
+    function yardConsequences(scene, flags) {
+        if scene.id == "yard" {
+            if flags.mentionedThirteen and
+                not Effects.remembers("smallFiat") and
+                Effects.time > 9 and
+                State.stage == 3 and
+                Game.player.z < 40 and
+                Incidents.allowed("threeBolts") {
+                Effects.time = 0
+                Incidents.start("threeBolts")
+            }
+            if Effects.remembers("ball") and
+                not Effects.remembers("cold") and
+                State.stage >= 3 and
+                State.stage < 4 and
+                Effects.time > 5 {
+                Effects.remember("cold")
+                subtitle(Texts.consequences.delayedConsequences.handsFreeze, 4.5)
+            }
+            if State.stage == 5.5 and
+                not Effects.remembers("fall") and
+                Effects.time > 6 and
+                (flags.sandingTheIce or 0) < 2 and
+                flags.sandingTheIce != none {
+                Effects.remember("fall")
+                Incidents.dz(
+                    Game.player.x + 4,
+                    0.2,
+                    Game.player.z - 3,
+                    (time, exit, instruments) => {
+                        instruments.playBack("skrobanie", time, exit, 0.8, { tempo: 1.4, length: 0.3 })
+                        instruments.playBack("stuk_tepy", time + 0.3, exit, 1)
+                    },
+                    20
+                )
+                subtitle(Texts.consequences.delayedConsequences.someoneFell, 5)
+            }
+        }
+    }
+
+    /// What comes back at home: the carolers, the snowball at the pane and steps behind the door.
+    function homeConsequences(scene, flags) {
+        if scene.id == "house" {
+            if State.stage == 5 and
+                flags.gaveToCarolers and
+                flags.woundClock and
+                flags.openedWindow and
+                not Effects.remembers("kol") and
+                Effects.time > 2 {
+                Effects.carolers().catch(console.error)
+            }
+            if State.stage == 6 and
+                Effects.remembers("glassPane") == 1 and
+                not Effects.remembers("snowball") and
+                Effects.time > 14 {
+                Effects.remember("snowball")
+                Incidents.dz(
+                    1.92,
+                    1.7,
+                    7.2,
+                    (time, exit, instruments) => {
+                        instruments.playBack("sniezka_traf", time, exit, 1.2)
+                        instruments.playBack("puk_szyba", time + 0.01, exit, 1.2)
+                    },
+                    20
+                )
+                Breath.fear = Math.max(Breath.fear or 0, 0.8)
+                subtitle(Texts.consequences.delayedConsequences.snowballAtWindow, 4)
+            }
+            if State.stage == 6 and
+                Effects.remembers("ball") and
+                not Effects.remembers("klam") and
+                Effects.time > 7 {
+                Effects.remember("klam")
+                Incidents.dz(
+                    7.6,
+                    1,
+                    2.2,
+                    (time, exit, instruments) => {
+                        instruments.playBack("klucz_sznurek", time, exit, 0.4)
+                        instruments.playBack("step_snow", time + 1.2, exit, 0.5, { tempo: 0.7 })
+                        instruments.playBack("step_snow", time + 2, exit, 0.35, { tempo: 0.7 })
+                    },
+                    14
+                )
+                subtitle(Texts.consequences.delayedConsequences.stepsInCorridor, 5)
+            }
+        }
+    }
+
+    wrap story(dt) {
+        next(dt)
+        let scene = Game.scene
+        let flags = State.flags
+        if not scene or Game.lock or Game.menu or Game.camera { return }
+        Effects.time = (Effects.time or 0) + dt
+        if scene != Effects.lastScene {
+            Effects.lastScene = scene
+            Effects.time = 0
+        }
+        yardConsequences(scene, flags)
+        homeConsequences(scene, flags)
+    }
+}
+wrap task Actions.mum() {
+    if State.stage >= 2 and State.stage < 5 and wait for Effects.mumAsks() { return }
+    if State.stage >= 1 and State.stage < 5 { wait for Effects.tellNews("mum") }
+    return next()
+}
+wrap task Actions.mietek() {
+    if State.stage < 4 { wait for Effects.tellNews("mietek") }
+    return next()
+}
+// Christmas Day: who remembers
+{
+    let remainingToSay = {
+        caretaker: () => (
+            (State.flags.sandingTheIce or 0) >= 2
+                ? Texts.consequences.caretakerMorning.nobodyFell
+                : Texts.consequences.caretakerMorning.someoneFell
+        ),
+        halina: () => (
+            Effects.remembers("glassPane") == 2
+                ? Texts.consequences.halinkaMorning.goApologize
+                : Effects.remembers("snowball")
+                    ? Texts.consequences.halinkaMorning.snowballAtNight
+                    : []
+        ),
+        mietek: () => Effects.remembers("wr") ? Texts.consequences.mietekMorning.crowOnSill : [],
+    }
+    for whoSpeaks in Object.keys(remainingToSay ?? {}) {
+        let oldTalk = Morning.dialogueLines[whoSpeaks]
+        if oldTalk {
+            Morning.dialogueLines[whoSpeaks] = () => [
+                ..remainingToSay[whoSpeaks](),
+                ..typeof(oldTalk) == "function" ? oldTalk() : oldTalk
+            ]
+        }
+    }
+}
+/// Appends to the summary list, two columns each: deed and consequence.
+function appendSummaryRows(rows, tally) {
+    for [deed, consequence] in rows {
+        let row = document.createElement("div")
+        let leftHand = document.createElement("dt")
+        let rightSide = document.createElement("dd")
+        leftHand.textContent = deed
+        rightSide.textContent = consequence
+        row.append(leftHand, rightSide)
+        tally.append(row)
+    }
+}
+
+afterLoad(() => {
+    wrap endCredits() {
+        next()
+        if Morning.collects or not State.flags.morningEnding { return }
+        let rows = Effects.tally()
+        if not rows.length { return }
+        let tally = element("tally")
+        let headline = document.createElement("div")
+        headline.className = "tallyHeading"
+        headline.textContent = Texts.consequences.endCredits.summaryHeader
+        tally.append(headline)
+        appendSummaryRows(rows, tally)
+    }
+})

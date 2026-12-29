@@ -1,0 +1,865 @@
+// Shadow theatre. On Christmas Eve, before they sit down, mum teaches hand animals by the candle; at night Tomek tries alone, by
+// torch, and is not alone. The goose shadow says whose hand it is: grandpa did not have half of his little finger, so his goose has
+// a notch in the beak. In the morning uncle Janek makes the same one, only whole. Flags: mumTaughtShadows (taught),
+// gooseWithNotch (night: 1 Tomek answered with a goose, 2 switched off), mamaOUczesaniu (mum asked who combed him).
+
+// ---------- small scenes ----------
+/// Mum praises a successful shadow; a bird without a single mistake on the way gets separate praise.
+task praiseTomekShadow(mistakes, animal) {
+    wait for say(
+        Texts.shadowTheatre.lesson.mum,
+        {
+            goose: Texts.shadowTheatre.lesson.gooseAcclaim,
+            hare: Texts.shadowTheatre.lesson.hareAcclaim,
+            bird: mistakes ? Texts.shadowTheatre.lesson.birdAcclaim : Texts.shadowTheatre.lesson.allFlawless,
+        }[animal]
+    )
+}
+
+/// A hand's shadow smooths down the shadow of Tomek's hair three times.
+task strokesShadowHair(headShadow, handShadow) {
+    for i in 0..3 {
+        handShadow.verticalSpeed = 5
+        handShadow.targetY = 105
+        headShadow.smoothing = Math.min(1, headShadow.smoothing + 0.34)
+        if Sound.on { play("ubranie", 0.14, { tempo: 0.8, length: 0.4 }) }
+        wait 0.42
+        handShadow.targetY = 96
+        wait 0.5
+    }
+}
+
+/// The wallpaper on which the shadows fall; drawn once per show.
+function drawTheatreWallpaper(show, width, height, atNight) {
+    if not show.background {
+        show.background = document.createElement("canvas")
+        show.background.width = width
+        show.background.height = height
+        let backgroundCanvas = show.background.getContext("2d")
+        let wallpaper =
+            textureCanvases[TEXTURE_INDEX[atNight ? "wallpaper2" : "wallpaper"]] or
+            textureCanvases[TEXTURE_INDEX.wallpaper]
+        for let y = 0; y * 96 < height; y += 1 {
+            for x in 0..4 {
+                backgroundCanvas.save()
+                backgroundCanvas.translate(x * 96 + (x % 2 ? 96 : 0), y * 96)
+                backgroundCanvas.scale(x % 2 ? -1 : 1, 1)
+                backgroundCanvas.drawImage(wallpaper, 0, 0, 96, 96)
+                backgroundCanvas.restore()
+            }
+        }
+    }
+}
+
+// ---------- show ----------
+const ShadowTheatre = {
+    canvasWidth: 320,
+    canvasHeight: 200,
+    /// The show in progress (set up by openShow) or null.
+    show: null,
+    /// The number of the playthrough in which the lesson or torch play is going on, or -1.
+    ongoingInPlaythrough: -1,
+    /// Animal names in turn: button labels and at the same time the KSZTALTY keys.
+    ANIMALS: Texts.shadowTheatre.animalNames.order,
+    /// A layer with a canvas and buttons; creates it on first use.
+    function shadowLayer() {
+        let shadowLayer = element("shadows")
+        if shadowLayer { return shadowLayer }
+        shadowLayer = document.createElement("div")
+        shadowLayer.id = "shadows"
+        shadowLayer.innerHTML =
+            "<canvas width=\"${self.canvasWidth}\" height=\"${self.canvasHeight}\"></canvas><div></div>"
+        let dialogBox = element("dialog")
+        dialogBox.parentNode.insertBefore(shadowLayer, dialogBox)
+        return shadowLayer
+    },
+    /// Shadows: 100 units of height, a hand upwards from the forearm; beak opening from 0 to 1.
+    SHAPES: {
+        function goose(canvasSurface, opening, moment, withNotch) {
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(-13, 130)
+            canvasSurface.bezierCurveTo(-12, 80, -15, 40, -13, 6)
+            // back of the hand
+            canvasSurface.bezierCurveTo(-12, -14, 4, -23, 20, -18)
+            // upper half of the beak
+            let gape = opening * 9
+            canvasSurface.lineTo(34, -13 - gape * 0.4)
+            canvasSurface.quadraticCurveTo(52, -10 - gape, 62, -4 - gape)
+            canvasSurface.quadraticCurveTo(63, -1 - gape, 58, -gape)
+            canvasSurface.lineTo(31, 1 - gape * 0.2)
+            // lower one, whole or with a notch
+            canvasSurface.lineTo(30, 4 + gape * 0.2)
+            if withNotch {
+                canvasSurface.lineTo(41, 6 + gape * 0.8)
+                canvasSurface.lineTo(42.5, 11 + gape * 0.9)
+                canvasSurface.lineTo(38, 13 + gape * 0.8)
+            } else {
+                canvasSurface.lineTo(55, 7 + gape)
+                canvasSurface.quadraticCurveTo(60, 10 + gape, 55, 12 + gape)
+            }
+            canvasSurface.quadraticCurveTo(40, 16 + gape, 24, 18)
+            canvasSurface.bezierCurveTo(14, 22, 13, 60, 15, 130)
+            canvasSurface.closePath()
+            canvasSurface.fill()
+            self.eye(canvasSurface, 12, -7, 2.6)
+        },
+        function hare(canvasSurface, opening, moment) {
+            let earMotion = Math.sin(moment * 2.3) * 0.05 + opening * 0.5
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(-13, 130)
+            canvasSurface.bezierCurveTo(-12, 80, -18, 46, -20, 22)
+            canvasSurface.bezierCurveTo(-24, 2, -4, -8, 12, -2)
+            canvasSurface.bezierCurveTo(27, 3, 30, 18, 22, 26)
+            canvasSurface.bezierCurveTo(14, 34, 14, 80, 14, 130)
+            canvasSurface.closePath()
+            canvasSurface.fill()
+            for [x, angle, length] in [[-9, -0.28 - earMotion * 0.4, 46], [5, 0.12 + earMotion, 43]] {
+                canvasSurface.save()
+                canvasSurface.translate(x, 4)
+                canvasSurface.rotate(angle)
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(-5.5, 4)
+                canvasSurface.bezierCurveTo(-8, -length * 0.4, -6, -length, 0, -length)
+                canvasSurface.bezierCurveTo(6, -length, 7, -length * 0.4, 5.5, 4)
+                canvasSurface.fill()
+                canvasSurface.restore()
+            }
+            self.eye(canvasSurface, 11, 8, 2.2)
+        },
+        function dog(canvasSurface, opening, moment) {
+            let gape = opening * 11
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(-20, 130)
+            canvasSurface.bezierCurveTo(-17, 80, -24, 40, -16, 12)
+            canvasSurface.bezierCurveTo(-10, -4, 6, -10, 20, -8)
+            canvasSurface.bezierCurveTo(38, -7, 52, -2, 56, 3)
+            canvasSurface.quadraticCurveTo(58, 9, 48, 10)
+            canvasSurface.lineTo(26, 12)
+            canvasSurface.lineTo(46, 15 + gape)
+            canvasSurface.quadraticCurveTo(48, 21 + gape, 40, 22 + gape)
+            canvasSurface.bezierCurveTo(26, 24 + gape * 0.5, 18, 30, 15, 40)
+            canvasSurface.lineTo(16, 130)
+            canvasSurface.closePath()
+            canvasSurface.fill()
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(-9, 2)
+            canvasSurface.quadraticCurveTo(-12, -20 - Math.sin(moment * 1.7) * 2, -2, -27)
+            canvasSurface.quadraticCurveTo(7, -18, 7, -4)
+            canvasSurface.fill()
+            self.eye(canvasSurface, 18, 0, 2)
+        },
+        function bird(canvasSurface, opening, moment) {
+            let flap = Math.sin(moment * 4.2) * 12 + opening * 22
+            for whichSide in [-1, 1] {
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(whichSide * 2, 18)
+                canvasSurface.bezierCurveTo(
+                    whichSide * 20,
+                    -8 - flap,
+                    whichSide * 48,
+                    -22 - flap,
+                    whichSide * 74,
+                    -16 - flap * 1.3
+                )
+                for i in 0..4 {
+                    let x = 74 - i * 14
+                    let y = -16 - flap * 1.3 + i * (9 + flap * 0.28)
+                    canvasSurface.lineTo(whichSide * (x - 5), y + 9)
+                    canvasSurface.lineTo(whichSide * (x - 13), y + 4)
+                }
+                canvasSurface.quadraticCurveTo(whichSide * 14, 26, whichSide * 6, 34)
+                canvasSurface.closePath()
+                canvasSurface.fill()
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(whichSide * 3, 20)
+                canvasSurface.lineTo(whichSide * 34, 130)
+                canvasSurface.lineTo(whichSide * 12, 130)
+                canvasSurface.lineTo(-whichSide * 3, 34)
+                canvasSurface.fill()
+            }
+            canvasSurface.beginPath()
+            canvasSurface.ellipse(-2, 9, 7, 12, -0.2, 0, FULL_TURN)
+            canvasSurface.ellipse(4, 7, 6, 11, 0.3, 0, FULL_TURN)
+            canvasSurface.fill()
+        },
+        /// Tomek's head from behind, without the cap; `smoothedDown` from 0 (tousled) to 1.
+        function headPart(canvasSurface, opening, moment, withNotch, smoothedDown) {
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(-56, 130)
+            canvasSurface.bezierCurveTo(-52, 84, -30, 74, -14, 68)
+            canvasSurface.lineTo(-14, 56)
+            canvasSurface.bezierCurveTo(-36, 46, -36, -4, 0, -6)
+            canvasSurface.bezierCurveTo(36, -4, 36, 46, 14, 56)
+            canvasSurface.lineTo(14, 68)
+            canvasSurface.bezierCurveTo(30, 74, 52, 84, 56, 130)
+            canvasSurface.closePath()
+            canvasSurface.fill()
+            let tousled = 1 - (smoothedDown or 0)
+            for [
+                x,
+                angle,
+                length
+            ] in [[-15, -0.5, 15], [-6, -0.25, 19], [4, 0.1, 21], [12, 0.42, 17], [19, 0.75, 13]] {
+                canvasSurface.save()
+                canvasSurface.translate(x, 2 + Math.abs(x) * 0.25)
+                canvasSurface.rotate(angle + (1 - tousled) * 1.1)
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(-4.5, 5)
+                canvasSurface.lineTo(0, -length * (0.25 + 0.75 * tousled))
+                canvasSurface.lineTo(4.5, 5)
+                canvasSurface.fill()
+                canvasSurface.restore()
+            }
+            for whichSide in [-1, 1] {
+                canvasSurface.beginPath()
+                canvasSurface.ellipse(whichSide * 30, 27, 6, 9, whichSide * 0.2, 0, FULL_TURN)
+                canvasSurface.fill()
+            }
+        },
+        /// Grandpa's hand: big, fingers down, the little finger shorter by half.
+        function palm(canvasSurface) {
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(18, -150)
+            canvasSurface.bezierCurveTo(16, -90, 24, -60, 30, -44)
+            canvasSurface.lineTo(-30, -40)
+            canvasSurface.bezierCurveTo(-24, -70, -22, -100, -24, -150)
+            canvasSurface.closePath()
+            canvasSurface.fill()
+            canvasSurface.beginPath()
+            canvasSurface.ellipse(0, -38, 32, 24, 0, 0, FULL_TURN)
+            canvasSurface.fill()
+            for [x, angle, length, width] in [
+                [-26, 0.85, 33, 9],
+                [-17, 0.16, 45, 8],
+                [-2, 0.02, 50, 8],
+                [13, -0.1, 45, 8],
+                [27, -0.3, 17, 7.5]
+            ] {
+                canvasSurface.save()
+                canvasSurface.translate(x, -26)
+                canvasSurface.rotate(angle)
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(-width, 0)
+                canvasSurface.lineTo(-width * 0.9, length - width)
+                canvasSurface.quadraticCurveTo(0, length + width * 0.6, width * 0.9, length - width)
+                canvasSurface.lineTo(width, 0)
+                canvasSurface.fill()
+                canvasSurface.restore()
+            }
+        },
+        function eye(canvasSurface, x, y, radius) {
+            canvasSurface.save()
+            canvasSurface.globalCompositeOperation = "destination-out"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y, radius, 0, FULL_TURN)
+            canvasSurface.fill()
+            canvasSurface.restore()
+        },
+    },
+    /// Where the forearm under each shape begins and how wide it is (in pairs: x, width). The forearms go
+    /// far down, because on a tall screen more wall is visible.
+    FOREARMS: {
+        goose: [-13, 28],
+        hare: [-13, 27],
+        dog: [-20, 36],
+        bird: [12, 22, -34, 22],
+        headPart: [-56, 112],
+    },
+    /// Draws all shadows in black on a separate layer.
+    function drawShadows(show, downShift, shadowCanvas) {
+        for shadow in show.shadows {
+            if shadow.visibility <= 0.01 { continue }
+            shadowCanvas.save()
+            shadowCanvas.globalAlpha = Math.min(1, shadow.visibility)
+            shadowCanvas.translate(
+                shadow.x + Math.sin(show.time * 1.3 + shadow.phase) * 1.6,
+                shadow.y + downShift + Math.sin(show.time * 1.9 + shadow.phase) * 1.2
+            )
+            shadowCanvas.rotate(Math.sin(show.time * 0.9 + shadow.phase) * 0.02)
+            shadowCanvas.scale(shadow.scaling * (shadow.mirrored ? -1 : 1), shadow.scaling)
+            self.SHAPES[shadow.shape](
+                shadowCanvas,
+                shadow.opening,
+                show.time,
+                shadow.withNotch,
+                shadow.smoothing
+            )
+            let forearms = self.FOREARMS[shadow.shape]
+            if forearms {
+                for let i = 0; i < forearms.length; i += 2 {
+                    shadowCanvas.fillRect(forearms[i], 129, forearms[i + 1], 900)
+                }
+            } else {
+                shadowCanvas.fillRect(-24, -900, 42, 751)
+            }
+            shadowCanvas.restore()
+        }
+    },
+    /// One frame: wallpaper, shadows laid on several times with a small offset (a soft edge without filters) and light.
+    function drawShow(show) {
+        let { canvasWidth: width } = self
+        let height = show.canvasSurface.canvas.height
+        let downShift = Math.round((height - 200) * 0.42)
+        let canvasSurface = show.canvasSurface
+        let layer = show.layer
+        let shadowCanvas = layer.getContext("2d")
+        let atNight = show.atNight
+        let shimmer = 1 + Math.sin(show.time * 11) * 0.012 + Math.sin(show.time * 4.7) * 0.02
+        drawTheatreWallpaper(show, width, height, atNight)
+        canvasSurface.globalAlpha = 1
+        canvasSurface.drawImage(show.background, 0, 0)
+        shadowCanvas.clearRect(0, 0, width, height)
+        shadowCanvas.fillStyle = "#000"
+        self.drawShadows(show, downShift, shadowCanvas)
+        let blurAmount = atNight ? 1.1 : 2.1
+        canvasSurface.globalAlpha = atNight ? 0.27 : 0.2
+        for [x, y] in [
+            [-blurAmount, -blurAmount],
+            [blurAmount, -blurAmount],
+            [0, 0],
+            [-blurAmount, blurAmount],
+            [blurAmount, blurAmount],
+            [0, blurAmount * 1.4]
+        ] {
+            canvasSurface.drawImage(layer, x + (shimmer - 1) * 60, y)
+        }
+        canvasSurface.globalAlpha = 1
+        let lightX = atNight ? 160 : 158
+        let lightY = downShift + (atNight ? 88 : 96)
+        let afterglow = canvasSurface.createRadialGradient(
+            lightX,
+            lightY,
+            10,
+            lightX,
+            lightY,
+            (atNight ? 128 : 190) * shimmer
+        )
+        if atNight {
+            let glowing = show.glowing == none ? 1 : show.glowing
+            afterglow.addColorStop(0, "rgba(20,18,14,${1 - 0.92 * glowing})")
+            afterglow.addColorStop(0.62, "rgba(12,12,16,${1 - 0.72 * glowing})")
+            afterglow.addColorStop(0.8, "rgba(4,4,9,${1 - 0.22 * glowing})")
+            afterglow.addColorStop(1, "rgba(2,2,6,.985)")
+        } else {
+            afterglow.addColorStop(0, "rgba(255,170,70,.1)")
+            afterglow.addColorStop(0.5, "rgba(60,24,6,.42)")
+            afterglow.addColorStop(1, "rgba(8,4,2,.93)")
+        }
+        canvasSurface.fillStyle = afterglow
+        canvasSurface.fillRect(0, 0, width, height)
+    },
+    /// Starts a show: Tomek's shadow on the left, the other shadow on the right, and a drawing loop until closing.
+    function openShow(atNight) {
+        let shadowLayer = self.shadowLayer()
+        let image = document.createElement("canvas")
+        let height = Math.round(clamp((self.canvasWidth * innerHeight) / innerWidth, self.canvasHeight, 700))
+        image.width = self.canvasWidth
+        image.height = (shadowLayer.querySelector("canvas").height = height)
+        let show = (
+            self.show = {
+                canvasSurface: shadowLayer.querySelector("canvas").getContext("2d"),
+                layer: image,
+                shadows: [],
+                time: 0,
+                atNight,
+                playthroughNo: Game.playthroughNo,
+            }
+        )
+        show.tomekShadow = {
+            shape: "goose",
+            x: 96,
+            y: 118,
+            scaling: 0.82,
+            opening: 0,
+            visibility: 0,
+            visibilityTarget: 1,
+            phase: 0,
+        }
+        // mum's shadow, and at night a goose with a notch
+        show.secondShadow = {
+            shape: "goose",
+            x: 236,
+            y: 114,
+            scaling: 1,
+            opening: 0,
+            visibility: 0,
+            visibilityTarget: 0,
+            phase: 3,
+            mirrored: 1,
+        }
+        show.shadows = [show.tomekShadow, show.secondShadow]
+        shadowLayer.className = "on"
+        let previousMoment = performance.now()
+        let stairwell = (timeNow) => {
+            if self.show != show { return }
+            if show.playthroughNo != Game.playthroughNo {
+                self.closeShow(show)
+                return
+            }
+            requestAnimationFrame(stairwell)
+            let dt = Math.min(0.05, (timeNow - previousMoment) / 1000)
+            previousMoment = timeNow
+            if Game.paused { return }
+            show.time += dt
+            for shadow in show.shadows {
+                shadow.visibility +=
+                    (shadow.visibilityTarget - shadow.visibility) *
+                    Math.min(1, dt * (shadow.changeSpeed or 6))
+                if shadow.goalX != none { shadow.x += (shadow.goalX - shadow.x) * Math.min(1, dt * 2) }
+                if shadow.targetY !=
+                    none {
+                    shadow.y += (shadow.targetY - shadow.y) * Math.min(1, dt * (shadow.verticalSpeed or 2))
+                }
+                shadow.snapTime = Math.max(0, (shadow.snapTime or 0) - dt)
+                let openTarget = shadow.snapTime > 0 ? Math.abs(Math.sin(shadow.snapTime * 9)) : 0
+                shadow.opening += (openTarget - shadow.opening) * Math.min(1, dt * 18)
+            }
+            self.drawShow(show)
+        }
+        requestAnimationFrame(stairwell)
+        return show
+    },
+    /// Removes key handling and hides the wall.
+    function closeShow(show) {
+        if show.takeDown { show.takeDown() }
+        if self.show == show {
+            self.show = null
+            element("shadows").className = ""
+        }
+    },
+    /// The shadow snaps its beak or mouth that many times.
+    function snap(shadow, timesCount = 1) {
+        shadow.snapTime = timesCount * 0.35
+        if Sound.on {
+            play(shadow.shape == "bird" ? "golab_skrzydla" : "ubranie", 0.16, {
+                tempo: shadow.shape == "dog" ? 0.8 : 1.25,
+                length: 0.4,
+            })
+        }
+    },
+    /// Hides the shadow and shows it as another animal.
+    function changeAnimal(shadow, animal) {
+        if (shadow.newShape or shadow.shape) == animal { return }
+        shadow.newShape = animal
+        shadow.visibilityTarget = 0
+        let episode = Game.playthroughNo
+        setTimeout(
+            () => {
+                if episode != Game.playthroughNo or not shadow.newShape { return }
+                shadow.shape = shadow.newShape
+                shadow.newShape = null
+                shadow.visibilityTarget = 1
+            },
+            220
+        )
+        if Sound.on { play("ubranie", 0.12, { tempo: 1.5, length: 0.25 }) }
+    },
+    /// Choosing an animal and snapping. The function afterChange(animal, whether it snapped) is called on every change; true ends
+    /// the play. `final` is the label of the button with which one can end it oneself.
+    function chooseAnimals(show, afterChange, final) {
+        return new Promise((finish) => {
+            let shadowLayer = self.shadowLayer()
+            let buttonBar = shadowLayer.querySelector("div")
+            let picked = Math.max(0, self.ANIMALS.indexOf(show.chosenAnimal or show.tomekShadow.shape))
+            let isEnd = 0
+            let lastTurn = 0
+            buttonBar.innerHTML = ""
+            let buttons = [
+                ..self.ANIMALS,
+                Texts.shadowTheatre.buttons.toSnap,
+                ..final ? [final] : []
+            ].map((buttonLabel, number) => {
+                let pressButton = document.createElement("button")
+                pressButton.type = "button"
+                pressButton.textContent =
+                    forTouch
+                        ? buttonLabel
+                        : (number < 4 ? number + 1 + " " : number == 4 ? "E " : "X ") + buttonLabel
+                pressButton.addEventListener("click", (incident) => {
+                    incident.stopPropagation()
+                    execute(number)
+                })
+                buttonBar.append(pressButton)
+                return pressButton
+            })
+            let markSelected = () => buttons.forEach(
+                (pressButton, number) => pressButton.classList.toggle("selected", number == picked)
+            )
+            let end = (result) => {
+                if isEnd { return }
+                isEnd = 1
+                show.takeDown()
+                finish(result)
+            }
+            let execute = (number) => {
+                if isEnd or Game.paused { return }
+                if number < 4 {
+                    picked = number
+                    markSelected()
+                    self.changeAnimal(show.tomekShadow, self.ANIMALS[number])
+                    if afterChange(self.ANIMALS[number], 0) { end(1) }
+                } else if number == 4 {
+                    self.snap(show.tomekShadow)
+                    if afterChange(self.ANIMALS[picked], 1) { end(1) }
+                } else {
+                    end(0)
+                }
+            }
+            let snapping = () => execute(4)
+            let onKeyDown = (incident) => {
+                if Game.paused { return }
+                let digit = regex(r"^(?:Digit|Numpad)([1-4])$").exec(incident.code)
+                if digit {
+                    execute(digit[1] - 1)
+                } else if ["ArrowLeft", "KeyA"].includes(incident.code) {
+                    execute((picked + 3) % 4)
+                } else if ["ArrowRight", "KeyD"].includes(incident.code) {
+                    execute((picked + 1) % 4)
+                } else if ["KeyE", "Space", "Enter"].includes(incident.code) {
+                    if not incident.repeat { execute(4) }
+                } else if incident.code == "KeyX" and final {
+                    end(0)
+                } else {
+                    return
+                }
+                incident.preventDefault()
+                incident.stopImmediatePropagation()
+            }
+            let onScrollWheel = (incident) => {
+                if performance.now() - lastTurn < 160 { return }
+                lastTurn = performance.now()
+                execute((picked + (incident.deltaY > 0 ? 1 : 3)) % 4)
+            }
+            addEventListener("keydown", onKeyDown, true)
+            addEventListener("wheel", onScrollWheel, { passive: true })
+            nextLine = snapping
+            let watching = setInterval(
+                () => {
+                    if show.playthroughNo != Game.playthroughNo {
+                        show.takeDown()
+                        return
+                    }
+                    if not Game.paused and not nextLine { nextLine = snapping }
+                },
+                120
+            )
+            show.takeDown = () => {
+                removeEventListener("keydown", onKeyDown, true)
+                removeEventListener("wheel", onScrollWheel)
+                clearInterval(watching)
+                if nextLine == snapping { nextLine = null }
+                if self.show == show { element("shadows").className = "on" }
+                show.takeDown = null
+            }
+            shadowLayer.className = "on game"
+            markSelected()
+        })
+    },
+
+    // ---------- by the candle ----------
+    task mumShowsGoose(show) {
+        show.tomekShadow.visibilityTarget = 0
+        show.secondShadow.visibilityTarget = 1
+        wait 0.9
+        self.snap(show.secondShadow, 2)
+        wait for actOut(Talks.shadowTheatre.candleLesson.showsGoose)
+    },
+    task mumShowsOtherAnimal(show, animal) {
+        if show.secondShadow.shape != animal {
+            self.changeAnimal(show.secondShadow, animal)
+            wait 0.5
+            self.snap(show.secondShadow, 1)
+        }
+    },
+    task mumRecallsGrandpaGoose(show) {
+        self.changeAnimal(show.secondShadow, "goose")
+        self.changeAnimal(show.tomekShadow, "goose")
+        wait 0.7
+        self.snap(show.secondShadow, 2)
+        wait for actOut(Talks.shadowTheatre.candleLesson.grandpaGoose)
+    },
+    /// Mum shows a goose, a hare and a bird, Tomek repeats; at the end she tells about grandpa's hand.
+    task candleLesson() {
+        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        let episode = (self.ongoingInPlaythrough = Game.playthroughNo)
+        let flags = State.flags
+        let isInterrupted = () => episode != Game.playthroughNo
+        Game.lock += 1
+        let show
+        try {
+            wait for actOut(Talks.shadowTheatre.candleLesson.showHands)
+            if isInterrupted() { return }
+            show = self.openShow(0)
+            wait for self.mumShowsGoose(show)
+            if isInterrupted() { return }
+            show.tomekShadow.visibilityTarget = 1
+            show.chosenAnimal = "hare"
+            show.tomekShadow.shape = "hare"
+            let remarks = Texts.shadowTheatre.lesson.remarksOnBadShadows
+            let mistakes = 0
+            let haresAtGooseCount = 0
+            for animal in ["goose", "hare", "bird"] {
+                wait for self.mumShowsOtherAnimal(show, animal)
+                while true {
+                    if show.tomekShadow.shape == animal and animal != "goose" {
+                        self.changeAnimal(show.tomekShadow, animal == "hare" ? "dog" : "goose")
+                    }
+                    let shown = ""
+                    wait for self.chooseAnimals(show, (picked, hasSnapped) => {
+                        if hasSnapped {
+                            shown = picked
+                            return 1
+                        }
+                        return 0
+                    })
+                    if isInterrupted() { return }
+                    show.chosenAnimal = shown
+                    if shown == animal {
+                        wait 0.35
+                        self.snap(show.secondShadow, 2)
+                        wait 0.6
+                        break
+                    }
+                    let warning = remarks[shown]
+                    mistakes += 1
+                    wait for actOut(Talks.shadowTheatre.candleLesson.wrongAnimal, {
+                        areSeveralRemarks: Array.isArray(warning),
+                        mumRemark: warning[animal != "goose" or haresAtGooseCount++ ? 1 : 0],
+                        onlyRemark: warning,
+                    })
+                    if isInterrupted() { return }
+                }
+                wait for praiseTomekShadow(mistakes, animal)
+                if isInterrupted() { return }
+            }
+            wait for self.mumRecallsGrandpaGoose(show)
+            if isInterrupted() { return }
+            flags.mumTaughtShadows = 1
+            save()
+            let snapCount = 0
+            // after the lesson one can snap at will; mum answers with a shadow, and after twelve times ends
+            wait for self.chooseAnimals(
+                show,
+                (picked, hasSnapped) => {
+                    if hasSnapped {
+                        snapCount += 1
+                        let lag = [600, 500, 700][snapCount % 3]
+                        setTimeout(
+                            () => {
+                                if self.show != show { return }
+                                if snapCount % 4 == 3 {
+                                    self.changeAnimal(
+                                        show.secondShadow,
+                                        self.ANIMALS[(self.ANIMALS.indexOf(show.secondShadow.shape) + 1) % 4]
+                                    )
+                                }
+                                self.snap(show.secondShadow, 1 + (snapCount % 2))
+                            },
+                            lag
+                        )
+                    }
+                    return snapCount >= 12
+                },
+                Texts.shadowTheatre.lesson.enough
+            )
+            if isInterrupted() { return }
+            show.secondShadow.visibilityTarget = 0
+            show.tomekShadow.visibilityTarget = 0
+            wait for actOut(Talks.shadowTheatre.candleLesson.lessonEnd)
+        } finally {
+            if show { self.closeShow(show) }
+            self.ongoingInPlaythrough = -1
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+
+    // ---------- at night, by torch ----------
+    task notchedGooseEnters(show) {
+        wait 1
+        Breath.fear = Math.max(Breath.fear, 0.5)
+        self.changeAnimal(show.tomekShadow, "hare")
+        show.secondShadow.changeSpeed = 1.3
+        show.secondShadow.visibilityTarget = 1
+        show.secondShadow.goalX = 232
+        wait 2.6
+    },
+    task goosesBeakToBeak(show) {
+        self.changeAnimal(show.tomekShadow, "goose")
+        wait 0.8
+        self.snap(show.tomekShadow, 1)
+        wait 0.8
+        self.snap(show.secondShadow, 1)
+        show.secondShadow.goalX = 224
+        show.tomekShadow.goalX = 100
+        wait for actOut(Talks.shadowTheatre.torchShadows.beakToBeak)
+    },
+    /// Tomek shines alone: after three snaps the goose with a notch comes in from the right and one can answer it or switch off
+    /// the torch.
+    task torchShadows() {
+        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        let episode = (self.ongoingInPlaythrough = Game.playthroughNo)
+        let flags = State.flags
+        let isInterrupted = () => episode != Game.playthroughNo
+        Game.lock += 1
+        let show
+        try {
+            wait for actOut(Talks.shadowTheatre.torchShadows.lightsTorch)
+            if isInterrupted() { return }
+            show = self.openShow(1)
+            show.chosenAnimal = (show.tomekShadow.shape = "hare")
+            let snapCount = 0
+            show.secondShadow.withNotch = 1
+            show.secondShadow.x = 360
+            wait for self.chooseAnimals(
+                show,
+                (picked, hasSnapped) => {
+                    snapCount += hasSnapped
+                    return snapCount >= 3
+                },
+                Texts.shadowTheatre.byTorch.extinguish
+            )
+            if isInterrupted() { return }
+            if snapCount < 3 { return }
+            if flags.gooseWithNotch {
+                wait for actOut(Talks.shadowTheatre.torchShadows.nobodyElse)
+                return
+            }
+            wait for self.notchedGooseEnters(show)
+            if isInterrupted() { return }
+            wait for actOut(Talks.shadowTheatre.torchShadows.gooseEnters)
+            self.snap(show.secondShadow, 2)
+            wait for actOut(Talks.shadowTheatre.torchShadows.notchInBeak)
+            if isInterrupted() { return }
+            let choice = wait for ask(Talks.shadowTheatre.torchShadows.questionWhatToDo)
+            if isInterrupted() { return }
+            if choice {
+                flags.gooseWithNotch = 2
+                play("torch", 0.6)
+                show.glowing = 0
+                show.tomekShadow.visibility = (
+                    show.secondShadow.visibility = (
+                        show.tomekShadow.visibilityTarget = (show.secondShadow.visibilityTarget = 0)
+                    )
+                )
+                wait for actOut(Talks.shadowTheatre.torchShadows.switchedTorchOff)
+                return
+            }
+            wait for self.goosesBeakToBeak(show)
+            if isInterrupted() { return }
+            self.snap(show.secondShadow, 1)
+            wait 0.9
+            show.secondShadow.changeSpeed = 2
+            show.secondShadow.visibilityTarget = 0
+            show.secondShadow.goalX = 300
+            wait for actOut(Talks.shadowTheatre.torchShadows.gooseLeaves)
+            if isInterrupted() { return }
+            show.tomekShadow.visibilityTarget = 0
+            wait 0.7
+            let headShadow = {
+                shape: "headPart",
+                x: 160,
+                y: 104,
+                scaling: 0.92,
+                opening: 0,
+                visibility: 0,
+                visibilityTarget: 1,
+                phase: 1,
+                smoothing: 0,
+                changeSpeed: 2.4,
+            }
+            let handShadow = {
+                shape: "palm",
+                x: 164,
+                y: -40,
+                scaling: 0.95,
+                opening: 0,
+                visibility: 1,
+                visibilityTarget: 1,
+                phase: 2,
+                verticalSpeed: 1.1,
+            }
+            show.shadows.push(headShadow, handShadow)
+            wait for actOut(Talks.shadowTheatre.torchShadows.tomekShadow)
+            if isInterrupted() { return }
+            handShadow.targetY = 97
+            wait 3.1
+            if isInterrupted() { return }
+            Breath.fear = Math.max(Breath.fear, 0.75)
+            wait for strokesShadowHair(headShadow, handShadow)
+            if isInterrupted() { return }
+            wait for actOut(Talks.shadowTheatre.torchShadows.handOnHead)
+            if isInterrupted() { return }
+            handShadow.verticalSpeed = 1.2
+            handShadow.targetY = -90
+            wait for actOut(Talks.shadowTheatre.torchShadows.emptyRoom)
+        } finally {
+            if show { self.closeShow(show) }
+            self.ongoingInPlaythrough = -1
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+}
+
+// ---------- hook-up ----------
+appendToScene("house", (scene) => {
+    let spotOnWall = scene.items.find((spot) => spot.label == "Cienie na ścianie")
+    if spotOnWall {
+        wrap spotOnWall.action() {
+            return actOut(Talks.shadowTheatre.wallByCandle, {
+            alreadyLooked: () => State.flags.watchedShadows,
+            glancesFirstTime: task () => {
+                State.flags.watchedShadows = 1
+                wait for next()
+            },
+            plainLooking: () => next(),
+            shadowLesson: () => ShadowTheatre.candleLesson(),
+        })
+        }
+    } else {
+        console.warn("teatr cieni: brak ściany")
+    }
+    scene.spot(
+        "wallOverBed",
+        () => (
+            State.stuff.torch and State.stuff.battery
+                ? ShadowTheatre.torchShadows()
+                : actOut(Talks.shadowTheatre.wallOverBed.withoutTorch)
+        ),
+        { range: 1.9, condition: () => State.stage == 6 and State.flags.mumTaughtShadows }
+    )
+})
+wrap Effects.janek() {
+    let dialogueLines = next()
+    if State.flags.mumTaughtShadows {
+        dialogueLines.push(
+            Texts.shadowTheatre.janek.jankoGoose,
+            Texts.shadowTheatre.janek.grandpasHadNotch,
+            Texts.shadowTheatre.janek.wasTooBig,
+            ..State.flags.gooseWithNotch == 1 ? Texts.shadowTheatre.janek.stillComes : []
+        )
+    }
+    return dialogueLines
+}
+afterLoad(() => {
+    wrap task Morning.mum(..args) {
+        return actOut(Talks.shadowTheatre.candleLesson.whoCombedYou, {
+            usualTalk: () => next(..args),
+        })
+    }
+})
+Epilogue.PANELS.splice(9, 0, ["mumTaughtShadows", () => Texts.shadowTheatre.epilogue.makeGooseForKids])
+wrap Effects.tally() {
+    let recordsList = next()
+    let flags = State.flags
+    if flags.mumTaughtShadows {
+        recordsList.push([
+            Texts.shadowTheatre.tally.handGoose,
+            flags.gooseWithNotch == 1
+                ? Texts.shadowTheatre.tally.twoGeese
+                : flags.gooseWithNotch == 2
+                    ? Texts.shadowTheatre.tally.switchedItOff
+                    : Texts.shadowTheatre.tally.flaps
+        ])
+    }
+    return recordsList
+}

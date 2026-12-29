@@ -1,0 +1,1109 @@
+// The course of the quest in the workers' hostel: descriptions of things, talks, the endless corridor, the way with Mr Ignacy to
+// the phone and the entry in the guest book, and at the end the sounds and the entrance from the yard. The stages are described by Hostel.stage.
+
+// =================== THINGS TO EXAMINE ===================
+
+/// Descriptions of things in the hostel; some change with the quest stage.
+Hotel.describeThings = (scene) => {
+    // Hall.
+    scene.spot("rules", null)
+    scene.spot("poster", null)
+    scene.spot("grate", null)
+    scene.spot("gablotaPoGasnicy", null)
+    scene.spot("chairs", null)
+    scene.spot("tablicaZKluczami", null)
+    scene.spot("centralka", null)
+    scene.look(
+        4.96,
+        0.96,
+        15.6,
+        () => (
+            Hotel.stage() == 5
+                ? Texts.workersHostel.thingsToExamine.guestBook
+                : Texts.workersHostel.thingsToExamine.notebook
+        ),
+        () => (
+            State.flags.hostelCompleted
+                ? [Hotel.grandpaEntry()]
+                : Texts.workersHostel.thingsToExamine.notebookDescription
+        ),
+        { range: 1.5, condition: () => Hotel.stage() != 4 or not Hotel.notebookWaits }
+    )
+    // Kitchen.
+    scene.spot("kuchenki", null)
+    scene.spot("pot", null)
+    scene.spot("polkaZNazwiskami", null)
+    scene.spot("table", null)
+    // Laundry.
+    scene.spot("koszula", null)
+    scene.spot("pralki", null)
+    // Common room.
+    scene.spot("television", null)
+    scene.spot("topWorkers", null)
+    scene.spot("chairs2", null)
+    scene.spot("christmasTree", null)
+    // Doors in the corridor.
+    let describeDoor = (number, x, z, description) => scene.look(
+        x,
+        1.25,
+        z,
+        insert(Texts.workersHostel.thingsToExamine.doorNo, { nr: number }),
+        description,
+        {
+            range: 1.35,
+            condition: () => Hotel.phase != "D",
+        }
+    )
+    describeDoor(101, 4.9, 25.5, Texts.workersHostel.thingsToExamine.room101)
+    describeDoor(102, 3.5, 28.5, Texts.workersHostel.thingsToExamine.room102)
+    describeDoor(103, 4.9, 28.5, Texts.workersHostel.thingsToExamine.room103)
+    describeDoor(
+        104,
+        3.5,
+        31.5,
+        () => (
+            Hotel.stage() >= 4
+                ? Texts.workersHostel.thingsToExamine.room104Explained
+                : Texts.workersHostel.thingsToExamine.room104
+        )
+    )
+    describeDoor(
+        105,
+        4.9,
+        31.5,
+        () => (
+            Hotel.stage() >= 4
+                ? Texts.workersHostel.thingsToExamine.room105Explained
+                : Texts.workersHostel.thingsToExamine.room105
+        )
+    )
+    describeDoor(106, 3.5, 34.5, Texts.workersHostel.thingsToExamine.room106)
+    describeDoor(107, 4.9, 34.5, Texts.workersHostel.thingsToExamine.room107)
+    describeDoor(109, 4.9, 37.5, Texts.workersHostel.thingsToExamine.room109)
+    describeDoor(110, 3.5, 40.5, Texts.workersHostel.thingsToExamine.room110)
+    describeDoor(111, 4.9, 40.5, Texts.workersHostel.thingsToExamine.room111)
+    scene.spot("lozka", null)
+    // Room 108.
+    let afterEntering108 = { condition: () => Hotel.stage() >= 2 }
+    scene.addInteraction(
+        3.4,
+        1.2,
+        37.5,
+        () => Texts.workersHostel.thingsToExamine.doorNo108,
+        () => Hotel.knockOn108(),
+        {
+            range: 1.5,
+            condition: () => Hotel.door108Angle > -0.1 and Hotel.phase != "D" and Hotel.stage() < 2,
+        }
+    )
+    scene.spot("nakrytyTaborecik", null, afterEntering108)
+    scene.spot("drugieLozko", null, afterEntering108)
+    scene.spot("zdjecieBrygady", null, afterEntering108)
+    scene.spot("widokowka", null, afterEntering108)
+    scene.spot("coatRack", null, afterEntering108)
+    scene.spot("radio", null, afterEntering108)
+    // The phone on the counter.
+    scene.addInteraction(
+        4.95,
+        1.0,
+        16.42,
+        Texts.workersHostel.thingsToExamine.pickUpCall,
+        () => Hotel.liftReceiver(),
+        { range: 1.8, priority: 1, condition: () => not not Hotel.isRinging }
+    )
+    scene.addInteraction(
+        4.95,
+        0.98,
+        16.5,
+        Texts.workersHostel.thingsToExamine.phone,
+        () => Hotel.liftReceiver(),
+        { range: 1.1, condition: () => not Hotel.isRinging }
+    )
+    scene.addInteraction(
+        4.96,
+        1.0,
+        15.62,
+        Texts.workersHostel.thingsToExamine.signTheNotebook,
+        () => Hotel.signInNotebook(),
+        {
+            range: 1.7,
+            priority: 1,
+            condition: () => Hotel.stage() == 4 and not not Hotel.notebookWaits,
+        }
+    )
+}
+/// Grandpa's entry in the guest book from 28 October: the departure not entered.
+Hotel.grandpaEntry = () => (
+    State.flags.loggedHostelExit
+        ? Texts.workersHostel.grandpaEntry.tomekLoggedExit
+        : Texts.workersHostel.grandpaEntry.tomekLeftBlank
+)
+
+// =================== COURSE ===================
+
+/// The corner by the coat rack: from here you see the whole room and don't block the door.
+Hotel.AT_COAT_RACK = [2.5, 38.35]
+Hotel.TURN_AT_COAT_RACK = PI / 2 + 0.5
+/// One talk at a time; the lock is taken off also when something breaks off.
+Hotel.playOutScene = task (skit) => {
+    if Hotel.isSceneRunning { return }
+    let episode = Game.playthroughNo
+    Hotel.isSceneRunning = 1
+    Game.lock += 1
+    try {
+        wait for skit()
+    } catch failure {
+        console.warn("hotel", failure)
+    } finally {
+        Hotel.isSceneRunning = 0
+        if episode == Game.playthroughNo { Game.lock -= 1 }
+    }
+}
+
+/// A talk with the doorkeeper through the hatch; at the first stage she sends Tomek for the man from 108.
+Hotel.talkToIrena = () => Hotel.playOutScene(task () => {
+    let stage = Hotel.stage()
+    let irenaName = Texts.workersHostel.talkWithIrena.mrsIrena
+    wait for actOut(Talks.workersHostel.talkWithIrena, {
+        noOrder: () => stage == 0,
+        askIrenaMore: task () => {
+            for whichQuestion in 0..2 {
+                let choice = wait for ask(Talks.workersHostel.questioningIrena.stillHere, {
+                    secondQuestion: not not whichQuestion,
+                })
+                if not choice { break }
+                if choice == 1 {
+                    wait for actOut(Talks.workersHostel.questioningIrena.howManyLiveHere)
+                } else {
+                    wait for actOut(Talks.workersHostel.questioningIrena.whoIsCalling)
+                }
+            }
+        },
+
+        runsForHim: () => stage == 1,
+        hurryTomek: () => dialog(
+            ..[
+                [
+                    [irenaName, Texts.workersHostel.talkWithIrena.showsTheWay],
+                    Texts.workersHostel.talkWithIrena.tomekAdjusts
+                ],
+                [[irenaName, Texts.workersHostel.talkWithIrena.holdsPlug]]
+            ][(Hotel.urgingCount = (Hotel.urgingCount or 0) + 1) % 2]
+        ),
+        walkTogether: () => stage < 4,
+        waitingForPhone: () => stage == 4,
+        notebookWaits: () => Hotel.notebookWaits,
+        phoneRings: () => Hotel.isRinging,
+        chatAfterwards: () => dialog(
+            ..[
+                [[irenaName, Texts.workersHostel.talkWithIrena.longingForNoise]],
+                [
+                    Texts.workersHostel.talkWithIrena.askAboutChristmasEve,
+                    [irenaName, Texts.workersHostel.talkWithIrena.christmasEveAcrossCounter]
+                ],
+                [[irenaName, Texts.workersHostel.talkWithIrena.matchInTimerSwitch]]
+            ][(Hotel.irenaChatCount = (Hotel.irenaChatCount or 0) + 1) % 3]
+        ),
+    })
+})
+
+/// Knocking in the endless corridor: concrete carries, so the wrong wall answers.
+Hotel.knockInLoop = (number, z) => {
+    if Hotel.isSceneRunning { return }
+    let dread = Hotel.dreadLevel()
+    let whichTime = (Hotel.knockCount[number] = (Hotel.knockCount[number] or 0) + 1)
+    play("puk_drzwi", 0.5)
+    pause(1.5).then(() => {
+        if Hotel.phase != "D" { return }
+        if number == 104 {
+            Hotel.radioSilentUntil = Game.time + 3.4
+            subtitle(
+                whichTime > 1
+                    ? Texts.workersHostel.knockInEndlessCorridor.radioFadesAgain
+                    : Texts.workersHostel.knockInEndlessCorridor.radioFades,
+                4
+            )
+            return
+        }
+        if dread > 1 {
+            Incidents.dz(
+                Hotel.COPY_OFFSET + (number % 2 ? 3.4 : 5),
+                1.2,
+                z,
+                (start, exit, sound) => sound.playBack("puk_drzwi", start, exit, 0.7, { tempo: 0.84 }),
+                9
+            )
+        }
+        subtitle(
+            dread > 1
+                ? Texts.workersHostel.knockInEndlessCorridor.knockedBackOpposite
+                : Texts.workersHostel.knockInEndlessCorridor.echo,
+            4
+        )
+    })
+}
+
+/// From the real corridor to the endless one: in the dark, facing the end.
+Hotel.enterLoop = () => {
+    Game.player.x += Hotel.COPY_OFFSET
+    Hotel.phase = "D"
+    Hotel.lapCount = 0
+    Hotel.bootArrangement = 0
+    Hotel.stillMoment = 0
+    Hotel.loopEntryMoment = Game.time
+    Hotel.shownCaptions = {}
+    Breath.lengthenCorridor({
+        os: "z",
+        facing: 1,
+        escapeEnd: Game.player.z + 9,
+        from: 21,
+        max: 1.4,
+        exitGap: 1,
+        always: 1,
+        condition: () => Hotel.phase == "D",
+    })
+    Director.changePhase("peak", 40)
+}
+
+/// End of the loop: Tomek closes his eyes and listens or falls from tiredness; on opening his eyes he is already at room 108.
+Hotel.exitLoop = (tired) => Hotel.playOutScene(task () => {
+    wait for actOut(Talks.workersHostel.endEndlessCorridor, {
+        stopEscape: () => {
+            Hotel.phase = "end"
+            Breath.lengthenCorridor(null)
+        },
+        isTired: () => tired,
+        distantCough: () => {
+            Incidents.dz(
+                Game.player.x - 0.8,
+                1.2,
+                Game.player.z + 5,
+                (start, exit, sound) => sound.playBack("kaszel_m", start, exit, 0.8),
+                16
+            )
+        },
+        isInCorridorCopy: () => Game.player.x > 25,
+        returnToRealCorridor: () => {
+            Game.player.x -= Hotel.COPY_OFFSET
+        },
+        placeTomekByWall: () => {
+            Game.player.pitch = 0
+            Game.player.yaw = PI
+            Game.player.x = 4.2
+            Hotel.phase = ""
+            Hotel.afterLoop = 1
+        },
+        calmMusic: () => {
+            Director.changePhase("breath", 60)
+        },
+        openDoor108: () => {
+            Game.player.z = 29.6 // From here to the end there are four pairs of doors.
+            Hotel.door108Angle = -1.3
+            Hotel.ignacyVisible = 1
+            Object.assign(Game.scene.ignacyCharacter, {
+                x: 3.62,
+                z: 37.5,
+                yaw: PI,
+                home: PI,
+                pose: "standing",
+            })
+            Hotel.lightPermanently(1)
+        },
+    })
+})
+
+/// Ordinary knocking on 108: when the game is without dread or Tomek got there straight.
+Hotel.knockOn108 = () => Hotel.playOutScene(task () => {
+    wait for actOut(Talks.workersHostel.knockingOn108, {
+        noOrder: () => Hotel.stage() < 1,
+        openDoorAjar: () => {
+            Hotel.door108Angle = -1.3
+        },
+        showIgnacy: () => {
+            Hotel.ignacyVisible = 1
+            Object.assign(Game.scene.ignacyCharacter, {
+                x: 2.75,
+                z: 37.5,
+                yaw: PI / 2,
+                home: PI / 2,
+                pose: "standing",
+            })
+            Hotel.lightPermanently(1)
+            Hotel.continuation = 1
+        },
+    })
+}).then(() => Hotel.continuation and (Hotel.continuation = 0; Hotel.talkToIgnacy()))
+
+/// Talks with Mr Ignacy at successive stages: the call to the phone, the story about grandpa and the invitation after
+/// everything.
+Hotel.talkToIgnacy = () => (
+    Hotel.stage() == 4
+        ? Hotel.waitForPhone()
+        : Hotel.playOutScene(task () => {
+            let stage = Hotel.stage()
+            let ignacyName = Texts.workersHostel.talkWithIgnacy.mrIgnacy
+            let ignacy = Game.scene.ignacyCharacter
+            if stage == 1 {
+                wait for actOut(Talks.workersHostel.talkWithIgnacy.summonsToPhone)
+                State.flags.hostelStage = 2
+                save()
+                ignacy.goal = Hotel.AT_COAT_RACK
+                return
+            }
+            if stage == 2 {
+                wait for actOut(Talks.workersHostel.talkWithIgnacy.recognizesStanislawGrandson)
+                let choice = wait for ask(Talks.workersHostel.talkWithIgnacy.whatToAsk)
+                let tellAboutTwelve = task () => actOut(Talks.workersHostel.talkWithIgnacy.bottleInWall)
+                let tellAboutHolidays = task () => actOut(Talks.workersHostel.talkWithIgnacy.twoPlates)
+                if choice {
+                    wait for tellAboutHolidays()
+                    wait for tellAboutTwelve()
+                } else {
+                    wait for tellAboutTwelve()
+                    wait for tellAboutHolidays()
+                }
+                wait for actOut(Talks.workersHostel.talkWithIgnacy.headsToPhone)
+                State.flags.hostelStage = 3
+                Hotel.stopNumber = 0
+                save()
+                refreshSheet(true)
+                return
+            }
+            if stage == 3 {
+                wait for actOut(Talks.workersHostel.talkWithIgnacy.urgedOnTheWay)
+                return
+            }
+            wait for dialog(
+                ..[
+                    [[ignacyName, Texts.workersHostel.talkWithIgnacy.hasRung]],
+                    [
+                        Texts.workersHostel.talkWithIgnacy.questionAboutShoes,
+                        [ignacyName, Texts.workersHostel.talkWithIgnacy.answerAboutShoes]
+                    ],
+                    [[ignacyName, Texts.workersHostel.talkWithIgnacy.adviceAboutRiser]]
+                ][(Hotel.ignacyChatCount = (Hotel.ignacyChatCount or 0) + 1) % 3]
+            )
+        })
+)
+
+/// The way back: stops along the way; each time something becomes clear.
+Hotel.RETURN_PATH = [
+    { x: 2.95, z: 37.5 },
+    { x: 4.2, z: 37.4 },
+    { x: 4.25, z: 32.0, skit: () => actOut(Talks.workersHostel.pathToLobby.whoseShoes) },
+    { x: 4.2, z: 29.6, skit: () => actOut(Talks.workersHostel.pathToLobby.radioBehindWall) },
+    {
+        x: 4.2,
+        z: 20.2,
+        skit: () => actOut(Talks.workersHostel.pathToLobby.shortWayBack, {
+            hadEndlessCorridor: not not Hotel.dreadLevel(),
+        }),
+    },
+    { x: 4.15, z: 17.2 },
+    { x: 4.1, z: 16.0 }
+]
+/// Both in the hall: the line was cut, you have to wait for a second call.
+Hotel.reachedLobby = () => Hotel.playOutScene(task () => {
+    wait for actOut(Talks.workersHostel.reachedLobby, {
+        stopIgnacy: () => {
+            let person = Game.scene.ignacyCharacter
+            person.pose = "standing"
+            person.home = PI / 2
+        },
+        keepWaiting: () => {
+            Hotel.continuation = 1
+        },
+    })
+}).then(() => Hotel.continuation and (Hotel.continuation = 0; Hotel.waitForPhone()))
+/// Waiting for the phone: Mr Ignacy gives Tomek grandpa's plumb line, which has to be held still.
+Hotel.waitForPhone = () => Hotel.playOutScene(task () => {
+    wait for actOut(Talks.workersHostel.waitingOnPhone, {
+        notebookWaits: () => Hotel.notebookWaits,
+        phoneRings: () => Hotel.isRinging,
+        riserSwaying: () => Hotel.plumbSway > 0,
+        swayRiser: () => {
+            Hotel.plumbSway = 0.5
+        },
+    })
+})
+/// The phone on the counter. When it rings, Tomek answers: Mr Wiktor from Germany asks whether his boots are still standing.
+Hotel.liftReceiver = () => {
+    if not Hotel.isRinging {
+        return Hotel.playOutScene(task () => {
+            let stage = Hotel.stage()
+            wait for actOut(Talks.workersHostel.phoneOnCounter, {
+                porterDeskRings: () => stage == 0,
+                someoneOnLine: () => stage == 1,
+                allOver: () => stage == 5,
+            })
+        })
+    }
+    return Hotel.playOutScene(task () => {
+        let ignacy = Game.scene.ignacyCharacter
+        wait for actOut(Talks.workersHostel.callFromWiktor.wiktorAsksAboutShoes, {
+            pickUpReceiver: () => {
+                Hotel.isRinging = 0
+                Hotel.whoHasReceiver = 1
+            },
+            handReceiverToIgnacy: () => {
+                Hotel.whoHasReceiver = 2
+                ignacy.armPair = [[0.05, -0.12], [-1.2, -2.05, -0.3]]
+            },
+            hangUpReceiver: () => {
+                ignacy.armPair = (ignacy.grip = none)
+                Hotel.whoHasReceiver = 0
+            },
+            prepareNotebook: () => {
+                Hotel.notebookWaits = 1
+            },
+        })
+    })
+}
+/// The only shot in the hostel: a push-in on the empty box.
+Hotel.showEmptySquare = task () => {
+    wait for Sequences.shot("workersHostelFlow-prepareNotebook")
+}
+/// Finale: a column that nobody filled in.
+Hotel.signInNotebook = () => Hotel.playOutScene(task () => {
+    wait for actOut(Talks.workersHostel.notebookEntry.tomekWrites)
+    wait for Hotel.showEmptySquare()
+    wait for actOut(Talks.workersHostel.notebookEntry.grandpaEntry)
+    let turnBefore = Game.player.yaw
+    let leanBefore = Game.player.pitch
+    // The empty box again, not the knees.
+    let shotAngle = Shots.angle([4.67, 1.24, 15.74], [4.872, 0.926, 15.783])
+    Game.camera = {
+        x: 4.67,
+        y: 1.24,
+        z: 15.74,
+        yaw: shotAngle.yaw,
+        pitch: shotAngle.pitch,
+        fov: 0.5,
+        handheld: 1,
+    }
+    wait for actOut(Talks.workersHostel.notebookEntry.irenaTakesPen)
+    if Game.camera {
+        Game.camera = null
+        Game.player.yaw = turnBefore
+        Game.player.pitch = leanBefore
+    }
+    wait for actOut(Talks.workersHostel.notebookEntry.myExit)
+    State.flags.hostelStage = 5
+    State.flags.hostelCompleted = 1
+    Hotel.notebookWaits = 0
+    Hotel.ignacyBootsAtDoor = 1
+    save()
+    refreshSheet(true)
+    Director.changePhase("breath", 60)
+    let ignacy = Game.scene.ignacyCharacter
+    ignacy.look = true
+    wait for actOut(Talks.workersHostel.notebookEntry.ignacyInvitation)
+})
+
+// =================== EVERY FRAME ===================
+
+/// Resets the state on every entry and sets Mr Ignacy, door 108, light and fog according to the quest stage.
+Hotel.setAfterEntry = (scene) => {
+    let stage = Hotel.stage()
+    Object.assign(Hotel, {
+        phase: "",
+        lapCount: 0,
+        stillMoment: 0,
+        isSceneRunning: 0,
+        whoHasReceiver: 0,
+        isRinging: 0,
+        plumbSway: 0,
+        notebookWaits: stage == 4 and State.flags.hotelPhoneHappened ? 1 : 0,
+        permanentLight: 0,
+        afterLoop: 0,
+
+        loopEntryMoment: 0,
+        toCall: 6,
+        radioSilentUntil: 0,
+        pushCount: 0,
+        ignacyBootsAtDoor: stage == 5 ? 1 : 0,
+        continuation: 0,
+        knockCount: {},
+        shownCaptions: {},
+        stopNumber: stage == 4 ? 9 : 0,
+    })
+    Hotel.litFrom.fill(-99)
+    Hotel.litTo.fill(0)
+    Hotel.wasLitBefore.fill(0)
+    Sound.playSound("")
+    let ignacy = scene.ignacyCharacter
+    ignacy.goal = null
+    ignacy.armPair = (ignacy.grip = none)
+    ignacy.look = true
+    Hotel.ignacyVisible = stage >= 2 ? 1 : 0
+    Hotel.door108Angle = stage >= 2 ? -1.3 : 0
+    if stage >= 2 { Hotel.lightPermanently(0) }
+    // An interrupted way to the hall starts anew, from 108.
+    if stage == 3 { State.flags.hostelStage = 2 }
+    let stageAfterRewind = Hotel.stage()
+    if stageAfterRewind == 4 {
+        Object.assign(ignacy, { x: 4.1, z: 16.0, y: 0, yaw: PI / 2, home: PI / 2, pose: "standing" })
+    } else if stageAfterRewind == 5 {
+        Object.assign(ignacy, { x: 1.02, z: 36.8, y: 0.02, yaw: 0, home: 0, pose: "sits" })
+    } else {
+        Object.assign(ignacy, {
+            x: Hotel.AT_COAT_RACK[0],
+            z: Hotel.AT_COAT_RACK[1],
+            y: 0,
+            yaw: Hotel.TURN_AT_COAT_RACK,
+            home: Hotel.TURN_AT_COAT_RACK,
+            pose: "standing",
+        })
+    }
+    scene.fog = stage >= 2 ? [9, 34] : [5, 19]
+    if not Hotel.dreadLevel() {
+        Hotel.lightPermanently(0)
+        scene.fog = [9, 34]
+    }
+}
+/// In the endless corridor the exit moves back where Tomek looks, and fear grows with each lap.
+function tuneFearInLoop(player, dread, downCorridor) {
+    let fleeing = Breath.corridor
+    if fleeing {
+        fleeing.facing = downCorridor >= 0 ? 1 : -1
+        fleeing.escapeEnd = player.z + 9 * fleeing.facing
+        fleeing.max = dread > 1 ? 1.5 + Math.min(4, Hotel.lapCount) * 0.4 : 1.35
+    }
+    Breath.fear = Math.max(Breath.fear, (dread > 1 ? 0.3 : 0.16) + Math.min(0.4, Hotel.lapCount * 0.08))
+}
+
+/// The timer switch ticks while it is lit, and faster and faster before going out.
+function tickLightTimer(dt, player) {
+    let untilDark = Hotel.timeToDark()
+    if untilDark > 0 and (player.z > 17 or player.x > 30) {
+        Hotel.untilTick -= dt
+        if Hotel.untilTick <= 0 {
+            Hotel.untilTick = untilDark < 3 ? 0.3 : 0.5
+            play("zegar_tik", untilDark < 3 ? 0.5 : 0.3, {
+                tempo: (Hotel.higherTick = not Hotel.higherTick) ? 1.05 : 0.92,
+            })
+        }
+    }
+}
+
+/// The talk spot moves with Mr Ignacy, and he himself walks to the corner by the coat rack.
+function walkIgnacyUp(dt, scene, ignacy) {
+    let talkSpot =
+        scene.talkWithIgnacy or (scene.talkWithIgnacy = scene.items.find((spot) => spot.character == ignacy))
+    talkSpot.x = ignacy.x
+    talkSpot.z = ignacy.z
+    talkSpot.y = ignacy.y + ignacy.headHeight() - 0.15
+    if ignacy.goal and stride(ignacy, ignacy.goal[0], ignacy.goal[1], 0.8, dt) {
+        ignacy.goal = null
+        ignacy.pose = "standing"
+        ignacy.home = Hotel.TURN_AT_COAT_RACK
+    }
+}
+
+/// The clink of a tube light coming on and the click of one going out.
+function playLightsSwitchingOn(timeNow) {
+    for i in 0..9 {
+        let isShining = Hotel.litFrom[i] <= timeNow and Hotel.litTo[i] > timeNow ? 1 : 0
+        if isShining != Hotel.wasLitBefore[i] {
+            Hotel.wasLitBefore[i] = isShining
+            let isLoop = Hotel.phase == "D"
+            let z = 9 + i * 6
+            if not isLoop and (i < 2 or i > 5) { continue }
+            if Hotel.litFrom[i] < -9 { continue }
+            Incidents.dz(
+                (isLoop ? Hotel.COPY_OFFSET : 0) + 4.2,
+                2.4,
+                z,
+                (start, exit, sound) => (
+                    isShining
+                        ? sound.playBack("fluorescent_start", start, exit, 0.55)
+                        : sound.playBack("click", start, exit, 0.8, { tempo: 0.7 })
+                ),
+                15
+            )
+        }
+    }
+}
+
+/// Every movement swings the plumb line; after it calms down the phone rings.
+function calmRiser(dt, player) {
+    let headMotion =
+        Math.abs(player.yaw - (Hotel.previousTurn or player.yaw)) +
+        Math.abs(player.pitch - (Hotel.previousLean or 0))
+    let speed = Breath.speed or 0
+    Hotel.previousTurn = player.yaw
+    Hotel.previousLean = player.pitch
+    if speed > 0.15 or headMotion > 0.004 {
+        Hotel.plumbSway = Math.min(0.6, Hotel.plumbSway + dt * (speed * 0.18 + 0.1))
+        Hotel.motionMoment = (Hotel.motionMoment or 0) + dt
+        if Hotel.motionMoment > 2.5 {
+            Hotel.motionMoment = -6
+            subtitle(Texts.workersHostel.inCorridor.riserLies, 3.5)
+        }
+    } else {
+        Hotel.plumbSway *= Math.exp(-dt * (Breath.isHeld ? 0.62 : 0.27))
+    }
+    if Hotel.plumbSway < 0.03 {
+        Hotel.plumbSway = 0
+        Hotel.isRinging = 1
+        Hotel.untilRing = 0
+        subtitle(Texts.workersHostel.inCorridor.riserStopped, 3)
+    }
+}
+
+/// After six metres it moves Tomek back one segment together with the state of the lights, so the corridor never ends.
+function loopCorridor(player, dread) {
+    let shiftBySegment = (offset) => {
+        player.z += offset
+        let direction = offset < 0 ? 1 : -1
+        let oldFrom = Hotel.litFrom.slice()
+        let oldTo = Hotel.litTo.slice()
+        let oldState = Hotel.wasLitBefore.slice()
+        for i in 0..9 {
+            let j = i + direction
+            Hotel.litFrom[i] = j < 0 or j > 8 ? -99 : oldFrom[j]
+            Hotel.litTo[i] = j < 0 or j > 8 ? 0 : oldTo[j]
+            Hotel.wasLitBefore[i] = j < 0 or j > 8 ? 0 : oldState[j]
+        }
+        Hotel.lapCount += 1
+        Hotel.bootArrangement = dread > 1 ? Math.min(2, Hotel.lapCount) : Math.min(1, Hotel.lapCount)
+        let comments = Texts.workersHostel.inCorridor.nextLaps
+        subtitle(comments[Math.min(comments.length - 1, Hotel.lapCount - 1)], 4.5)
+    }
+    if player.z > 33.5 {
+        shiftBySegment(-6)
+    } else if player.z < 27 { shiftBySegment(6) }
+}
+
+/// Mr Ignacy walks from stop to stop and waits when Tomek goes too far away.
+function leadIgnacyToLobby(dt, player, ignacy) {
+    let distanceToIgnacy = distance(player.x - ignacy.x, player.z - ignacy.z)
+    let busStop = Hotel.RETURN_PATH[Hotel.stopNumber]
+    if distanceToIgnacy > 4.2 {
+        ignacy.pose = "standing"
+        ignacy.home = Math.atan2(player.x - ignacy.x, player.z - ignacy.z)
+        if not (Hotel.untilUrging = (Hotel.untilUrging or 0) - dt > 0 ? Hotel.untilUrging - dt : 0) {
+            Hotel.untilUrging = 14
+            subtitle(Texts.workersHostel.inCorridor.ignacyWaits, 4)
+        }
+    } else if busStop and stride(ignacy, busStop.x, busStop.z, 1.25, dt) {
+        ignacy.pose = "standing"
+        Hotel.stopNumber += 1
+        if busStop.skit {
+            Hotel.playOutScene(busStop.skit)
+        } else if not Hotel.RETURN_PATH[Hotel.stopNumber] { Hotel.reachedLobby() }
+    } else {
+        Hotel.toStep = (Hotel.toStep or 0) - dt
+        if Hotel.toStep <= 0 {
+            Hotel.toStep = 0.56
+            Incidents.dz(
+                ignacy.x,
+                0.1,
+                ignacy.z,
+                (start, exit, sound) => sound.playBack("step_concrete", start, exit, 0.5, { tempo: 0.82 }),
+                10
+            )
+        }
+    }
+}
+
+/// The doorkeeper calls into the receiver every so often, and when Tomek goes too far, the light goes out and the endless corridor begins.
+function runForIgnacy(dt, player, timeNow, dread) {
+    Hotel.toCall -= dt
+    if Hotel.toCall <= 0 and not Game.lock and not AdultVoices.someoneSpeaks() {
+        Hotel.toCall = 24
+        let whichCall = (Hotel.callCounter = (Hotel.callCounter or 0) + 1)
+        let calling = Texts.workersHostel.inCorridor.callFromPorterDesk[whichCall % 3]
+        let proximity = clamp(1 - distance(player.x - 5, player.z - 16.4) / 26, 0, 1)
+        // the corridor is longer than the range of an ordinary voice, but her calling carries all the way to the end
+        if not AdultVoices.quote(calling, "Pani z portierni", 0.16 + 0.74 * proximity) {
+            Incidents.dz(
+                5,
+                1.3,
+                16.4,
+                (start, exit, sound) => sound.isChattering(start, exit, 206, 9, 0.6),
+                70
+            )
+        }
+        if player.z > 18.5 { subtitle(calling, 4) }
+    }
+    if player.z > 18.6 and not Hotel.shownCaptions.darkCorridor and not Hotel.permanentLight {
+        Hotel.shownCaptions.darkCorridor = 1
+        subtitle(Texts.workersHostel.inCorridor.darkCorridor, 4)
+    }
+    if dread and
+        not Hotel.afterLoop and
+        player.z > 28.4 and
+        player.x < 6 and
+        player.x > 3.4 and
+        not Game.lock {
+        if not Hotel.lightsOutMoment {
+            Hotel.lightsOutMoment = timeNow
+            for i in 0..9 {
+                if Hotel.litTo[i] > timeNow {
+                    Hotel.litTo[i] = Math.min(Hotel.litTo[i], timeNow + 0.2 + (5 - Math.min(5, i)) * 0.18)
+                }
+            }
+        } else if timeNow - Hotel.lightsOutMoment > 1.5 {
+            for i in 0..9 {
+                if Hotel.litTo[i] > timeNow { Hotel.litTo[i] = timeNow }
+            }
+            if -Math.cos(player.yaw) > 0.3 or player.z > 33 {
+                Hotel.lightsOutMoment = 0
+                Hotel.enterLoop()
+            }
+        }
+    } else {
+        Hotel.lightsOutMoment = 0
+    }
+}
+
+/// The endless corridor: ends when Tomek stands in the dark and listens, or when the running goes on too long. Returns
+/// true when the exit has just begun.
+function waitForSilenceInLoop(dt, player, timeNow, dread) {
+    tuneFearInLoop(player, dread, -Math.cos(player.yaw))
+    loopCorridor(player, dread)
+    let isDark = Hotel.isDark()
+    let speed = Breath.speed or 0
+    let standsStill = speed < 0.15 and not Game.lock
+    Hotel.stillnessInLight = standsStill and not isDark ? (Hotel.stillnessInLight or 0) + dt : 0
+    if Hotel.stillnessInLight > 2.5 and not Hotel.shownCaptions.timerTicks {
+        Hotel.shownCaptions.timerTicks = 1
+        subtitle(Texts.workersHostel.inCorridor.timerTicks, 4.5)
+    }
+    if isDark and
+        not standsStill and
+        timeNow - Hotel.loopEntryMoment > 7 and
+        not Hotel.shownCaptions.timerWentQuiet and
+        Hotel.pushCount {
+        Hotel.shownCaptions.timerWentQuiet = 1
+        subtitle(Texts.workersHostel.inCorridor.timerWentQuiet, 4.5)
+    }
+    if standsStill and isDark {
+        let stillnessBefore = Hotel.stillMoment
+        Hotel.stillMoment += dt * (Breath.isHeld ? 2.2 : 1)
+        if stillnessBefore < 0.9 and Hotel.stillMoment >= 0.9 {
+            subtitle(Texts.workersHostel.inCorridor.soundsInSilence, 3)
+            Incidents.dz(
+                player.x - 0.8,
+                1,
+                player.z + 7,
+                (start, exit, sound) => sound.playBack("skrzyp_drewno", start, exit, 0.7, { tempo: 0.8 }),
+                14
+            )
+        }
+        if Hotel.stillMoment > 3.4 and timeNow - Hotel.loopEntryMoment > 4 {
+            Hotel.exitLoop(0)
+            return true
+        }
+    } else {
+        Hotel.stillMoment = Math.max(0, Hotel.stillMoment - dt * 2)
+    }
+    if not Game.lock and
+        (
+            Hotel.lapCount >= 7 or
+                timeNow - Hotel.loopEntryMoment > (dread > 1 ? 95 : 45) or
+                (dread == 1 and Hotel.lapCount >= 2)
+        ) {
+        Hotel.exitLoop(1)
+        return true
+    }
+    return false
+}
+
+/// Every frame: lights and timer ticking, the endless corridor, the way back with Mr Ignacy, the plumb line and the phone
+/// bell.
+Hotel.step = (dt) => {
+    let scene = Game.scene
+    if Hotel.lastScene != scene or Hotel.lastState != State {
+        // A new State object means a loaded save, even in the same place.
+        Hotel.lastState = State
+        if Hotel.lastScene and Hotel.lastScene.id == "hotel" {
+            Hotel.phase = ""
+            Hotel.plumbSway = 0
+            if Breath.corridor and Breath.corridor.from == 21 { Breath.lengthenCorridor(null) }
+        }
+        Hotel.lastScene = scene
+        if scene and scene.id == "hotel" { Hotel.setAfterEntry(scene) }
+    }
+    if not scene or scene.id != "hotel" or Game.menu or Game.paused or not dt { return }
+    let player = Game.player
+    let timeNow = Game.time
+    let stage = Hotel.stage()
+    let ignacy = scene.ignacyCharacter
+    let dread = Hotel.dreadLevel()
+    // An open door 108 lets you through: its obstacle lands under the floor.
+    let areOpen = Hotel.door108Angle < -0.6
+    scene.door108Obstacle.y0 = areOpen ? -50 : 0
+    scene.door108Obstacle.y1 = areOpen ? -49 : 2.04
+    // With a permanent light the fog slowly recedes.
+    if Hotel.permanentLight {
+        scene.fog[0] = Math.min(9, scene.fog[0] + dt * 1.2)
+        scene.fog[1] = Math.min(34, scene.fog[1] + dt * 5)
+    }
+    playLightsSwitchingOn(timeNow)
+    tickLightTimer(dt, player)
+    walkIgnacyUp(dt, scene, ignacy)
+    if stage == 1 and not Hotel.phase { runForIgnacy(dt, player, timeNow, dread) }
+    if Hotel.phase == "D" and waitForSilenceInLoop(dt, player, timeNow, dread) { return }
+    if stage == 3 and not Game.lock and not Hotel.isSceneRunning { leadIgnacyToLobby(dt, player, ignacy) }
+    if Hotel.plumbSway > 0 and not Game.lock { calmRiser(dt, player) }
+    if Hotel.isRinging {
+        Hotel.untilRing = (Hotel.untilRing or 0) - dt
+        if Hotel.untilRing <= 0 {
+            Hotel.untilRing = 4.6
+            Incidents.dz(
+                5,
+                1,
+                16.42,
+                (start, exit, sound) => sound.playBack("telefon_dzwon", start, exit, 1),
+                30
+            )
+        }
+    }
+}
+wrap story(dt) {
+    next(dt)
+    Hotel.step(dt)
+}
+// For the objectives card.
+StoryValues.hotelOpen = () => Hotel.isOpened()
+
+// =================== SOUND ===================
+{
+    let isLoop = () => Hotel.phase == "D"
+    let isRealCorridor = () => not isLoop()
+    /// The radio behind door 104 repeats in the endless corridor every 6 metres.
+    let radioBehind104 = (player) => (
+        isLoop()
+            ? [Hotel.COPY_OFFSET + 3.0, 1.1, 31.5 + 6 * Math.round((player.z - 31.5) / 6)]
+            : [2.6, 1.1, 31.5]
+    )
+    SOURCES.hotel = [
+        {
+            position: [2.6, 2.4, 15.2],
+            range: 6,
+            volume: 0.16,
+            mainsPowered: 1,
+            loops: [["fluorescentTube", 1]],
+        },
+        {
+            livePosition: (player) => [
+                (player.x > 25 ? Hotel.COPY_OFFSET : 0) + 4.2,
+                2.4,
+                Math.round((player.z - 27) / 6) * 6 + 27
+            ],
+            range: 5,
+            volume: 0.22,
+            mainsPowered: 1,
+            condition: () => Hotel.permanentLight ? 1 : not Hotel.isDark(),
+            loops: [["fluorescentTube", 1, { tempo: 1.03 }]],
+        },
+        {
+            livePosition: radioBehind104,
+            range: 8.5,
+            volume: 0.42,
+            masonry: 1500,
+            freshScale: 1,
+            condition: () => isRadioPlaying(),
+            what: [0.5, 2],
+            noises: [
+                (start, source, sound) => sound.playMelody(
+                    start,
+                    source.exit,
+                    sound.WALTZ,
+                    0.5,
+                    60,
+                    0.3,
+                    "fort"
+                )
+            ],
+        },
+        {
+            livePosition: radioBehind104,
+            range: 5.5,
+            volume: 0.2,
+            masonry: 1400,
+            condition: () => isRadioPlaying(),
+            loops: [["radio_szum", 0.6]],
+        },
+        {
+            position: [0.4, 0.8, 37.3],
+            range: 6.5,
+            volume: 0.34,
+            condition: () => isRealCorridor() and Hotel.stage() < 5,
+            what: [3, 9],
+            noises: [(start, source, sound) => sound.isChattering(start, source.exit, 118, 14, 0.35)],
+        },
+        {
+            position: [0.32, 0.9, 23.66],
+            range: 4,
+            volume: 0.32,
+            loops: [["junkers_szum", 0.5, { tempo: 1.3 }]],
+        },
+        {
+            position: [0.3, 1, 19.35],
+            range: 5.5,
+            volume: 0.5,
+            what: [2.4, 5],
+            noises: [["droplet", 0.7, { tempo: [0.9, 1.2] }]],
+        },
+        // Empty floors behind the grille.
+        {
+            position: [2.2, 1.6, 12.8],
+            range: 9,
+            volume: 0.5,
+            reverbStrength: 1.6,
+            what: [22, 50],
+            noises: [
+                ["skrzyp_metal", 0.4],
+                ["wind_whistle", 0.3, { length: [2, 4], fadeInTime: 0.8, decaying: 1.2 }],
+                ["drzwi_zam", 0.3, { tempo: [0.7, 0.8] }]
+            ],
+        },
+        {
+            livePosition: (player) => [(player.x > 25 ? Hotel.COPY_OFFSET : 0) + 3.5, 2.4, player.z + 5],
+            range: 8,
+            volume: 0.45,
+            masonry: 1600,
+            what: [13, 30],
+            noises: [["rury_bulgot", 0.7], ["pipe_tapping", 0.5], ["pipes_knock", 0.6]],
+        },
+        {
+            position: [6.7, 1.1, 16.4],
+            range: 15,
+            volume: 0.75,
+            condition: () => Hotel.stage() == 0 and not Hotel.isSceneRunning,
+            what: [4.6, 5],
+            noises: [["telefon_dzwon", 0.8]],
+        },
+        {
+            position: [8.2, 1.4, 21],
+            range: 6,
+            volume: 0.3,
+            what: [12, 30],
+            noises: [["wind_gap", 0.5, { length: [2, 4], fadeInTime: 0.8, decaying: 1 }]],
+        }
+    ]
+    let isRadioPlaying = () => not (Hotel.radioSilentUntil > Game.time)
+    SoundSources.PAUSE.hotel = [6, 16]
+    SoundSources.power.hotel = 2.2
+    Sound.PLACE_AMBIENCES.hotel = { stairwell_amb: 0.24, wind: [0.08, 420] }
+    Sound.PLACE_REVERBS.hotel = ["stairwell", 0.6]
+    Sound.PLACE_PRELOADS.hotel = [
+        "step_concrete",
+        "step_lino",
+        "zegar_tik",
+        "stair_switch",
+        "fluorescent_start",
+        "fluorescentTube",
+        "telefon_dzwon",
+        "telefon_sygnal",
+        "click",
+        "kaszel_m",
+        "puk_drzwi",
+        "knock_three",
+        "skrzyp_drewno"
+    ]
+    if SOURCES.yard {
+        SOURCES.yard.push({
+            position: [-61.4, 2.1, 69.5],
+            range: 27,
+            volume: 0.95,
+            masonry: 1500,
+            condition: () => Hotel.isOpened() and not Hotel.stage(),
+            what: [5.2, 7],
+            noises: [["telefon_dzwon", 0.9]],
+        })
+    }
+}
+
+/// A sign over the canopy, below it a red plate that nobody has a reason to turn over.
+function hangHotelSign(scene, yardMesh, z) {
+    scene.halo(-61.1, 3.05, z, 1.3, [0.3, 0.26, 0.16], () => 1)
+}
+
+/// Until four the window shows the room and Mrs Irena with the receiver, then a dark pane and a note „Jestem u Ignacego”.
+function showPorterDeskBehindGlass(scene, yardMesh, windowPane, isEmpty) {
+    let irena = new Person(
+        "hr_irena",
+        windowPane.x - 0.8,
+        windowPane.y - 0.85,
+        windowPane.z - 0.1,
+        windowPane.rotation - 0.7,
+        { look: false }
+    )
+    irena.small = 1
+    irena.home = irena.yaw
+    irena.pose = "standing"
+    irena.armPair = [[-0.1, -0.2], [-1.5, -2.45, -0.2]]
+    irena.condition = () => not isEmpty()
+    irena.options.ownLamp = () => {
+        let electricity = Math.max(0.05, Game.electricity)
+        return [electricity, electricity * 0.8, electricity * 0.55]
+    }
+    scene.characters.push(irena)
+    scene.propItem(model("showPorterDeskBehindGlass"), {
+        x: windowPane.x - 0.8,
+        y: -50,
+        z: windowPane.z,
+        condition: () => not isEmpty(),
+        refresh: (thing) => Hotel.atEar(thing, irena, 0.142),
+    })
+    scene.propItem(model("showPorterDeskBehindGlass-2"), {
+        x: windowPane.x - 0.07,
+        y: windowPane.y,
+        z: windowPane.z,
+        ry: windowPane.rotation,
+        transparentOnes: 1,
+        transparency: 0.93,
+        condition: isEmpty,
+    })
+    scene.propItem(model(
+        "showPorterDeskBehindGlass-3"
+    ), {
+        x: windowPane.x - 0.03,
+        y: windowPane.y + 0.3,
+        z: windowPane.z - 0.5,
+        ry: windowPane.rotation,
+        rz: 0.05,
+        condition: isEmpty,
+    })
+}
+
+// =================== ENTRANCE FROM THE YARD ===================
+
+/// The entrance to the hostel in the yard: the sign, the light over the door and the lodge window with Mrs Irena by the phone.
+appendToScene("yard", (scene, yardMesh) => {
+    let z = 66.5
+    scene.spawnPoints.hotel = [-60.3, 0, z, PI / 2]
+    scene.addInteraction(
+        -61.5,
+        1.25,
+        z,
+        () => Texts.workersHostel.hotelEntrance.workersHostel,
+        task () => {
+            wait for actOut(Talks.workersHostel.hotelEntrance, {
+                hotelOpen: () => Hotel.isOpened(),
+            })
+        },
+        { range: 2.0, priority: 1 }
+    )
+    hangHotelSign(scene, yardMesh, z)
+    // The lodge window stops being an ordinary window of the block: behind the pane you see the lodge, not someone's room.
+    let paneNumber = (
+        scene.builder.windows or []
+    ).findIndex(
+        (candidate) => (
+            candidate.blockOfFlats == "W" and not candidate.floorNo and Math.abs(candidate.z - 69.5) < 0.1
+        )
+    )
+    if paneNumber >= 0 {
+        let windowPane = scene.builder.windows.splice(paneNumber, 1)[0]
+        let isEmpty = () => State.stage >= 4
+        showPorterDeskBehindGlass(scene, yardMesh, windowPane, isEmpty)
+    }
+    scene.spot("oknoPortierni", null, {
+        values: () => ({ isHrStOpen: not not (Hotel.stage() or not Hotel.isOpened()) }),
+    })
+})

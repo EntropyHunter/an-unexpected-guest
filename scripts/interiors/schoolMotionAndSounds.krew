@@ -1,0 +1,548 @@
+// School: what happens by itself every frame (lamps, rope, slipper, Bartek, hints), sound sources and the entrance
+// from the yard. Quests and talks are in interiors/schoolEvents.krew.
+
+// =================== EVERY FRAME ===================
+
+/// What brightness the lamp with this number is heading to; depends on the stage and on where the bell has already been rung.
+School.brightnessTarget = (lampIndex) => {
+    let stage = School.stage()
+    let hits = School.hitsInZones
+    if School.fading and (lampIndex == 5 or lampIndex == 1) { return 0 }
+    if stage == 6 {
+        if lampIndex <= 3 {
+            if hits[School.GROUND_FLOOR_ZONES[lampIndex - 1][0]] >= 3 { return 1 }
+            return lampIndex == 2 ? 0.3 : 0.06
+        }
+        if lampIndex == 4 { return hits.stairs >= 3 ? 1 : 0.35 }
+        if lampIndex == 5 { return 0 }
+        return lampIndex == 8 ? 1 : 0.35
+    }
+    if stage == 7 { return lampIndex == 5 or lampIndex == 6 ? 0.5 : 1 }
+    if lampIndex == 1 { return stage >= 2 or not School.dreadLevel() ? 1 : 0 }
+    if lampIndex == 2 or lampIndex == 3 { return 1 }
+    if lampIndex == 4 { return stage >= 3 ? 1 : 0.18 }
+    if lampIndex == 5 { return stage >= 2 ? 1 : 0.3 }
+    if stage < 3 { return 0.18 }
+    return lampIndex == 6 ? 0.3 : 1
+}
+
+/// The lamp's power right now: before it reaches full brightness it flickers like a fluorescent tube, though it is a bulb.
+School.lampPower = (lampIndex, moment) => {
+    let brightness = School.lampBrightness[lampIndex]
+    return (
+        brightness < 0.02
+            ? 0
+            : brightness > 0.97
+                ? 1
+                : brightness * (Math.sin(moment * 47 + lampIndex) > -0.3 ? 1 : 0.55)
+    )
+}
+/// Resets everything temporary and places Bartek as the saved stage dictates.
+School.prepareEntrance = (scene) => {
+    let stage = School.stage()
+    Object.assign(School, {
+        isSceneRunning: 0,
+        isBartekVisible: 0,
+        isMumVisible: 0,
+        isJanitorVisible: 0,
+        jumpQueue: [],
+        shownCaptions: {},
+        carriesBell: 0,
+        hitsInZones: {},
+        shovelWentQuiet: 0,
+        slipperInPlay: null,
+        crawlTarget: null,
+        bartekFollowsMe: 0,
+        tomekTrack: [],
+        ringOutTime: 0,
+        doorAjarness: 0,
+        doorAjarTarget: 0,
+        bartekSlide: null,
+        fading: 0,
+        ropeCaught: stage > 2 ? 1 : 0,
+        ropeAngle: 0,
+        entranceTime: Game.time,
+        classroomDoorAjar: stage >= 3 ? 1.9 : 0,
+    })
+    Sound.playSound("")
+    if stage == 0 {
+        State.flags.schoolStage = 1
+        stage = 1
+        refreshSheet(true)
+        save()
+    }
+    let bartek = scene.bartek
+    bartek.armPair = none
+    if stage == 5 {
+        School.isBartekVisible = 1
+        School.setThrow(0)
+    }
+    if stage == 6 {
+        School.isBartekVisible = 1
+        School.bartekFollowsMe = 1
+        Object.assign(bartek, { x: 17.2, y: 0, z: -5.6, yaw: 0, home: 0, pose: "standing" })
+    }
+    for lampIndex in 1..9 {
+        School.lampBrightness[lampIndex] = School.brightnessTarget(lampIndex)
+    }
+}
+/// The bell moves with Tomek and tilts after each stroke.
+function holdBellInHand(scene, player, moment) {
+    let frontX = Math.sin(player.yaw)
+    let frontZ = -Math.cos(player.yaw)
+    let swing = Math.max(0, 0.4 - (moment - (School.lastHit or -9))) / 0.4
+    let bellItem = scene.bellInHand
+    bellItem.x = player.x + frontX * 0.5 + Math.cos(player.yaw) * 0.2
+    bellItem.z = player.z + frontZ * 0.5 + Math.sin(player.yaw) * 0.2
+    bellItem.y = player.y + 0.9 + swing * 0.04
+    bellItem.ry = PI - player.yaw
+    bellItem.rx = Math.sin(swing * PI * 2) * 0.7
+    Object.assign(scene.ringingSpot, {
+        x: player.x + frontX * 0.8,
+        z: player.z + frontZ * 0.8,
+        y: player.y + 1.22 + Math.tan(player.pitch) * 0.8,
+    })
+}
+
+/// The swinging rope in the gym; once caught it calms down after a moment.
+function swaySchoolRope(dt, scene, moment, stage) {
+    if stage == 2 and not School.ropeCaught {
+        School.ropeAngle = Math.sin(moment * 1.32) * 0.36
+        let [x, y] = School.ropeEnd()
+        scene.ropeSpot.x = x
+        scene.ropeSpot.y = y + 0.25
+        School.untilRopeCreak = (School.untilRopeCreak or 0) - dt
+        if School.untilRopeCreak <= 0 {
+            School.untilRopeCreak = 2.38
+            Incidents.dz(
+                3.4,
+                5.6,
+                -4,
+                (when, exit, soundPlayer) => soundPlayer.playBack("hustawka", when, exit, 0.5, {
+                    tempo: 0.75,
+                }),
+                17
+            )
+        }
+    } else {
+        School.ropeAngle = (School.ropeAngle or 0) * Math.exp(-dt * 4)
+    }
+}
+
+/// Lamps reach their brightness, scheduled hops thud, and the classroom door opens.
+function schoolLampsAndDoorsMotion(dt, scene, moment, stage, floorLevel) {
+    for lampIndex in 1..9 {
+        let goal = School.brightnessTarget(lampIndex)
+        let brightness = School.lampBrightness[lampIndex]
+        School.lampBrightness[lampIndex] += clamp(goal - brightness, -dt * 6, dt * (goal > 0.9 ? 2.2 : 1.5))
+    }
+    while School.jumpQueue.length and School.jumpQueue[0].moment <= moment {
+        let jump = School.jumpQueue.shift()
+        School.jumpSound(..jump.position, 0.75)
+    }
+    {
+        let openTarget = stage >= 3 ? 1.9 : 0
+        School.classroomDoorAjar += clamp(openTarget - School.classroomDoorAjar, -dt * 2, dt * 2)
+        scene.classroomDoor.ry = PI + School.classroomDoorAjar
+        scene.doorObstacles.y0 = stage >= 3 ? -50 : floorLevel
+        scene.doorObstacles.y1 = stage >= 3 ? -49 : floorLevel + 2.04
+    }
+}
+
+/// Short captions that lead onward, each one once.
+function schoolHints(player, moment, stage) {
+    if stage == 1 and not Game.lock {
+        if not School.shownCaptions.afterEntering and moment - School.entranceTime > 1.5 {
+            School.shownCaptions.afterEntering = 1
+            subtitle(Texts.school.hints.afterEntering, 4.5)
+        }
+    }
+    if stage == 2 and not Game.lock and not School.shownCaptions.gymRopes and player.x < 8.6 {
+        School.shownCaptions.gymRopes = 1
+        subtitle(Texts.school.hints.gymRopes, 4.5)
+    }
+    if stage == 3 and not Game.lock {
+        if player.y > 3 and not School.shownCaptions.upperFloorTracks {
+            School.shownCaptions.upperFloorTracks = 1
+            subtitle(Texts.school.hints.upperFloorTracks, 4.5)
+        }
+        if player.y > 3 and player.z > -5.7 and player.x > 9 and player.x < 18 { School.enterClassroom() }
+    }
+}
+
+/// Bartek moves under the desks to the next spot.
+function bartekCrawling(dt, bartek, floorLevel) {
+    let crawlTarget = School.crawlTarget
+    if crawlTarget {
+        let toGoal = distance(crawlTarget.x - bartek.x, crawlTarget.z - bartek.z)
+        let crawlStep = Math.min(toGoal, 1.9 * dt)
+        if toGoal < 0.05 {
+            School.crawlTarget = null
+            School.setThrow(crawlTarget.targetNumber)
+        } else {
+            bartek.x += ((crawlTarget.x - bartek.x) / toGoal) * crawlStep
+            bartek.z += ((crawlTarget.z - bartek.z) / toGoal) * crawlStep
+            bartek.yaw = (bartek.home = Math.atan2(crawlTarget.x - bartek.x, crawlTarget.z - bartek.z))
+            if (School.untilScrape = (School.untilScrape or 0) - dt) <= 0 {
+                School.untilScrape = 0.45
+                Incidents.dz(
+                    bartek.x,
+                    floorLevel + 0.1,
+                    bartek.z,
+                    (when, exit, soundPlayer) => soundPlayer.playBack("ubranie", when, exit, 0.5),
+                    9
+                )
+            }
+        }
+    }
+}
+
+/// Bartek follows Tomek's tracks, so he does not walk into walls.
+function leadBartekBehindTomek(dt, scene, player, bartek) {
+    let trace = School.tomekTrack
+    let lastPoint = trace[trace.length - 1]
+    if not lastPoint or
+        distance(lastPoint[0] - player.x, lastPoint[1] - player.z) > 0.4 or
+        Math.abs(lastPoint[2] - player.y) > 0.4 {
+        trace.push([player.x, player.z, player.y])
+    }
+    let distanceFromTomek = distance(player.x - bartek.x, player.z - bartek.z) + Math.abs(player.y - bartek.y)
+    if distanceFromTomek > 1.7 and trace.length {
+        let point = trace[0]
+        if stride(bartek, point[0], point[1], distanceFromTomek > 4 ? 3.6 : 2.1, dt, 8) { trace.shift() }
+        bartek.y = lerp(bartek.y, point[2], Math.min(1, dt * 6))
+        if (School.untilScrape = (School.untilScrape or 0) - dt) <= 0 {
+            School.untilScrape = distanceFromTomek > 4 ? 0.24 : 0.34
+            School.jumpSound(bartek.x, bartek.y, bartek.z, 0.35)
+        }
+    } else {
+        bartek.pose = "standing"
+    }
+    if distanceFromTomek > 14 {
+        Object.assign(bartek, {
+            x: player.x - Math.sin(player.yaw) * 1.2,
+            z: player.z + Math.cos(player.yaw) * 1.2,
+            y: player.y,
+        })
+        if isOccluded(
+            player.x,
+            player.y + 1,
+            player.z,
+            bartek.x,
+            bartek.y + 1,
+            bartek.z,
+            scene.builder.occluders
+        ) {
+            bartek.x = player.x
+            bartek.z = player.z
+        }
+        School.tomekTrack = []
+    }
+}
+
+/// A run-up, then a slide with arms spread all the way to mum.
+function slideThroughHall(dt, bartek) {
+    let skid = School.bartekSlide
+    skid.time += dt
+    let runUpTime = 0.7
+    if skid.time < runUpTime {
+        bartek.pose = "isWalking"
+        bartek.z = lerp(-8.2, -6.4, skid.time / runUpTime)
+    } else {
+        let progress = Math.min(1, (skid.time - runUpTime) / 1.5)
+        bartek.pose = "standing"
+        if not skid.hasPlayed {
+            skid.hasPlayed = 1
+            play("skrobanie", 0.5, { tempo: 1.3, length: 1.2, decaying: 0.5 })
+        }
+        bartek.z = lerp(-6.4, -1.62, 1 - (1 - progress) * (1 - progress))
+        bartek.armPair = progress < 0.92 ? [[-0.2, -0.15, 1.25], [-0.2, -0.15, -1.25]] : none
+    }
+    bartek.x = 18.1
+    bartek.yaw = (bartek.home = 0)
+}
+
+/// The slipper in hand swings the more the harder it will fly; once released it flies or returns to the line.
+function guideSlipper(dt, scene, player, moment, floorLevel) {
+    let slipper = School.slipperInPlay
+    let slipperItem = scene.slipper
+    let frontX = Math.sin(player.yaw)
+    let frontZ = -Math.cos(player.yaw)
+    if slipper.phase == "arm" {
+        let strength = School.throwStrength()
+        let distanceFromEyes = 0.74 - strength * 0.24
+        slipperItem.condition = () => (
+            School.stage() == 5 and
+            School.slipperInPlay and
+            School.slipperInPlay.phase != "not" and
+            (School.slipperInPlay.phase != "arm" or School.isAtBoard())
+        )
+        slipperItem.x = player.x + frontX * distanceFromEyes + Math.cos(player.yaw) * 0.2
+        slipperItem.z = player.z + frontZ * distanceFromEyes + Math.sin(player.yaw) * 0.2
+        slipperItem.y = player.y + 0.84 + strength * 0.07
+        slipperItem.ry = PI - player.yaw
+        slipperItem.rx = -0.2 - strength * 0.5
+        Object.assign(scene.toss, {
+            x: player.x + frontX * 0.8,
+            z: player.z + frontZ * 0.8,
+            y: player.y + 1.22 + Math.tan(player.pitch) * 0.8,
+        })
+    } else {
+        if slipper.phase == "isFlying" and not School.isSceneRunning { School.slipperFlight(dt) }
+        if slipper.phase == "isReturning" {
+            let progress = Math.min(1, (moment - slipper.startTime) / 1.1)
+            let smoothedProgress = 1 - (1 - progress) * (1 - progress)
+            slipper.x = lerp(slipper.x0, 11.4, smoothedProgress)
+            slipper.z = lerp(
+                slipper.z0,
+                School.SLIPPER_PATHS[Math.abs(slipper.z0 + 4.14) < 1 ? 0 : 1],
+                smoothedProgress
+            )
+            if progress >= 1 and not School.crawlTarget {
+                slipper.phase = "arm"
+                slipper.moment = moment
+            }
+        }
+        slipperItem.x = slipper.x
+        slipperItem.z = slipper.z
+        slipperItem.y = floorLevel + 0.004
+        slipperItem.ry = slipper.ry
+        slipperItem.rx = 0
+    }
+}
+
+/// Everything that happens by itself in the school: lamps, hops on one leg, rope, slipper, Bartek and the bell.
+School.everyStairwell = (dt) => {
+    let scene = Game.scene
+    if School.previousScene != scene or School.previousState != State {
+        School.previousState = State
+        School.previousScene = scene
+        if scene and scene.id == "school" { School.prepareEntrance(scene) }
+    }
+    if not scene or scene.id != "school" or Game.menu or Game.paused or not dt { return }
+    let player = Game.player
+    let moment = Game.time
+    let stage = School.stage()
+    let bartek = scene.bartek
+    let floorLevel = School.floorLevel
+    schoolLampsAndDoorsMotion(dt, scene, moment, stage, floorLevel)
+    School.doorAjarness += clamp((School.doorAjarTarget or 0) - School.doorAjarness, -dt * 2, dt * 1.6)
+    swaySchoolRope(dt, scene, moment, stage)
+    schoolHints(player, moment, stage)
+    if stage == 5 and School.slipperInPlay {
+        guideSlipper(dt, scene, player, moment, floorLevel)
+        bartekCrawling(dt, bartek, floorLevel)
+    }
+    if School.bartekFollowsMe and not School.isSceneRunning {
+        leadBartekBehindTomek(dt, scene, player, bartek)
+    }
+    if School.carriesBell {
+        holdBellInHand(scene, player, moment)
+    }
+    if School.ringOutTime and not Game.lock and not School.isSceneRunning {
+        if player.y < 1 and player.x > 15 and player.x < 21 and moment - School.ringOutTime > 2.2 {
+            School.finalScene()
+        } else if moment - School.ringOutTime > 4 and not School.shownCaptions.nowToDoor {
+            School.shownCaptions.nowToDoor = 1
+            subtitle(Texts.school.hints.nowToDoor, 4)
+            AdultVoices.quote(Texts.school.hints.nowToDoor)
+        }
+    }
+    if School.bartekSlide {
+        slideThroughHall(dt, bartek)
+    }
+}
+wrap story(dt) {
+    next(dt)
+    School.everyStairwell(dt)
+}
+/// How many ground floor zones have already heard the last bell (needed by the goals note).
+const zonesWithBell = () => School.GROUND_FLOOR_ZONES.filter(
+    ([title]) => School.hitsInZones[title] >= 3
+).length
+Object.assign(StoryValues, {
+    schoolOpen: () => School.isShopOpen(),
+    hasBell: () => School.carriesBell,
+    zonesWithBell,
+    wholeGroundFloorHeard: () => zonesWithBell() > 3,
+})
+
+// =================== SOUND ===================
+{
+    let isBeforeEnd = () => School.stage() < 7
+    SOURCES.school = [
+        // the janitor keeps clearing snow all the time
+        {
+            position: [17.5, 0.8, 2.4],
+            range: 34,
+            volume: 1,
+            masonry: 1500,
+            freshScale: 1,
+            condition: () => isBeforeEnd() and not School.shovelWentQuiet,
+            what: [1.7, 2.6],
+            noises: [["shovel", 0.55, { tempo: [0.9, 1.05] }]],
+        },
+        {
+            position: [13.4, 2.6, -3],
+            range: 6,
+            volume: 0.25,
+            mainsPowered: 1,
+            loops: [["fluorescentTube", 0.6]],
+        },
+        {
+            position: [14.1, 1.1, -3.95],
+            range: 5.5,
+            volume: 0.3,
+            loops: [["radio_szum", 0.4, { lowPass: 2200 }]],
+        },
+        {
+            livePosition: (player) => [player.x + 6, 1.8, -0.3],
+            range: 9,
+            volume: 0.4,
+            what: [9, 24],
+            noises: [
+                ["wind_gap", 0.6, { length: [2, 4], fadeInTime: 0.8, decaying: 1 }],
+                ["skrzyp_metal", 0.25]
+            ],
+        },
+        {
+            position: [24, 0.5, -0.5],
+            range: 9,
+            volume: 0.4,
+            what: [8, 20],
+            noises: [["rury_bulgot", 0.6], ["pipe_tapping", 0.4]],
+        },
+        {
+            livePosition: (player) => [player.x < 20 ? player.x + 7 : player.x - 7, 3.4, -7],
+            range: 11,
+            volume: 0.5,
+            condition: () => School.stage() < 5 and School.dreadLevel() > 0 and not School.isSceneRunning,
+            what: [20, 45],
+            noises: [["kroki_nad", 0.5], ["mebel_gora", 0.4], ["skrzyp_drewno", 0.5]],
+        },
+        {
+            position: [19.6, 4.2, -1.8],
+            range: 7,
+            volume: 0.3,
+            mainsPowered: 1,
+            loops: [["trafo", 0.4], ["fluorescentTube", 0.3]],
+        }
+    ]
+    SoundSources.PAUSE.school = [6, 15]
+    SoundSources.power.school = 2.2
+    Sound.PLACE_AMBIENCES.school = { stairwell_amb: 0.2, wind: [0.07, 420] }
+    Sound.PLACE_REVERBS.school = ["stairwell", 0.7]
+    Sound.PLACE_PRELOADS.school = [
+        "step_lino",
+        "step_wood",
+        "step_concrete",
+        "sz_doorbell",
+        "sz_reczny",
+        "shovel",
+        "hustawka",
+        "skrobanie",
+        "mebel_gora",
+        "skrzyp_drewno",
+        "doorHandle",
+        "stair_switch",
+        "chalk",
+        "inhalation"
+    ]
+    if SOURCES.yard {
+        SOURCES.yard.push({
+            position: [-32, 3, 113.2],
+            range: 34,
+            volume: 1,
+            masonry: 1800,
+            condition: () => School.isShopOpen() and School.stage() < 5,
+            what: [11, 17],
+            noises: [["sz_doorbell", 0.8]],
+        })
+    }
+}
+
+// =================== ENTRANCE FROM THE YARD ===================
+appendToScene("yard", (scene) => {
+    scene.spawnPoints.school = [-32.1, 0.7, 112.5, 0]
+    let schoolDoor = scene.items.find(
+        (spot) => spot.label == "Szkoła" and Math.abs(spot.x + 32) < 1 and spot.z > 110
+    )
+    let areWindowsLit = () => State.stage < 4 or (State.stage > 4 and not not State.flags.schoolCompleted)
+    let comeIn = task () => {
+        wait for actOut(Talks.school.schoolDoorFromYard, {
+            isSchoolOpen: () => School.isShopOpen(),
+        })
+    }
+    if schoolDoor {
+        schoolDoor.action = comeIn
+        schoolDoor.priority = 1
+    } else {
+        scene.spot("school2", comeIn, { range: 2.4, priority: 1 })
+    }
+    // three windows of class I a: x = −14 − 10,5 / 13,5 / 16,5
+    scene.propItem(model(
+        "schoolMotionAndSounds"
+    ), {
+        x: -14,
+        y: 0,
+        z: 113.335,
+        ry: PI,
+        large: 1,
+        condition: () => areWindowsLit() and not State.flags.writeIAmInWindow,
+    })
+    // written panes: just warm light and the frame's cross, so that the letters can be seen all the way from the carpet frame
+    scene.propItem(model(
+        "schoolMotionAndSounds-2"
+    ), {
+        x: -14,
+        y: 0,
+        z: 113.335,
+        ry: PI,
+        large: 1,
+        condition: () => areWindowsLit() and not not State.flags.writeIAmInWindow,
+    })
+    for writingStyle in [1, 2] {
+        scene.propItem(
+            (builder) => School.lettersOnPanes(builder, writingStyle, false),
+            {
+                x: -14,
+                y: 4.86,
+                z: 113.31,
+                ry: PI,
+                large: 1,
+                condition: () => State.flags.writeIAmInWindow == writingStyle and areWindowsLit(),
+            }
+        )
+    }
+    // Bartek's shadow in the classroom window hops every few seconds
+    scene.propItem(model("schoolMotionAndSounds-3"), {
+        x: -27.5,
+        y: 4.7,
+        z: 113.32,
+        ry: PI,
+        large: 1,
+        condition: () => School.isShopOpen() and School.stage() < 7,
+        refresh: (shadow) => {
+            let spotInClassroom = [10.6, 13.4, 13.9, 16.3][Math.floor(Game.time / 9) % 4]
+            let goalX = -14 - spotInClassroom
+            if Math.abs(shadow.x - goalX) > 0.02 { shadow.x += clamp(goalX - shadow.x, -0.02, 0.02) }
+            shadow.y =
+                4.7 + Math.abs(Math.sin(Game.time * 5)) * (Math.abs(shadow.x - goalX) > 0.05 ? 0.07 : 0)
+        },
+    })
+    scene.halo(-27.5, 5.7, 113, 3.2, [0.2, 0.15, 0.07], areWindowsLit)
+    scene.spot("oknaNaPietrze", null, { values: () => ({ isSzkOpen: not not School.isShopOpen() }) })
+})
+takeOverItem("yard", "janitor", task (usualTalk) => {
+    let stage = School.stage()
+    return actOut(Talks.school.janitorInYard, {
+        isSchoolOpen: () => School.isShopOpen(),
+        usualTalk: () => usualTalk(),
+        bartekPickedUp: () => stage == 7,
+        notYetEntered: () => stage == 0,
+        alreadyEntered: () => stage > 0,
+        bartekWaits: () => stage < 7,
+        everyOtherTalk: () => (School.janitorTalkNumber = (School.janitorTalkNumber or 0) + 1) % 2,
+        hasNotFoundBartek: () => stage < 5,
+    })
+})

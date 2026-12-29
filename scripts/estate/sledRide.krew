@@ -1,0 +1,457 @@
+// Tomek's own sled: SledRun (the ride down the hill, seen through his eyes), Sled (the sled on a string that follows him)
+// and the solid of grandpa's sled.
+
+/// Tomek's ride down the hill, seen through his eyes.
+const SledRun = {
+    lasts: 0,
+    sled: null,
+    moment: 0,
+    /// Starts a ride. Where to: 1 towards the tracks, -1 to the allotments. The promise resolves at the end and gives the time, the top
+    /// speed and what Tomek drove into. Options: x (where he starts from), fromHere (the spot and momentum of the sled he jumped onto at a run),
+    /// rival (a function that puts out an opponent), finishLine(time).
+    task drive(whereTo = 1, options = {}) {
+        let player = Game.player
+        let fromHere = options.fromHere
+        Game.lock += 1
+        Game.descent = 1
+        State.flags.whereSled = 0
+        self.direction = whereTo
+        self.options = options
+        self.moment = 0
+        self.finishTime = 0
+        self.jolt = 0
+
+        self.tiltSideways = 0
+        self.mouseSteer = 0
+        self.rival = null
+        let x = fromHere ? fromHere.x : options.x == none ? clamp(player.x, 3.2, 6) : options.x
+        let z = fromHere ? fromHere.z : whereTo > 0 ? 59.2 : 66.4
+        self.sled = {
+            x,
+            y: terrainHeight(x, z),
+            z,
+            speed: 0,
+            vy: 0,
+            angle: fromHere ? fromHere.angle : whereTo > 0 ? 0 : PI,
+        }
+        self.slope = Math.atan(terrainSlope(x, z, self.sled.angle))
+        self.lasts = 1
+        Sound.backdrop("k_zjazd", { volume: 0.8, fadeInTime: 0.3 })
+        self.phase = "start"
+        self.airTime = 0
+        self.fastest = 0
+        Game.camera = { x, y: terrainHeight(x, z) + 0.9, z, yaw: self.sled.angle, pitch: -0.2, fov: 1.15 }
+        if not State.flags.runCount {
+            subtitle(
+                forTouch ? Texts.beyondTracks.runHints.forTouch : Texts.beyondTracks.runHints.onKeyboard,
+                6
+            )
+        }
+        return new Promise((finish) => (self.finishRun = finish))
+    },
+    function steerWithMouse(dx) {
+        self.mouseSteer = clamp(self.mouseSteer + dx * 0.012 * Settings.sensitivity, -1.4, 1.4)
+    },
+    /// Landing: a knock, snow from under the runners and a hop of the picture, the stronger the greater the force.
+    function landAfterJump(sled, landingForce) {
+        if landingForce > 1.6 {
+            self.jolt = Math.min(1, landingForce / 6)
+            if Sound.on {
+                play("upadek_snieg", 0.7, { tempo: 1.1 })
+                Sound.step("snow", 1.5)
+            }
+            Incidents.scatterParticles(
+                sled.x + Math.sin(sled.angle),
+                sled.y + 0.15,
+                sled.z - Math.cos(sled.angle),
+                10,
+                {
+                    momentum: 1.8,
+                }
+            )
+        }
+    },
+    /// Snow spraying from under the runners: more when braking and turning.
+    function tomekRunnerSpray(dt, sled, isBraking, steer) {
+        self.toSpray = (self.toSpray or 0) - dt
+        if self.toSpray < 0 and sled.speed > 3 and (Math.abs(steer) > 0.3 or isBraking) {
+            self.toSpray = 0.07
+            Incidents.scatterParticles(
+                sled.x + Math.sin(sled.angle) * 0.8 - Math.cos(sled.angle) * Math.sign(steer or 1) * 0.4,
+                sled.y + 0.1,
+                sled.z - Math.cos(sled.angle) * 0.8,
+                2,
+                { momentum: 1.3, lifetime: 0.5, scatter: 0.3 }
+            )
+        }
+    },
+    /// How much the snow raises the ride's sled: measured at its middle, as when drawing (showSled).
+    function eyeRaise(sled) {
+        let x = sled.x + Math.sin(sled.angle) * 0.12
+        let z = sled.z - Math.cos(sled.angle) * 0.12
+        return Sled.liftOnSnow(x, sled.y + 0.02, z)
+    },
+    /// Tomek's eyes are rigidly tied to the sled: together with it they tilt on the slope and rise on a drift, so his legs
+    /// always stay at the bottom of the picture.
+    function driveRunCamera(dt, sled) {
+        let camera = Game.camera
+        let slope = Math.atan(terrainSlope(sled.x, sled.z, sled.angle))
+        let rate = Math.min(1, sled.speed / 9)
+        self.slope += (slope - self.slope) * Math.min(1, dt * 7)
+        let cosine = Math.cos(self.slope)
+        let sine = Math.sin(self.slope)
+        // the eyes relative to the middle of the sled: 0,4 m behind it and 0,82 m above it, turned together with the boards
+        let forward = -0.4 * cosine - 0.82 * sine
+        let upward = -0.4 * sine + 0.82 * cosine
+        camera.x = sled.x + Math.sin(sled.angle) * (0.12 + forward)
+        camera.z = sled.z - Math.cos(sled.angle) * (0.12 + forward)
+        let eyeHeight =
+            sled.y +
+            0.02 +
+            self.eyeRaise(sled) +
+            upward -
+            self.jolt * 0.16 +
+            (Math.sin(Game.time * 47) * 0.008 + Math.sin(Game.time * 31) * 0.008) * rate
+        camera.y += (eyeHeight - camera.y) * Math.min(1, dt * 24)
+        camera.yaw = sled.angle
+        camera.pitch += (slope * 0.72 - 0.13 - camera.pitch) * Math.min(1, dt * 7)
+        camera.fov = 1.12 + rate * 0.16
+        camera.roll = self.tiltSideways
+        self.showSled(1, self.slope)
+    },
+    /// One frame of the ride: steering, braking with the heels, jumps, snow from under the runners and the camera.
+    function step(dt) {
+        if not self.lasts { return }
+        let scene = Game.scene
+        let sled = self.sled
+        if not scene or scene.id != "beyondTracks" { return self.abort() }
+        self.moment += dt
+        let keySteer =
+            (pianoKey("KeyD") or pianoKey("ArrowRight") ? 1 : 0) -
+            (pianoKey("KeyA") or pianoKey("ArrowLeft") ? 1 : 0) +
+            clamp(leftThumb.dx * 1.2, -1, 1)
+        let isBraking = pianoKey("KeyS") or pianoKey("ArrowDown") or leftThumb.dy > 0.5 ? 1 : 0
+        self.mouseSteer *= Math.exp(-dt * 2.6)
+        let steer = clamp(keySteer + self.mouseSteer, -1, 1)
+        self.tiltSideways +=
+            (steer * 0.16 * Math.min(1, sled.speed / 4) - self.tiltSideways) * Math.min(1, dt * 6)
+        if self.phase == "start" {
+            sled.speed = 0
+            if self.moment > (self.options.fromHere ? 0.05 : 0.7) {
+                self.phase = "dolly"
+                sled.speed = self.options.fromHere ? Math.max(1.2, self.options.fromHere.speed) : 1.7
+                self.moment = 0
+                play("skrobanie", 0.5, { tempo: 0.8 })
+                let setUpRival = self.options.rival
+                if setUpRival { self.rival = setUpRival() }
+            }
+        } else {
+            let landingForce = SledPhysics.step(sled, dt, steer)
+            self.fastest = Math.max(self.fastest, sled.speed)
+            if isBraking { sled.speed = Math.max(0, sled.speed - dt * 5.5) }
+            if sled.y > terrainHeight(sled.x, sled.z) + 0.1 { self.airTime += dt }
+            self.landAfterJump(sled, landingForce)
+            if not self.finishTime and
+                not self.options.fromHere and
+                (self.direction > 0 ? sled.z < 22 : sled.z > 89) {
+                self.finishTime = self.moment
+                if self.options.finishLine { self.options.finishLine(self.finishTime) }
+            }
+            self.tomekRunnerSpray(dt, sled, isBraking, steer)
+            let ranInto = self.whatWasHit(sled)
+            if ranInto or
+                (sled.speed < 0.3 and self.moment > 1.6) or
+                self.moment > 40 { return self.end(ranInto) }
+        }
+        if self.rival { self.rival.step(dt) }
+        self.runnerVolume =
+            Math.min(0.8, sled.speed * 0.075) * (sled.y > terrainHeight(sled.x, sled.z) + 0.08 ? 0.15 : 1) +
+            isBraking * 0.15
+        self.runnerTempo = 0.7 + Math.min(sled.speed, 10) * 0.06
+        self.jolt = Math.max(0, self.jolt - dt * 3)
+        self.driveRunCamera(dt, sled)
+    },
+    function showSled(isVisible, slope = 0) {
+        let keepsake = Game.scene.sledsSelf
+        let sled = self.sled
+        if not keepsake { return }
+        keepsake.visible = isVisible
+        if isVisible {
+            Object.assign(keepsake, {
+                x: sled.x + Math.sin(sled.angle) * 0.12,
+                y: sled.y + 0.02,
+                z: sled.z - Math.cos(sled.angle) * 0.12,
+                ry: PI - sled.angle,
+                rx: -slope,
+                rz: self.tiltSideways * 0.8,
+            })
+        }
+    },
+    /// Returns the name of the obstacle or of the child Tomek has run into; 0 when the way is clear.
+    function whatWasHit(sled) {
+        let scene = Game.scene
+        let radius = 0.3
+        for obstacle in scene.builder.obstacles {
+            if obstacle.y1 < sled.y + 0.15 or obstacle.y0 > sled.y + 0.9 { continue }
+            let nearestX = clamp(sled.x, obstacle.x0, obstacle.x1)
+            let nearestZ = clamp(sled.z, obstacle.z0, obstacle.z1)
+            if distance(sled.x - nearestX, sled.z - nearestZ) < radius {
+                return obstacle.z1 < 7 and obstacle.x0 > 2 and obstacle.x1 < 14.5 ? "hay" : "tree"
+            }
+        }
+        for sledder in KidsOnHill.sledders {
+            if sledder.situation != "not" and
+                distance(sled.x - sledder.descent.x, sled.z - sledder.descent.z) < 0.75 and
+                Math.abs(sled.speed - (sledder.situation == "dolly" ? sledder.descent.speed : 0)) > 1.2 {
+                sledder.time = 0
+                sledder.situation = sledder.situation == "dolly" ? "getsUp" : sledder.situation
+                sledder.descent.speed = 0
+                return sledder.person.options.name
+            }
+        }
+        if sled.z < 1.6 or Math.abs(sled.x) > 56 or sled.z > 124 { return "nasyp" }
+        return 0
+    },
+    /// The end of the ride: after a hard hit the camera topples over, then Tomek stands beside the sled.
+    task end(ranInto) {
+        self.lasts = 0
+        let sled = self.sled
+        let player = Game.player
+        let camera = Game.camera
+        let result = { time: self.finishTime, max: self.fastest, jump: self.airTime, ranInto }
+        self.runnerVolume = 0
+        let isTipOver = ranInto and self.fastest > 2.5
+        Sound.backdrop(null, { tail: isTipOver ? 0.2 : 3 })
+        State.flags.runCount = (State.flags.runCount or 0) + 1
+        if isTipOver {
+            if Sound.on {
+                play("upadek_snieg", 1, { tempo: 0.85 })
+                Sound.step("snow", 1.6)
+            }
+            Incidents.scatterParticles(
+                sled.x + Math.sin(sled.angle) * 0.7,
+                sled.y + 0.5,
+                sled.z - Math.cos(sled.angle) * 0.7,
+                26,
+                {
+                    momentum: 2.4,
+                    lifetime: 1.2,
+                    scatter: 0.5,
+                }
+            )
+            // in a spill Tomek falls off the sled: from snow level the boards and legs would block the whole picture
+            self.showSled(0)
+            let heightBefore = camera.y
+            for i in 0..14 {
+                camera.roll = (i / 14) * 1.1
+                camera.y = lerp(heightBefore, sled.y + self.eyeRaise(sled) + 0.3, i / 14)
+                wait 0.022
+            }
+            wait 0.35
+        } else {
+            wait 0.35
+        }
+        self.showSled(0)
+        let x = sled.x
+        let z = sled.z
+        Object.assign(player, { x, z, y: terrainHeight(x, z), yaw: sled.angle, pitch: -0.05 })
+        for i in 0..6 {
+            stepWithCollisions(player, Game.scene, -Math.sin(sled.angle) * 0.1, Math.cos(sled.angle) * 0.1)
+        }
+        Game.camera = null
+        Sled.placeBehindTomek()
+        Game.descent = 0
+        Game.lock -= 1
+        save()
+        let finish = self.finishRun
+        self.finishRun = null
+        if finish { finish(result) }
+    },
+    function abort() {
+        self.runnerVolume = 0
+        self.lasts = 0
+        Sound.backdrop(null, { tail: 0.5 })
+        self.finishRun = null
+        if SceneList.beyondTracks.sledsSelf { SceneList.beyondTracks.sledsSelf.visible = 0 }
+        Game.descent = 0
+    },
+}
+/// The string is taut: the sled closes up to its length, scrapes and lines up behind Tomek.
+function drawSledCloser(dt, position, dx, dz, stringLength) {
+    if stringLength > 1.15 {
+        let isLacking = stringLength - 1.15
+        position.x += (dx / stringLength) * isLacking
+        position.z += (dz / stringLength) * isLacking
+        position.distanceSinceSound = (position.distanceSinceSound or 0) + isLacking
+        if position.distanceSinceSound > 0.55 {
+            position.distanceSinceSound = 0
+            if Sound.on {
+                let surface = Game.surface
+                if surface == "snow" or surface == "packed" {
+                    play("sled", 0.16, {
+                        length: 0.35,
+                        fadeInTime: 0.1,
+                        decaying: 0.18,
+                        tempo: Sound.randomly(0.85, 1.05),
+                    })
+                } else {
+                    play("skrobanie", 0.14, {
+                        length: 0.3,
+                        fadeInTime: 0.05,
+                        decaying: 0.12,
+                        tempo: Sound.randomly(1.2, 1.5),
+                    })
+                }
+            }
+        }
+        let direction = Math.atan2(dx, dz)
+        position.ry += (((direction - position.ry + PI * 5) % FULL_TURN) - PI) * Math.min(1, dt * 9)
+    }
+}
+
+/// A sled on a string that follows Tomek everywhere there is snow.
+const Sled = {
+    position: { x: 0, z: 0, ry: 0 },
+    hasSled: () => State.stuff.grandpasSled and State.stage < 2,
+    function placeBehindTomek() {
+        let player = Game.player
+        Object.assign(self.position, {
+            x: player.x - Math.sin(player.yaw) * 1.1,
+            z: player.z + Math.cos(player.yaw) * 1.1,
+            ry: PI - player.yaw,
+            sceneId: Game.scene and Game.scene.id,
+        })
+    },
+    /// Pulls the sled behind Tomek on a string 1,15 metres long and lays it on the ground.
+    function step(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        let position = self.position
+        let keepsake = scene and scene.littleSled
+        if not keepsake { return }
+        keepsake.visible = self.hasSled() and not Game.descent ? 1 : 0
+        if not keepsake.visible { return }
+        if position.sceneId != scene.id or distance(position.x - player.x, position.z - player.z) > 6 {
+            self.placeBehindTomek()
+        }
+        let dx = player.x - position.x
+        let dz = player.z - position.z
+        let stringLength = distance(dx, dz)
+        drawSledCloser(dt, position, dx, dz, stringLength)
+        let floorPanel = scene.floorY(position.x, position.z, player.y + 0.5)
+        let halfDepthLength = 0.4
+        let heightAt = (x, z) => {
+            let floorHere = scene.floorY(x, z, player.y + 0.6)
+            return floorHere ? floorHere.y : player.y
+        }
+        Object.assign(keepsake, {
+            x: position.x,
+            y: (floorPanel ? floorPanel.y : player.y) + 0.02,
+            z: position.z,
+            ry: position.ry,
+            rx: -Math.atan(
+                (
+                    heightAt(
+                        position.x + Math.sin(position.ry) * halfDepthLength,
+                        position.z + Math.cos(position.ry) * halfDepthLength
+                    ) -
+                        heightAt(
+                            position.x - Math.sin(position.ry) * halfDepthLength,
+                            position.z - Math.cos(position.ry) * halfDepthLength
+                        )
+                ) /
+                    (2 * halfDepthLength)
+            ),
+        })
+    },
+}
+// Grandpa's sled: wood worn smooth in the middle, iron runners, STACH cut with a penknife.
+addHandwritingTexture("gr_stachS", 128, (canvasSurface) => {
+    rectangle(canvasSurface, "#8a5a32")
+    for i in 0..60 {
+        canvasSurface.globalAlpha = 0.3
+        rectangle(
+            canvasSurface,
+            randomFrom(["#5a3418", "#b8824e"]),
+            randomInt(-10, 120),
+            randomInt(0, 127),
+            randomInt(20, 90),
+            1
+        )
+    }
+    canvasSurface.globalAlpha = 1
+    handwrite(canvasSurface, Texts.beyondTracks.inscriptions.stach, 64, 66, 60, "#2a160a", "scratch", {
+        maxWidth: 112,
+        strokeThickness: 5,
+    })
+})
+/// The solid of grandpa's sled. version 1: with Tomek's hands on the string. The string itself and Tomek's moving legs are drawn by
+/// characters/sledOnString.krew.
+const grandpasSled = (geometry, version) => {
+    Props.sled(geometry)
+    for x in [-0.18, -0.06, 0.06, 0.18] {
+        geometry.box(x -
+            0.046, 0.2, -0.451, x + 0.046, 0.2268, 0.421, "wood", { color: [1.05, 0.78, 0.55], meters: 0.7 })
+    }
+    geometry.quad(
+        [-0.2, 0.13, 0.428],
+        [0.2, 0.13, 0.428],
+        [0.2, 0.235, 0.428],
+        [-0.2, 0.235, 0.428],
+        "gr_stachS",
+        {
+            pieceSide: 9,
+        }
+    )
+    geometry.tube([-0.2, 0.24, 0.55], [0.2, 0.24, 0.55], 0.012, "metal")
+    if version == 1 {
+        for whichSide in [-1, 1] {
+            geometry.tube(
+                [whichSide * 0.2, 0.24, 0.55],
+                [whichSide * 0.17, 0.46, 0.16],
+                0.006,
+                "rod",
+                {
+                    sides: 3,
+                    color: [1.6, 1.3, 0.9],
+                }
+            )
+            geometry.at(whichSide * 0.17, 0.46, 0.14, 0, (geometry) => {
+                geometry.box(-0.038, -0.03, -0.05, 0.038, 0.04, 0.045, "wool", {
+                    color: [0.8, 0.22, 0.18],
+                    pieceSide: 9,
+                })
+            })
+            geometry.tube(
+                [whichSide * 0.17, 0.465, 0.1],
+                [whichSide * 0.27, 0.52, -0.22],
+                0.05,
+                "kurtkaT",
+                { sides: 6 }
+            )
+        }
+    }
+}
+for sceneName in ["yard", "beyondTracks", "tunnel"] {
+    appendToScene(sceneName, (scene) => {
+        scene.littleSled = scene.propItem(
+            (geometry) => grandpasSled(geometry),
+            { x: 0, y: -50, z: 0, large: 1 }
+        )
+        scene.littleSled.condition = () => scene.littleSled.visible
+    })
+}
+appendToScene("beyondTracks", (scene) => {
+    scene.sledsSelf = scene.propItem(
+        (geometry) => grandpasSled(geometry, 1),
+        {
+            x: 0,
+            y: -50,
+            z: 0,
+            large: 1,
+            visible: 0,
+            tomekLegs: 1,
+        }
+    )
+    scene.sledsSelf.condition = () => scene.sledsSelf.visible
+})

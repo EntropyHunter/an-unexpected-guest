@@ -1,0 +1,944 @@
+// The turoń: from St Stephen's Day people go around houses with Herod, Death and a snapping head on a stick, so on Christmas Eve there is
+// a rehearsal. Halfway through the show the turoń faints and has to be revived: rub with snow, blow into the nostrils, call out.
+// Bolek was supposed to be under the skin. Flags: turonStage 1 – rehearsal on, 2 – revived and empty; noteInTuronMouth – read
+// “S. 1947”; turonAfterPasterka – seen after pasterka.
+
+texture("tu_siersc")
+Object.assign(PEOPLE, {
+    tu_death: { ..PEOPLE.malgo, coat: "whiteness", sleeve: "#d8d4ca", skirt: 0.56 },
+    tu_herod: { ..PEOPLE.pawel, coat: "jesionka", sleeve: "#7a2f2a" },
+    tu_bolek: {
+        face: "gSylwek",
+        coat: "kurtkaz",
+        legs: "dzins",
+        hat: "pompon",
+        hatColor: "#c9a13a",
+        sleeve: "#4f7a3a",
+        stature: 0.74,
+        girth: 1.2,
+        headScale: 1.12,
+    },
+})
+Object.assign(FACES, { Śmierć: "tu_death", Herod: "tu_herod", Bolek: "tu_bolek" })
+Object.assign(VOICE_PITCH, { Śmierć: 330, Herod: 318, Bolek: 260 })
+/// The turoń on the playground: its solids, dance and the whole show.
+const Turon = {
+    spotX: 17,
+    spotZ: 38.4,
+    currentPlaythroughNo: -1,
+    situation: null,
+    isRehearsalOn: () => State.stage >= 2 and State.stage < 4,
+    /// The turoń's state; mode: “tan” – dancing, “stoi”, “lezy” – fainted, “pusty” – only the skin is left. The fields pad, blank
+    /// and muzzle (0–1) are the fall, collapse and snap, and glow is the tilt of the head at the bow.
+    function freshState(currentMode = "tan") {
+        return {
+            currentMode,
+            x: self.spotX,
+            z: self.spotZ,
+            yaw: PI,
+            time: 0,
+            bounce: 0,
+            pad: 0,
+            vacant: 0,
+            muzzle: 0,
+            barNo: 1,
+            glow: 0,
+            snowHandfulCount: 0,
+        }
+    },
+    /// A snap of the muzzle with a wooden knock.
+    function snap(volume = 1) {
+        let situation = self.situation
+        if not situation { return }
+        situation.muzzle = 1
+        Director.game(
+            "puk_drewno",
+            situation.x + Math.sin(situation.yaw) * 0.8,
+            0.9,
+            situation.z + Math.cos(situation.yaw) * 0.8,
+            volume,
+            { tempo: Sound.randomly(0.82, 0.92) },
+            30
+        )
+    },
+    // ---------- solids ----------
+    /// A leather sack on a bent child: the back and two sides with a ragged hem.
+    function buildBody(geometry) {
+        let circles = [
+            [-0.62, 0.62, 0.1],
+            [-0.5, 0.92, 0.2],
+            [-0.15, 1.04, 0.27],
+            [0.2, 1.1, 0.25],
+            [0.44, 1.12, 0.15]
+        ]
+        let pickRandom = randomDraw(17)
+        let raggedHem = []
+        let pointCount = 7
+        let point = (whichCircle, whichPoint) => {
+            let [z, height, radius] = circles[whichCircle]
+            let pointAngle = lerp(-PI / 2, PI / 2, whichPoint / (pointCount - 1))
+            let isHem = whichPoint == 0 or whichPoint == pointCount - 1
+            return [
+                Math.sin(pointAngle) * radius * (isHem ? 1.25 : 1),
+                isHem
+                    ? raggedHem[whichCircle * 2 + (whichPoint ? 1 : 0)]
+                    : height -
+                        radius *
+                            (1 - Math.cos(pointAngle)) *
+                            (whichPoint == 1 or whichPoint == pointCount - 2 ? 1.5 : 1),
+                z
+            ]
+        }
+        for k in 0..10 { raggedHem.push(0.16 + pickRandom() * 0.13) }
+        for k in 0..4 {
+            for j in 0..(pointCount - 1) {
+                geometry.quad(
+                    point(k, j),
+                    point(k + 1, j),
+                    point(k + 1, j + 1),
+                    point(k, j + 1),
+                    "tu_siersc",
+                    {
+                        meters: 0.7,
+                        pieceSide: 9,
+                    }
+                )
+                geometry.quad(
+                    point(k, j + 1),
+                    point(k + 1, j + 1),
+                    point(k + 1, j),
+                    point(k, j),
+                    "tu_siersc",
+                    {
+                        meters: 0.7,
+                        pieceSide: 9,
+                        color: [0.35, 0.35, 0.35],
+                    }
+                )
+            }
+        }
+        for whichCircle in [0, 4] {
+            for j in 0..(pointCount - 1) {
+                let center = [0, 0.55, circles[whichCircle][0]]
+                geometry.quad(
+                    point(whichCircle, j),
+                    point(whichCircle, j + 1),
+                    center,
+                    center,
+                    "tu_siersc",
+                    {
+                        meters: 0.7,
+                        pieceSide: 9,
+                        color: [0.8, 0.8, 0.8],
+                    }
+                )
+                geometry.quad(
+                    point(whichCircle, j + 1),
+                    point(whichCircle, j),
+                    center,
+                    center,
+                    "tu_siersc",
+                    {
+                        meters: 0.7,
+                        pieceSide: 9,
+                        color: [0.5, 0.5, 0.5],
+                    }
+                )
+            }
+        }
+        geometry.tube([0, 0.7, -0.62], [0.03, 0.32, -0.74], 0.018, "tu_siersc", { sides: 4 })
+        geometry.box(-0.02, 0.24, -0.78, 0.06, 0.36, -0.7, "tu_siersc", {
+            pieceSide: 9,
+            color: [0.6, 0.6, 0.6],
+        })
+    },
+    /// The beast head with horns, eyes and a fringe; the origin of its frame is the jaw hinge.
+    function buildBeastHead(geometry) {
+        geometry.tube(
+            [0, 0.12, -0.08],
+            [0, 0.02, -0.42],
+            0.1,
+            "tu_siersc",
+            { sides: 6, meters: 0.5, pieceSide: 9 }
+        )
+        let tint = [0.78, 0.56, 0.4]
+        geometry.box(-0.1, 0.02, -0.12, 0.1, 0.24, 0.12, "wood", { color: tint, pieceSide: 9 })
+        geometry.box(-0.075, 0.02, 0.12, 0.075, 0.17, 0.34, "wood", {
+            color: [0.85, 0.62, 0.44],
+            pieceSide: 9,
+        })
+        geometry.box(-0.06, 0.005, 0.1, 0.06, 0.022, 0.34, "whiteness", {
+            color: [0.62, 0.1, 0.09],
+            pieceSide: 9,
+        })
+        for whichSide in [-1, 1] {
+            geometry.tube(
+                [whichSide * 0.07, 0.22, -0.03],
+                [whichSide * 0.22, 0.34, -0.05],
+                0.03,
+                "whiteness",
+                {
+                    sides: 5,
+                    color: [0.8, 0.75, 0.62],
+                    pieceSide: 9,
+                }
+            )
+            geometry.tube(
+                [whichSide * 0.22, 0.34, -0.05],
+                [whichSide * 0.26, 0.52, 0.02],
+                0.02,
+                "whiteness",
+                {
+                    sides: 5,
+                    color: [0.88, 0.84, 0.72],
+                    pieceSide: 9,
+                }
+            )
+            geometry.box(
+                whichSide * 0.1 - 0.012,
+                0.12,
+                0.02,
+                whichSide * 0.1 + 0.012,
+                0.19,
+                0.09,
+                "whiteness",
+                {
+                    color: [0.92, 0.9, 0.82],
+                    pieceSide: 9,
+                }
+            )
+            geometry.box(
+                whichSide * 0.108 - 0.008,
+                0.138,
+                0.04,
+                whichSide * 0.108 + 0.008,
+                0.172,
+                0.072,
+                "whiteness",
+                {
+                    color: [0.06, 0.05, 0.05],
+                    pieceSide: 9,
+                }
+            )
+            geometry.box(
+                whichSide * 0.04 - 0.014,
+                0.09,
+                0.338,
+                whichSide * 0.04 + 0.014,
+                0.12,
+                0.346,
+                "whiteness",
+                {
+                    color: [0.05, 0.04, 0.04],
+                    pieceSide: 9,
+                }
+            )
+            geometry.quad(
+                [whichSide * 0.1, 0.2, -0.06],
+                [whichSide * 0.23, 0.16, -0.1],
+                [whichSide * 0.22, 0.1, -0.08],
+                [whichSide * 0.1, 0.13, -0.04],
+                "tu_siersc",
+                { pieceSide: 9 }
+            )
+            geometry.quad(
+                [whichSide * 0.1, 0.13, -0.04],
+                [whichSide * 0.22, 0.1, -0.08],
+                [whichSide * 0.23, 0.16, -0.1],
+                [whichSide * 0.1, 0.2, -0.06],
+                "tu_siersc",
+                { pieceSide: 9 }
+            )
+        }
+        for i in 0..7 {
+            geometry.tube(
+                [(i - 3) * 0.02, 0.24, 0.02],
+                [(i - 3) * 0.035, 0.16 + (i % 2) * 0.03, 0.15],
+                0.009,
+                "whiteness",
+                {
+                    sides: 3,
+                    color: [0.85, 0.72, 0.42],
+                    pieceSide: 9,
+                }
+            )
+        }
+        for i in 0..5 {
+            geometry.box(
+                -0.056 + i * 0.026,
+                -0.012,
+                0.3,
+                -0.04 + i * 0.026,
+                0.008,
+                0.318,
+                "whiteness",
+                {
+                    color: [0.94, 0.9, 0.78],
+                    pieceSide: 9,
+                }
+            )
+        }
+    },
+    /// The lower jaw with tongue, teeth and beard.
+    function buildJaw(geometry) {
+        geometry.box(-0.065, -0.055, -0.04, 0.065, -0.012, 0.31, "wood", {
+            color: [0.72, 0.5, 0.36],
+            pieceSide: 9,
+        })
+        geometry.box(-0.055, -0.013, 0, 0.055, -0.008, 0.3, "whiteness", {
+            color: [0.62, 0.1, 0.09],
+            pieceSide: 9,
+        })
+        geometry.box(-0.028, -0.01, 0.1, 0.028, 0.002, 0.36, "whiteness", {
+            color: [0.78, 0.16, 0.14],
+            pieceSide: 9,
+        })
+        for i in 0..4 {
+            geometry.box(
+                -0.045 + i * 0.026,
+                -0.012,
+                0.285,
+                -0.03 + i * 0.026,
+                0.01,
+                0.3,
+                "whiteness",
+                {
+                    color: [0.94, 0.9, 0.78],
+                    pieceSide: 9,
+                }
+            )
+        }
+        geometry.tube(
+            [0, -0.05, 0.2],
+            [0, -0.17, 0.19],
+            0.03,
+            "whiteness",
+            { sides: 4, color: [0.85, 0.72, 0.42], pieceSide: 9 }
+        )
+    },
+    /// The empty hide lying on the snow.
+    function buildHide(geometry) {
+        let point = (i, j) => {
+            let along = i / 6
+            let acrossWidth = j / 5
+            let liftUp = Math.sin(along * PI) * Math.sin(acrossWidth * PI)
+            return [
+                (acrossWidth - 0.5) * 1.05 + Math.sin(i * 2.3 + j) * 0.05,
+                0.012 + liftUp * (0.1 + Math.abs(Math.sin(i * 1.7 + j * 2.9)) * 0.13),
+                (along - 0.5) * 1.5 + Math.cos(j * 2.1 + i) * 0.06
+            ]
+        }
+        for i in 0..6 {
+            for j in 0..5 {
+                geometry.quad(
+                    point(i, j),
+                    point(i + 1, j),
+                    point(i + 1, j + 1),
+                    point(i, j + 1),
+                    "tu_siersc",
+                    {
+                        meters: 0.7,
+                        pieceSide: 9,
+                    }
+                )
+            }
+        }
+    },
+    // ---------- motion ----------
+    /// Sets all the parts of the turoń according to its state: body, beast head, lower jaw, legs and the hide on the snow.
+    function arrange(scene, dt) {
+        let situation = self.situation
+        let parts = scene.turonParts
+        if not situation or not parts { return }
+        situation.time += dt
+        let player = Game.player
+        let playerDistance = distance(player.x - situation.x, player.z - situation.z)
+        let isDancing = situation.currentMode == "tan"
+        let isTalk = Game.lock and playerDistance < 6
+        if isDancing {
+            let rhythm = 1.05
+            let inRhythm = situation.time % rhythm
+            situation.bounce =
+                isTalk
+                    ? Math.max(0, situation.bounce - dt)
+                    : Math.abs(Math.sin((situation.time / rhythm) * PI)) * 0.13
+            situation.yaw =
+                PI + Math.sin(situation.time * 0.8) * 0.75 + ((situation.time * 0.8) % 9 > 7 ? 0.5 : 0)
+            if inRhythm < dt and not isTalk {
+                self.snap(0.8)
+                if situation.barNo++ % 2 {
+                    Director.game(
+                        "dzwonek_oltarz",
+                        situation.x,
+                        1,
+                        situation.z,
+                        0.16,
+                        { tempo: 0.62, length: 0.5 },
+                        26
+                    )
+                }
+            }
+        }
+        situation.muzzle = Math.max(0, situation.muzzle - dt * 4.5)
+        let opening = situation.opening or 0
+        let gape = Math.max(
+            opening,
+            Math.sin(Math.min(1, situation.muzzle) * PI) * 0.55 + (isDancing ? 0.12 : 0.06)
+        )
+        let rotation = situation.yaw
+        let sine = Math.sin(rotation)
+        let cosine = Math.cos(rotation)
+        let fall = situation.pad
+        let dutyCycle = 1 - situation.vacant
+        // when falling, it lies down on its side; when empty, it collapses into itself
+        Object.assign(parts.torsoBody, {
+            x: situation.x,
+            y: situation.bounce + fall * 0.3,
+            z: situation.z,
+            ry: rotation,
+            rz: fall * 1.35,
+            visible: situation.vacant < 1,
+            scaling: 1,
+        })
+        Object.assign(parts.leather, {
+            x: situation.x + sine * -0.25,
+            y: 0.004,
+            z: situation.z + cosine * -0.25,
+            ry: rotation + 0.3,
+            visible: situation.vacant >= 1,
+        })
+        let beastHeadForward = lerp(0.62, 0.7, fall)
+        let beastHeadHigh =
+            lerp(
+                1.06 + Math.sin(situation.time * 3) * 0.02 * dutyCycle,
+                0.22,
+                Math.max(fall, situation.vacant)
+            ) +
+            situation.bounce
+        let beastHeadSideways = lerp(0, -1.02, fall * dutyCycle)
+        let beastHeadX = situation.x + cosine * beastHeadSideways + sine * beastHeadForward
+        let beastHeadZ = situation.z - sine * beastHeadSideways + cosine * beastHeadForward
+        let noddle = lerp(
+            0.12 + Math.sin(situation.time * 2.1) * 0.1 * (isDancing ? 1 : 0) + situation.glow,
+            0.1,
+            Math.max(fall, situation.vacant)
+        )
+        let beastHeadTilt = fall * 1.2 * dutyCycle + situation.vacant * 0.35
+        Object.assign(parts.beastHead, {
+            x: beastHeadX,
+            y: beastHeadHigh,
+            z: beastHeadZ,
+            ry: rotation,
+            rx: noddle,
+            rz: beastHeadTilt,
+        })
+        Object.assign(parts.barks, {
+            x: beastHeadX,
+            y: beastHeadHigh,
+            z: beastHeadZ,
+            ry: rotation,
+            rx: noddle + gape,
+            rz: beastHeadTilt,
+        })
+        let step = isDancing and not isTalk ? Math.sin(situation.time * 6) * 0.06 : 0
+        [0, 1].forEach((i) => {
+            let whichSide = i ? 1 : -1
+            Object.assign(parts.legsPair[i], {
+                x: situation.x + cosine * whichSide * 0.11 + sine * (step * whichSide - 0.05),
+                y: situation.bounce * (i ? 1 : 0.6),
+                z: situation.z - sine * whichSide * 0.11 + cosine * (step * whichSide - 0.05),
+                ry: rotation,
+                visible: situation.vacant < 1 and fall < 0.5 and not situation.withoutLegs,
+            })
+        })
+    },
+    /// Smoothly changes one state field (given by name) over the given time.
+    task changeSmoothly(cellArea, eventually, time) {
+        let situation = self.situation
+        let startPoint = situation[cellArea]
+        let stepCount = Math.ceil(time / 0.02)
+        for let i = 1; i <= stepCount; i += 1 {
+            let progress = i / stepCount
+            situation[cellArea] = lerp(startPoint, eventually, progress * progress * (3 - 2 * progress))
+            wait 0.02
+        }
+    },
+    // ---------- the performance ----------
+    /// Runs the steps with the player stopped; releases them also when one of the steps falls over.
+    task withLock(steps) {
+        let episode = Game.playthroughNo
+        Game.lock += 1
+        try {
+            wait for steps()
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// The carolers' rehearsal: Herod says his part, the turoń snaps twice and faints.
+    task attempt() {
+        if self.currentPlaythroughNo == Game.playthroughNo { return }
+        let flags = State.flags
+        let situation = self.situation
+        let episode = (self.currentPlaythroughNo = Game.playthroughNo)
+        try {
+            wait for actOut(Talks.turon.carolersRehearsal.herodStarts)
+            flags.turonStage = 1
+            situation.currentMode = "standing"
+            wait for self.withLock(task () => {
+                wait 0.7
+                self.snap()
+                wait 0.45
+                self.snap()
+                wait 0.8
+                situation.muzzle = 1
+                Director.game("dzwonek_oltarz", situation.x, 1, situation.z, 0.3, { tempo: 0.55 }, 26)
+                wait for self.changeSmoothly("pad", 1, 0.55)
+                Director.game("stuk_tepy", situation.x, 0.2, situation.z, 0.9, { tempo: 0.7 }, 26)
+                Incidents.scatterParticles(situation.x, 0.1, situation.z, 16, {
+                    kind: "snow",
+                    momentum: 0.7,
+                    upwardToss: 0.7,
+                    lifetime: 0.8,
+                    gravity: 2,
+                })
+            })
+            wait for actOut(Talks.turon.carolersRehearsal.turonFainted)
+            situation.currentMode = "isLying"
+            wait for actOut(Talks.turon.carolersRehearsal.hintSnow)
+        } finally {
+            if episode == Game.playthroughNo { self.currentPlaythroughNo = -1 }
+        }
+    },
+    /// Reviving: three times with snow, then a blow in the nostrils and a call.
+    task reviveTuron() {
+        let situation = self.situation
+        if self.currentPlaythroughNo == Game.playthroughNo or
+            not situation or
+            situation.currentMode != "isLying" { return }
+        let episode = (self.currentPlaythroughNo = Game.playthroughNo)
+        try {
+            if situation.snowHandfulCount < 3 {
+                situation.snowHandfulCount += 1
+                wait for self.withLock(task () => {
+                    Arms.gesture("reachFor", 0.9, {
+                        x: situation.snowHandfulCount % 2 ? 0.1 : -0.1,
+                        y: -0.2,
+                        z: -0.45,
+                    })
+                    wait 0.3
+                    if Sound.on { play("skrobanie", 0.5, { tempo: 1.3, length: 0.5, decaying: 0.1 }) }
+                    Incidents.scatterParticles(situation.x, 0.4, situation.z, 10, {
+                        kind: "snow",
+                        momentum: 0.4,
+                        upwardToss: 0.4,
+                        lifetime: 0.6,
+                        gravity: 3,
+                    })
+                    wait 0.5
+                })
+                if situation.snowHandfulCount == 1 {
+                    wait for actOut(Talks.turon.reviving.firstSnow)
+                } else if situation.snowHandfulCount == 2 {
+                    wait for actOut(Talks.turon.reviving.secondSnow)
+                } else {
+                    wait for actOut(Talks.turon.reviving.nowBlow)
+                }
+                return
+            }
+            wait for self.withLock(task () => {
+                Arms.gesture("breathesOn", 1.7, {})
+                if Sound.on { play("breath", 0.9, { tempo: 1.05 }) }
+                wait 1.5
+            })
+            wait for actOut(Talks.turon.reviving.puffOfAir)
+            let shoutCall = wait for ask(Talks.turon.reviving.askHowToCall)
+            wait for self.getsUp(shoutCall)
+        } finally {
+            if episode == Game.playthroughNo { self.currentPlaythroughNo = -1 }
+        }
+    },
+    /// The turoń gets up. Right after that Bolek runs up, who was supposed to be under the hide, and the turoń bows and leaves behind an empty
+    /// hide.
+    task getsUp(shoutCall) {
+        let scene = Game.scene
+        let situation = self.situation
+        let bolek = scene.bolek
+        wait for actOut(Talks.turon.turonGetsUp, {
+            calledBolek: () => shoutCall == 0,
+            snappedTeeth: () => shoutCall == 2,
+            isAudioEnabled: () => Sound.on,
+            getsUpAndBows: task () => {
+                wait for ((sideView) => Sequences.shot("turon-getsUpAndBows", {
+                    points: {
+                        sideView: () => sideView,
+                        situation: () => [situation.x, 0, situation.z],
+                        spot: () => [self.spotX, 0, self.spotZ],
+                        freeSpot: () => Shots.freeFrame([
+                                    [0.9, -2.2],
+                                    [0.3, -2.6],
+                                    [-0.4, -3.2],
+                                    [0.8, -4.4],
+                                    [-1.4, -0.6]
+                                ].map(
+                                    ([sideways, inward]) => [self.spotX + sideways, 1.2, self.spotZ + inward]
+                                ), [self.spotX + 2.3, 1, self.spotZ - 3]),
+                    },
+                    calls: {
+                        step1: () => {
+                            sideView = Shots.freeFrame(
+                                                        [
+                                                            [-0.1, -3.7],
+                                                            [0.6, -3.9],
+                                                            [-0.7, -3.9],
+                                                            [-2.9, -0.4],
+                                                            [2.9, -0.6]
+                                                        ].map(([sideways, inward]) => [self.spotX + sideways, 0.8, self.spotZ + inward]),
+                                                        [situation.x, 0.6, situation.z]
+                                                    )
+                        },
+                        step2: task () => {
+                            Breath.fear = Math.max(Breath.fear, 0.5)
+                            situation.currentMode = "standing"
+                            self.snap(0.7)
+                            wait for self.changeSmoothly("pad", 0, 1.5)
+                        },
+                        step3: () => {
+                            self.snap()
+                        },
+                        step4: () => {
+                            self.snap()
+                        },
+                        step5: () => {
+                            self.snap()
+                        },
+                        step6: task () => {
+                            for let i = 0; i < 90 and
+                                                        not stride(bolek, self.spotX + 2.3, self.spotZ - 3, 3.4, 0.02); i += 1 {
+                                                        wait 0.02
+                                                    }
+                        },
+                        step7: () => {
+                            Breath.fear = 1
+                        },
+                        step8: task () => {
+                            wait for self.changeSmoothly("glow", 0.55, 1.3)
+                        },
+                        step9: task () => {
+                            for i in 0..3 {
+                                                        self.snap(1)
+                                                        wait 0.42
+                                                    }
+                        },
+                        step10: task () => {
+                            situation.glow = 0
+                            situation.withoutLegs = 1
+                            Director.game("stuk_tepy", situation.x, 0.3, situation.z, 0.6, { tempo: 0.6 }, 26)
+                            wait for self.changeSmoothly("vacant", 1, 0.32)
+                            Incidents.scatterParticles(situation.x, 0.2, situation.z, 22, {
+                                                        kind: "snow",
+                                                        momentum: 0.6,
+                                                        upwardToss: 0.8,
+                                                        lifetime: 1,
+                                                        gravity: 2,
+                                                    })
+                        },
+                    },
+                }))()
+                Object.assign(bolek, { x: self.spotX + 0.3, z: self.spotZ - 3, home: -0.1, yaw: -0.1 })
+            },
+            staysEmpty: () => {
+                situation.currentMode = "vacant"
+            },
+        })
+    },
+}
+
+/// Herod's wooden sword.
+function makeHerodSword(scene, isRehearsal) {
+    return scene.propItem(model("makeHerodSword"), { condition: isRehearsal })
+}
+
+/// Boot prints under the empty hide: someone did stand in it after all.
+function leaveTracksUnderTuron(scene, turonX, turonZ) {
+    scene.propItem(model("leaveTracksUnderTuron"), {
+        x: turonX + 0.1,
+        y: 0.075,
+        z: turonZ - 1.02,
+        ry: PI,
+        castsShadow: 1,
+        condition: () => State.flags.turonStage == 2 and State.stage < 4,
+    })
+}
+
+/// Death's scythe: a broom handle with a blade.
+function makeDeathScythe(scene, isRehearsal) {
+    return scene.propItem(model("makeDeathScythe"), { condition: isRehearsal })
+}
+
+/// Herod's crown from a coffee tin, with little teeth all around.
+function makeHerodCrown(scene, isRehearsal) {
+    return scene.propItem(model("makeHerodCrown"), { condition: isRehearsal })
+}
+
+/// Interaction at the turoń's head: rubbing with snow, blowing in the nostrils, and after it all peeking into the muzzle.
+function addTuronReviving(scene, turonX, turonZ, isRehearsal) {
+    scene.addInteraction(
+        turonX,
+        0.5,
+        turonZ,
+        () => (
+            State.flags.turonStage == 2
+                ? Texts.turon.carolers.turonHead
+                : Turon.situation and Turon.situation.snowHandfulCount < 3
+                    ? Texts.turon.carolers.rubWithSnow
+                    : Texts.turon.carolers.blowInNostrils
+        ),
+        task () => {
+            return actOut(Talks.turon.turonHead.touchesBeastHead, {
+                revives: () => Turon.reviveTuron(),
+                flaps: () => {
+                    Turon.snap(0.7)
+                },
+            })
+        },
+        {
+            range: 2.2,
+            priority: 1,
+            condition: () => (
+                isRehearsal() and
+                not not Turon.situation and
+                (Turon.situation.currentMode == "isLying" or State.flags.turonStage == 2)
+            ),
+        }
+    )
+}
+
+/// Herod wears the crown and sword, Death the scythe; the things follow their hands every frame.
+function giveActorsProps(herod, death, crown, sword, scythe) {
+    for [character, holdsThings] in ([
+        [
+            herod,
+            () => {
+                carries(herod, crown, 0, 1.6, 0.01)
+                carries(herod, sword, -0.3, 0.86, 0.24, 0, [null, [0, -0.1, 0]])
+                sword.rx = 0.5
+                herod.armPair = [[-0.75, -0.6, 0], herod.talk > 0 ? [-1.1, -0.7, 0] : [-0.1, -0.15, 0]]
+            }
+        ],
+        [
+            death,
+            () => {
+                carries(death, scythe, 0.32, 0.86, 0.16)
+                scythe.rz = -0.08
+                death.armPair = [[-0.7, -0.75, 0], [0.05, -0.12, 0]]
+                death.grip = { thing: scythe, hands: [[0, 0.1, 0], null] }
+            }
+        ]
+    ]) {
+        let previousUpdate = character.update.bind(character)
+        character.update = (dt, p) => {
+            previousUpdate(dt, p)
+            holdsThings()
+        }
+    }
+}
+
+/// On the playground: the turoń, Herod, Death and the late Bolek.
+appendToScene("yard", (scene) => {
+    let turonX = Turon.spotX
+    let turonZ = Turon.spotZ
+    let isRehearsal = Turon.isRehearsalOn
+    let isAfterPasterka = () => (
+        State.stage == 5.5 and not not State.flags.afterPasterka and not not State.flags.turonStage
+    )
+    let isVisible = () => (
+        isRehearsal() or (isAfterPasterka() and not not (Turon.situation and Turon.situation.night))
+    )
+    let addPart = (construct) => {
+        let fraction = scene.propItem(construct, {
+            x: turonX,
+            y: 0,
+            z: turonZ,
+            large: 1,
+            condition: () => isVisible() and fraction.visible != false,
+        })
+        return fraction
+    }
+    let leg = (geometry) => {
+        geometry.tube(
+            [0, 0.1, 0],
+            [0, 0.42, 0.02],
+            0.062,
+            "whiteness",
+            { sides: 5, color: [0.2, 0.18, 0.16], pieceSide: 9 }
+        )
+        geometry.box(-0.055, 0, -0.1, 0.055, 0.1, 0.16, "whiteness", {
+            color: [0.09, 0.08, 0.07],
+            pieceSide: 9,
+        })
+    }
+    scene.turonParts = {
+        torsoBody: addPart((b) => Turon.buildBody(b)),
+        beastHead: addPart((b) => Turon.buildBeastHead(b)),
+        barks: addPart((b) => Turon.buildJaw(b)),
+        leather: addPart((b) => Turon.buildHide(b)),
+        legsPair: [addPart(leg), addPart(leg)],
+    }
+    let successiveLines = (dialogueLines) => {
+        let number = 0
+        return task () => {
+            let line = dialogueLines[number++ % dialogueLines.length]
+            wait for (Array.isArray(line[0]) ? dialog(..line) : say(..line))
+        }
+    }
+    let herodLines = successiveLines(Texts.turon.carolers.herodLines)
+    let deathLines = successiveLines(Texts.turon.carolers.deathLines)
+    let talkWithActor = (afterRehearsal) => (task () => {
+        let situation = Turon.situation
+        return actOut(Talks.turon.talkWithCarolers, {
+            speaksAfterRehearsal: () => afterRehearsal(),
+            isTuronThere: () => situation,
+            isLyingDown: () => situation.currentMode == "isLying",
+            snowMissing: () => situation.snowHandfulCount < 3,
+            startsRehearsal: () => Turon.attempt(),
+        })
+    })
+    let herod = scene.addCharacter("tu_herod", turonX - 1.7, 0, turonZ - 1.2, 0.7, {
+        name: "Herod",
+        condition: isRehearsal,
+        action: talkWithActor(herodLines),
+    })
+    let death = scene.addCharacter("tu_death", turonX + 1.8, 0, turonZ - 1.85, -0.8, {
+        name: "Śmierć",
+        condition: isRehearsal,
+        action: talkWithActor(deathLines),
+    })
+    scene.bolek = scene.addCharacter("tu_bolek", turonX + 3.1, 0, turonZ - 2.7, -0.5, {
+        name: "Bolek",
+        condition: () => isRehearsal() and scene.bolek.visible != 0,
+        action: successiveLines(Texts.turon.carolers.bolekLines),
+    })
+    scene.bolek.visible = 0
+    let crown = makeHerodCrown(scene, isRehearsal)
+    let sword = makeHerodSword(scene, isRehearsal)
+    let scythe = makeDeathScythe(scene, isRehearsal)
+    giveActorsProps(herod, death, crown, sword, scythe)
+    addTuronReviving(scene, turonX, turonZ, isRehearsal)
+    leaveTracksUnderTuron(scene, turonX, turonZ)
+})
+
+afterLoad(() => {
+    let previousScene = null
+    let previousTimeOfDay = null
+    let previousPlaythrough = -1
+    /// Every frame: a new state of the turoń on a change of scene or time of day, and its return after pasterka, when it stands in the way to the
+    /// stairwell.
+    wrap story(dt) {
+        next(dt)
+        let scene = Game.scene
+        let flags = State.flags
+        if not scene or scene.id != "yard" or Game.menu or not scene.turonParts {
+            previousScene = null
+            return
+        }
+        let timeOfDay = State.stage == 5.5 ? "n" + (not not flags.afterPasterka) : "d"
+        if previousScene != scene or
+            previousTimeOfDay != timeOfDay or
+            previousPlaythrough != Game.playthroughNo {
+            previousPlaythrough = Game.playthroughNo
+            previousScene = scene
+            previousTimeOfDay = timeOfDay
+            Turon.situation = Turon.freshState()
+            scene.bolek.visible = flags.turonStage == 2 ? 1 : 0
+            if timeOfDay == "d" and
+                flags.turonStage == 2 { Object.assign(Turon.situation, { currentMode: "vacant", vacant: 1 }) }
+            if timeOfDay == "d" and flags.turonStage == 2 {
+                Object.assign(scene.bolek, { x: Turon.spotX + 2.3, z: Turon.spotZ - 2.4 })
+            }
+            if State.stage == 5.5 {
+                Object.assign(Turon.situation, {
+                    currentMode: "standing",
+                    night:
+                        not not flags.afterPasterka and
+                        flags.turonStage == 2 and
+                        not flags.turonAfterPasterka,
+                    x: 4.6,
+                    z: 27,
+                    yaw: PI,
+                    withoutLegs: 0,
+                })
+            }
+        }
+        let situation = Turon.situation
+        let playerDistance = distance(Game.player.x - situation.x, Game.player.z - situation.z)
+        if Turon.isRehearsalOn() or situation.night { Turon.arrange(scene, dt) }
+        if Turon.isRehearsalOn() and
+            not flags.heardTuron and
+            playerDistance < 24 and
+            not Game.lock and
+            not Game.camera {
+            flags.heardTuron = 1
+            subtitle(Texts.turon.gossipAndNews.someoneSnaps, 5)
+        }
+        // After pasterka it stands in the way to the stairwell and looks at our windows. Three snaps and only the hide is left.
+        if situation.night and
+            not flags.turonAfterPasterka and
+            not Game.camera and
+            not Game.lock and
+            Turon.currentPlaythroughNo != Game.playthroughNo and
+            playerDistance < 11 {
+            Turon.currentPlaythroughNo = Game.playthroughNo
+            let episode = Game.playthroughNo
+            flags.turonAfterPasterka = 1
+            save()
+            (
+                task () => {
+                    try {
+                        wait for actOut(Talks.turon.turonAfterPasterka, {
+                            snapsThreeTimes: task () => {
+                                for i in 0..3 {
+                                    Turon.snap(1)
+                                    wait 0.45
+                                }
+                            },
+                            sinks: task () => {
+                                situation.withoutLegs = 1
+                                wait for Turon.changeSmoothly("vacant", 1, 0.3)
+                                Incidents.scatterParticles(situation.x, 0.2, situation.z, 18, {
+                                    kind: "snow",
+                                    momentum: 0.5,
+                                    upwardToss: 0.7,
+                                    lifetime: 1,
+                                    gravity: 2,
+                                })
+                            },
+                        })
+                    } finally {
+                        if episode == Game.playthroughNo { Turon.currentPlaythroughNo = -1 }
+                    }
+                }
+            )()
+        }
+    }
+})
+Effects.newsItems.mum.push([
+    "ocucilTuronia",
+    () => [
+        Texts.turon.gossipAndNews.tellsMum,
+        Texts.turon.gossipAndNews.mumAboutGrandpa,
+        Texts.turon.gossipAndNews.soWhat,
+        Texts.turon.gossipAndNews.mumAboutBooze,
+        ..State.flags.noteInTuronMouth ? Texts.turon.gossipAndNews.aboutNoteInMouth : []
+    ]
+])
+Epilogue.PANELS.splice(7, 0, ["ocucilTuronia", () => Texts.turon.gossipAndNews.epilogue])
+wrap Effects.tally() {
+    let listing = next()
+    if State.flags.turonStage == 2 {
+        listing.push([
+            Texts.turon.tally.turon,
+            State.flags.noteInTuronMouth ? Texts.turon.tally.revivedWithNote : Texts.turon.tally.revived
+        ])
+    }
+    return listing
+}

@@ -1,0 +1,605 @@
+// The pipe-tapping game (the RadioHam object): Morse signals, a box at the bottom of the screen, repeating signals
+// and turning the valve. The rest of the methods are added by interiors/blockHStairwell.krew, interiors/radioHamFlat.krew, interiors/radioHamTalks.krew
+// and interiors/findingRadioHam.krew.
+// Controls: E or space (short is a dot, long is a dash), arrows give a ready sign, mouse also works
+// (with the cursor locked too) and finger.
+
+// ---------- look of the box ----------
+
+{
+    let panelBox = document.createElement("div")
+    panelBox.id = "pipePanel"
+    document.body.append(panelBox)
+}
+
+/// A mark in the box's row: short for a dot, long for a dash.
+function appendSignInRow(rowNo, sign, classRef = "") {
+    let dash = document.createElement("i")
+    dash.className = (sign == "." ? "k " : "d ") + classRef
+    rowNo.append(dash)
+    return dash
+}
+
+/// Removes the marks from the row, leaves the label.
+function clearRow(rowNo) {
+    if rowNo { rowNo.querySelectorAll("i").forEach((dash) => dash.remove()) }
+}
+
+/// Contents of the transmit box: description, voice strength, sender row, Tomek's row and buttons.
+function fillTransmitBox(panel, { description, volume, isLamp, isReplying }) {
+    let keyLabel = (pianoKey) => forTouch ? "" : "<u>${pianoKey}</u>"
+    panel.innerHTML =
+        "<p class=\"description\"></p><div class=\"loudnessBar\"><span>${isLamp ? Texts.radioHam.transmitting.howFar : Texts.radioHam.transmitting.howLoud}</span>${"<i></i>".repeat(5)}</div><div class=\"rz on\"><b>${isLamp ? Texts.radioHam.transmitting.windowPane : Texts.radioHam.transmitting.pipe}</b></div>${isReplying ? "<div class=\"rz me\"><b>Ja</b></div>" : ""}<p class=\"advice\"></p><div class=\"knob\">${isReplying ? "<button class=\"big\" data-what=\"knock\">${isLamp ? Texts.radioHam.transmitting.flashNow : Texts.radioHam.transmitting.tapOnce}${keyLabel("E")}</button><button data-what=\"dot\">krótko${keyLabel("←")}</button><button data-what=\"dash\">długo${keyLabel("→")}</button>" : ""}<button data-what=\"once\">Powtórz${keyLabel("R")}</button><button data-what=\"odejdz\">Odejdź${keyLabel("Q")}</button></div>"
+    panel.querySelector(".description").textContent = description
+    [..panel.querySelectorAll(".loudnessBar i")].forEach((grille, number) => {
+        if number < volume { grille.className = "j" }
+    })
+}
+
+/// Keyboard, mouse and finger listeners for the box at the pipe: a list of triples [target, event, reaction].
+/// handler.co gets the button name: 'odejdz', 'raz', 'kropka' or 'kreska'.
+function panelListeners({ handler, isOngoing, canDo, press, launch, finish }) {
+    let isOtherButton = (incident) => {
+        let pressButton = incident.target.closest and incident.target.closest("#pipePanel button")
+        return pressButton and pressButton.dataset.what != "knock"
+    }
+    return [
+        [
+            window,
+            "keydown",
+            (incident) => {
+                if not isOngoing() {
+                    finish()
+                    return
+                }
+                if Game.paused or incident.code == "Escape" { return }
+                let pianoKey = incident.code
+                incident.preventDefault()
+                incident.stopPropagation()
+                if incident.repeat { return }
+                if pianoKey == "KeyE" or pianoKey == "Space" or pianoKey == "Enter" {
+                    press()
+                } else if canDo() {
+                    if pianoKey == "KeyQ" or pianoKey == "Tab" {
+                        handler.what("odejdz")
+                    } else if pianoKey == "KeyR" {
+                        handler.what("once")
+                    } else if pianoKey == "ArrowLeft" or pianoKey == "KeyA" {
+                        handler.what("dot")
+                    } else if pianoKey == "ArrowRight" or pianoKey == "KeyD" { handler.what("dash") }
+                }
+            }
+        ],
+        [
+            window,
+            "keyup",
+            (incident) => {
+                if ["KeyE", "Space", "Enter"].includes(incident.code) { launch() }
+            }
+        ],
+        [window, "blur", () => launch()],
+        [
+            document,
+            "mousedown",
+            (incident) => {
+                if Game.paused or not isOngoing() or isOtherButton(incident) or incident.button { return }
+                incident.preventDefault()
+                incident.stopPropagation()
+                press()
+            }
+        ],
+        [
+            document,
+            "mouseup",
+            (incident) => {
+                if RadioHam.isPressed {
+                    incident.stopPropagation()
+                    launch()
+                }
+            }
+        ],
+        [
+            document,
+            "touchstart",
+            (incident) => {
+                if Game.paused or not isOngoing() or isOtherButton(incident) { return }
+                incident.preventDefault()
+                incident.stopPropagation()
+                press()
+            }
+        ],
+        [
+            document,
+            "touchend",
+            (incident) => {
+                if RadioHam.isPressed {
+                    incident.preventDefault()
+                    incident.stopPropagation()
+                    launch()
+                }
+            }
+        ],
+        [document, "touchcancel", () => launch()]
+    ]
+}
+
+/// Mr Augustyn taps on the pipe, and Tomek looks for where it comes from. Y(floor) is the height of a floor's floor, TIMING is how many
+/// seconds the stairwell light stays on, warmth 0–1 is how warm the block has got, angle is the valve turn, power, sw and okS
+/// say whether a tap is being heard right now or Mr Augustyn's lamp and Mrs Stefania's candle are lit.
+const RadioHam = {
+    Y: (floorNo) => floorNo * 2.8,
+    lobbyLevel: -0.84,
+    TIMING: 48,
+    pipeSignals: ["-.-", "-.-.", "--.-"],
+    pipeVolumeByFloor: [1, 2, 3, 5, 4],
+    pipeX: -0.86,
+    pipeZ: 0.15,
+    warmth: 0,
+    power: 0,
+    sw: 0,
+    okS: 0,
+    angle: 0,
+    today: () => State.stage >= 1 and State.stage < 4,
+    /// Waits the given number of milliseconds; if the game hasn't started anew, then calls.
+    function pauseFor(milliseconds, later) {
+        return new Promise((readyOnes) => {
+            let episode = Game.playthroughNo
+            setTimeout(
+                () => {
+                    if episode == Game.playthroughNo {
+                        if later { later() }
+                        readyOnes()
+                    }
+                },
+                milliseconds
+            )
+        })
+    },
+    /// One knock: a dot is a tap, a dash is a tap and a drag of the teaspoon.
+    function knock(sign, volume = 0.6, pitch = 1) {
+        if sign == "." {
+            SoundPlayer.playSound("pipe_tapping", {
+                variant: 0,
+                volume,
+                length: 0.3,
+                decaying: 0.14,
+                tempo: pitch,
+            })
+        } else {
+            SoundPlayer.playSound("pipe_tapping", {
+                variant: 0,
+                volume,
+                length: 0.32,
+                decaying: 0.1,
+                tempo: pitch * 0.94,
+            })
+            SoundPlayer.playSound("skrobanie", {
+                variant: 1,
+                volume: volume * 0.42,
+                length: 0.4,
+                tempo: 1.5 * pitch,
+                moment: Sound.on ? Sound.context.currentTime + 0.05 : 0,
+                decaying: 0.1,
+            })
+        }
+    },
+    /// The same signal, but heard from a spot in the scene: the pipe sounds on another floor. Returns the duration in
+    /// seconds.
+    function tapFromAfar(x, y, z, signal, volume = 0.8, range = 14) {
+        let lag = 0
+        let episode = Game.playthroughNo
+        for sign in signal {
+            setTimeout(
+                () => {
+                    if episode == Game.playthroughNo {
+                        Incidents.dz(
+                            x,
+                            y,
+                            z,
+                            (moment, exit, transmitter) => {
+                                transmitter.playBack("pipe_tapping", moment, exit, volume, {
+                                    variant: 0,
+                                    length: 0.3,
+                                    decaying: 0.12,
+                                    tempo: sign == "." ? 1 : 0.94,
+                                })
+                                if sign == "-" {
+                                    transmitter.playBack("skrobanie", moment + 0.05, exit, volume * 0.4, {
+                                        variant: 1,
+                                        length: 0.4,
+                                        tempo: 1.5,
+                                    })
+                                }
+                            },
+                            range
+                        )
+                    }
+                },
+                lag
+            )
+            lag += sign == "." ? 330 : 660
+        }
+        return lag / 1000
+    },
+    /// Whether at moment t the sign is “on” (lamp lit, pipe trembling); result 1 or 0. Dot length in seconds.
+    function isSignOngoing(signal, t, dotLength = 0.2) {
+        for sign in signal {
+            let signLength = sign == "." ? dotLength : sign == "-" ? dotLength * 3 : 0
+            if t < signLength { return 1 }
+            t -= signLength + (sign == " " ? dotLength * 3 : dotLength)
+            if t < 0 { return 0 }
+        }
+        return 0
+    },
+    /// How many seconds the whole signal lasts with the breaks between signs.
+    function debt(signal, dotLength = 0.2) {
+        let t = 0
+        for sign in signal {
+            t +=
+                (sign == "." ? dotLength : sign == "-" ? dotLength * 3 : 0) +
+                (sign == " " ? dotLength * 3 : dotLength)
+        }
+        return t
+    },
+
+    /// The shared frame of both games at the pipe (transmitting and turning the valve): a box at the bottom of the screen and one big
+    /// button that works from keyboard, mouse and finger. The promise ends with the game's result.
+    function panelBox(fillIn) {
+        return new Promise((returnResult) => {
+            let panel = element("pipePanel")
+            let episode = Game.playthroughNo
+            let handler = {}
+            let openMoment = performance.now()
+            let isClosed = 0
+            panel.innerHTML = "<div class=\"p\"></div>"
+            let isOngoing = () => episode == Game.playthroughNo and not Game.menu
+            let finish = (result) => {
+                if isClosed { return }
+                isClosed = 1
+                if handler.end { handler.end() }
+                clearInterval(panelClock)
+                for [
+                    goal,
+                    incident,
+                    reaction
+                ] in listeners { goal.removeEventListener(incident, reaction, true) }
+                panel.className = ""
+                RadioHam.isPressed = 0
+                if not isOngoing() { return }
+                nextLine = null
+                Game.lock -= 1
+                Game.afterTalk = performance.now()
+                returnResult(result)
+            }
+            let canDo = () => (
+                not isClosed and isOngoing() and not Game.paused and performance.now() - openMoment > 180
+            )
+            let press = () => {
+                if canDo() and not RadioHam.isPressed {
+                    RadioHam.isPressed = 1
+                    if handler.down { handler.down() }
+                }
+            }
+            let launch = () => {
+                if RadioHam.isPressed {
+                    RadioHam.isPressed = 0
+                    if not isClosed and isOngoing() and handler.topPart { handler.topPart() }
+                }
+            }
+            let listeners = panelListeners({ handler, isOngoing, canDo, press, launch, finish })
+            let panelClock = setInterval(
+                () => {
+                    if not isOngoing() {
+                        finish()
+                        return
+                    }
+                    if not Game.paused {
+                        if handler.everyStairwell { handler.everyStairwell(0.04) }
+                    }
+                },
+                40
+            )
+            Game.lock += 1
+            RadioHam.isPressed = 0
+            nextLine = () => {}
+            for [goal, incident, reaction] in listeners {
+                goal.addEventListener(incident, reaction, { capture: true, passive: false })
+            }
+            fillIn(panel.firstChild, handler, finish, () => not isClosed and isOngoing())
+            panel.className = "on"
+            panel.querySelectorAll("button").forEach((pressButton) => {
+                pressButton.tabIndex = -1
+                if pressButton.dataset.what != "knock" {
+                    pressButton.onclick = (incident) => {
+                        incident.stopPropagation()
+                        if canDo() { handler.what(pressButton.dataset.what) }
+                    }
+                }
+            })
+        })
+    },
+    /// The tapping-back game: the pipe (or the lamp in the window) sends a signal, and Tomek repeats it. Options: signal, power 0–5,
+    /// description, isReplying (whether one can reply), memory (without a cheat sheet on screen), lamp (by light instead of tapping).
+    /// Result: 1 when tapped out, 0 when Tomek walks away.
+    function transmit(
+        {
+            signal,
+            power: volume = 3,
+            description = "",
+            isReplying = 1,
+            memory: isFromMemory = 0,
+            lamp: isLamp = 0,
+            advice: ownAdvice = ""
+        }
+    ) {
+        return self.panelBox((panel, handler, finish, isOngoing) => {
+            fillTransmitBox(panel, { description, volume, isLamp, isReplying })
+            let findOne = (selector) => panel.querySelector(selector)
+            let senderRow = findOne(".on")
+            let tomekRow = findOne(".ja")
+            let advice = findOne(".rada")
+            let bigButton = findOne(".duzy")
+
+            // the state of one game, shared by transmitting, tapping back and the buttons
+            let transmits = 0
+            let tappedOut = []
+            let ongoingSign = null
+            let pressMoment = 0
+            let mistakes = 0
+            let occupied = 0
+            let transmissionNo = 0
+            let learning =
+                ownAdvice or
+                (isLamp ? Texts.radioHam.transmitting.learningLamp : Texts.radioHam.transmitting.learningPipe)
+            // what is seen and heard
+            let isWithoutCheatSheet = () => isFromMemory and mistakes < 1
+            let shine = (switchedOn, onTheOtherSide) => {
+                RadioHam.power = switchedOn
+                element("pipePanel").classList.toggle("knock", not not switchedOn)
+                if isLamp { RadioHam[onTheOtherSide ? "okS" : "sw"] = switchedOn }
+            }
+            let showHint = () => {
+                if mistakes > 1 and tomekRow and not tappedOut.length {
+                    for sign in signal { appendSignInRow(tomekRow, sign, "spirit") }
+                }
+            }
+            // the other side transmits, then Tomek's reply is checked
+            let sendSignal = task () => {
+                let thisTransmission = ++transmissionNo
+                transmits = 1
+                clearRow(senderRow)
+                advice.textContent =
+                    isWithoutCheatSheet()
+                        ? Texts.radioHam.transmitting.listeningFromMemory
+                        : Texts.radioHam.transmitting.listening
+                wait for RadioHam.pauseFor(420)
+                for sign in signal {
+                    if not isOngoing() or thisTransmission != transmissionNo { return }
+                    if not isWithoutCheatSheet() { appendSignInRow(senderRow, sign) }
+                    if not isLamp { RadioHam.knock(sign, 0.14 + volume * 0.15, 1) }
+                    shine(1, 1)
+                    wait for RadioHam.pauseFor(sign == "." ? 170 : 520)
+                    shine(0, 1)
+                    wait for RadioHam.pauseFor(290)
+                }
+                if not isOngoing() or thisTransmission != transmissionNo { return }
+                transmits = 0
+                advice.textContent =
+                    isReplying
+                        ? isWithoutCheatSheet() ? Texts.radioHam.transmitting.nowFromMemory : learning
+                        : Texts.radioHam.transmitting.endWithoutReply
+                showHint()
+            }
+            let checkTapped = task () => {
+                occupied = 1
+                let firstMistake = -1
+                tappedOut.forEach((sign, i) => {
+                    if firstMistake < 0 and sign != signal[i] { firstMistake = i }
+                })
+                if firstMistake < 0 {
+                    advice.textContent = Texts.radioHam.transmitting.fine[signal.length % 3]
+                    wait for RadioHam.pauseFor(700)
+                    finish(1)
+                    return
+                }
+                mistakes += 1
+                tomekRow.querySelectorAll("i")[firstMistake].classList.add("wrong")
+                advice.textContent = insert(Texts.radioHam.transmitting.expected, {
+                    whichSign: Texts.radioHam.transmitting.whichSign[firstMistake],
+                    whichKind:
+                        signal[firstMistake] == "."
+                            ? Texts.radioHam.transmitting.shortOnes
+                            : Texts.radioHam.transmitting.longOnes,
+                    encouragement:
+                        mistakes > 2
+                            ? Texts.radioHam.transmitting.acceptsAny
+                            : Texts.radioHam.transmitting.onceMore,
+                })
+                wait for RadioHam.pauseFor(1500)
+                if not isOngoing() { return }
+                tappedOut = []
+                clearRow(tomekRow)
+                occupied = 0
+                if mistakes == 1 {
+                    sendSignal()
+                } else {
+                    showHint()
+                }
+            }
+            // tapping back: holding the big button, or the ready dot and dash
+            let addPart = (sign) => {
+                if mistakes > 2 { sign = signal[tappedOut.length] }
+                if not tappedOut.length { clearRow(tomekRow) }
+                if ongoingSign { ongoingSign.remove() }
+                ongoingSign = null
+                tappedOut.push(sign)
+                appendSignInRow(tomekRow, sign)
+                if tappedOut.length >= signal.length { checkTapped() }
+            }
+            let canTap = () => isReplying and not transmits and not occupied
+            handler.down = () => {
+                if not canTap() { return }
+                pressMoment = performance.now()
+                if not tappedOut.length { clearRow(tomekRow) }
+                ongoingSign = appendSignInRow(tomekRow, ".", "zyw")
+                bigButton.classList.add("wideButton")
+                shine(1)
+                if isLamp {
+                    play("click", 0.5)
+                } else {
+                    play("stuk_metal", 0.5, { tempo: 1.35, length: 0.22, decaying: 0.1 })
+                }
+            }
+            handler.topPart = () => {
+                if bigButton { bigButton.classList.remove("wideButton") }
+                shine(0)
+                if not ongoingSign { return }
+                let howLong = performance.now() - pressMoment
+                addPart(howLong >= 270 ? "-" : ".")
+            }
+            handler.everyStairwell = () => {
+                if ongoingSign and
+                    ongoingSign.className[0] == "k" and
+                    performance.now() - pressMoment >= 270 {
+                    ongoingSign.className = "d live"
+                    if not isLamp { play("skrobanie", 0.3, { variant: 1, length: 0.4, tempo: 1.6 }) }
+                }
+            }
+            handler.what = (pressButton) => {
+                if pressButton == "odejdz" {
+                    finish(0)
+                    return
+                }
+                if pressButton == "once" {
+                    if not occupied and not ongoingSign {
+                        tappedOut = []
+                        clearRow(tomekRow)
+                        sendSignal()
+                    }
+                    return
+                }
+                if not canTap() or ongoingSign { return }
+                let sign = pressButton == "dot" ? "." : "-"
+                if isLamp {
+                    play("click", 0.5)
+                } else {
+                    RadioHam.knock(sign, 0.5, 1.25)
+                }
+                shine(1)
+                RadioHam.pauseFor(sign == "." ? 90 : 300, () => shine(0))
+                addPart(sign)
+            }
+            sendSignal()
+        })
+    },
+    /// Valve: hold until it gives; then the bleed valve: hold until it stops hissing. Result as in transmit.
+    function openValve() {
+        return self.panelBox((panel, handler, finish) => {
+            let keyLabel = forTouch ? "" : "<u>E</u>"
+            panel.innerHTML =
+                "<p class=\"description\">Zawór przy grzejniku. Czerwone kółko, zimne jak klamka od lodówki.</p><div class=\"strip\"><i></i></div><p class=\"advice\">Przytrzymaj. W lewo.</p><div class=\"knob\"><button class=\"big\" data-what=\"knock\">Kręć${keyLabel}</button><button data-what=\"odejdz\">Odejdź${forTouch ? "" : "<u>Q</u>"}</button></div>"
+            let findOne = (selector) => panel.querySelector(selector)
+            let advice = findOne(".rada")
+            let stripe = findOne(".pas i")
+            let bigButton = findOne(".duzy")
+            // 0: turning the valve, 1: bleed valve, 2: end
+            let turningStage = 0
+            let progress = 0
+            let nextSound = 0
+            let hiss = null
+            let leakedWaterAmount = 0
+            let moment = 0
+            let stopHiss = () => {
+                if hiss {
+                    hiss.stop(0.15)
+                    hiss = null
+                }
+            }
+            handler.end = stopHiss
+            handler.down = () => {
+                bigButton.classList.add("wideButton")
+            }
+            handler.topPart = () => {
+                bigButton.classList.remove("wideButton")
+                if turningStage == 1 and progress >= 1 {
+                    end()
+                } else if turningStage == 1 and progress > 0.1 {
+                    advice.textContent = Texts.radioHam.turningValve.releasedTooEarly
+                }
+                stopHiss()
+            }
+            handler.what = (pressButton) => {
+                if pressButton == "odejdz" {
+                    stopHiss()
+                    finish(0)
+                }
+            }
+            let end = () => {
+                if turningStage == 2 { return }
+                turningStage = 2
+                stopHiss()
+                play("key", 0.4, { tempo: 1.3 })
+                advice.textContent =
+                    leakedWaterAmount > 1.2
+                        ? Texts.radioHam.turningValve.closedWet
+                        : Texts.radioHam.turningValve.closedDry
+                RadioHam.pauseFor(1300).then(() => finish(1))
+            }
+            handler.everyStairwell = (dt) => {
+                moment += dt
+                if turningStage == 0 {
+                    if RadioHam.isPressed {
+                        let resistance = progress > 0.42 and progress < 0.58
+
+                        progress += dt * (resistance ? 0.09 : 0.34)
+                        RadioHam.angle = progress * 7
+                        if moment > nextSound {
+                            nextSound = moment + (resistance ? 0.5 : 0.75)
+                            play(resistance ? "skrzyp_metal" : "valve", resistance ? 0.42 : 0.34, {
+                                tempo: resistance ? 0.8 : 1.1,
+                                length: 0.7,
+                                decaying: 0.2,
+                            })
+                        }
+                        advice.textContent =
+                            resistance
+                                ? Texts.radioHam.turningValve.resistance
+                                : progress > 0.58
+                                    ? Texts.radioHam.turningValve.released
+                                    : Texts.radioHam.turningValve.isWalking
+                        if progress >= 1 {
+                            turningStage = 1
+                            progress = 0
+                            RadioHam.isPressed = 0
+                            bigButton.classList.remove("wideButton")
+                            play("rury_bulgot", 0.8)
+                            findOne(".opis").textContent = Texts.radioHam.turningValve.bleedValveDescription
+                            advice.textContent = Texts.radioHam.turningValve.holdUntilWater
+                            bigButton.innerHTML = insert(Texts.radioHam.turningValve.heldButton, {
+                                pianoKey: keyLabel,
+                            })
+                        }
+                    }
+                } else if turningStage == 1 and RadioHam.isPressed {
+                    if not hiss and Sound.on { hiss = SoundPlayer.looping("steam", Sound.effects, 0.5) }
+                    progress = Math.min(1.3, progress + dt * 0.27)
+                    if progress < 0.8 {
+                        advice.textContent = Texts.radioHam.turningValve.hisses
+                    } else if progress < 1 {
+                        advice.textContent = Texts.radioHam.turningValve.spits
+                    } else {
+                        leakedWaterAmount += dt
+                        advice.textContent = Texts.radioHam.turningValve.waterRuns
+                        if hiss { hiss.voice(0.12) }
+                        if moment > nextSound {
+                            nextSound = moment + 0.4
+                            play("droplet", 0.5)
+                        }
+                        if leakedWaterAmount > 2.6 { end() }
+                    }
+                }
+                stripe.style.width = Math.min(100, progress * 100) + "%"
+            }
+        })
+    },
+}

@@ -1,0 +1,563 @@
+// Tomek is afraid of the dark. Darkness.darkAround is the darkness exactly here, where he stands (from the same light that
+// lights people), and Darkness.fear is how much he is afraid. Fear grows slowly in the dark and in solitude.
+// It goes down only under a lamp, by people, by a torch or after going out; just standing in the dark does nothing. In fear
+// the world gets tighter, the heart faster, the legs go heavier towards the dark and lighter towards the light. At the very
+// end comes an attack: the eyes close, open and close again (FearAttack). Whoever doesn't find
+// light or people in that time wakes up in his own bed. Every fear that passes by itself leaves a bit of courage:
+// State.cmentarz.odw (the name "cmentarz" stays because of the saves).
+const Darkness = {
+    darkAround: 0,
+    fright: 0,
+    untilMeasurement: 0,
+    timeInDark: 0,
+    isAlone: 1,
+    previousScene: null,
+    differenceFromTomek: 0,
+
+    /// Someone is about to hum the end of the waltz: { time, x, z } or null.
+    waltz: null,
+    untilWaltz: 25,
+    thoughtCount: 0,
+    fearPeak: 0,
+    panicCount: 0,
+    untilIllusion: 12,
+    untilHint: 0,
+    /// Record in the game state: odw – courage, pan – how many fear attacks he has had, n – how many times he has started to be afraid.
+    tomekCourage: () => State.cemetery or (State.cemetery = { odw: 0, pan: 0, n: 0 }),
+    /// The "dread" setting: 0 – off, 1 – gentle, 2 – normal.
+    fearStrength: () => Settings.dread == none ? 2 : +Settings.dread,
+    function isAfraid() {
+        return self.fright > 0.5
+    },
+    // where it can be scary at all; flats, the church and the hotel have their own rules
+    canBeScaryHere: (scene) => regex(r"^(basement|stairwell[KLGH]?|highRise|boilerHouse|dryingRoom|tunnel|school|yard|north|railStation|beyondTracks)$").test(
+        scene.id
+    ),
+    function timeOfDayScare() {
+        let stage = State.stage
+        return (
+            not self.fearStrength() or stage >= 6
+                ? 0
+                : stage < 1
+                    ? 0.7
+                    : stage == 4
+                        ? 0.35
+                        : stage >= 5
+                            ? 0.45
+                            : 1
+        )
+    },
+    // 0 = light, 1 = pitch dark
+    function darknessAmount(scene, x, y, z, surroundings) {
+        let light = scene.lightAtPoint(x, y, z, surroundings.surroundTint, surroundings.lampsTint)
+        let brightness = light[0] * 0.3 + light[1] * 0.5 + light[2] * 0.2
+        return (
+            scene.isOutdoors
+                ? clamp((0.44 - brightness) / 0.22, 0, 1) * clamp((Game.night - 0.55) * 3.3, 0, 1) * 0.8
+                : clamp((0.47 - brightness) / 0.3, 0, 1)
+        )
+    },
+    function measureDarkness() {
+        let scene = Game.scene
+        let player = Game.player
+        let surroundings = ambience(scene)
+        Dread.image(surroundings)
+        self.isAlone = Director.people() ? 0 : 1
+        let darkHere = self.darknessAmount(scene, player.x, player.y + 1.15, player.z, surroundings)
+        let directionX = Math.sin(player.yaw)
+        let directionZ = -Math.cos(player.yaw)
+        self.darkAround = darkHere
+        // two steps ahead of me: lighter or darker?
+        let aheadX = player.x + directionX * 2.4
+        let aheadZ = player.z + directionZ * 2.4
+        let freeOnes =
+            scene.isOutdoors or
+            not isOccluded(
+                player.x,
+                player.y + 1.15,
+                player.z,
+                aheadX,
+                player.y + 1.15,
+                aheadZ,
+                scene.builder.occluders
+            )
+        self.differenceFromTomek =
+            freeOnes
+                ? self.darknessAmount(scene, aheadX, player.y + 1.15, aheadZ, surroundings) - darkHere
+                : 0
+    },
+    /// Alone, in the dark and without a torch: here fear doesn't pass, even if Tomek stood and waited.
+    function isInDark() {
+        return self.darkAround > 0.25 and not not self.isAlone and (not Game.flash or Game.blink > 0)
+    },
+    // how much darkness is left once you subtract what helps
+    function targetFear() {
+        let darkness = self.darkAround * self.timeOfDayScare()
+        if not self.isAlone { darkness *= 0.12 }
+        if Game.flash { darkness *= Game.blink > 0 ? 0.8 : 0.34 }
+        return Math.min(1, darkness * (1 + Math.min(0.45, self.timeInDark / 90)))
+    },
+    /// Every frame: fear chases the darkness, and with it breath, thoughts and illusions.
+    function step(dt) {
+        let scene = Game.scene
+        if Game.menu {
+            self.fright = 0
+            return
+        }
+        if self.previousScene != scene {
+            self.previousScene = scene
+            self.untilMeasurement = 0
+            self.waltz = null
+            if not self.canBeScaryHere(scene) { self.fright *= 0.5 }
+        }
+        if Game.paused { return }
+        if not self.canBeScaryHere(scene) or
+            not self.timeOfDayScare() or
+            Game.descent or
+            Game.race or
+            Morning.on {
+            self.fright = Math.max(0, self.fright - dt * 0.2)
+            self.darkAround = 0
+            self.differenceFromTomek = 0
+            Breath.stepRate = 1
+            FearAttack.easeOff(dt)
+            return
+        }
+        if (self.untilMeasurement -= dt) <= 0 {
+            self.untilMeasurement = 0.3
+            self.measureDarkness()
+        }
+        FearAttack.step(dt)
+        if Game.lock or Game.camera { return }
+        self.watchWaltz(dt)
+        let targetFear = self.targetFear()
+        let courage = self.tomekCourage()
+
+        // the longer alone in the dark, the worse
+        self.timeInDark = clamp(
+            self.timeInDark + (self.darkAround > 0.25 and self.isAlone ? dt : -dt * 4),
+            0,
+            60
+        )
+        if targetFear > self.fright {
+            self.fright +=
+                dt *
+                targetFear *
+                0.032 *
+                (1 - courage.odw * 0.6) *
+                (self.fearStrength() == 1 ? 0.55 : 1) *
+                (1 + Director.tension * 0.7)
+        } else if not self.isInDark() {
+            self.fright -= dt * (0.035 + (self.isAlone ? 0 : 0.11) + (targetFear < 0.1 ? 0.07 : 0))
+        }
+        self.fright = clamp(self.fright, 0, self.fearStrength() == 1 ? 0.7 : 1)
+        // fear drives the breath and heart, and through them everything else: the director hears it too
+        if self.fright > 0.3 { Breath.fear = Math.max(Breath.fear, (self.fright - 0.18) * 0.85) }
+        let level = clamp((self.fright - 0.35) / 0.5, 0, 1)
+        Breath.stepRate = Tunnel.stepRate * (1 + clamp(-self.differenceFromTomek * 2.2, -0.3, 0.1) * level)
+        self.thinkAboutFear(dt)
+        self.imagination(dt)
+        self.panicCount = self.fright > 0.95 ? self.panicCount + dt : 0
+        if self.panicCount > 3.5 and FearAttack.canBegin() { FearAttack.startNow() }
+    },
+    /// Thoughts at successive fear thresholds and courage when the fear passes.
+    function thinkAboutFear(dt) {
+        let scene = Game.scene
+        let thoughtSet =
+            scene.isOutdoors ? "c_outdoors" : "c_" + scene.id.replace(regex(r"^(stairwell).*"), "$$1")
+        let flags = State.flags
+        let fright = self.fright
+        self.fearPeak = Math.max(self.fearPeak, fright)
+        if fright > 0.36 and self.thoughtCount < 1 {
+            self.thoughtCount = 1
+            self.tomekCourage().n += 1
+            Thoughts.schedule("c1", 0.2, null, { importance: 2 })
+            if not flags.firstTimeInDark {
+                flags.firstTimeInDark = 1
+                self.untilHint = 7
+            }
+        }
+        if fright > 0.52 and self.thoughtCount < 2 {
+            self.thoughtCount = 2
+            Thoughts.schedule(Thoughts.isLeft(thoughtSet) ? thoughtSet : "c1", 0.5, () => self.fright > 0.4)
+        }
+        if fright > 0.74 and self.thoughtCount < 3 {
+            self.thoughtCount = 3
+            Thoughts.schedule("c2", 0.3, () => self.fright > 0.6, { importance: 2 })
+        }
+        if fright > 0.45 and
+            self.differenceFromTomek > 0.3 and
+            Breath.speed > 0.5 and
+            Math.random() < dt * 0.25 {
+            Thoughts.schedule("c_forward", 0, () => self.differenceFromTomek > 0.2)
+        }
+        if fright < 0.16 and self.thoughtCount {
+            if self.fearPeak > 0.6 {
+                let courage = self.tomekCourage()
+                courage.odw = Math.min(0.6, courage.odw + 0.07)
+                Thoughts.schedule("c0", 0.4)
+            }
+            self.thoughtCount = 0
+            self.fearPeak = 0
+        }
+        if self.untilHint > 0 and not Game.lock and not Tunnel.currentMode and (self.untilHint -= dt) <= 0 {
+            subtitle(Texts.fearOfDark.hints.goToLight, 6)
+        }
+    },
+    // in fear one hears things that weren't there. Always out of sight and never the same thing twice in a row
+    function imagination(dt) {
+        if self.fright < 0.55 or Director.phase == "peak" or Dread.z or glimpse { return }
+        if (self.untilIllusion -= dt) > 0 { return }
+        self.untilIllusion = lerp(17, 8, self.fright) * Sound.randomly(0.8, 1.3)
+        let scene = Game.scene
+        let sounds =
+            scene.isOutdoors
+                ? ["step_snow", "bottle", "brama_blok", "bottleCap"]
+                : scene.id == "tunnel"
+                    ? ["droplet", "step_concrete"]
+                    : [
+                        "blok_osiada",
+                        "paper",
+                        "bottleCap",
+                        (Director.WHERE[scene.id] or { stepNoise: "step_concrete" }).stepNoise,
+                        "skrzyp_metal"
+                    ]
+        let number = (Math.random() * sounds.length) | 0
+        if sounds[number] == self.lastSound { number = (number + 1) % sounds.length }
+        self.lastSound = sounds[number]
+        let [
+            x,
+            z
+        ] = pointAroundTomek(
+            scene.isOutdoors ? Sound.randomly(6, 11) : Sound.randomly(2, 4),
+            PI + Sound.randomly(-1.1, 1.1)
+        )
+        Director.game(
+            sounds[number],
+            x,
+            Game.player.y + 0.5,
+            z,
+            0.45 + self.fright * 0.3,
+            { tempo: Sound.randomly(0.72, 0.9) },
+            scene.isOutdoors ? 30 : 13
+        )
+    },
+
+    // ---------- the end of grandpa's waltz, hummed from the darkness (sound: dzwiek/nucenie.js) ----------
+    /// This many times in the whole game someone hums: the first time it comes easier than the second.
+    WALTZ_CHANCE: [0.6, 0.3],
+    /// Whoever is afraid alone in the dark, someone sometimes hums them the end of the waltz.
+    function watchWaltz(dt) {
+        if self.waltz {
+            if (self.waltz.time -= dt) <= 0 { self.humWaltz() }
+            return
+        }
+        let timesCount = State.flags.someoneFinishedHum or 0
+        if timesCount >= self.WALTZ_CHANCE.length or self.fright < 0.2 or not self.canHum() { return }
+        if (self.untilWaltz -= dt) > 0 { return }
+        self.untilWaltz = Sound.randomly(25, 45)
+        if Math.random() > self.WALTZ_CHANCE[timesCount] { return }
+        let [x, z] = pointAroundTomek(Game.scene.isOutdoors ? 11 : 4, PI + Sound.randomly(-0.6, 0.6))
+        if Sound.on { SoundPlayer.reserve(["nucenie_ktos"]) }
+        self.waltz = { time: 1.7, x, z }
+    },
+    /// Only alone with the darkness; not when someone is looking for him, someone is speaking or Tomek is looking at something up close.
+    function canHum() {
+        let occupied =
+            Dial.photoCamera or
+            GrandpaRadio.situation or
+            Dangle.currentOne or
+            ShadowTheatre.show or
+            Binoculars.openView
+        let someoneThere =
+            not self.isAlone or Director.someone or Dread.z or glimpse or AdultVoices.someoneSpeaks()
+        return (
+            self.thoughtCount > 0 and
+            self.darkAround >= 0.3 and
+            (State.time or 0) >= 120 and
+            not someoneThere and
+            not occupied
+        )
+    },
+    function humWaltz() {
+        let { x, z } = self.waltz
+        self.waltz = null
+        Incidents.dz(
+            x,
+            Game.player.y + 1.3,
+            z,
+            (moment, exit, sources) => sources.playBack("nucenie_ktos", moment, exit, 0.9),
+            24
+        )
+        let whichTime = (State.flags.someoneFinishedHum = (State.flags.someoneFinishedHum or 0) + 1)
+        Thoughts.schedule("", 4.2, null, {
+            content: Texts.fearOfDark.waltzEnding[whichTime - 1],
+            importance: 5,
+            intermission: 0,
+        })
+        save()
+    },
+
+    /// Fear brings the fog closer, dims the light and narrows the field of view.
+    function narrowView(camera, surroundings) {
+        let fright = self.fright
+        if fright < 0.05 or Game.menu or Game.camera { return }
+        let strength = fright * fright
+        let scene = Game.scene
+        surroundings.fog = [
+            surroundings.fog[0] * (1 - 0.35 * strength),
+            surroundings.fog[1] * (1 - (scene.isOutdoors ? 0.3 : 0.34) * strength)
+        ]
+        surroundings.lampsTint = surroundings.lampsTint.map((component) => component * (1 - 0.2 * strength))
+        surroundings.surroundTint = surroundings.surroundTint.map(
+            (component) => component * (1 - 0.16 * strength)
+        )
+        camera.fov -= 0.07 * strength
+        let time = Game.time
+        camera.yaw += (Math.sin(time * 2.3) + Math.sin(time * 3.7)) * 0.0014 * strength
+        camera.pitch += Math.sin(time * 2.9) * 0.0018 * strength
+        camera.roll += Math.sin(time * 0.9) * 0.012 * strength
+    },
+    /// A sentence about darkness for the summary at the end of the game.
+    function tally() {
+        let courage = State.cemetery
+        return (
+            not courage or not courage.n
+                ? Texts.fearOfDark.tally.wasNotAfraid
+                : courage.pan > 2
+                    ? Texts.fearOfDark.tally.stillAfraid
+                    : courage.odw > 0.3
+                        ? Texts.fearOfDark.tally.barelyAfraid
+                        : Texts.fearOfDark.tally.afraidMoreQuietly
+        )
+    },
+}
+/// A fear attack, when fear reaches the end of the scale. The eyes close, open for a moment, close for longer,
+/// open again and close one last time. Tomek can walk and light the torch all the time: light, a torch or people
+/// interrupt the attack and the picture slowly returns. If nothing of the sort happens after the last darkness, Tomek wakes up
+/// in his own bed. Quests and things remain, only the way is lost.
+const FearAttack = {
+    /// The parts of the attack in turn: how many seconds it lasts and whether the eyes are closed then.
+    PARTS: [
+        { seconds: 3, darkAround: 1 },
+        { seconds: 3.4, darkAround: 0 },
+        { seconds: 6, darkAround: 1 },
+        { seconds: 3.8, darkAround: 0 },
+        { seconds: 5.5, darkAround: 1 }
+    ],
+    /// The shortest break between attacks, in seconds of game.
+    PAUSE: 90,
+    /// This many seconds of light, torch or people is enough for the attack to pass.
+    UNTIL_RESCUE: 0.6,
+    /// This many times in the whole game the hint on what to do appears.
+    HINT_COUNT: 2,
+    /// The ongoing attack: { fraction, time, rescue, soundCount } or null.
+    lasts: null,
+    /// How closed the eyes are, 0–1; the game loop takes away that much of the picture.
+    occluder: 0,
+    last: -999,
+    isWaking: 0,
+
+    function canBegin() {
+        return (
+            not self.lasts and
+            not self.isWaking and
+            (State.time or 0) - self.last > self.PAUSE and
+            Darkness.isInDark() and
+            not glimpse and
+            not Dread.z and
+            not Director.someone and
+            not Breath.isHeld and
+            not Tunnel.currentMode and
+            not Sled.dolly and
+            not Sled.passenger and
+            not Game.ongoingAction and
+            not Tumble.ongoingFall
+        )
+    },
+    function startNow() {
+        let whichTime = Darkness.tomekCourage().pan++
+        Darkness.panicCount = 0
+        Darkness.waltz = null
+        Darkness.untilHint = 0
+        Thoughts.pending = null
+        self.lasts = { fraction: 0, time: 0, rescue: 0, soundCount: 0, whichTime }
+        let { iAmClosing } = Texts.fearOfDark.closedEyes
+        if iAmClosing[whichTime] { Thoughts.show(iAmClosing[whichTime]) }
+    },
+    /// Every frame: closes and opens the eyes, watches for rescue and moves to the next part.
+    function step(dt) {
+        let fit = self.lasts
+        // a talk, looking or passing through a door: the attack waits, and the picture returns
+        if not fit or Game.lock or Game.camera or Game.ongoingAction { return self.reveal(dt) }
+        let fraction = self.PARTS[fit.fraction]
+        let goal = fraction.darkAround
+        self.occluder += clamp(goal - self.occluder, -dt / 0.9, dt / 0.5)
+        Breath.fear = 1
+        fit.time += dt
+        fit.rescue = Darkness.isInDark() ? 0 : fit.rescue + dt
+        if fit.rescue > self.UNTIL_RESCUE { return self.abort() }
+        self.sounds(fit)
+        // whoever has just stepped into the light doesn't get cut off half a second before rescue
+        if fit.time < fraction.seconds or (fit.rescue and fit.fraction == self.PARTS.length - 1) { return }
+        if ++fit.fraction >= self.PARTS.length {
+            self.wakeInBed().catch(console.error)
+            return
+        }
+        fit.time = (fit.soundCount = 0)
+        if fit.fraction == 1 and fit.whichTime < self.HINT_COUNT { subtitle(self.hint(), 6) }
+    },
+    function hint() {
+        let { fit } = Texts.fearOfDark.hints
+        if not State.stuff.torch or not State.stuff.battery or Torch.isDrained { return fit.withoutTorch }
+        return forTouch ? fit.torchByTouch : fit.torchByKey
+    },
+    /// In the second darkness someone comes closer, in the last one stands right beside.
+    function sounds(fit) {
+        let PLAN =
+            {
+                "2": [[1.2, "step", 4.2], [2.3, "step", 3.1], [3.3, "step", 2.2], [4.8, "paper", 1.5]],
+                "4": [[0.9, "step", 1.4], [2.2, "breath_stranger", 0.9]],
+            }[fit.fraction]
+        let following = PLAN and PLAN[fit.soundCount]
+        if not following or fit.time < following[0] { return }
+        fit.soundCount += 1
+        let [_pomin, title, distanceTo] = following
+        let scene = Game.scene
+        let stepNoise =
+            scene.isOutdoors ? "step_snow" : (Director.WHERE[scene.id] or {}).stepNoise or "step_concrete"
+        let [x, z] = Dread.pointBehind(distanceTo)
+        Director.game(
+            title == "step" ? stepNoise : title,
+            x,
+            Game.player.y + (title == "step" ? 0.1 : 1.3),
+            z,
+            0.75,
+            { tempo: title == "step" ? 0.8 : 0.85 },
+            12
+        )
+    },
+    function reveal(dt) {
+        if not self.isWaking { self.occluder = Math.max(0, self.occluder - dt / 1.4) }
+    },
+    /// Light, a torch or people: the eyes open, and the fear goes on down by itself.
+    function abort() {
+        let { whichTime } = self.lasts
+        self.lasts = null
+        self.last = State.time or 0
+        Darkness.fright = Math.min(Darkness.fright, 0.8)
+        Breath.fear = 0.5
+        if not whichTime {
+            Thoughts.schedule("", 1.2, null, { content: Texts.fearOfDark.closedEyes.iOpen, importance: 2 })
+        }
+    },
+    /// Tomek came out where darkness doesn't scare.
+    function easeOff(dt) {
+        if self.lasts and not Game.lock { self.abort() }
+        self.reveal(dt)
+    },
+    function forget() {
+        Object.assign(self, { lasts: null, occluder: 0, last: -999, isWaking: 0 })
+    },
+    /// The sled that Tomek was pulling has been put by the stairwell by someone.
+    function putSledAway() {
+        if not Sled.isHoldingString() { return }
+        State.flags.whereSled = ["yard", ..self.SLED_AT_STAIRWELL]
+        // without the scene name the sled by the house exit would take its position from the save, and not the one where it lay last
+        Object.assign(Sled.position, { sceneId: "" })
+        Sled.vx = (Sled.vz = 0)
+    },
+    SLED_AT_STAIRWELL: [2.1, 1.3, PI / 2],
+    /// End of the attack: black screen, silence and one's own bed. From then on the game goes as after loading a save.
+    task wakeInBed() {
+        let gameRun = Game.playthroughNo
+        let flags = State.flags
+        self.lasts = null
+        self.isWaking = 1
+        self.last = State.time or 0
+        Game.lock += 1
+        try {
+            wait 0.8
+            Game.brightness = 0
+            self.occluder = 0
+            Darkness.fright = (Darkness.timeInDark = (Darkness.thoughtCount = (Darkness.fearPeak = 0)))
+            Breath.fear = 0
+            Game.flash = false
+            Game.forcedPower = none
+            self.putSledAway()
+            let whichTime = flags.fearWakeCount or 0
+            flags.fearWakeCount = whichTime + 1
+            wait 1.4
+            let onPillow = { x: 7.05, y: 0.74, z: 5.45, yaw: -2.74, pitch: 0.3, roll: 0.16, fov: 0.95 }
+            Game.camera = { ..onPillow }
+            wait for goToScene("house", "night")
+            let { awakening } = Texts.fearOfDark
+            Thoughts.show(awakening[whichTime % awakening.length])
+            wait 1.6
+            let player = Game.player
+            let onFeet = {
+                x: player.x,
+                y: player.y + 1.22,
+                z: player.z,
+                yaw: player.yaw,
+                pitch: 0,
+                roll: 0,
+                fov: 1.1,
+            }
+            for let i = 1; i <= 50; i += 1 {
+                let progress = i / 50
+                let gently = progress * progress * (3 - 2 * progress)
+                for what in Object.keys(onFeet ?? {}) {
+                    Game.camera[what] = lerp(onPillow[what], onFeet[what], gently)
+                }
+                wait 0.045
+            }
+        } finally {
+            if gameRun == Game.playthroughNo {
+                Game.camera = null
+                self.isWaking = 0
+                Game.lock -= 1
+            }
+        }
+    },
+}
+// fear makes illusions more frequent guests
+wrap Director.weight() {
+    return next() * (1 + Darkness.fright * 0.6)
+}
+wrap Breath.changePicture(camera, surroundings) {
+    next(camera, surroundings)
+    Darkness.narrowView(camera, surroundings)
+}
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Darkness.step(dt)
+    }
+    wrap endCredits() {
+        next()
+        if Morning.collects or not Darkness.fearStrength() { return }
+        let row = document.createElement("div")
+        let headline = document.createElement("dt")
+        let content = document.createElement("dd")
+        headline.textContent = Texts.fearOfDark.endCredits.darkness
+        content.textContent = Darkness.tally()
+        row.append(headline, content)
+        element("tally").append(row)
+    }
+    wrap toMenu(..args) {
+        Object.assign(Darkness, {
+            fright: 0,
+            darkAround: 0,
+            thoughtCount: 0,
+            fearPeak: 0,
+            waltz: null,
+            untilWaltz: 25,
+            untilHint: 0,
+            panicCount: 0,
+            timeInDark: 0,
+        })
+        FearAttack.forget()
+        return next(..args)
+    }
+})

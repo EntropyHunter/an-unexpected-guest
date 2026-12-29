@@ -1,0 +1,54 @@
+// Sign variants. The first time the player sees the text from the game (it may be a hint), each following time another from the
+// set, in turn, until the first returns. Applies to captions at the bottom, narration and lines of characters without a recording. The counter
+// sits in the save: Stan.textVariants.
+const Variants = {
+    /// Text from the game → a list of its other versions.
+    kits: new Map(),
+    /// A set for one text: add('text from the game', 'second time', 'third time').
+    function addPart(text, ..others) {
+        self.kits.set(text, others)
+    },
+    /// Collects sets from the "otherwise" field of the lines in dane/ and from data/variants.json.
+    function fromData() {
+        for [text, others] in Object.entries(TextVariants) { self.addPart(text, ..others) }
+        let search = (data) => {
+            if not data or typeof(data) != "object" { return }
+            if data.rephrased {
+                self.addPart(data.text or data.narration or data.subtitle or data.question, ..data.rephrased)
+            }
+            Object.values(data).forEach(search)
+        }
+        search(Talks)
+        search(Scenes)
+    },
+    /// The text for this time: the original or the next variant.
+    function following(text) {
+        let others = typeof(text) == "string" and self.kits.get(text)
+        if not others or not others.length { return text }
+        let key = AdultVoices.id(text)
+        let meterBox = State.textVariants or (State.textVariants = {})
+        let timesCount = meterBox[key] or 0
+        meterBox[key] = timesCount + 1
+        let which = timesCount % (others.length + 1)
+        return which ? others[which - 1] : text
+    },
+}
+afterLoad(() => {
+    Variants.fromData()
+    wrap subtitle(text, seconds) {
+        return next(Variants.following(text), seconds)
+    }
+    {
+        wrap say(
+            who,
+            text,
+            ..rest
+        ) {
+            return next(
+            who,
+            who and AdultVoices.exists(who, text) ? text : Variants.following(text),
+            ..rest
+        )
+        }
+    }
+})

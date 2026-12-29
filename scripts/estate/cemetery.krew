@@ -1,0 +1,1064 @@
+// The cemetery behind the church on Christmas Eve night. After pasterka half the estate drops by to their own and a red
+// glow stands above the snow. Grandpa's grave is from November: earthen, with a wooden cross, because a monument is put up after a year, when the soil
+// settles. On it lie things from people Tomek met today. Through the green glass the rest can be seen.
+// The Cemetery object holds the lighting of the grave candle and the gravestone models, below is the “cmentarz” scene and the gate in the yard.
+
+/// Grandpa's grave, the wind over the grave candles, lighting a candle and models of grave candles, gravestones and wreaths.
+const Cemetery = {
+    /// The spot of grandpa's grave: x, z.
+    grandpaGrave: [-11.4, -30.6],
+    /// The moment when someone invisible rose from the grave and set off to the gate; -99 means they have not set off yet.
+    transitionFrom: -99,
+    windStrength: 0,
+    /// Wind strength 0–1 at a given time: the little flames dim when it blows; every few seconds it goes quiet.
+    computeWind: (t) => clamp(0.5 + 0.62 * Math.sin(t * 0.8) + 0.24 * Math.sin(t * 2.3 + 1), 0, 1),
+    /// Flame brightness: the wind, the trembling and someone who happens to pass by and block it.
+    function flameBrightness(x, z, graveCandleTrait) {
+        let brightness =
+            1 -
+            self.windStrength * (0.45 + 0.3 * graveCandleTrait) +
+            0.1 * Math.sin(Game.time * (7 + graveCandleTrait * 6) + graveCandleTrait * 40)
+        let sinceStart = Game.time - self.transitionFrom
+        if sinceStart > 0 and sinceStart < 9 {
+            let [passerbyX, passerbyZ] = self.whereIsPasserby(sinceStart)
+            let fromPasserby = distance(x - passerbyX, z - passerbyZ)
+            if fromPasserby < 4.2 { brightness *= clamp((fromPasserby - 0.9) / 3.3, 0.04, 1) }
+        }
+        if sinceStart > -1 and sinceStart < 9 { brightness *= 1.7 }
+        return Math.max(0.05, brightness)
+    },
+    /// The path of the one who cannot be seen: from the grave to the path, and then to the gate.
+    function whereIsPasserby(sinceStart) {
+        let [x, z] = self.grandpaGrave
+        let path = sinceStart * 5.2
+        if path < 2.6 { return [x, z + path] }
+        path -= 2.6
+        if path < -x { return [x + path, z + 2.6] }
+        return [0, z + 2.6 + (path + x)]
+    },
+    function graveItemCount() {
+        return self.ITEMS_FROM_PEOPLE.filter(([_pomin, isThere]) => isThere()).length
+    },
+    /// Who put what on the grave: key (model in layItemsOnGrave and name in the texts) and condition.
+    ITEMS_FROM_PEOPLE: [
+        ["popularSmoke", () => State.flags.cigarettesForGrandpa],
+        ["feather", () => State.flags.sA],
+        ["twig", () => State.flags.sB],
+        ["zajac", () => State.flags.sC],
+        ["bishop", () => State.flags.sD],
+        ["bottleCap", () => State.flags.sE],
+        ["gingerbread", () => State.flags.invitedWanda],
+        ["slipOfPaper", () => State.flags.hostelCompleted],
+        ["smallHouse", () => State.flags.siteCompleted],
+        ["dots", () => State.flags.radioCompleted],
+        ["drawing", () => State.flags.wardrobeCompleted],
+        ["bolt", () => State.flags.mentionedThirteen],
+        ["bottle", () => State.flags.invitedMietek],
+        ["pit", () => State.flags.glassViewsCompleted],
+        ["oplatekWafer", () => State.flags.toldMumAboutJanek]
+    ],
+    task walkThroughGate() {
+        wait for actOut(Talks.cemetery.walkThroughGate)
+    },
+    /// The camera slowly leans over the grave candle.
+    task moveCameraToGraveCandle(camera) {
+        for let i = 1; i <= 20; i += 1 {
+            let progress = i / 20
+            let smoothed = progress * progress * (3 - 2 * progress)
+            Object.assign(camera, {
+                y: lerp(1.22, 0.74, smoothed),
+                z: lerp(self.grandpaGrave[1] + 2.5, self.grandpaGrave[1] + 1.95, smoothed),
+                pitch: lerp(-0.3, -0.34, smoothed),
+                fov: lerp(1, 0.82, smoothed),
+            })
+            wait 0.03
+        }
+    },
+    /// The camera follows the invisible passerby: the grave candles go out and light up one after another, all the way to the gate.
+    task watchUntilGate(camera) {
+        camera.fov = 0.95
+        Object.assign(camera, { x: self.grandpaGrave[0] - 1.9, y: 2.3, z: self.grandpaGrave[1] + 4 })
+        let cameraSpot = [camera.x, camera.y, camera.z]
+        Object.assign(
+            camera,
+            Shots.angle(cameraSpot, [self.grandpaGrave[0] + 1, 0.6, self.grandpaGrave[1] + 0.2])
+        )
+        wait 0.9
+        self.transitionFrom = Game.time
+        if Sound.on { play("wind", 0.35, { tempo: 0.7, length: 5, fadeInTime: 1, decaying: 2.5 }) }
+        Breath.fear = 0.55
+        let start = Game.time
+        while Game.time - start < 7.6 {
+            let [x, z] = self.whereIsPasserby(Game.time - start)
+            let angleToPasserby = Shots.angle(cameraSpot, [x, 0.5, z])
+            let rotation = ((angleToPasserby.yaw - camera.yaw + PI * 5) % FULL_TURN) - PI
+            camera.yaw += rotation * 0.09
+            camera.pitch += (angleToPasserby.pitch - camera.pitch) * 0.09
+            wait 0.016
+        }
+    },
+    /// Scene by the grave: Tomek has three matches and must hit a moment without wind. Then the little flames dim one after another
+    /// all the way to the gate.
+    task lightGraveCandle() {
+        let flags = State.flags
+        let scene = Game.scene
+        let player = Game.player
+        if flags.cemeteryCompleted {
+            wait for say("", Texts.cemetery.lightingGraveCandle.afterLighting[Sound.rng("cmG", 3)])
+            return
+        }
+        Game.lock += 1
+        try {
+            Object.assign(player, {
+                x: self.grandpaGrave[0] + 0.1,
+                z: self.grandpaGrave[1] + 2.5,
+                yaw: 0,
+                pitch: -0.3,
+            })
+            let camera = (
+                Game.camera = { x: player.x, y: 1.22, z: player.z, yaw: 0, pitch: -0.3, fov: 1, handheld: 1 }
+            )
+            wait 0.5
+            wait for actOut(Talks.cemetery.lightGraveCandle.byGrave, {
+                isMoreThanTwoItems: self.graveItemCount() > 2,
+            })
+            wait for self.moveCameraToGraveCandle(camera)
+            let matchCount = 3
+            let isAlight = 0
+            wait for actOut(Talks.cemetery.lightGraveCandle.dadAdvisesWaiting)
+            while matchCount > 0 and not isAlight {
+                let reply = wait for ask(Talks.cemetery.lightGraveCandle.shouldLightNow, {
+                    matchCount:
+                        Texts.cemetery.lightingGraveCandle.matchCount[matchCount - 1] +
+                        (self.windStrength > 0.5 ? Texts.cemetery.lightingGraveCandle.isWindy : ""),
+                })
+                if reply == 1 {
+                    wait 1.1
+                    continue
+                }
+                matchCount -= 1
+                if Sound.on { play("matchstick", 0.8) }
+                scene.lightUp = 1
+                wait 0.55
+                if self.windStrength < 0.5 {
+                    isAlight = 1
+                    break
+                }
+                scene.lightUp = 0
+                if Sound.on { play("wind", 0.5, { tempo: 1.4, length: 0.9, fadeInTime: 0.1, decaying: 0.5 }) }
+                wait for say("", Texts.cemetery.lightingGraveCandle.matchWentOut[matchCount % 2])
+            }
+            if not isAlight {
+                wait for actOut(Talks.cemetery.lightGraveCandle.dadShieldsWind)
+            }
+            scene.lightUp = 0
+            flags.litGraveCandle = 1
+            Sound.backdrop("k_cmentarz", { volume: 0.7, fadeInTime: 4 })
+            if Sound.on { play("fire", 0.35, { length: 1.2, fadeInTime: 0.1, decaying: 0.6 }) }
+            wait 1.4
+            wait for actOut(Talks.cemetery.lightGraveCandle.graveCandleBurns, {
+                didTomekLight: not not isAlight,
+            })
+            // someone gets up and walks with us: in silence
+            Sound.backdrop(null, { tail: 2.5 })
+            wait for self.watchUntilGate(camera)
+            wait for actOut(Talks.cemetery.lightGraveCandle.someoneWalksToGate)
+            flags.cemeteryCompleted = 1
+            save()
+            refreshSheet(true)
+            player.yaw = PI
+            player.pitch = 0
+            if Director.changePhase { Director.changePhase("breath", 60) }
+        } finally {
+            Game.camera = null
+            scene.lightUp = 0
+            Game.lock -= 1
+        }
+    },
+    task leaveCemetery() {
+        wait for actOut(Talks.cemetery.leaveCemetery, {
+            placeParentsByGate: () => {
+                let yard = SceneList.yard
+                Pasterka.tracks = [[31.1, 113.4], [31.1, 113]]
+                Object.assign(yard.dadP, { x: 29.3, z: 113.5 })
+                Object.assign(yard.mumP, { x: 32.9, z: 113.6 })
+            },
+        })
+    },
+    /// Grave candle: a glass shade and a lid. The kind is the glass color: 0 red, 1 orange, 2 clear, 3 green.
+    function graveCandle(geometry, kind, height = 0.16) {
+        let tint = [[1, 0.16, 0.1], [1, 0.5, 0.12], [0.95, 0.85, 0.6], [0.25, 0.8, 0.35]][kind]
+        geometry.lathe(
+            [{ y: 0, radius: 0.045 }, { y: height * 0.7, radius: 0.052 }, { y: height, radius: 0.036 }],
+            6,
+            "cm_szklo",
+            { glowing: 1, color: tint }
+        )
+        geometry.lathe(
+            [{ y: height, radius: 0.04 }, { y: height + 0.035, radius: 0.012 }],
+            6,
+            "metal",
+            { color: [0.7, 0.6, 0.4], lid: 1 }
+        )
+    },
+    /// A gravestone of one of five kinds: 0 single with a slab, 1 cast iron cross in a fence, 2 stone cross,
+    /// 3 mound with a wooden cross, 4 double. The front is +z, the slab lies in front of the standing slab.
+    function gravestone(geometry, kind, randomFn) {
+        let tint =
+            [
+                [0.62, 0.62, 0.66],
+                [0.42, 0.42, 0.47],
+                [0.74, 0.68, 0.62],
+                [0.5, 0.56, 0.54]
+            ][(randomFn() * 4) | 0]
+        let height = 0.8 + randomFn() * 0.35
+        let heapSnow = (x0, z0, x1, z1, y, thickness = 0.07) => {}
+        if kind == 0 or kind == 4 {
+            let halfWidth = kind ? 0.95 : 0.46
+            heapSnow(-halfWidth + 0.08, -0.6, halfWidth - 0.08, 0.97, 0.34, 0.06 + randomFn() * 0.06)
+        }
+    },
+}
+// ---------- textures ----------
+texture("cm_szklo")
+texture("cm_last")
+texture("cm_igly")
+{
+    /// The plaque texture; the rows are: text, height on the plaque, letter size.
+    let gravePlaque = (
+        title,
+        rows,
+        background = "#1f2024",
+        color = "#d8c690"
+    ) => texture(title)
+    gravePlaque("cm_t0", [
+        [Texts.cemetery.gravestoneCaptions.inLovingMemory, 22, 14],
+        [Texts.cemetery.gravestoneCaptions.jozef, 48, 20],
+        [Texts.cemetery.gravestoneCaptions.gawlik, 72, 20],
+        ["1911–1973", 100, 15]
+    ])
+    gravePlaque(
+        "cm_t1",
+        [
+            [Texts.cemetery.gravestoneCaptions.inLovingMemory, 22, 14],
+            [Texts.cemetery.gravestoneCaptions.aniela, 46, 20],
+            [Texts.cemetery.gravestoneCaptions.mazur, 70, 20],
+            [Texts.cemetery.gravestoneCaptions.sheLivedEightyOne, 98, 14]
+        ],
+        "#d8d4ca",
+        "#2a2624"
+    )
+    gravePlaque("cm_t2", [
+        [Texts.cemetery.gravestoneCaptions.family, 38, 19],
+        [Texts.cemetery.gravestoneCaptions.szymczakFamily, 68, 15],
+        ["†", 98, 26]
+    ])
+    gravePlaque(
+        "cm_t3",
+        [
+            [Texts.cemetery.gravestoneCaptions.jan, 32, 20],
+            [Texts.cemetery.gravestoneCaptions.wrobel, 58, 20],
+            ["1899–1945", 84, 14],
+            [Texts.cemetery.gravestoneCaptions.room, 108, 12]
+        ],
+        "#8a8478",
+        "#26221e"
+    )
+    gravePlaque(
+        "cm_t4",
+        [[Texts.cemetery.gravestoneCaptions.halina, 30, 19], ["*1928", 54, 15], ["†", 80, 22], ["", 100, 10]],
+        "#26262a"
+    )
+    gravePlaque(
+        "cm_t5",
+        [
+            [Texts.cemetery.gravestoneCaptions.jozef, 30, 19],
+            ["*1924", 54, 15],
+            ["† 1984", 80, 16],
+            [Texts.cemetery.gravestoneCaptions.asksForWaltz, 106, 10]
+        ],
+        "#26262a"
+    )
+    gravePlaque(
+        "cm_dz",
+        [
+            [Texts.cemetery.gravestoneCaptions.inLovingMemory, 18, 13],
+            [Texts.cemetery.gravestoneCaptions.stanislaw, 42, 18],
+            [Texts.cemetery.gravestoneCaptions.bricklayer, 66, 17],
+            ["1919–1990", 92, 15],
+            [Texts.cemetery.gravestoneCaptions.heLivedSeventyOne, 112, 11]
+        ],
+        "#efeadc",
+        "#1c1a18"
+    )
+    gravePlaque(
+        "cm_fr",
+        [
+            [Texts.cemetery.gravestoneCaptions.franciszek, 34, 17],
+            [Texts.cemetery.gravestoneCaptions.railwayman, 60, 14],
+            ["1968", 90, 18]
+        ],
+        "#7a7468",
+        "#201d1a"
+    )
+}
+
+// ---------- the gate by the church, from the yard side ----------
+/// The cemetery gate next to the church and a bit of the cemetery visible from the yard over the wall.
+appendToScene("yard", (scene, geometry) => {
+    let fromWall = 114.6
+    let randomFn = randomDraw(77)
+    for i in 0..20 {
+        let x = 26 + randomFn() * 9
+        let z = fromWall + 2.4 + randomFn() * 13
+        let kind = 1 + ((randomFn() * 3) | 0)
+        geometry.at(
+            x,
+            0,
+            z,
+            PI,
+            (geometry) => Cemetery.gravestone(geometry, kind, randomFn, "cm_t" + ((randomFn() * 4) | 0))
+        )
+        if i % 2 {
+            geometry.at(
+                x + 0.3,
+                [0, 0.16, 0.27, 0.3][kind],
+                z - 0.6,
+                0,
+                (geometry) => Cemetery.graveCandle(geometry, (randomFn() * 3) | 0)
+            )
+            scene.halo(
+                x + 0.3,
+                0.15 + [0, 0.16, 0.27, 0.3][kind],
+                z - 0.6,
+                1.1,
+                [0.5, 0.13, 0.05],
+                () => State.stage >= 3 and State.stage < 7 ? 0.8 : 0,
+                1
+            )
+        }
+    }
+    scene.halo(
+        31.1,
+        1.6,
+        fromWall + 8,
+        9,
+        [0.2, 0.05, 0.02],
+        () => State.stage >= 3 and State.stage < 7 ? 1 : 0,
+        1
+    )
+    scene.spot("bramaCmentarza", () => Cemetery.walkThroughGate(), { range: 2.2 })
+    scene.spawnPoints.cemetery = [31.1, 0, fromWall - 1.7, 0]
+})
+/// A chalk house: chimney, window and bell on a piece of plank.
+function drawHouseOnPlank(geometry) {
+    geometry.box(-0.16, 0, -0.1, 0.16, 0.02, 0.1, "wood", { meters: 0.6 })
+    for [x0, z0, x1, z1] in [
+        [-0.06, -0.02, -0.06, 0.06],
+        [0.06, -0.02, 0.06, 0.06],
+        [-0.06, 0.06, 0.06, 0.06],
+        [-0.07, -0.02, 0, -0.08],
+        [0.07, -0.02, 0, -0.08]
+    ] {
+        geometry.tube([x0, 0.022, z0], [x1, 0.022, z1], 0.003, "whiteness", { color: [1.1, 1.1, 1.1] })
+    }
+}
+
+/// Twice three dots poked in the snow.
+function pokeDotsInSnow(geometry) {
+    for i in 0..6 {
+        geometry.box(
+            -0.14 + i * 0.045 + (i > 2 ? 0.05 : 0) - 0.009,
+            0.001,
+            -0.009,
+            -0.14 + i * 0.045 + (i > 2 ? 0.05 : 0) + 0.009,
+            0.004,
+            0.009,
+            "whiteness",
+            { color: [0.18, 0.2, 0.3], pieceSide: 9 }
+        )
+    }
+}
+
+/// A great cross on steps and a ring of grave candles for those who lie far away.
+function erectCentralCross(geometry, randomFn, placeGraveCandle) {
+    for i in 0..46 {
+        let angle = randomFn() * FULL_TURN
+        let radius = 1.15 + randomFn() * 0.8
+        let x = Math.cos(angle) * radius
+        let z = -23.1 + Math.sin(angle) * radius
+        placeGraveCandle(x, 0.02, z, randomFn() < 0.6 ? 0 : (randomFn() * 4) | 0, 0.12 + randomFn() * 0.1)
+    }
+    for i in 0..14 {
+        placeGraveCandle(
+            -0.85 + randomFn() * 1.7,
+            0.31,
+            -23.1 + (randomFn() < 0.5 ? -0.75 : 0.75) + (randomFn() - 0.5) * 0.2,
+            0
+        )
+    }
+}
+
+/// An ice hare; the ears fell off and lie beside it.
+function sculptIceHare(geometry) {
+    geometry.at(
+        0,
+        0.05,
+        0,
+        0,
+        (geometry) => geometry.lathe(
+            [{ y: -0.05, radius: 0.06 }, { y: 0, radius: 0.07 }, { y: 0.06, radius: 0.03 }],
+            7,
+            "whiteness",
+            { color: [1.1, 1.15, 1.2] }
+        )
+    )
+    geometry.at(
+        0,
+        0.13,
+        0.02,
+        0,
+        (geometry) => geometry.lathe(
+            [{ y: -0.03, radius: 0.02 }, { y: 0, radius: 0.04 }, { y: 0.035, radius: 0.01 }],
+            7,
+            "whiteness",
+            { color: [1.1, 1.15, 1.2] }
+        )
+    )
+    for x in [
+        0.1,
+        0.14
+    ] { geometry.box(x, 0.01, -0.05, x + 0.02, 0.025, 0.04, "whiteness", { color: [1.1, 1.15, 1.2] }) }
+}
+
+/// The graves of mr Józek (with a place for mrs Halinka) and of Franciszek.
+function buildFriendGraves(geometry, placeGraveCandle) {
+    /// Graves with a name: the text when examined, the spot and the gravestone kind.
+    let ownGraves = [
+        [Texts.cemetery.cemetery.mrsHalinkaAndMrJozek, 7.4, -8.2, 4],
+        [Texts.cemetery.cemetery.franciszek, -7.2, -14.2, 1]
+    ]
+    placeGraveCandle(7.1, 0.4, -7.4, 1)
+    placeGraveCandle(7.7, 0.4, -7.5, 0)
+    placeGraveCandle(8, 0.4, -7.8, 0)
+    placeGraveCandle(-7.2, 0.17, -13.5, 2)
+    return ownGraves
+}
+
+/// Ordinary graves on both sides of the path, of random kinds, with random candles. The new ones are at the back on the left.
+function placeGraveRows(geometry, randomFn, isTaken, placeGraveCandle, ownGraves) {
+    for j in 0..14 {
+        let z = -3.4 - j * 2.9
+        for i in 0..19 {
+            let x = -19.6 + i * 2.18 + (randomFn() - 0.5) * 0.3
+            if isTaken(x, z) or
+                ownGraves.some((grave) => Math.abs(grave[1] - x) < 1.7 and Math.abs(grave[2] - z) < 2.2) or
+                randomFn() < 0.1 {
+                continue
+            }
+            let isNewSection = z < -27 and x < 0
+            let kind =
+                isNewSection
+                    ? randomFn() < 0.45 ? 3 : 0
+                    : z < -30
+                        ? [0, 0, 4][(randomFn() * 3) | 0]
+                        : [0, 0, 1, 2, 1][(randomFn() * 5) | 0]
+            if kind == 4 and randomFn() < 0.5 { continue }
+            geometry.at(
+                x,
+                0,
+                z,
+                (randomFn() - 0.5) * 0.07,
+                (geometry) => Cemetery.gravestone(geometry, kind, randomFn, "cm_t" + ((randomFn() * 4) | 0))
+            )
+            let graveCandleCount = randomFn() < 0.12 ? 0 : 1 + ((randomFn() * 3.4) | 0)
+            for graveCandleNo in 0..graveCandleCount {
+                placeGraveCandle(
+                    x + (randomFn() - 0.5) * 0.7,
+                    kind == 0 or kind == 4 ? 0.42 : kind == 2 ? 0.27 : kind == 3 ? 0.3 : 0.16,
+                    z + 0.05 + randomFn() * 0.75,
+                    randomFn() < 0.62 ? 0 : randomFn() < 0.6 ? 1 : randomFn() < 0.7 ? 2 : 3
+                )
+            }
+            if randomFn() < 0.16 and kind != 3 {}
+        }
+    }
+}
+
+/// Trees along the paths, a bench, a tap, a board and a bin full of burnt-out grave candles.
+function plantCemeteryTrees(geometry) {
+    geometry.at(4.2, 0, -19, PI, (geometry) => Props.bench(geometry))
+}
+
+/// The glow: one combined light for each cluster of neighbouring flames, because separate ones would be too many.
+function lightSkyGlow(scene, graveX, graveZ, lightList) {
+    let flameTint = [1, 0.42, 0.16]
+    let clusters = {}
+    for [x, y, z, color] in lightList {
+        let key = Math.round(x / 3.4) + "," + Math.round(z / 3.4)
+        let cluster = (clusters[key] = clusters[key] or [0, 0, 0, 0, [0, 0, 0]])
+        cluster[0] += x
+        cluster[1] += y
+        cluster[2] += z
+        cluster[3] += 1
+        cluster[4] = cluster[4].map((component, i) => component + color[i])
+    }
+    for key in Object.keys(clusters ?? {}) {
+        let [x, y, z, flameCount, sum] = clusters[key]
+        let biggest = Math.max(..sum)
+        scene.addLamp(
+            x / flameCount,
+            y / flameCount + 0.35,
+            z / flameCount,
+            sum.map((component, i) => (component / biggest) * 0.5 + 0.5 * flameTint[i]),
+            5.2,
+            Math.min(2.6, 0.9 + flameCount * 0.24),
+            { mainsPowered: 1, withShadows: 0, bounceCount: 0, withoutBeam: 1 }
+        )
+    }
+    scene.addLamp(
+        graveX,
+        1.1,
+        graveZ + 1,
+        [1, 0.5, 0.22],
+        5,
+        0.9,
+        {
+            mainsPowered: 1,
+            withShadows: 0,
+            bounceCount: 0,
+            withoutBeam: 1,
+        }
+    )
+}
+
+/// Characters visible only through the green glass, by every third grave candle, at most seventy.
+function placeGhostsByCandles(scene, graveX, graveZ, lightList, afterPasterka) {
+    let ghostRandom = randomDraw(8)
+    let ghostCount = 0
+    for let i = 0; i < lightList.length and ghostCount < 70; i += 3 {
+        let [x, _pomin2, z] = lightList[i]
+        let angle = ghostRandom() * FULL_TURN
+        let ghostX = x + Math.cos(angle) * 0.55
+        let ghostZ = z - 0.7
+        if distance(ghostX - graveX, ghostZ - graveZ) < 3 { continue }
+        ghostCount += 1
+        let stature = 0.82 + ghostRandom() * 0.25
+        let characterKind = ghostRandom()
+        let ghostLook = { color: [0.34, 0.62, 0.44], glowing: 0.32 }
+        GlassViews.onlyThroughGlass(
+            scene,
+            (geometry) => {
+                for whichSide in [-1, 1] {
+                    geometry.box(
+                        whichSide * 0.09 - 0.07,
+                        0,
+                        -0.07,
+                        whichSide * 0.09 + 0.07,
+                        0.7 * stature,
+                        0.07,
+                        "whiteness",
+                        ghostLook
+                    )
+                    geometry.box(
+                        whichSide * 0.25 - 0.05,
+                        0.72 * stature,
+                        -0.07,
+                        whichSide * 0.25 + 0.05,
+                        1.32 * stature,
+                        0.07,
+                        "whiteness",
+                        ghostLook
+                    )
+                }
+                geometry.box(
+                    -0.19,
+                    (characterKind < 0.5 ? 0.42 : 0.66) * stature,
+                    -0.11,
+                    0.19,
+                    1.36 * stature,
+                    0.11,
+                    "whiteness",
+                    ghostLook
+                )
+                geometry.at(
+                    0,
+                    1.5 * stature,
+                    0,
+                    0,
+                    (geometry) => geometry.lathe(
+                        [
+                            { y: -0.14, radius: 0.05 },
+                            { y: -0.05, radius: 0.1 },
+                            { y: 0.06, radius: 0.1 },
+                            { y: 0.13, radius: 0.04 }
+                        ],
+                        8,
+                        "whiteness",
+                        { color: [0.55, 0.8, 0.6], glowing: 0.4 }
+                    )
+                )
+                if characterKind < 0.5 {
+                    geometry.at(
+                        0,
+                        1.55 * stature,
+                        0,
+                        0,
+                        (geometry) => geometry.lathe(
+                            [{ y: 0, radius: 0.15 }, { y: 0.03, radius: 0.12 }, { y: 0.09, radius: 0.09 }],
+                            8,
+                            "whiteness",
+                            ghostLook
+                        )
+                    )
+                }
+            },
+            {
+                x: ghostX,
+                z: ghostZ,
+                ry: (ghostRandom() - 0.5) * 0.3,
+                vanishesUpClose: 7,
+                seenFromAfar: 19,
+                once: "wd_c" + ghostCount,
+                condition: afterPasterka,
+            }
+        )
+    }
+}
+
+/// Grandpa's grave: a mound, a wooden cross, wreaths, grave candles from others and one that Tomek lights.
+function buildGrandpaGrave(scene, geometry, graveX, graveZ, placeGraveCandle) {
+    placeGraveCandle(graveX - 0.42, 0.2, graveZ + 0.4, 0)
+    placeGraveCandle(graveX + 0.45, 0.18, graveZ + 0.1, 1)
+    placeGraveCandle(graveX - 0.5, 0.06, graveZ + 1.0, 0)
+    placeGraveCandle(graveX + 0.55, 0.05, graveZ + 0.9, 2)
+    let graveCandleX = graveX
+    let graveCandleZ = graveZ + 0.55
+    scene.propItem(model(
+        "buildGrandpaGrave"
+    ), { x: graveCandleX, y: 0.32, z: graveCandleZ, condition: () => not State.flags.litGraveCandle })
+    scene.propItem(model("buildGrandpaGrave-2"), {
+        x: graveCandleX,
+        y: 0.32,
+        z: graveCandleZ,
+        condition: () => State.flags.litGraveCandle,
+    })
+    scene.halo(
+        graveCandleX,
+        0.46,
+        graveCandleZ,
+        1.15,
+        [0.55, 0.2, 0.08],
+        () => State.flags.litGraveCandle ? 0.9 + 0.1 * Math.sin(Game.time * 9) : 0,
+        1
+    )
+    scene.halo(
+        graveCandleX + 0.12,
+        0.62,
+        graveCandleZ + 0.35,
+        0.7,
+        [0.95, 0.7, 0.3],
+        () => scene.lightUp ? 0.8 + 0.2 * Math.random() : 0,
+        1
+    )
+}
+
+/// Mum and dad at grandpa's grave, mrs Halinka, the lady by the cross, the man with a shovel and mr Mietek on the bench.
+function placeCemeteryPeople(scene, graveX, graveZ, afterPasterka) {
+    let mum = scene.addCharacter("mumP", graveX - 1.75, 0, graveZ + 2.3, PI - 0.5, {
+        name: "Mama",
+        condition: afterPasterka,
+        action: task () => say(
+            "Mama",
+            State.flags.cemeteryCompleted
+                ? Texts.cemetery.cemetery.mumAfterLighting[Sound.rng("cmM", 2)]
+                : Texts.cemetery.cemetery.mumBeforeLighting
+        ),
+    })
+    let dad = scene.addCharacter("dadP", graveX + 1.85, 0, graveZ + 2.4, PI + 0.5, {
+        name: "Tata",
+        condition: afterPasterka,
+        action: task () => actOut(Talks.cemetery.cemeteryPeople.dadByGrave),
+    })
+    for person in [mum, dad] {
+        person.look = false
+        person.home = person.yaw
+    }
+    scene.person("mrsHalinka", {
+        condition: afterPasterka,
+        action: inTurn(Talks.cemetery.cemeteryPeople.mrsHalinka),
+    })
+    scene.person("ladyByCross", {
+        condition: afterPasterka,
+        action: inTurn(Talks.cemetery.cemeteryPeople.ladyByCross),
+    })
+    let manWithShovel = scene.person("manWithShovel", {
+        condition: afterPasterka,
+        action: inTurn(Talks.cemetery.cemeteryPeople.manWithShovel),
+    })
+    let shovel = scene.propItem(model("furnishSchoolOutside"), {
+        x: -13.9,
+        y: 0,
+        z: -20.2,
+        condition: afterPasterka,
+        refresh: (carried) => {
+            let angle = manWithShovel.yaw
+            let sinAngle = Math.sin(angle)
+            let cosAngle = Math.cos(angle)
+            carried.x = manWithShovel.x + cosAngle * 0.46 + sinAngle * 0.1
+            carried.z = manWithShovel.z - sinAngle * 0.46 + cosAngle * 0.1
+            carried.y = manWithShovel.y
+            carried.ry = angle
+            carried.rz = 0.1
+        },
+    })
+    manWithShovel.grip = { thing: shovel, hands: [[0, 1.12, -0.065], null] }
+    scene.person("mrMietek", {
+        condition: afterPasterka,
+        action: successiveLines(Texts.cemetery.cemetery.mrMietek, [
+            Texts.cemetery.cemetery.mrMietekOnBench,
+            ..Texts.cemetery.cemetery.mrMietekOnStach.map((line) => [line])
+        ]),
+    })
+}
+
+/// Things from people Tomek has helped today, laid on both sides of the grave.
+function layItemsOnGrave(scene, graveX, graveZ) {
+    /// Models of the things on the grave; the keys are the same as in Cemetery.ITEMS_FROM_PEOPLE and in the texts.
+    let models = {
+        popularSmoke: (geometry) => {
+            geometry.tube([0, 0, 0], [0, 0.075, 0], 0.005, "whiteness", { color: [0.55, 0.53, 0.5] })
+            geometry.tube([0, 0.02, 0], [0, 0, 0], 0.006, "whiteness")
+        },
+        feather: (geometry) => geometry.quad(
+            [-0.02, 0.01, 0.09],
+            [0.02, 0.01, 0.09],
+            [0.03, 0.025, -0.09],
+            [-0.01, 0.025, -0.09],
+            "whiteness"
+        ),
+        twig: (geometry) => {
+            geometry.at(
+                0,
+                0.03,
+                0,
+                0,
+                (geometry) => geometry.cross(0, -0.02, 0, 0.2, 0.14, "cm_igly", { sides: 2 })
+            )
+            geometry.box(-0.05, 0.03, -0.01, 0.05, 0.06, 0.01, "whiteness", {
+                color: [0.75, 0.12, 0.12],
+                pieceSide: 9,
+            })
+        },
+        zajac: sculptIceHare,
+        bishop: (geometry) => geometry.lathe(
+            [
+                { y: 0, radius: 0.028 },
+                { y: 0.015, radius: 0.026 },
+                { y: 0.03, radius: 0.012 },
+                { y: 0.075, radius: 0.01 },
+                { y: 0.1, radius: 0.018 },
+                { y: 0.12, radius: 0.003 }
+            ],
+            8,
+            "whiteness",
+            { color: [0.12, 0.11, 0.12] }
+        ),
+        bottleCap: (geometry) => geometry.cylinder(0, 0, 0, 0.02, 0.008, 9, "metal", {
+            color: [0.9, 0.3, 0.2],
+        }),
+        gingerbread: (geometry) => geometry.box(-0.05, 0, -0.035, 0.05, 0.015, 0.035, "whiteness", {
+            color: [0.55, 0.32, 0.16],
+            pieceSide: 9,
+        }),
+        slipOfPaper: (geometry) => geometry.box(-0.06, 0, -0.04, 0.06, 0.004, 0.04, "carton", {
+            wholeTexture: 1,
+        }),
+        smallHouse: drawHouseOnPlank,
+        dots: pokeDotsInSnow,
+        drawing: (geometry) => {
+            geometry.box(-0.08, 0, -0.06, 0.08, 0.004, 0.06, "whiteness", {
+                color: [0.95, 0.93, 0.85],
+                pieceSide: 9,
+            })
+            geometry.box(-0.03, 0.005, -0.03, 0.03, 0.007, 0.04, "whiteness", {
+                color: [0.5, 0.28, 0.14],
+                pieceSide: 9,
+            })
+            geometry.box(-0.012, 0.008, -0.01, 0.012, 0.009, 0.014, "whiteness", {
+                color: [1.1, 0.85, 0.2],
+                pieceSide: 9,
+            })
+        },
+        bolt: (geometry) => {
+            geometry.tube([-0.03, 0.01, 0], [0.03, 0.01, 0], 0.007, "metal")
+            geometry.cylinder(0.035, 0, 0, 0.016, 0.02, 6, "metal")
+        },
+        bottle: (geometry) => geometry.lathe(
+            [
+                { y: 0, radius: 0.03 },
+                { y: 0.12, radius: 0.031 },
+                { y: 0.17, radius: 0.012 },
+                { y: 0.21, radius: 0.013 }
+            ],
+            8,
+            "whiteness",
+            { color: [0.75, 0.35, 0.1], lid: 1 }
+        ),
+        pit: (geometry) => {
+            geometry.box(-0.06, 0, -0.05, 0.06, 0.004, 0.05, "whiteness", {
+                color: [0.25, 0.2, 0.15],
+                pieceSide: 9,
+            })
+            geometry.box(-0.035, 0.005, -0.03, 0.035, 0.008, 0.03, "whiteness", {
+                color: [0.3, 0.7, 0.45],
+                pieceSide: 9,
+            })
+        },
+        oplatekWafer: (geometry) => {
+            geometry.box(-0.055, 0, -0.035, 0.055, 0.004, 0.035, "whiteness", {
+                color: [1.02, 0.96, 0.78],
+                pieceSide: 9,
+            })
+            geometry.at(
+                0.03,
+                0.004,
+                0.01,
+                0,
+                (geometry) => geometry.lathe(
+                    [{ y: 0, radius: 0.02 }, { y: 0.02, radius: 0.008 }],
+                    5,
+                    "concrete",
+                    { lid: 1 }
+                )
+            )
+        },
+    }
+    Cemetery.ITEMS_FROM_PEOPLE.forEach(([key, isThere], i) => {
+        let { title, description } = Texts.cemetery.itemsFromPeople[key]
+        let whichSide = i % 2 ? 1 : -1
+        let rowNo = (i / 2) | 0
+        let x = graveX + whichSide * (0.86 + (rowNo % 2) * 0.3)
+        let z = graveZ + 1.25 - rowNo * 0.27
+        scene.propItem(
+            (geometry) => {
+                geometry.at(
+                    0,
+                    0.012,
+                    0,
+                    i * 1.7,
+                    (geometry) => geometry.quad(
+                        [-0.15, 0, 0.15],
+                        [0.15, 0, 0.15],
+                        [0.15, 0, -0.15],
+                        [-0.15, 0, -0.15],
+                        "cm_igly",
+                        {
+                            color: [0.8, 0.95, 0.8],
+                        }
+                    )
+                )
+                geometry.at(0, 0.022, 0, ((i % 5) - 2) * 0.22, models[key])
+            },
+            { x, y: 0.012, z, condition: () => State.stage == 5.5 and not not isThere() }
+        )
+        scene.look(x, 0.1, z, title, description, {
+            range: 1.7,
+            condition: () => (
+                State.stage == 5.5 and not not isThere() and not not State.flags.cemeteryCompleted
+            ),
+        })
+    })
+}
+
+// ---------- cemetery ----------
+/// The cemetery at night: paths, graves, grave candles and people who have come to their own.
+scene("cemetery", (scene, geometry) => {
+    geometry.fineness = 2.3
+    geometry.finenessFactor = 1
+    scene.isOutdoors = 1
+    scene.cellRange = [-24, -0.2, -46, 24, 8.5, 6]
+    scene.ambientLight = {
+        lightFromAbove: [0.4, 0.44, 0.58],
+        lightFromBelow: [0.18, 0.2, 0.3],
+        direction: { facing: MOON_DIRECTION, tint: [0.16, 0.16, 0.22] },
+    }
+    scene.ambientStrength = 0.74
+    let randomFn = randomDraw(1990)
+    let [graveX, graveZ] = Cemetery.grandpaGrave
+    let lightList = []
+    /// Places where an ordinary grave cannot stand: the paths, the cross in the middle and the surroundings of grandpa's grave.
+    let isTaken = (x, z) => (
+        Math.abs(x) < 2.1 or
+        (z > -21.2 - 1.6 and z < -18.6) or
+        (Math.abs(x - graveX) < 2 and Math.abs(z - graveZ) < 3.4) or
+        (x < 0 and z < graveZ + 4.1 and z > graveZ + 0.6) or
+        (x < -17.6 and z < -19) or
+        distance(x, z + 21) < 3
+    )
+    /// A grave candle with a glow; each flickers a bit differently.
+    let placeGraveCandle = (x, y, z, kind, height) => {
+        let color = [[0.55, 0.1, 0.05], [0.55, 0.24, 0.06], [0.5, 0.4, 0.2], [0.1, 0.4, 0.16]][kind]
+        let graveCandleTrait = randomFn()
+        scene.halos.push({
+            x,
+            y: y + 0.1,
+            z,
+            sizing: 1.15,
+            color: color,
+            condition: () => Cemetery.flameBrightness(x, z, graveCandleTrait),
+            w: 1,
+        })
+        lightList.push([x, y + 0.25, z, color])
+    }
+    let ownGraves = buildFriendGraves(geometry, placeGraveCandle)
+    placeGraveRows(geometry, randomFn, isTaken, placeGraveCandle, ownGraves)
+    erectCentralCross(geometry, randomFn, placeGraveCandle)
+    buildGrandpaGrave(scene, geometry, graveX, graveZ, placeGraveCandle)
+    layItemsOnGrave(scene, graveX, graveZ)
+    plantCemeteryTrees(geometry, randomFn)
+    lightSkyGlow(scene, graveX, graveZ, lightList)
+    scene.spot("gateway", () => Cemetery.leaveCemetery(), { range: 1.9 })
+    scene.addInteraction(
+        graveX,
+        0.8,
+        graveZ + 0.3,
+        Texts.cemetery.cemetery.grandpaGrave,
+        () => Cemetery.lightGraveCandle(),
+        {
+            range: 2.7,
+            priority: 1,
+            condition: () => not State.flags.cemeteryCompleted or Math.abs(Game.player.x - graveX) < 0.8,
+        }
+    )
+    let afterPasterka = () => State.stage == 5.5
+    placeCemeteryPeople(scene, graveX, graveZ, afterPasterka)
+
+    // Through the glass: someone stands by every light, and all look towards the houses.
+    placeGhostsByCandles(scene, graveX, graveZ, lightList, afterPasterka)
+    GlassViews.personThroughGlass(
+        scene.person("grandpa", {
+            ghost: 1,
+            look: false,
+            condition: () => afterPasterka() and not not State.flags.cemeteryCompleted,
+        }),
+        5.5,
+        13,
+        Texts.cemetery.cemetery.characterVanished,
+        "characterByGate"
+    )
+    scene.lampBrightness = none
+    scene.halo(0, 4, -22, 26, [0.09, 0.022, 0.012], () => 1 - Cemetery.windStrength * 0.6, 1)
+    shadowUnderThing(scene)
+})
+// ---------- every frame ----------
+/// In the cemetery it computes the wind and watches over what can be seen through the glass; in the yard after pasterka mum invites
+/// to grandpa.
+wrap story(dt) {
+    next(dt)
+    let scene = Game.scene
+    let flags = State.flags
+    if not scene or Game.menu { return }
+    if scene.id == "cemetery" {
+        Cemetery.windStrength = Cemetery.computeWind(Game.time)
+        if GlassViews.isAtEye > 0 and not Game.lock {
+            Cemetery.glassLookTime = (Cemetery.glassLookTime or 0) + dt
+            if not flags.someoneByCandles and Cemetery.glassLookTime > 1 {
+                flags.someoneByCandles = 1
+                Breath.fear = 0.7
+                subtitle(Texts.cemetery.throughGlass.someoneByCandles, 7)
+            }
+            if flags.cemeteryCompleted and
+                not flags.nobodyByGrave and
+                not flags.characterByGate and
+                seesPoint(1.05, 1.2, -1.1, 26, 0.5) {
+                flags.nobodyByGrave = 1
+                play("breath", 0.3, { tempo: 0.85 })
+                subtitle(Texts.cemetery.throughGlass.grandpaByGate, 7)
+            }
+        }
+        return
+    }
+    if scene.id == "yard" and
+        State.stage == 5.5 and
+        flags.afterPasterka and
+        not flags.cemeteryInvitation and
+        not Game.lock and
+        not Game.camera {
+        Cemetery.timeAfterPasterka = (Cemetery.timeAfterPasterka or 0) + dt
+        if Cemetery.timeAfterPasterka > 5 {
+            flags.cemeteryInvitation = 1
+            save()
+            actOut(Talks.cemetery.cemeteryInvitation.mumInvites).then(() => refreshSheet(true))
+        }
+    }
+}
+afterLoad(() => {
+    /// Fog and lights in the cemetery: weaker when it blows, and much darker when someone walks along the path.
+    wrap ambience(scene) {
+        let settings = next(scene)
+        if scene.id != "cemetery" { return settings }
+        settings.fog = [14, 105]
+        let windDims = 1 - Cemetery.windStrength * 0.5
+        let dimFactor = (
+            Cemetery.dimFactor =
+                (Cemetery.dimFactor or 0) +
+                ((Game.time - Cemetery.transitionFrom < 9 ? 1 : 0) - (Cemetery.dimFactor or 0)) * 0.04
+        )
+        let brightness = windDims * (1 - 0.62 * dimFactor)
+        settings.lampsTint = [brightness, brightness * 0.96, brightness * 0.92]
+        settings.surroundTint = settings.surroundTint.map((component) => component * (1 - 0.35 * dimFactor))
+        settings.glow = [0.2, 0.055, 0.03]
+        settings.fogTint = mixColors(settings.fogTint, [0.13, 0.05, 0.05], 0.45)
+        return settings
+    }
+})
+// ---------- what is heard here ----------
+SoundSources.PAUSE.cemetery = [7, 15]
+SoundSources.power.cemetery = 3
+Sound.PLACE_AMBIENCES.cemetery = { wind: [0.2, 900] }
+Sound.PLACE_REVERBS.cemetery = ["outdoors", 0.3]
+Sound.PLACE_PRELOADS.cemetery = ["step_snow", "step_packed", "matchstick", "wind", "breath"]
+SOURCES.cemetery = [
+    { position: [0, 0.5, -23], range: 9, volume: 0.7, loops: [["fire", 0.3]] },
+    {
+        key: "cmZn",
+        livePosition: () => [Cemetery.grandpaGrave[0], 0.4, Cemetery.grandpaGrave[1]],
+        range: 6,
+        volume: 0.5,
+        loops: [["fire", 0.22]],
+    },
+    {
+        position: [2.7, 6, -12],
+        range: 26,
+        volume: 0.7,
+        what: [9, 22],
+        noises: [["skrzyp_drewno", 0.5, { tempo: [0.6, 0.85] }], ["branch", 0.4]],
+    },
+    {
+        position: [-17, 14, 9],
+        range: 60,
+        volume: 0.5,
+        reverbStrength: 1.2,
+        onlyFromAfar: 1,
+        freshScale: 1,
+        function what(moment, source, tools) {
+            return (
+                tools.choir(moment, source.exit, tools.SILENT_NIGHT.slice(0, 16), 0.7, 57, 0.4, [0, 0, -1]) +
+                Sound.randomly(8, 16)
+            )
+        },
+    },
+    {
+        position: [0, 2, -44],
+        range: 50,
+        volume: 0.4,
+        onlyFromAfar: 1,
+        what: [25, 50],
+        noises: [
+            ["pociag_gwizd", 0.3],
+            ["stuk_metal", 0.3, { timesCount: [2, 2], from: [0.28, 0.34], tempo: [0.55, 0.65] }]
+        ],
+    }
+]
+Epilogue.PANELS.unshift(["cemeteryCompleted", () => Texts.cemetery.gravestoneCaptions.epilogueMonument])

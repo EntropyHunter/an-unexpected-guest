@@ -1,0 +1,2007 @@
+// The game loop and all that goes with it. In order: settings and save; waiting, captions, talk bubbles and title cards;
+// pockets and the quest note; scene transitions; keyboard, mouse and touch; walking; one frame's image;
+// television; menu, summary and page startup. State saved in browser storage is in State (engine/gameState.krew),
+// and the state of the moment in Game.
+
+/// Shortcut to the page element of the given id.
+const element = (id) => document.getElementById(id)
+/// Everything that happens right now and doesn't go into the save. lock is a counter: as long as it is above zero,
+/// Tomek doesn't move or use things, so every „++” must have its „--”.
+const Game = (
+    window.Game = {
+        time: 0,
+        scene: null,
+        player: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+        lock: 0,
+        camera: null,
+        flash: false,
+        blink: 0,
+        menu: true,
+        brightness: 0,
+        night: 0.7,
+        electricity: 1,
+        swaying: 0,
+        distanceSinceStep: 0,
+        lookTarget: null,
+        tempo: 1,
+    }
+)
+/// gl is volume, cz look sensitivity; also car (lines move on by themselves), dread (strength of scares, 0-2)
+/// and uj (camera shots in talks). These names go into browser storage.
+const Settings = { volume: 0.8, sensitivity: 1 }
+const SAVE_KEY = "niespodziewany-gosc"
+try {
+    let stored = JSON.parse(localStorage.getItem(SAVE_KEY + "-ust") or "{}")
+    // the old game's names of the same settings
+    let oldSettings = { gl: "volume", cz: "sensitivity", groza: "dread", cienie: "shadows", auto: "autoAdvance", glosy: "voices" }
+    for title in Object.keys(oldSettings) {
+        if stored[title] != none and stored[oldSettings[title]] == none { stored[oldSettings[title]] = stored[title] }
+        delete stored[title]
+    }
+    Object.assign(Settings, stored)
+} catch {
+    // browser without storage or a broken save: default settings stay
+}
+
+/// How many dynamic shadows were chosen in pause: 2 – all, 1 – only people and animals, 0 – none.
+const shadowTotal = () => Settings.shadows == none ? 2 : +Settings.shadows
+const saveSettings = () => {
+    try {
+        localStorage.setItem(SAVE_KEY + "-ust", JSON.stringify(Settings))
+    } catch {
+        // without browser storage the settings work until the page is closed
+    }
+}
+/// Saves the game in the browser. In the menu, on intro cards and after a jump from the debug menu does nothing.
+function save() {
+    if Game.menu or not Game.scene or Game.withoutSaving or Game.intro { return }
+    State.scene = Game.scene.id
+    let toSave = JSON.stringify(State)
+    try {
+        localStorage.setItem(SAVE_KEY, toSave)
+    } catch {
+        // without browser storage the game goes on, only without saving
+    }
+}
+/// Saved game converted to the current version, or null when there is no save or it is damaged.
+function loadGame() {
+    try {
+        let notation = toCurrentVersion(JSON.parse(localStorage.getItem(SAVE_KEY) or "null"))
+        if notation and
+            not (
+                notation.hallucinations and Array.isArray(notation.hallucinations.l)
+            ) { delete notation.hallucinations }
+        return notation
+    } catch {
+        return null
+    }
+}
+
+// ---------- waiting, fading, captions ----------
+
+// Quitting to the menu bumps this number, so a scene cut off halfway won't speak any more.
+Game.playthroughNo = 0
+/// Pause in a little scene. Stops with the game pause, and after quitting to the menu never ends.
+const pause = (seconds) => new Promise((readyOnes) => {
+    let episode = Game.playthroughNo
+    let check = () => {
+        if episode != Game.playthroughNo { return }
+        if Game.paused {
+            setTimeout(check, 80)
+        } else {
+            readyOnes()
+        }
+    }
+    setTimeout(check, (seconds * 1000) / Game.tempo)
+})
+/// Darkens the screen (1) or brightens it (0) in the given time.
+const fadeOut = task (isDark, seconds = 0.45) => {
+    let initialBrightness = Game.brightness
+    let steps = 14
+    for let i = 1; i <= steps; i += 1 {
+        Game.brightness = lerp(initialBrightness, isDark ? 0 : 1, i / steps)
+        wait seconds / steps
+    }
+}
+let labelTime = 0
+/// Short caption at the bottom of the screen. Key names, e.g. „E:” or „(F)”, are shown in bold.
+function subtitle(content, seconds = 4) {
+    let cellArea = element("caption")
+    cellArea.textContent = ""
+    // keys: „E: użyj”, „A i D: przechył”, „(E)”; but not „Etap I: Berlin” or „Kolonia B: przejście”
+    let pianoKeys = regex(r"((?<!\b(?:Etap|Kolonia|Kolonii) )\b(?:WASD|Shift|[A-Z])(?=: )|\b[A-Z](?= i [A-Z](?:: | albo ))|(?<=\b[A-Z] i )[A-Z](?= albo )|\([A-Z]\))")
+    content.split(pianoKeys).forEach((piece, i) => {
+        if not piece { return }
+        if i % 2 {
+            let pianoKey = document.createElement("b")
+            pianoKey.textContent = piece.replace(regex(r"[()]", "g"), "")
+            cellArea.append(pianoKey)
+        } else {
+            cellArea.append(piece)
+        }
+    })
+    cellArea.className = "on"
+    clearTimeout(labelTime)
+    labelTime = setTimeout(
+        () => {
+            cellArea.className = ""
+        },
+        seconds * 1000
+    )
+}
+let badgeTime = 0
+/// Box at the top of the screen about what Tomek got or found.
+function badge(content) {
+    let cellArea = element("badge")
+    cellArea.textContent = content
+    cellArea.className = "on"
+    clearTimeout(badgeTime)
+    badgeTime = setTimeout(
+        () => {
+            cellArea.className = ""
+        },
+        3400
+    )
+}
+/// Big letter in the middle of the screen, under the saucer during the séance.
+function letter(sign) {
+    element("letter").textContent = sign
+}
+let nextLine = null // what „dalej” does in an open window
+function further() {
+    if nextLine {
+        nextLine()
+        return true
+    }
+    return false
+}
+/// Tap on a phone screen: at a question it chooses nothing, because the answer must be touched.
+const continueByTouch = () => forTouch and Game.choice ? true : further()
+
+/// Draws by the bubble the speaker's face, cut from the head texture. The carp has its own portrait.
+function facePortrait(who) {
+    let appearance = FACES[who]
+    let canvasSurface = element("facePortrait").getContext("2d")
+    let texture = null
+    if appearance { texture = textureCanvases[TEXTURE_INDEX[PEOPLE[appearance].face]] }
+    element("facePortrait").style.display = texture or who == "Karp" ? "" : "none"
+    canvasSurface.imageSmoothingEnabled = false
+    if texture {
+        canvasSurface.drawImage(texture, 26, 26, 76, 92, 0, 0, 48, 58)
+    } else if who == "Karp" {
+        canvasSurface.fillStyle = "#4f7278"
+        canvasSurface.fillRect(0, 0, 48, 58)
+        canvasSurface.drawImage(textureCanvases[TEXTURE_INDEX.carp], 0, 10, 48, 38)
+        canvasSurface.drawImage(textureCanvases[TEXTURE_INDEX.eye], 26, 18, 14, 14)
+    }
+}
+/// Voice of the line. When a scene character speaks, moves the lips and looks at Tomek.
+function speakLine(who, content, person) {
+    let moveMouth =
+        person and
+        (
+            () => {
+                person.talk = 0.25
+                person.looksAtTomek = 3
+            }
+        )
+    return AdultVoices.speak(who, content, moveMouth) or Mumbling.speak(who, content, moveMouth)
+}
+
+/// Clears the bubble and writes who speaks; the narrator has no name or face.
+function prepareTalkBox(who) {
+    let hatch = element("dialog")
+    let textField = element("text")
+    let answerField = element("options")
+    hatch.className = "on" + (who ? "" : " narration")
+    element("who").textContent = who
+    element("who").style.display = who ? "" : "none"
+    facePortrait(who)
+    answerField.innerHTML = ""
+    textField.textContent = ""
+    element("arrow").style.opacity = 0
+    return { hatch, textField, answerField }
+}
+
+/// A syllable falls every third letter. At low frame rates letters jump, so the passed one counts too.
+function timePerSyllable(content, previousLetters, letterCount) {
+    return Math.floor(letterCount / 3) > Math.floor(previousLetters / 3) and content[letterCount - 1] != " "
+}
+/// One line in the bubble. Letters appear one by one in the voice tempo; the promise ends with the number of the chosen
+/// answer when there is a choice.
+function say(who, content, choice) {
+    // two lines at once: without this the first would never end
+    if say.finishUp and say.playthroughNo == Game.playthroughNo { say.finishUp() }
+    return new Promise((returnChoice) => {
+        Game.lock += 1
+        let { hatch, textField, answerField } = prepareTalkBox(who)
+        let voicePitch = VOICE_PITCH[who]
+        let person =
+            who and
+            Game.scene and
+            Game.scene.characters.find(
+                (character) => (
+                    character.id == FACES[who] and (not character.condition or character.condition())
+                )
+            )
+        let letterCount = 0
+        let startMoment = performance.now()
+        let fullText = false
+        let highlighted = 0
+        let closedSign = false
+        let episode = Game.playthroughNo
+        let voice = speakLine(who, content, person)
+        let end = (result) => {
+            if closedSign { return }
+            closedSign = true
+            if voice { voice.stop() }
+            nextLine = null
+            Game.choice = null
+            hatch.className = ""
+            Game.lock -= 1
+            Game.afterTalk = performance.now()
+            if person {
+                person.talk = 0
+                person.looksAtTomek = 1.6
+            }
+            if say.finishUp == end { say.finishUp = null }
+            returnChoice(result)
+        }
+        say.finishUp = end
+        say.playthroughNo = episode
+        let showFullText = () => {
+            fullText = true
+            textField.textContent = content
+            if choice {
+                answerField.innerHTML = ""
+                choice.forEach((reply, number) => {
+                    let pressButton = document.createElement("button")
+                    pressButton.textContent = reply
+                    pressButton.onclick = (incident) => {
+                        incident.stopPropagation()
+                        end(number)
+                    }
+                    pressButton.onmouseenter = () => highlight(number)
+                    answerField.append(pressButton)
+                })
+                highlight(0)
+                Game.choice = (direction) => highlight(
+                    (highlighted + direction + choice.length) % choice.length
+                )
+                Game.chooseNumber = (number) => number < choice.length and end(number)
+            } else {
+                element("arrow").style.opacity = 1
+                if Settings.autoAdvance {
+                    pause(voice ? 0.5 : 0.9 + content.length * 0.045).then(task () => {
+                        while voice and
+                            voice.game and
+                            not closedSign and
+                            episode == Game.playthroughNo { wait 0.12 }
+                        if voice { wait 0.35 }
+                        if not closedSign and episode == Game.playthroughNo { end() }
+                    })
+                }
+            }
+        }
+        let highlight = (number) => {
+            highlighted = number
+            [
+                ..answerField.children
+            ].forEach((pressButton, which) => pressButton.classList.toggle("selected", which == number))
+        }
+        nextLine = () => {
+            if performance.now() - startMoment < 120 { return }
+            if not fullText {
+                letterCount = content.length
+                showFullText()
+            } else {
+                end(choice ? highlighted : none)
+            }
+        }
+        let writeText = () => {
+            if closedSign or fullText or episode != Game.playthroughNo { return }
+            let expectedLetterCount = Math.min(
+                content.length,
+                Math.floor(
+                    ((performance.now() - startMoment) / 1000) *
+                        (voice and voice.lasts ? clamp((content.length / voice.lasts) * 1.35, 20, 46) : 46) *
+                        Game.tempo
+                )
+            )
+            if expectedLetterCount > letterCount {
+                if voicePitch and
+                    not (voice and voice.game) and
+                    timePerSyllable(content, letterCount, expectedLetterCount) {
+                    Sound.voice(voicePitch, expectedLetterCount)
+                }
+                if person {
+                    person.talk = 0.25
+                    person.looksAtTomek = 3
+                }
+                letterCount = expectedLetterCount
+                textField.textContent = content.slice(0, letterCount)
+            }
+            if letterCount >= content.length {
+                showFullText()
+            } else {
+                setTimeout(writeText, 16)
+            }
+        }
+        writeText()
+    })
+}
+const inquire = (who, content, answers) => say(who, content, answers)
+/// How many seconds the card words fade before the next appear. #plansza.vanishes in styl.css has the same.
+const CARD_FADE_OUT = 0.35
+/// Full-screen title card, a paragraph per caption. Scrolls by itself, a tap only speeds up. When another follows
+/// right after, only the words change and the dark background stays; without a next one the background slowly reveals the game.
+function card(paragraphs) {
+    return new Promise((readyOnes) => {
+        Game.lock += 1
+        let cellArea = element("titleCard")
+        let number = (card.number = (card.number or 0) + 1)
+        cellArea.innerHTML = ""
+        paragraphs.forEach((paragraph) => {
+            let row = document.createElement("p")
+            row.textContent = paragraph
+            cellArea.append(row)
+        })
+        cellArea.className = "on"
+        let startMoment = performance.now()
+        let episode = Game.playthroughNo
+        let closing = 0
+        let revealGame = () => {
+            if episode != Game.playthroughNo or number != card.number { return }
+            cellArea.classList.add("goesOut")
+            setTimeout(
+                () => {
+                    if episode == Game.playthroughNo and number == card.number { cellArea.className = "" }
+                },
+                500 / Game.tempo
+            )
+        }
+        let closeIt = () => {
+            if closing { return }
+            closing = 1
+            nextLine = null
+            if episode != Game.playthroughNo { return }
+            cellArea.classList.add("vanishes")
+            setTimeout(
+                () => {
+                    if episode != Game.playthroughNo { return }
+                    Game.lock -= 1
+                    Game.afterTalk = performance.now()
+                    setTimeout(revealGame, 40)
+                    readyOnes()
+                },
+                (CARD_FADE_OUT * 1000) / Game.tempo
+            )
+        }
+        nextLine = () => {
+            if performance.now() - startMoment > 300 { closeIt() }
+        }
+        pause(1.1 + (paragraphs.length - 1) * 0.3 + paragraphs.join("").length * 0.046).then(closeIt)
+    })
+}
+/// What Tomek has on him; used up or given away things vanish from the list. Flags sA, sB and sC are grandpa's settled matters
+/// (Stefan, Halinka, Kaśka).
+function listPockets() {
+    element(
+        "inventory"
+    ).textContent =
+        [
+            State.zlotys ? insert(Texts.gameLoop.pockets.cash, { count: State.zlotys }) : "",
+            State.stuff.basementKey and "klucz",
+            State.stuff.torch and (State.stuff.battery ? "latarka" : Texts.gameLoop.pockets.torchNoBattery),
+            State.stuff.matchsticks and not State.stuff.poppySeed and Texts.gameLoop.pockets.matchsticks,
+            State.stuff.chainLetterItem and Texts.gameLoop.pockets.unsignedLetter,
+            State.stuff.grandpasSled and State.stage < 2 and "sanki",
+            State.stuff.compoteJar and State.stage < 2 and Texts.gameLoop.pockets.emptyJar,
+            State.stuff.grandpaSlip and Texts.gameLoop.pockets.noteFromGrandpa,
+            State.stuff.greenGlove and Texts.gameLoop.pockets.greenGlove,
+            State.stuff.shepherdess and State.stage < 5 and Texts.gameLoop.pockets.shepherdessInNewspaper,
+            State.ownZlotys and insert(Texts.gameLoop.pockets.tomekMoney, { count: State.ownZlotys }),
+            State.stuff.poppySeed and State.stage < 1.5 and "mak",
+            State.stuff.kompot and State.stage < 1.5 and "kompot",
+            State.stuff.clockKey and Texts.gameLoop.pockets.clockKey,
+            State.stuff.popularneCigarettes and
+                not State.flags.cigarettesForGrandpa and
+                Texts.gameLoop.pockets.grandpasPopularne,
+            State.stuff.redRibbon and Texts.gameLoop.pockets.redRibbon,
+            State.stuff.lamb and not State.stuff.pinkOplatek and "owieczka",
+            State.stuff.pinkOplatek and not State.flags.carpGotOplatek and Texts.gameLoop.pockets.pinkOplatek,
+            State.stuff.whiteTablecloth and State.stage < 2.5 and "obrus",
+            State.stuff.stefanPliers and not State.flags.sA and Texts.gameLoop.pockets.pliers,
+            State.stuff.tapeForHalinka and not State.flags.sB and "kaseta",
+            State.stuff.kaskaSkates and not State.flags.sC and Texts.gameLoop.pockets.skates,
+            State.stuff.whiteBishop and Texts.gameLoop.pockets.whiteBishop,
+            State.stuff.orange and Texts.gameLoop.pockets.orange,
+            State.stuff.tapeRecorder and "magnetofon",
+            State.stuff.orangesFromQueue and
+                (
+                    State.flags.manHoldsPlace
+                        ? Texts.gameLoop.pockets.fourOranges
+                        : Texts.gameLoop.pockets.orangeFromQueue
+                ),
+            State.flags.hasTangerine and "mandarynka",
+            State.stuff.oplatekForStefania and State.chapter < 2 and Texts.gameLoop.pockets.oplatekForSWrzos,
+            State.stuff.janeksTelegram and State.stage < 3 and "telegram",
+            State.stuff.lettersFromMalmo and State.stage < 3 and Texts.gameLoop.pockets.lettersFromMalmo,
+            State.stuff.oplatekFromWalczak and State.stage < 5 and Texts.gameLoop.pockets.oplatekFrom1981
+        ].filter(Boolean).join(", ") or
+        Texts.gameLoop.pockets.emptyPockets
+}
+
+/// Quest note, current goal and pocket contents. When the goal is new, its caption flashes.
+function refreshSheet(isNewGoal) {
+    let goals = goalList()
+    element("listing").innerHTML = ""
+    goals.forEach(([description, isDone]) => {
+        let row = document.createElement("li")
+        row.textContent = description
+        if isDone { row.className = "ok" }
+        element("listing").append(row)
+    })
+    let current = goals.find((goal) => not goal[1])
+    element("crosshair").textContent = current ? current[0] : ""
+    if isNewGoal {
+        element("crosshair").classList.remove("flash")
+        element("crosshair").offsetWidth // merely reading the width restarts the animation
+        element("crosshair").classList.add("flash")
+    }
+    listPockets()
+    element(
+        "bottleCaps"
+    ).textContent = State.bottleCaps.length ? "Kapsle: ${State.bottleCaps.length} z ${CAP_COUNT}" : ""
+    Notebook.show()
+}
+
+/// In the yard sets the Volga, night and power by stage; in other scenes does nothing.
+function prepareYardForEntry(scene) {
+    if scene.id == "yard" {
+        scene.wolga.visible = State.stage >= 1 and State.stage < 2 and not State.flags.volgaHasLeft
+        if scene.wolga.visible and
+            not scene.drivingAway { Object.assign(scene.wolga, { x: 41, z: 40.5, ry: PI * 0.75 }) }
+        if State.stage == 3 { State.flags.volgaHasArrived = 0 }
+        Game.night = nightTarget()
+        Game.forcedPower = none
+        Game.electricity = State.stage == 4 ? 0 : 1
+        scene.stage3Time = 0
+    }
+}
+
+/// Carol at home and at Wigilia, silence in scary places, the game theme everywhere else.
+function pickSceneMusic(scene) {
+    if not Game.menu {
+        Sound.playSound(
+            State.stage == 5 or (State.stage == 0 and scene.id == "house")
+                ? "carol"
+                : State.stage == 6 or
+                    State.stage == 4 or
+                    scene.id == "basement" or
+                    scene.id == "dryingRoom" or
+                    scene.id == "church" or
+                    scene.id == "tunnel" or
+                    State.stage == 5.5
+                    ? ""
+                    : "theme"
+        )
+    }
+}
+
+// ---------- scene transitions ----------
+
+/// Sets the scene for Tomek's entry: light, power, time of day, Volga, basement padlock and music.
+function entrance(scene) {
+    Fears.sceneEnter(scene)
+    if scene.shelf { scene.shelf.arrange() }
+    if scene.id == "highRise" and scene.lampBrightness == none { scene.lampBrightness = 1 }
+    if scene.id == "church" { scene.lampBrightness = State.stage == 4 ? 0 : 1 }
+    if scene.id == "basement" {
+        if State.flags.cellarOpen {
+            let obstacleNo = scene.builder.obstacles.indexOf(scene.gatewaySalt)
+            if obstacleNo >= 0 { scene.builder.obstacles.splice(obstacleNo, 1) }
+        }
+        scene.lampBrightness = State.flags.wentOutInBasement ? 0 : 1
+        if State.stuff.battery { Torch.lightUp() }
+    }
+    prepareYardForEntry(scene)
+    if scene.id == "beyondTracks" or
+        scene.id == "tunnel" or
+        scene.id == "north" or
+        scene.id == "railStation" {
+        Game.night = nightTarget()
+        Game.forcedPower = none
+    }
+    if scene.id == "stairwell" {
+        scene.time = Math.max(scene.time or 0, State.flags.timerTurnedOffLight ? 30 : 50)
+    }
+    if scene.id == "dryingRoom" { scene.lampBrightness = State.flags.dryingRoomSeance ? 0 : 1 }
+    if scene.id != "basement" { Game.flash = false }
+    if scene.shadow { scene.shadow.visible = 0 }
+    glimpse = null
+    if scene.id == "house" and State.stage >= 2 and State.stage < 5 { glimpseSomewhere("chair") }
+    Sound.scene(scene.id)
+    pickSceneMusic(scene)
+}
+/// Goes to another scene: door sound, fade out, placing Tomek at the entry spot, save and fade in.
+task goToScene(sceneId, whereFrom, doorSound) {
+    Game.lock += 1
+    if doorSound {
+        if doorSound == "bigGate" {
+            Sound.bigGate()
+        } else {
+            Sound.door(Game.scene and Game.scene.id, sceneId)
+        }
+    }
+    if Game.brightness > 0 { wait for fadeOut(1, 0.4) }
+    let scene = SceneList[sceneId]
+    scene.build()
+    if sceneId == "yard" or sceneId == "stairwell" { SceneList.stairwell.build() }
+    Game.scene = scene
+    let startPlace = scene.spawnPoints[whereFrom] or Object.values(scene.spawnPoints)[0]
+    Object.assign(Game.player, {
+        x: startPlace[0],
+        y: startPlace[1],
+        z: startPlace[2],
+        yaw: startPlace[3],
+        pitch: 0,
+    })
+    entrance(scene)
+    if doorSound == "bigGate" { Sound.bang() }
+    scene.characters.forEach((person) => {
+        person.headTurn = (person.headTilt = 0)
+    })
+    save()
+    refreshSheet()
+    wait 0.12
+    wait for fadeOut(0, 0.5)
+    Game.lock -= 1
+}
+
+// ---------- controls: keyboard, mouse, touch ----------
+
+/// Pressed keys: key code and 1 or 0.
+const Keys = {}
+const gameCanvas = element("screenView")
+let mouseBtn = false
+let dragging = null // [x, y, distance] of dragging with a button held, when the cursor isn't locked
+const forTouch = matchMedia("(pointer: coarse)").matches
+/// Captures the mouse cursor, to look around without end. On a phone does nothing.
+const blockIt = () => {
+    if forTouch or document.pointerLockElement == gameCanvas { return }
+    try {
+        let pending = gameCanvas.requestPointerLock and gameCanvas.requestPointerLock()
+        if pending and pending.catch { pending.catch(() => {}) }
+    } catch {
+        // the browser refused: looking around stays by dragging
+    }
+}
+let escapeTime = 0
+document.addEventListener("pointerlockchange", () => {
+    let was = mouseBtn
+    mouseBtn = document.pointerLockElement == gameCanvas
+    if was and not mouseBtn and not Game.menu and not Game.paused and not DebugMenu.isControlling() {
+        escapeTime = performance.now()
+        if Intercom.isOpen {
+            Intercom.closeIt()
+            return
+        }
+        paused(true)
+    }
+})
+gameCanvas.addEventListener(
+    "wheel",
+    (incident) => {
+        if Game.choice and performance.now() - (Game.wheelTurnMoment or 0) > 140 {
+            Game.wheelTurnMoment = performance.now()
+            Game.choice(incident.deltaY > 0 ? 1 : -1)
+        }
+    },
+    { passive: true }
+)
+/// Head turn by this many pixels; during the sled ride and the bottle cap race the same motion steers the sled or
+/// aiming.
+function lookAt(dx, dy) {
+    if Game.descent and not Game.paused {
+        SledRun.steerWithMouse(dx)
+        return
+    }
+    if Game.race and not Game.paused {
+        Race.aim(dx)
+        return
+    }
+    if Game.camera or Game.menu or Game.paused { return }
+    let sensitivity = 0.0024 * Settings.sensitivity
+    Game.player.yaw += dx * sensitivity
+    Game.player.pitch = clamp(Game.player.pitch - dy * sensitivity, -1.35, 1.35)
+}
+document.addEventListener("mousemove", (incident) => {
+    if mouseBtn {
+        lookAt(clamp(incident.movementX, -160, 160), clamp(incident.movementY, -160, 160))
+    } else if dragging {
+        lookAt((incident.clientX - dragging[0]) * 1.6, (incident.clientY - dragging[1]) * 1.6)
+        dragging[2] += Math.abs(incident.clientX - dragging[0]) + Math.abs(incident.clientY - dragging[1])
+        dragging[0] = incident.clientX
+        dragging[1] = incident.clientY
+    }
+})
+gameCanvas.addEventListener("contextmenu", (incident) => incident.preventDefault())
+gameCanvas.addEventListener("mousedown", (incident) => {
+    if Game.menu or Game.paused { return }
+    if incident.button == 2 {
+        Arms.snowball()
+        return
+    }
+    Sound.init()
+    if further() { return }
+    if mouseBtn {
+        action()
+    } else {
+        dragging = [incident.clientX, incident.clientY, 0]
+        blockIt()
+    }
+})
+addEventListener("mouseup", () => {
+    if dragging and dragging[2] < 6 and not mouseBtn { action() }
+    dragging = null
+})
+for id in ["dialog", "titleCard", "letterSheet"] {
+    element(id).addEventListener("click", () => {
+        continueByTouch()
+    })
+}
+addEventListener("keydown", (incident) => {
+    if incident.target.tagName == "INPUT" and incident.code != "Escape" { return }
+    let pianoKey = incident.code
+    // in the menu and options arrows, space and Tab serve lists and buttons
+    if not Game.menu and
+        not Game.paused and
+        ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Tab"].includes(pianoKey) {
+        incident.preventDefault()
+    }
+    if Game.menu {
+        if pianoKey == "Escape" and element("pause").classList.contains("fromMenu") { menuOptions(false) }
+        return
+    }
+    if incident.repeat and not ["ArrowUp", "ArrowDown"].includes(pianoKey) {
+        Keys[pianoKey] = 1
+        return
+    }
+    if pianoKey == "Escape" or pianoKey == "KeyP" {
+        if performance.now() - escapeTime > 400 { paused(not Game.paused) }
+        return
+    }
+    if Game.paused { return }
+    if Game.choice {
+        if pianoKey == "ArrowUp" or pianoKey == "KeyW" {
+            Game.choice(-1)
+            return
+        }
+        if pianoKey == "ArrowDown" or pianoKey == "KeyS" {
+            Game.choice(1)
+            return
+        }
+        if regex(r"^Digit[1-4]$").test(pianoKey) {
+            Game.chooseNumber(+pianoKey[5] - 1)
+            return
+        }
+    }
+    if ["KeyE", "Enter", "Space"].includes(pianoKey) {
+        if not further() { action() }
+        return
+    }
+    if Dial.photoCamera or
+        GrandpaRadio.situation or
+        Dangle.currentOne or
+        ShadowTheatre.show or
+        Binoculars.openView { return }
+    if pianoKey == "Tab" or pianoKey == "KeyQ" {
+        element("paperNote").classList.toggle("on")
+        return
+    }
+    if pianoKey == "KeyF" {
+        torch()
+        return
+    }
+    if pianoKey == "KeyC" {
+        Breath.holdBack(1)
+        Keys[pianoKey] = 1
+        return
+    }
+    Keys[pianoKey] = 1
+})
+addEventListener("keyup", (incident) => {
+    Keys[incident.code] = 0
+    if incident.code == "KeyC" { Breath.holdBack(0) }
+})
+addEventListener("blur", () => {
+    for pianoKey in Object.keys(Keys ?? {}) { Keys[pianoKey] = 0 }
+})
+/// Key F: turns on the torch or says what is missing.
+function torch() {
+    if State.stuff.torch and State.stuff.battery {
+        Torch.click()
+    } else {
+        subtitle(
+            State.stuff.torch ? Texts.gameLoop.torch.batteryNeeded : Texts.gameLoop.torch.iHaveNoTorch,
+            3
+        )
+    }
+}
+/// Key E: does what Tomek is looking at.
+function action() {
+    if Game.race {
+        Race.click()
+        return
+    }
+    if Game.lock or not Game.lookTarget or performance.now() - (Game.afterTalk or 0) < 180 { return }
+    // an action can be long and has gaps without a window (the clock strikes, something scrapes), so for a while we don't start another
+    let timeNow = performance.now()
+    let previousOne = Game.ongoingAction
+    if previousOne and
+        previousOne.playthroughNo == Game.playthroughNo and
+        timeNow - previousOne.sinceWhen < 3800 { return }
+    let goal = Game.lookTarget
+    let thisAction = (Game.ongoingAction = { sinceWhen: timeNow, playthroughNo: Game.playthroughNo })
+    Arms.reachFor(goal)
+    Promise
+        .resolve(goal.action())
+        .catch((failure) => {
+            console.error(failure)
+        })
+        .finally(() => {
+            if Game.ongoingAction == thisAction { Game.ongoingAction = null }
+        })
+}
+/// Turns pause on or off with its screen.
+function paused(isOn) {
+    Game.paused = isOn
+    element("pause").className = isOn ? "on" : ""
+    if isOn {
+        if document.exitPointerLock { document.exitPointerLock() }
+        for k in Object.keys(Keys ?? {}) { Keys[k] = 0 }
+    } else {
+        blockIt()
+    }
+}
+
+// Touch: left thumb walks, right looks around, a short tap is „użyj”.
+const leftThumb = { id: null, x: 0, y: 0, dx: 0, dy: 0 }
+const rightThumb = { id: null, x: 0, y: 0, path: 0, touchMoment: 0 }
+gameCanvas.addEventListener(
+    "touchstart",
+    (incident) => {
+        if Game.menu or Game.paused { return }
+        incident.preventDefault()
+        Sound.init()
+        if continueByTouch() { return }
+        for finger in incident.changedTouches {
+            if finger.clientX < innerWidth * 0.42 and leftThumb.id == null {
+                Object.assign(leftThumb, {
+                    id: finger.identifier,
+                    x: finger.clientX,
+                    y: finger.clientY,
+                    dx: 0,
+                    dy: 0,
+                })
+            } else if rightThumb.id == null {
+                Object.assign(rightThumb, {
+                    id: finger.identifier,
+                    x: finger.clientX,
+                    y: finger.clientY,
+                    path: 0,
+                    touchMoment: performance.now(),
+                })
+            }
+        }
+    },
+    { passive: false }
+)
+gameCanvas.addEventListener(
+    "touchmove",
+    (incident) => {
+        incident.preventDefault()
+        for finger in incident.changedTouches {
+            if finger.identifier == leftThumb.id {
+                leftThumb.dx = clamp((finger.clientX - leftThumb.x) / 52, -1, 1)
+                leftThumb.dy = clamp((finger.clientY - leftThumb.y) / 52, -1, 1)
+            }
+            if finger.identifier == rightThumb.id {
+                let dx = finger.clientX - rightThumb.x
+                let dy = finger.clientY - rightThumb.y
+                rightThumb.path += Math.abs(dx) + Math.abs(dy)
+                lookAt(dx * 2.4, dy * 2.4)
+                rightThumb.x = finger.clientX
+                rightThumb.y = finger.clientY
+            }
+        }
+    },
+    { passive: false }
+)
+/// Releases a thumb that left the screen; a short tap with the right one is an action.
+const releaseThumb = (incident) => {
+    for finger in incident.changedTouches {
+        if finger.identifier == leftThumb.id { Object.assign(leftThumb, { id: null, dx: 0, dy: 0 }) }
+        if finger.identifier == rightThumb.id {
+            if rightThumb.path < 10 and performance.now() - rightThumb.touchMoment < 260 { action() }
+            rightThumb.id = null
+        }
+    }
+}
+gameCanvas.addEventListener("touchend", releaseThumb)
+gameCanvas.addEventListener("touchcancel", releaseThumb)
+
+/// Step sound, and in the hallucination „kroki” also a second, late one, behind your back.
+function stepNoise(scene, running, snowdriftFactor) {
+    if Game.distanceSinceStep > (running ? 1.05 : 0.72) {
+        Game.distanceSinceStep = 0
+        Sound.step(Game.surface or scene.surface, (running ? 1.25 : 1) * snowdriftFactor)
+        if glimpse and glimpse.id == "steps" {
+            glimpse.timesCount -= 1
+            let surface = Game.surface or scene.surface
+            setTimeout(() => Sound.step(surface), 270 + Math.random() * 60)
+        }
+    }
+}
+
+// ---------- motion and collisions ----------
+
+/// One step of player motion: keys and thumb, running on breath, smooth start, collisions and step sounds.
+function movePlayer(dt) {
+    let player = Game.player
+    let scene = Game.scene
+    if Game.lock or Game.paused {
+        Game.speedX = (Game.speedZ = 0)
+        return
+    }
+    let forward = (Keys.KeyW or Keys.ArrowUp ? 1 : 0) - (Keys.KeyS or Keys.ArrowDown ? 1 : 0) - leftThumb.dy
+    let sideways = (Keys.KeyD ? 1 : 0) - (Keys.KeyA ? 1 : 0) + leftThumb.dx
+    player.yaw += ((Keys.ArrowRight ? 1 : 0) - (Keys.ArrowLeft ? 1 : 0)) * dt * 2.1
+    // without wrapping, after a few turns one way all „is Tomek looking at it” would compute the angle a full turn too big
+    if Math.abs(player.yaw) > FULL_TURN { player.yaw -= Math.sign(player.yaw) * FULL_TURN }
+    let swing = distance(forward, sideways)
+    if swing > 1 {
+        forward /= swing
+        sideways /= swing
+    }
+    let wantsToRun = Keys.ShiftLeft or Keys.ShiftRight or distance(leftThumb.dx, leftThumb.dy) > 0.95
+    let running = wantsToRun and Breath.canRun(swing)
+    let speed =
+        (scene.isOutdoors ? 2.7 : 2.1) *
+        (running ? 1.85 : 1) *
+        Breath.stepMultiplier() *
+        (scene.deepSnow ? Snowdrifts.tempo(player) : 1)
+    let sinRotation = Math.sin(player.yaw)
+    let cosRotation = Math.cos(player.yaw)
+    let changeSpeed = Math.min(1, dt * (swing > 0.1 ? 10 : 13) * Tumble.traction())
+    let motionX =
+        (
+            Game.speedX =
+                (Game.speedX or 0) +
+                ((sinRotation * forward + cosRotation * sideways) * speed - (Game.speedX or 0)) * changeSpeed
+        ) *
+        dt
+    let motionZ =
+        (
+            Game.speedZ =
+                (Game.speedZ or 0) +
+                ((-cosRotation * forward + sinRotation * sideways) * speed - (Game.speedZ or 0)) * changeSpeed
+        ) *
+        dt
+    if swing < 0.1 and distance(motionX, motionZ) < 0.0006 {
+        Game.speedX = (Game.speedZ = 0)
+        Breath.saveMotion(0, 0, dt)
+        return
+    }
+    let x0 = player.x
+    let z0 = player.z
+    let pieceTotal = Math.ceil(distance(motionX, motionZ) / 0.12) or 1
+    for i in 0..pieceTotal { stepWithCollisions(player, scene, motionX / pieceTotal, motionZ / pieceTotal) }
+    let path = distance(player.x - x0, player.z - z0)
+    Breath.saveMotion(path, running, dt)
+    if scene.deepSnow { Snowdrifts.tirePlayer(path, running, dt) }
+    let snowdriftFactor = scene.deepSnow ? 1 + clamp((Snowdrifts.depthUnderTomek - 0.15) * 1.2, 0, 0.5) : 1
+    Game.swaying += path * (running ? 5.2 : 6.4) * snowdriftFactor
+    Game.distanceSinceStep += path * snowdriftFactor
+    stepNoise(scene, running, snowdriftFactor)
+}
+/// Moves a character and pushes it out of obstacles and people. When there is no floor underfoot, returns to the old spot.
+function stepWithCollisions(character, scene, motionX, motionZ) {
+    let radius = 0.24 // this much room Tomek takes
+    let priorX = character.x
+    let priorZ = character.z
+    character.x += motionX
+    character.z += motionZ
+    for course in 0..2 {
+        for obstacle in scene.builder.obstacles {
+            if obstacle.y1 < character.y + 0.32 or obstacle.y0 > character.y + 1.25 { continue }
+            let nearestX = clamp(character.x, obstacle.x0, obstacle.x1)
+            let nearestZ = clamp(character.z, obstacle.z0, obstacle.z1)
+            let dx = character.x - nearestX
+            let dz = character.z - nearestZ
+            let distanceTo = distance(dx, dz)
+            if distanceTo >= radius { continue }
+            if distanceTo > 1e-5 {
+                character.x = nearestX + (dx / distanceTo) * radius
+                character.z = nearestZ + (dz / distanceTo) * radius
+            } else {
+                // the character's centre is inside an obstacle: leaves by the nearest side [distance, direction x, direction z]
+                let exit =
+                    [
+                        [character.x - obstacle.x0, -1, 0],
+                        [obstacle.x1 - character.x, 1, 0],
+                        [character.z - obstacle.z0, 0, -1],
+                        [obstacle.z1 - character.z, 0, 1]
+                    ].sort((firstThing, secondThing) => firstThing[0] - secondThing[0])[0]
+                character.x += exit[1] * (exit[0] + radius)
+                character.z += exit[2] * (exit[0] + radius)
+            }
+        }
+    }
+    for person in scene.characters {
+        if person.ghost or person.small or (person.condition and not person.condition()) { continue }
+        if Math.abs(person.y - character.y) > 1 { continue }
+        let dx = character.x - person.x
+        let dz = character.z - person.z
+        let distanceTo = distance(dx, dz)
+        if distanceTo < 0.48 and distanceTo > 1e-4 {
+            character.x = person.x + (dx / distanceTo) * 0.48
+            character.z = person.z + (dz / distanceTo) * 0.48
+        }
+    }
+    let floorPanel = scene.floorY(character.x, character.z, character.y)
+    if not floorPanel or
+        floorPanel.y < character.y - 0.7 or
+        (scene.deepSnow and Snowdrifts.isImpassableAhead(character, priorX, priorZ)) {
+        character.x = priorX
+        character.z = priorZ
+        return
+    }
+    Game.surface = floorPanel.surface
+    character.y += (floorPanel.y - character.y) * 0.5
+    if Math.abs(floorPanel.y - character.y) < 0.01 { character.y = floorPanel.y }
+}
+/// The thing Tomek looks at and reaches for. The one closer to the screen centre and to Tomek wins.
+/// Not through a wall. Things „zDaleka” (window on the eighth floor) are seen only from that many metres, when looked at.
+function findOne() {
+    let player = Game.player
+    let eyes = [player.x, player.y + 1.22, player.z]
+    let gazeDirection = Graphics.forward or [0, 0, -1]
+    return Geo.lookedAt(Game.scene.items, eyes, gazeDirection, (interaction, dx, dy, dz) => (
+        Game.scene.isOutdoors and not interaction.fromAfar
+            ? ThroughWalls.occludes(Game.scene, interaction, eyes)
+            : isOccluded(
+                eyes[0],
+                eyes[1],
+                eyes[2],
+                eyes[0] + dx * 0.93,
+                eyes[1] + dy * 0.93,
+                eyes[2] + dz * 0.93,
+                Game.scene.builder.occluders
+            )
+    ))
+}
+
+// ---------- picture ----------
+
+/// How dark it should be outside (0 day, 1 night without power) at this stage of Christmas Eve.
+const nightTarget = () => (
+    State.stage <= 1
+        ? 0.3
+        : State.stage < 2
+            ? Math.min(0.66, 0.36 + 0.07 * (State.flags.chainStage or 0))
+            : State.stage == 4
+                ? 1
+                : State.stage == 5.5
+                    ? 0.93
+                    : 0.88
+)
+/// Lamps in the building. At home after midnight only what was switched on shines.
+function indoorAmbience(scene, surroundings) {
+    let shimmer = scene.shimmer ? scene.shimmer(Game.time) : null
+    let brightness =
+        scene.lampBrightness == none
+            ? 1
+            : State.stage != 4 and regex(r"^(hotel|stairwell[KLGH])$").test(scene.id)
+                ? Math.max(scene.lampBrightness, 0.18)
+                : scene.lampBrightness
+    surroundings.lampsTint =
+        shimmer and scene.lampBrightness == none ? shimmer : shimmer or [brightness, brightness, brightness]
+    if scene.id == "house" and State.stage == 6 {
+        surroundings.surroundTint = Game.inBathroom ? [1.2, 1.1, 0.86] : [0.34, 0.41, 0.62]
+        surroundings.fogTint = [0.014, 0.018, 0.032]
+        surroundings.lampsTint = [surroundings.lampsTint[0] * 0.9, surroundings.lampsTint[1] * 0.55, 0]
+    }
+    if scene.id == "house" and State.stage >= 3 {
+        surroundings.lampsTint = [
+            surroundings.lampsTint[0],
+            surroundings.lampsTint[1],
+            State.stage == 6 ? 0.1 : surroundings.lampsTint[2]
+        ]
+    }
+}
+
+/// Sky and fog colours depend on night, power and stage; from the stairwell window one sees farther.
+function outdoorAmbience(scene, surroundings) {
+    surroundings.silhouetteSharpness = Horizon.silhouetteSharpness(scene)
+    let night = Game.night
+    surroundings.surroundTint = mixColors([1, 0.97, 1.02], [0.4, 0.44, 0.64], night)
+    let skyBlackness = State.stage == 4 ? 1 : State.stage == 5.5 ? 0.5 : 0
+    surroundings.fogTint = mixColors(
+        [0.385, 0.39, 0.445],
+        mixColors([0.105, 0.112, 0.15], [0.05, 0.058, 0.095], skyBlackness),
+        night
+    )
+    surroundings.zenithTint = mixColors(
+        [0.26, 0.275, 0.355],
+        mixColors([0.045, 0.05, 0.085], [0.012, 0.016, 0.045], skyBlackness),
+        night
+    )
+    surroundings.fogDensity = 1.45
+    surroundings.glow = mixColors(
+        [0.17, 0.08, 0.02],
+        [0.1, 0.05, 0.015],
+        night
+    ).map((component) => component * Game.electricity)
+    let seeFarther =
+        (State.stage == 4 ? 24 : State.stage == 5.5 ? 8 : 0) + (scene.id == "beyondTracks" ? 10 : 0)
+    surroundings.fog = [lerp(4, 3, night), lerp(44, 38, night) + seeFarther]
+    surroundings.lampsTint = [Game.electricity, Game.electricity, Game.electricity]
+    surroundings.snow = State.stage == 4 ? 0.08 : State.stage == 3 ? 0.95 : State.stage == 5 ? 0.4 : 0.55
+    surroundings.starBrightness = State.stage == 4 ? 1 : 0.12 * night
+    if State.stage == 4 { surroundings.surroundTint = [0.42, 0.48, 0.72] }
+    if Game.viewFromWindow {
+        surroundings.fog = [30, 160]
+        surroundings.snow *= 0.5
+    }
+    surroundings.colorCorrection = [1.1, 1.08, 1.06]
+}
+
+/// Fog, light colours, torch, snow and stars for this scene at this moment. fogYellow is the torch yellowing, glow the colour
+/// of the glow over the estate.
+function ambience(scene) {
+    let surroundings = {
+        fog: scene.fog,
+        fogTint: scene.fogTint,
+        surroundTint: [1, 1, 1],
+        lampsTint: [1, 1, 1],
+        torchPower: 0,
+        starBrightness: 0,
+        colorCorrection: [1.09, 1.06, 1.01],
+        snow: 0,
+        zenithTint: scene.fogTint,
+        glow: [0, 0, 0],
+    }
+    if scene.tint { surroundings.colorCorrection = scene.tint }
+    if Game.flash {
+        let power = 1.5
+        if Game.blink > 0 { power *= Math.random() < 0.5 ? 0.15 : 1 }
+        surroundings.torchPower = power * Torch.brightness * (scene.isOutdoors ? 0.55 : 0.95)
+        surroundings.fogYellow = Torch.yellowing
+    } else if Torch.flashAfterTap > 0 {
+        surroundings.torchPower = 0.35
+        surroundings.fogYellow = 1
+    }
+    if scene.isOutdoors {
+        outdoorAmbience(scene, surroundings)
+    } else {
+        indoorAmbience(scene, surroundings)
+    }
+    return surroundings
+}
+// meshes common to all scenes, made at first drawing
+let squareMesh = null
+let streakMesh = null
+let beamMesh = null
+let shadowMesh = null
+
+/// Things that only add light, e.g. flames.
+function drawGlowingThings(whiteness, thingMatrix, visibleOnes) {
+    for thing in visibleOnes {
+        if thing.add {
+            Graphics.draw(thing.geometry, thing.motion ? thingMatrix(thing) : null, whiteness, thing.glowing())
+        }
+    }
+}
+
+/// Still part of the scene: all at once or piece by piece, without those too far and behind.
+function drawSceneBuilding(scene, surroundTint, lampsTint, range) {
+    if scene.meshPieces {
+        for piece in scene.meshPieces {
+            if Graphics.near(piece.bounds, range) and Graphics.canBeSeen(piece.bounds) {
+                Graphics.draw(piece.geometry, null, surroundTint, lampsTint)
+            }
+        }
+    } else {
+        Graphics.draw(scene.mesh, null, surroundTint, lampsTint)
+    }
+}
+
+/// The image is deliberately small, about 250 rows, and only the browser stretches it to full screen.
+function pickResolution() {
+    let windowWidth = innerWidth
+    let windowHeight = innerHeight
+    let aspect = windowWidth / windowHeight
+    let imageHeight = aspect < 1 ? Math.round(clamp(230 / aspect, 300, 460)) : 252
+    let imageWidth = Math.round(imageHeight * aspect)
+    Graphics.resize(Math.min(imageWidth, 640), imageHeight)
+}
+
+/// Looking down, Tomek leans his head forward, so the camera moves away from the torso.
+function headPitch(player, camera) {
+    let tilting = clamp((-player.pitch - 0.35) / 0.8, 0, 1)
+    let tiltAmount = tilting * tilting * (3 - 2 * tilting)
+    camera.position[0] += Math.sin(player.yaw) * 0.1 * tiltAmount
+    camera.position[2] -= Math.cos(player.yaw) * 0.1 * tiltAmount
+    camera.position[1] -= 0.03 * tiltAmount
+}
+
+/// The estate seen from the stairwell window, pulled in so as to seem far.
+function drawBackdrop(scene, whiteness) {
+    if scene.farPlane and Game.viewFromWindow {
+        Graphics.nofog(1)
+        let brightness = lerp(1.5, 0.8, Game.night)
+        Graphics.draw(
+            scene.farPlane,
+            Matrix.offset(Graphics.eye[0] * 0.85, 0, (Graphics.eye[2] - 25) * 0.85),
+            whiteness,
+            [
+                brightness * (0.35 + 0.65 * Game.electricity),
+                brightness * (0.35 + 0.65 * Game.electricity),
+                brightness * (0.38 + 0.62 * Game.electricity)
+            ]
+        )
+        Graphics.nofog(0)
+    }
+}
+
+/// Apparitions and hallucinations, semi-transparent, at the end.
+function drawApparitions(whiteness, lightAt, apparitions) {
+    for phantom in apparitions {
+        let light = lightAt(
+            phantom,
+            1.1
+        ).map((component) => phantom.phantom ? component * 1.15 + 0.03 : component * 0.3)
+        Graphics.driftedOnes(0)
+        Graphics.phantom(
+            phantom.phantom
+                ? Math.pow(clamp(phantom.transparency or 0, 0, 1), 0.7)
+                : 1 - Math.pow(1 - clamp(phantom.transparency or 0, 0, 1), 3),
+            () => phantom.draw(light, whiteness)
+        )
+        Graphics.driftedOnes(1)
+    }
+}
+
+/// Brightness of blinking lamps in this frame, packed for the graphics card.
+function computeBlinkingLamps(scene, surroundings) {
+    if scene.flickeringLamps {
+        let lampBrightnesses = scene.lampBrightnesses or (scene.lampBrightnesses = new Float32Array(48))
+        scene.flickeringLamps.forEach((lamp, i) => {
+            lamp.brightness = lamp.power(Game.time)
+            let tint = lamp.mainsPowered ? surroundings.lampsTint : surroundings.surroundTint
+            for component in 0..3 {
+                lampBrightnesses[i * 3 + 3 + component] =
+                    lamp.color[component] * lamp.brightness * tint[component]
+            }
+        })
+        surroundings.lampBrightnesses = lampBrightnesses
+    }
+}
+
+/// Camera that smoothly follows a moving thing, e.g. the Volga.
+function turnCameraWithMotion(player, setting) {
+    if setting.herring {
+        let dx = setting.herring.x - setting.x
+        let dz = setting.herring.z - setting.z
+        let angleToTarget = Math.atan2(dx, -dz)
+        if setting.trackingAngle == none { setting.trackingAngle = player.yaw }
+        let difference = ((angleToTarget - setting.trackingAngle + PI * 3) % FULL_TURN) - PI
+        setting.trackingAngle += difference * 0.07
+        setting.yaw = setting.trackingAngle
+        setting.pitch = -0.06
+    }
+}
+
+/// Opaque things. First everything moves, then it is drawn, otherwise the rider gets a frame ahead of their sled.
+function drawSceneThings(frameLook, visibleOnes) {
+    frameLook.beside = Visions.on ? (thing) => Visions.beside(thing) : none
+    Draw.things(visibleOnes, frameLook, Game)
+    Visions.armatureAnchor(null)
+}
+
+/// Panes, apparitions of things and other transparencies, after everything opaque.
+function drawTransparentThings(whiteness, lightAt, thingMatrix, visibleOnes) {
+    for thing in visibleOnes {
+        if thing.transparentOnes {
+            let matrix = thingMatrix(thing)
+            let light = lightAt(thing, 0.15).map((component) => component + 0.05)
+            let glowing = thing.glowing ? thing.glowing() : whiteness
+            if thing.phantom {
+                Graphics.phantom(
+                    thing.transparency,
+                    () => Graphics.draw(thing.geometry, matrix, light, glowing)
+                )
+            } else {
+                Draw.cover(thing.transparency or 0.8)
+                Graphics.draw(thing.geometry, matrix, light, glowing)
+            }
+        }
+    }
+}
+
+/// Glints on things to take, the glow of a hallucinated cigarette and the first star.
+function drawFlashesAndStar(scene, visibleOnes, eye, drawGlow) {
+    for thing in visibleOnes {
+        if thing.highlight and not Game.lock {
+            let pulse = 0.5 + 0.5 * Math.sin(Game.time * 4 + thing.x * 3)
+            drawGlow(
+                thing.x,
+                thing.y + 0.05,
+                thing.z,
+                thing.highlight * (0.5 + pulse * 0.5),
+                [0.3 * pulse, 0.28 * pulse, 0.16 * pulse]
+            )
+        }
+    }
+    if glimpse and glimpse.id == "ember" {
+        let ember = 0.5 + 0.5 * Math.sin(glimpse.time * 2.8)
+        drawGlow(glimpse.x, glimpse.y, glimpse.z, 0.1 + ember * 0.05, [0.7 * ember, 0.2 * ember, 0.04], 1)
+    }
+    if scene.isOutdoors and State.stage == 4 {
+        let direction = STAR_DIRECTION
+        let pulse = 0.8 + 0.2 * Math.sin(Game.time * 5)
+        drawGlow(
+            eye[0] + direction[0] * 200,
+            eye[1] + direction[1] * 200,
+            eye[2] + direction[2] * 200,
+            15 * pulse,
+            [1, 0.98, 0.85],
+            1
+        )
+        drawGlow(
+            eye[0] + direction[0] * 200,
+            eye[1] + direction[1] * 200,
+            eye[2] + direction[2] * 200,
+            5,
+            [1, 1, 1],
+            1
+        )
+    }
+}
+
+/// Draws people and animals; leaves apparitions for later, because they must be transparent.
+function drawSceneCharacters(scene, whiteness, lightAt, behindBack) {
+    let apparitions = []
+    for person in scene.characters {
+        if person.condition and not person.condition() { continue }
+        if person.ghost {
+            apparitions.push(person)
+            continue
+        }
+        if behindBack(person) { continue }
+        Graphics.driftedOnes(0)
+        LampShadows.record(
+            person,
+            () => person.draw(
+                person.options.ownLamp
+                    ? person.options.ownLamp(person)
+                    : lightAt(
+                        person,
+                        person.small and not (person is Person) ? 0.1 : 1.1
+                    ).map((component) => (component * 1.15 + 0.03) * (person.options.brightness or 1)),
+                whiteness
+            )
+        )
+    }
+    return apparitions
+}
+
+/// What is the same for all things of one frame, and three helper functions: light at a thing (computed every six frames), its
+/// position and whether it can be skipped.
+function prepareThingDrawing(scene, surroundTint, lampsTint, range, frameNumber) {
+    let frameLook = {
+        scene,
+        frame: frameNumber,
+        range,
+        daylight: surroundTint,
+        lampLight: lampsTint,
+        whiteness: [1, 1, 1],
+    }
+    return {
+        frameLook,
+        lightAt: (thing, atHeight) => Draw.lightOf(thing, atHeight, frameLook),
+        thingMatrix: (thing) => Draw.placeOf(thing, scene, Game.time),
+        behindBack: (thing) => scene.isOutdoors and Draw.isBehind(thing, range),
+    }
+}
+
+/// Soft shadow patch under each character.
+function drawShadowsUnderCharacters(scene, whiteness, behindBack) {
+    if not shadowMesh {
+        shadowMesh = meshFrom(model("drawShadowsUnderCharacters")).geometry
+    }
+    Graphics.blend(1, scene.isOutdoors ? 0.3 : 0.4)
+    for person in scene.characters {
+        if person.ghost or
+            (person.condition and not person.condition()) or
+            person.visible == 0 or
+            person.options.ownLamp or
+            behindBack(person) {
+            continue
+        }
+        let isHuman = person is Person
+        if not isHuman and person.rx { continue } // a cat on a stump has no floor under it
+        let sizing =
+            isHuman
+                ? (person.pose == "sits" or person.pose == "crouches" ? 0.95 : 0.72) *
+                    (PEOPLE[person.id].stature or 1)
+                : person.blot or 0.34
+        Graphics.draw(
+            shadowMesh,
+            Matrix.multiply(
+                Matrix.multiply(
+                    Matrix.offset(
+                        person.x,
+                        person.y +
+                            0.022 +
+                            (scene.deepSnow and person.y < 1 ? Snowdrifts.depth(person.x, person.z) : 0),
+                        person.z
+                    ),
+                    Matrix.rotationY(person.yaw)
+                ),
+                Matrix.scaling(sizing, 1, isHuman ? sizing * 0.85 : sizing * 1.8)
+            ),
+            whiteness,
+            whiteness
+        )
+    }
+}
+
+/// Makes the glow meshes and returns them, the eye and a function that draws a glow or smoke always facing the viewer.
+function prepareGlows(scene, surroundings, whiteness, range) {
+    Graphics.blend(2)
+    if not squareMesh { squareMesh = buildGlowQuad("halo") }
+    if not streakMesh { streakMesh = buildGlowQuad("smoke") }
+    if not beamMesh {
+        beamMesh = meshFrom(model("prepareGlows")).geometry
+    }
+    let glowLook = { scene, range, whiteness, square: squareMesh, streak: streakMesh, beamMesh }
+    return {
+        glowLook,
+        eye: Graphics.eye,
+        drawGlow: (..glow) => Draw.glow(glowLook, surroundings, ..glow),
+    }
+}
+
+/// The whole image frame: camera, scene, things, people, shadows, glows and Tomek's hands, exactly in this order.
+function paint() {
+    let scene = Game.scene
+    pickResolution()
+    let surroundings = ambience(scene)
+    let player = Game.player
+    computeBlinkingLamps(scene, surroundings)
+    let swaying = Game.lock ? 0 : Math.sin(Game.swaying) * 0.028
+    let camera = {
+        position: [player.x, player.y + 1.22 + swaying, player.z],
+        yaw: player.yaw,
+        pitch: player.pitch,
+        fov: 1.1,
+        roll: Math.sin(Game.swaying * 0.5) * 0.004 + Arms.tiltSideways,
+    }
+    camera.position[1] -= Arms.lower
+    headPitch(player, camera)
+    if not Game.camera { Ruch.setTomekEyes(camera, player, swaying) }
+    if Game.camera {
+        let setting = cameraOnScreen(Game.camera)
+        turnCameraWithMotion(player, setting)
+        camera = {
+            position: [setting.x, setting.y, setting.z],
+            yaw: setting.yaw,
+            pitch: setting.pitch,
+            fov: setting.fov or 1.02,
+            roll: setting.roll or 0,
+        }
+        if not setting.herring {
+            player.yaw = setting.yaw
+            player.pitch = setting.pitch
+        }
+    }
+    if not Game.camera { forgetCamera() }
+    Breath.changePicture(camera, surroundings)
+    camera = DebugMenu.camera(camera)
+    Dread.image(surroundings)
+    DebugMenu.image(scene, surroundings)
+    Graphics.begin(camera, surroundings, Game.time)
+    let { surroundTint, lampsTint } = surroundings
+    let whiteness = [1, 1, 1]
+    let range = scene.isOutdoors ? surroundings.fog[1] * 1.55 : 900
+    Horizon.paint(scene, surroundTint, lampsTint, surroundings)
+    drawBackdrop(scene, whiteness)
+    drawSceneBuilding(scene, surroundTint, lampsTint, range)
+    let frameNumber = (Game.frameNumber = (Game.frameNumber or 0) + 1)
+    let {
+        frameLook,
+        lightAt,
+        thingMatrix,
+        behindBack
+    } = prepareThingDrawing(scene, surroundTint, lampsTint, range, frameNumber)
+    let visibleOnes = scene.props.filter((thing) => not thing.condition or thing.condition())
+    drawSceneThings(frameLook, visibleOnes)
+    let apparitions = drawSceneCharacters(scene, whiteness, lightAt, behindBack)
+    Graphics.driftedOnes(1)
+    if scene.tracks {
+        Tracks.paint(scene, surroundTint, lampsTint, range)
+        Graphics.blend(0)
+    }
+    drawShadowsUnderCharacters(scene, whiteness, behindBack)
+    Graphics.blend(1, 0.62)
+    if scene.glossMesh { Graphics.draw(scene.glossMesh, null, surroundTint, lampsTint) }
+    drawTransparentThings(whiteness, lightAt, thingMatrix, visibleOnes)
+    drawApparitions(whiteness, lightAt, apparitions)
+    ShadowsInDark.paint()
+    WalkerInBlizzard.paint()
+    let glows = prepareGlows(scene, surroundings, whiteness, range)
+    drawGlowingThings(whiteness, thingMatrix, visibleOnes)
+    if scene.isOutdoors { Graphics.fog(surroundings.fog[0], range) }
+    Draw.glows(glows.glowLook, surroundings, Game)
+    drawFlashesAndStar(scene, visibleOnes, glows.eye, glows.drawGlow)
+    Graphics.blend(0)
+    Graphics.nofog(0)
+    if not DebugMenu.eye { Arms.paint(scene, surroundTint, lampsTint, surroundings) }
+    // in the passage under the block it doesn't snow
+    if surroundings.snow and
+        not (
+            scene.id == "yard" and
+                Math.abs(Graphics.eye[0]) < 3 and
+                Graphics.eye[2] > 58 and
+                Graphics.eye[2] < 69
+        ) {
+        Graphics.snow(mixColors([0.8, 0.84, 0.92], [0.5, 0.54, 0.66], Game.night), surroundings.snow)
+    }
+    Graphics.end(Game.brightness * (1 - FearAttack.occluder), surroundings.colorCorrection)
+    LightPreview.paint(scene)
+}
+
+// TV screen, painted live.
+let tvCanvas = null
+let tvTime = 0
+/// Picture on the screen: off after Christmas Eve, a face from a hallucination, what the aerial caught, or a choir in the studio.
+function paintTvProgram(canvasSurface, moment) {
+    if State.stage >= 5 {
+        rectangle(canvasSurface, "#14181a")
+        disc(canvasSurface, "#262e31", 40, 36, 26, 18)
+    } else if glimpse and glimpse.id == "tv" {
+        rectangle(canvasSurface, "#16202a")
+        canvasSurface.save()
+        canvasSurface.translate(64, 70)
+        canvasSurface.scale(1.35, 1.35)
+        canvasSurface.drawImage(textureCanvases[TEXTURE_INDEX.gradientV], 26, 20, 76, 104, -38, -58, 76, 104)
+        canvasSurface.restore()
+        rectangle(canvasSurface, "rgba(20,50,90,.45)")
+    } else if Antenna.screenView(canvasSurface, moment) {
+        // picture to what is heard
+    } else {
+        rectangle(canvasSurface, "#31557a")
+        rectangle(canvasSurface, "#7a2a30", 0, 74, 128, 54)
+        for i in 0..6 {
+            let y = 62 + Math.sin(moment * 2 + i) * 2
+            disc(canvasSurface, "#d8b090", 14 + i * 20, y, 6, 8)
+            rectangle(canvasSurface, "#efe9d8", 6 + i * 20, y + 8, 17, 40)
+            disc(canvasSurface, "#2b1a14", 14 + i * 20, y + 3, 2, Math.sin(moment * 8 + i) > 0 ? 2.6 : 0.8)
+        }
+        textOnTexture(canvasSurface, "TP 1", 108, 14, 12, "#dfe8f0")
+    }
+}
+
+/// Ten times a second paints the picture on the TV and the static on it.
+function television(dt) {
+    if not Game.scene or Game.scene.id != "house" { return }
+    tvTime -= dt
+    if tvTime > 0 { return }
+    tvTime = glimpse and glimpse.id == "tv" ? 0.02 : 0.1
+    if not tvCanvas {
+        tvCanvas = document.createElement("canvas")
+        tvCanvas.width = (tvCanvas.height = TEXTURE_SIDE)
+    }
+    let canvasSurface = tvCanvas.getContext("2d", { willReadFrequently: true })
+    let moment = Game.time
+    paintTvProgram(canvasSurface, moment)
+    randomForTextures = Math.random
+    let staticAmount = State.stage >= 5 ? 0 : 900
+    for i in 0..staticAmount {
+        rectangle(
+            canvasSurface,
+            Math.random() < 0.5 ? "rgba(230,240,255,.4)" : "rgba(10,14,20,.4)",
+            (Math.random() * 128) | 0,
+            (Math.random() * 128) | 0,
+            3,
+            1
+        )
+    }
+    Graphics.replacePicture(TEXTURE_INDEX.screenView, tvCanvas, TEXTURE_SIDE)
+}
+
+let previousFrameTime = 0
+/// Night falls smoothly, and power returns with blinking.
+function changeNightAndPower(dt) {
+    Game.night += clamp(nightTarget() - Game.night, -dt * 0.15, dt * 0.15)
+    let targetPower = State.stage == 4 ? 0 : 1
+    if Game.forcedPower != none {
+        Game.electricity = Game.forcedPower
+    } else {
+        Game.electricity += clamp(targetPower - Game.electricity, -dt * 3, dt * 1.6)
+        if targetPower and Game.electricity < 0.9 and Math.random() < dt * 1.6 { Game.electricity *= 0.5 }
+    }
+}
+
+/// In the menu the camera slowly circles over the yard.
+function setMenuCamera() {
+    let angle = Game.time * 0.045
+    Game.camera = {
+        x: -1.5 + Math.sin(angle) * 5,
+        y: 2.1,
+        z: 17.5 + Math.cos(angle) * 2,
+        yaw: 0.16 + Math.sin(angle * 1.3) * 0.5,
+        pitch: 0.1,
+        fov: 1.05,
+    }
+    Game.night = 0.82
+    Game.electricity = 1
+}
+
+/// One game frame: time, power and night, motion, all incidents, image and the caption under what is looked at.
+function stairwell(timeNow) {
+    requestAnimationFrame(stairwell)
+    let dt = (Game.dt = Math.min(0.05, (timeNow - previousFrameTime) / 1000 or 0.016))
+    previousFrameTime = timeNow
+    if not Game.scene { return }
+    if not Game.paused { Game.time += dt }
+    Game.blink = Math.max(0, Game.blink - dt)
+    if Game.menu {
+        setMenuCamera()
+    } else {
+        changeNightAndPower(dt)
+        if not Game.paused {
+            movePlayer(dt)
+            Breath.step(dt)
+            story(dt)
+            hallucinations(dt)
+            Arms.step(dt)
+        }
+    }
+    Breath.watchFearBreath()
+    if not Game.paused {
+        for character in Game.scene.characters {
+            if not character.condition or
+                character.condition() {
+                character.update(dt, Game.menu ? { x: 0, y: 0, z: 99 } : Game.player)
+            }
+        }
+    }
+    if Game.ongoingAction and Game.lock { Game.ongoingAction.sinceWhen = timeNow }
+    television(dt)
+    Sound.life(dt, State.stage)
+    DebugMenu.step(dt)
+    paint()
+    Game.lookTarget = Game.lock or Game.menu or Game.paused or DebugMenu.eye ? null : findOne()
+    let caption =
+        Game.lookTarget
+            ? typeof(Game.lookTarget.label) == "function" ? Game.lookTarget.label() : Game.lookTarget.label
+            : ""
+    if caption != Game.label {
+        Game.label = caption
+        element("what").textContent = caption
+        element("hint").className = caption ? "on" : ""
+    }
+}
+
+/// Scenes stay in memory between sessions, so their initial state must be restored.
+function rewindScenes() {
+    for scene in Object.values(SceneList) {
+        scene.drivingAway = 0
+        scene.alreadyHinted = 0
+        scene.stage3Time = 0
+        scene.stage4Time = 0
+        Tracks.fromScratch(scene)
+    }
+    KidsOnHill.fromScratch()
+    if SceneList.basement.built and
+        not SceneList.basement.builder.obstacles.includes(SceneList.basement.gatewaySalt) {
+        SceneList.basement.builder.obstacles.push(SceneList.basement.gatewaySalt)
+    }
+}
+
+// ---------- menu, game end and page startup ----------
+
+/// Start from the menu: a new game from the title cards or continuation from the saved scene.
+function startGame(freshOne) {
+    Sound.init()
+    Sound.setVol(Settings.volume)
+    element("menu").className = ""
+    element("hud").className = "on"
+    Game.camera = null
+    Game.lock = 0
+    Game.menu = false
+    if forTouch { element("touch").className = "on" }
+    blockIt()
+    (
+        task () => {
+            if freshOne {
+                State = freshState()
+                rewindScenes()
+                Game.brightness = 0
+                Sound.playSound("carol")
+                Game.intro = true
+                wait for Actions.start()
+                Game.intro = false
+                wait for goToScene("house", "start")
+                if State.stage == 0 {
+                    subtitle(
+                        forTouch ? Texts.gameLoop.firstHint.touch : Texts.gameLoop.firstHint.keyboard,
+                        14
+                    )
+                }
+            } else {
+                if State.stage == 4 { delete State.flags.firstStar }
+                Game.brightness = 0
+                let whereFrom =
+                    {
+                        house: State.stage == 6 ? "night" : "door",
+                        stairwell: "house",
+                        yard: State.stage == 5.5 and State.flags.afterPasterka ? "church" : "stairwell",
+                    }[State.scene]
+                wait for goToScene(has(SceneList, State.scene) ? State.scene : "house", whereFrom or "door")
+                if whereFrom == "church" {
+                    let yard = SceneList.yard
+                    Pasterka.tracks = [[16, 112.6], [16, 112]]
+                    Object.assign(yard.dadP, { x: 15.4, z: 113 })
+                    Object.assign(yard.mumP, { x: 16.7, z: 113.1 })
+                }
+            }
+            refreshSheet(true)
+        }
+    )().catch(console.error)
+}
+/// After quitting to the menu waitFor() and say() from that game never end, so nothing after them cleans up by itself.
+/// Every new overlay and every „busy” flag from a scene file must get here.
+function clearAway() {
+    for overlayId in [
+        "vertical",
+        "pit",
+        "palm",
+        "glassPane",
+        "cabinetPanel",
+        "pipePanel",
+        "album",
+        "peephole",
+        "dial",
+        "droop",
+        "ripples",
+        "shadows",
+        "binoculars",
+        "filmStrip",
+        "titleCard"
+    ] {
+        let overlay = element(overlayId)
+        if overlay { overlay.className = "" }
+    }
+    document.body.classList.remove("peephole", "final")
+    // a cut-off scene won't by itself undo that someone bent over, stretched out hands or stopped looking at Tomek
+    for scene in Object.values(SceneList) {
+        for person in scene.characters { Object.assign(person, person.normalStance) }
+    }
+    if SceneList.yard.putSledAwayFromHill { SceneList.yard.putSledAwayFromHill() }
+    Object.assign(SceneList.house, {
+        dinner: 0,
+        laidTable: 0,
+        figurineOnTable: 0,
+        slipperInHallway: 0,
+        carpSpeaks: 0,
+    })
+    Actions.glasses(1)
+    Game.viewFromWindow = 0
+    GlassViews.isDigging = (GlassViews.isAtEye = 0)
+    FilmCamera.atEye = 0
+    Glazing.isBreathing = 0
+    BoilerRoom.opening = 0
+    Projector.shines = 0
+    Projector.picture = null
+    Breath.isHeld = (Breath.isAutomatic = 0)
+    RadioHam.beside = (RadioHam.isValveOpening = (RadioHam.isSupperOn = 0))
+    Clinic.readsWithRightEye = 0
+    Dial.lasts = (
+        GrandpaRadio.inProgress = (
+            ShadowTheatre.ongoingInPlaythrough = (Binoculars.lasts = (TapeRecorder.ongoingInPlaythrough = -1))
+        )
+    )
+    TapeRecorder.recording = null
+    if TapeRecorder.cassette { TapeRecorder.ejectCassette(TapeRecorder.cassette) }
+    if Binoculars.openView { Binoculars.closeIt(Binoculars.openView) }
+    if ShadowTheatre.show { ShadowTheatre.closeShow(ShadowTheatre.show) }
+    Game.ongoingAction = null
+    ColoniaC.notifyDeparture = (ColoniaC.ongoingArrival = null)
+    ColoniaC.passengerTrain.stage = 0
+    if Dangle.detachControls { Dangle.detachControls() }
+    Dangle.currentOne = null
+    Dangle.busyPlaythrough = -1
+    Dangle.dizziness = (Dangle.isManLooking = (Dangle.isManCapless = (Dangle.wereThereIcicles = 0)))
+    Procession.moment = none
+    Director.abandon(0)
+    Director.phase = "spokoj"
+    Director.lastScene = (Neighbors.scene = null)
+    Traders.coatOpening = 0
+    WalczakBlock.stepsBehind.lasts = 0
+    Weather.incidents.thunder = null
+    Weather.flash = 0
+    SceneList.highRise.lampBrightness = 1
+    if Traders.stall { Traders.stall.manInLeather.turnWhileShowing = none }
+    ColoniaBMorning.shadowTarget = null
+    if ColoniaBMorning.cinemaViewer {
+        ColoniaBMorning.cinemaViewer.visible = (ColoniaBMorning.framesUnderSun.visible = 0)
+    }
+    if SceneList.house.handAfterWaking { SceneList.house.handAfterWaking.visible = 0 }
+    window.Sneaking.cleanUpVignette()
+    Shots.lastOneEnd = -99
+    FlatWindows.recentWindows.length = 0
+    for sceneId in Object.keys(SceneList ?? {}) {
+        let lift = SceneList[sceneId].lift
+        if lift { lift.dolly = 0 }
+        if SceneList[sceneId].lightUp == 1 { SceneList[sceneId].lightUp = 0 }
+    }
+    Object.assign(TomekMap, {
+        isClearing: 0,
+        readySheets: {},
+        sceneOnMap: "yard",
+        x: 0,
+        z: 2,
+        tomekHeading: 0,
+    })
+}
+/// Interrupts everything going on and shows the menu against the yard.
+function toMenu() {
+    Game.playthroughNo += 1
+    Game.withoutSaving = (Game.intro = false)
+    clearAway()
+    Dread.clearAll()
+    Dread.scene = null
+    Race.abort()
+    SledRun.abort()
+    Game.inBathroom = 0
+    Game.forcedPower = none
+    Game.choice = null
+    letter("")
+    let house = SceneList.house
+    let dryingRoom = SceneList.dryingRoom
+    house.showDad = false
+    if house.mum2 { Object.assign(house.mum2, { x: 2.75, z: 3.98, yaw: 0, home: 0, pose: "standing" }) }
+    if dryingRoom.saucer { Object.assign(dryingRoom.saucer, { x: 6.6, z: 5.4 }) }
+    Game.menu = true
+    Game.lock = 0
+    Game.paused = false
+    nextLine = null
+    for panelId in [
+        "pause",
+        "hud",
+        "end",
+        "dialog",
+        "touch",
+        "paperNote",
+        "letterSheet",
+        "intercom",
+        "caption",
+        "badge"
+    ] {
+        element(panelId).className = ""
+    }
+    if document.exitPointerLock { document.exitPointerLock() }
+    Game.scene = SceneList.yard.build()
+    SceneList.yard.wolga.visible = false
+    SceneList.yard.drivingAway = 0
+    Game.brightness = 1
+    Sound.scene("yard")
+    Sound.playSound("carol")
+    element("menu").className = "on"
+    element("loadGame").style.display = loadGame() ? "" : "none"
+    SleighRide.abort()
+    if Shots.z { Shots.clearAway(Shots.z) }
+}
+/// Summary lines on the end screen.
+function printSummary(flags) {
+    for [title, result] in [
+        [Texts.gameLoop.tally.bottleCaps, "${State.bottleCaps.length} z ${CAP_COUNT}"],
+        [
+            Texts.gameLoop.tally.whatHour,
+            flags.toldTheTime ? Texts.gameLoop.tally.quarterToFive : Texts.gameLoop.tally.iDidntSay
+        ],
+        [
+            Texts.gameLoop.tally.popularBrand,
+            flags.cigarettesForGrandpa ? Texts.gameLoop.tally.oneShort : Texts.gameLoop.tally.stayedInPocket
+        ],
+        [
+            Texts.gameLoop.tally.mrMietek,
+            flags.invitedMietek ? Texts.gameLoop.tally.invited : Texts.gameLoop.tally.wentToHisRoom
+        ],
+        [
+            Texts.gameLoop.tally.grandpaErrands,
+            flags.hasGrandpaNotebook ? "${Notebook.count()} z 5" : Texts.gameLoop.tally.notebookInDrawer
+        ],
+        [Texts.gameLoop.tally.chainLetter, Texts.gameLoop.tally.chainLetterFate[flags.chainFate or 0]],
+        [
+            Texts.gameLoop.tally.bestSledRun,
+            flags.rideRecord
+                ? "${String(flags.rideRecord).replace(".", ",")} s"
+                : Texts.gameLoop.tally.watchStopped
+        ],
+        [Texts.gameLoop.tally.fearsNotebook, Fears.tally()],
+        [
+            Texts.gameLoop.tally.presentForMum,
+            flags.figurineForMum ? Texts.gameLoop.tally.shepherdess : Texts.gameLoop.tally.greetingCard
+        ]
+    ] {
+        let row = document.createElement("div")
+        let nameField = document.createElement("dt")
+        let resultField = document.createElement("dd")
+        nameField.textContent = title
+        resultField.textContent = result
+        row.append(nameField, resultField)
+        element("tally").append(row)
+    }
+}
+
+/// End screen with the summary; the save disappears, because this Christmas Eve is over.
+function endCredits() {
+    Game.menu = true
+    Game.scene = SceneList.yard.build()
+    SceneList.yard.wolga.visible = false
+    if document.exitPointerLock { document.exitPointerLock() }
+    element("hud").className = ""
+    element("touch").className = ""
+    Game.brightness = 1
+    let flags = State.flags
+    element("tally").innerHTML = ""
+    printSummary(flags)
+    element("end").className = "on"
+    if Game.withoutSaving { return }
+    try {
+        localStorage.removeItem(SAVE_KEY)
+    } catch {
+        // without browser storage there is nothing to delete
+    }
+}
+
+/// Only in the page preview: when the code is swapped, the save passes to the new version.
+function keepGameOnCodeSwap() {
+    let codeSwap = window.claude and window.claude.hot
+    if codeSwap and codeSwap.snapshot {
+        codeSwap.snapshot(() => Game.menu ? {} : { S: { ..State, scene: Game.scene.id } })
+        if codeSwap.data and codeSwap.data.S {
+            try {
+                localStorage.setItem(SAVE_KEY, JSON.stringify(codeSwap.data.S))
+            } catch {
+                // without browser storage the game will start anew
+            }
+            element("loadGame").style.display = ""
+        }
+    }
+}
+
+/// Opens or closes the settings window in the menu; it is the pause window, only with another title and button.
+function menuOptions(openOnes) {
+    if openOnes {
+        Sound.init() // so one hears what the volume slider does
+        Sound.setVol(Settings.volume)
+    }
+    element("pause").className = openOnes ? "on fromMenu" : ""
+    element(openOnes ? "closeOptions" : "menuOptions").focus()
+}
+/// Buttons of the menu, pause and end screen.
+function attachMenuButtons() {
+    element("newGame").onclick = () => startGame(true)
+    element("loadGame").onclick = () => {
+        let saved = loadGame()
+        if saved {
+            State = Object.assign(freshState(), saved)
+            startGame(false)
+        }
+    }
+    element("menuOptions").onclick = () => menuOptions(true)
+    element("closeOptions").onclick = () => menuOptions(false)
+    element("stillMore").onclick = toMenu
+    element("resume").onclick = () => paused(false)
+    element("toMenu").onclick = () => {
+        save()
+        toMenu()
+    }
+    element("pauseButton").onclick = () => paused(true)
+}
+
+/// Sliders and settings fields: the same window opens in the menu („Opcje”) and in pause.
+function attachSettings() {
+    // sliders on the page have the same ids as the settings
+    for setting in ["volume", "sensitivity"] {
+        let zipper = element(setting)
+        zipper.value = Settings[setting]
+        zipper.oninput = () => {
+            Settings[setting] = +zipper.value
+            if setting == "volume" { Sound.setVol(Settings.volume) }
+            saveSettings()
+        }
+    }
+    // select lists: without a saved setting „2” applies, i.e. full
+    for [setting, listIds] in [["dread", "dreadChoice"], ["shadows", "shadowChoice"]] {
+        let listing = element(listIds)
+        listing.value = Settings[setting] == none ? "2" : String(Settings[setting])
+        listing.onchange = () => {
+            Settings[setting] = +listing.value
+            saveSettings()
+        }
+    }
+    let cellArea = element("autoAdvance")
+    cellArea.checked = not not Settings.autoAdvance
+    cellArea.onchange = () => {
+        Settings.autoAdvance = cellArea.checked
+        saveSettings()
+    }
+}
+
+/// Buttons on the phone screen: action, note, holding breath, torch and snowball.
+function attachTouchButtons() {
+    element("touchAction").ontouchstart = (incident) => {
+        incident.preventDefault()
+        if not continueByTouch() { action() }
+    }
+    element("touchSheet").ontouchstart = (incident) => {
+        incident.preventDefault()
+        element("paperNote").classList.toggle("on")
+    }
+    element("touchBreath").ontouchstart = (incident) => {
+        incident.preventDefault()
+        Breath.holdBack(1)
+    }
+    element("touchBreath").ontouchend = (
+        element("touchBreath").ontouchcancel = (incident) => {
+            incident.preventDefault()
+            Breath.holdBack(0)
+        }
+    )
+    element("touchTorch").ontouchstart = (incident) => {
+        incident.preventDefault()
+        torch()
+    }
+    element("touchSnowball").ontouchstart = (incident) => {
+        incident.preventDefault()
+        Arms.snowball()
+    }
+}
+
+/// Page startup: paints textures, builds the yard, hooks up buttons and starts the game loop.
+task launchGame() {
+    let progressBar = element("loadingBar")
+    try {
+        if not Graphics.init(gameCanvas) {
+            throw Error("brak WebGL2")
+        }
+    } catch failure {
+        console.error(failure)
+        element("loading").textContent = Texts.gameLoop.mistakes.no3dGraphics
+        return
+    }
+    wait for paintAll((progress) => {
+        progressBar.style.width = progress * 85 + "%"
+    })
+    Graphics.textures(textureCanvases, TEXTURE_SIDE)
+    wait 0.02
+    SceneList.yard.build()
+    progressBar.style.width = "100%"
+    wait 0.05
+    element("loading").style.display = "none"
+    toMenu()
+    attachMenuButtons()
+    attachSettings()
+    attachTouchButtons()
+    DebugMenu.plugIn()
+    requestAnimationFrame(stairwell)
+    keepGameOnCodeSwap()
+}

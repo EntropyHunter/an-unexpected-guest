@@ -1,0 +1,514 @@
+// The flat of Mr Augustyn, the radio ham (scene radioHam): walls, the view of Colonia B, a room furnished like a cabin,
+// hallway and kitchen. The parts are in the RadioHam object.
+// Plan in the same coordinates as the stairwell: the hallway behind the wall x −1; the kitchen with a window onto the yard (this window can be seen
+// from below), the room with a window to the north, onto Colonia B.
+
+/// Walls, floors, panelling and windows of the three rooms.
+RadioHam.wallList = (scene, geometry) => {}
+
+/// Behind the glass: Colonia B shrunk and moved closer. In the eighth row one window with a candle, that's Mrs Stefania.
+RadioHam.view = (scene, geometry) => {
+    let glowing = { glowing: 1, pieceSide: 9 }
+    let fromView = -9.2
+    let rng = randomDraw(1973)
+    geometry.quad(
+        [-14, -6, fromView - 0.3],
+        [6, -6, fromView - 0.3],
+        [6, 9, fromView - 0.3],
+        [-14, 9, fromView - 0.3],
+        "whiteness",
+        {
+            ..glowing,
+            color: [0.035, 0.045, 0.085],
+        }
+    )
+    geometry.quad(
+        [-14, -6, fromView - 0.05],
+        [6, -6, fromView - 0.05],
+        [6, 0.62, fromView - 0.05],
+        [-14, 0.62, fromView - 0.05],
+        "whiteness",
+        {
+            ..glowing,
+            color: [0.07, 0.085, 0.13],
+        }
+    )
+    for [x0, x1, y1, columns, rows] in [
+        [-7.6, -5.5, 1.36, 14, 5],
+        [-5.15, -2.5, 2.08, 24, 11],
+        [-2.2, 0.2, 1.36, 16, 5]
+    ] {
+        geometry.quad(
+            [x0, 0.58, fromView],
+            [x1, 0.58, fromView],
+            [x1, y1, fromView],
+            [x0, y1, fromView],
+            "whiteness",
+            {
+                ..glowing,
+                color: [0.055, 0.062, 0.095],
+            }
+        )
+        let width = (x1 - x0) / columns
+        let height = (y1 - 0.64) / rows
+        for i in 0..columns {
+            for j in 0..rows {
+                if (rows == 11 and j == 7 and i == 11) or rng() > 0.4 { continue }
+                let x = x0 + i * width + width * 0.22
+                let y = 0.62 + j * height + height * 0.25
+                let lightKind = rng()
+                geometry.quad(
+                    [x, y, fromView + 0.02],
+                    [x + width * 0.56, y, fromView + 0.02],
+                    [x + width * 0.56, y + height * 0.5, fromView + 0.02],
+                    [x, y + height * 0.5, fromView + 0.02],
+                    "whiteness",
+                    {
+                        ..glowing,
+                        color:
+                            lightKind < 0.2
+                                ? [0.32, 0.45, 0.75]
+                                : lightKind < 0.8
+                                    ? [0.85, 0.6, 0.28]
+                                    : [0.8, 0.74, 0.5],
+                    }
+                )
+            }
+        }
+    }
+    // lamps along the tracks
+    for i in 0..9 {
+        let x = -8 + i * 1.05
+        geometry.quad(
+            [x, 0.5, fromView + 0.03],
+            [x + 0.03, 0.5, fromView + 0.03],
+            [x + 0.03, 0.53, fromView + 0.03],
+            [x, 0.53, fromView + 0.03],
+            "whiteness",
+            {
+                ..glowing,
+                color: [1.2, 0.7, 0.3],
+            }
+        )
+    }
+    let paneX = -5.15 + (11.5 * 2.65) / 24
+    let paneY = 0.62 + (7.5 * (2.08 - 0.64)) / 11
+    scene.windowPane = [paneX, paneY, fromView + 0.03]
+    scene.propItem(model(
+        "view"
+    ), { x: paneX, y: paneY, z: fromView + 0.035, condition: () => RadioHam.okS >= 0 })
+    scene.halo(paneX, paneY, fromView + 0.1, 0.62, [0.8, 0.8, 0.66], () => RadioHam.okS > 0, 1)
+    scene.halo(paneX, paneY, fromView + 0.1, 0.16, [0.4, 0.26, 0.1], () => RadioHam.okS == 0, 1)
+}
+/// A framed picture on the wall; the side it faces is pz, px, nz or nx.
+RadioHam.hangPicture = (geometry, x, y, z, width, height, whichSide, texture, options = {}) => {}
+
+/// An armchair from which you reach the pipe with your fingers, and a sconce from a cabin.
+function placeArmchairByPipe(scene) {
+    scene.halo(-1.27, 1.86, -0.9, 0.7, [0.42, 0.28, 0.12], () => 1)
+}
+
+/// A shelf with books and a little lamp over the bunk.
+function hangShelfOverBunk(scene) {
+    scene.halo(-6.05, 1.6, -3.65, 0.45, [0.4, 0.27, 0.12], () => 1)
+}
+
+/// A lamp with a shutter for blinking at Colonia B, a cactus and curtains.
+function furnishSillWithSignalLamp(scene) {
+    scene.propItem(model("furnishSillWithSignalLamp"), {
+        x: -3.35,
+        y: 0.98,
+        z: -5.052,
+        condition: () => not not RadioHam.sw,
+    })
+    scene.halo(-3.35, 0.99, -5.1, 1.5, [0.7, 0.72, 0.66], () => not not RadioHam.sw, 1)
+    scene.spot("lampaZZaluzja", null)
+    scene.spot("windowPane", null)
+}
+
+/// The red valve wheel that turns in the game, and the bleed valve with a mug put under it.
+function addAugustynValve(scene, geometry, isWarm, pipeX) {
+    scene.valve = scene.propItem(model("addAugustynValve"), {
+        x: pipeX - 0.075,
+        y: 0.66,
+        z: -1.57,
+        refresh: (valve) => {
+            valve.rx = RadioHam.angle
+        },
+    })
+    scene.addInteraction(
+        pipeX - 0.06,
+        0.72,
+        -1.58,
+        () => isWarm() ? Texts.radioHam.room.valve : Texts.radioHam.room.openTheValve,
+        () => RadioHam.valve(scene),
+        { range: 1.7, priority: 1, condition: () => not not State.flags.metAugustyn and not isWarm() }
+    )
+    scene.spot("radiator", null, {
+        x: pipeX - 0.06,
+        values: () => ({ isC: not not isWarm() }),
+        condition: () => not State.flags.metAugustyn or isWarm(),
+    })
+}
+
+/// Dressing ship: signal flags on a string, since the holidays.
+function hangSignalFlags(scene) {
+    {
+        let flagCount = 17
+        for let i = 0; i <= flagCount; i += 1 {}
+    }
+    scene.spot("flagiSygnalowe", null)
+}
+
+/// A clock with moving hands, a barometer, a ship photo, an alphabet cheat sheet, a certificate and a lifebuoy.
+function hangDialAndLifebuoy(scene, geometry) {
+    let addHand = (length, width, isMinuteHand) => scene.propItem(
+        (geometry) => geometry.quad(
+            [-width, -0.02, 0],
+            [width, -0.02, 0],
+            [width * 0.4, length, 0],
+            [-width * 0.4, length, 0],
+            "whiteness",
+            {
+                pieceSide: 9,
+                color: [0.06, 0.06, 0.07],
+            }
+        ),
+        {
+            x: -1.2 - isMinuteHand * 0.002,
+            y: 1.66,
+            z: -2.2,
+            ry: -PI / 2,
+            refresh: (clockHand) => {
+                let minute = 15.6 + ((Game.time / 60) % 3)
+                clockHand.rz =
+                    isMinuteHand
+                        ? (-minute / 60) * FULL_TURN
+                        : (-(State.stage < 2 ? 3 : 5) / 12) * FULL_TURN - 0.13
+            },
+        }
+    )
+    addHand(0.075, 0.008, 0)
+    addHand(0.115, 0.006, 1)
+    scene.spot("zegarZKolorowymiKawalkami", null)
+    scene.spot("barometr", null)
+    scene.spot("zdjecieStatku", null)
+    scene.spot("sciagaZAlfabetem", null)
+    scene.spot("certificate", null)
+    scene.spot("koloRatunkowe", null)
+}
+
+/// A wire tree on an equipment crate; the lamps blink in groups by colour, the green ones stay lit.
+function placeTreeOfLights(scene, geometry) {
+    let xmasTreeX = -1.62
+    let xmasTreeZ = -4.5
+    let lightsByColor = [[], [], [], []]
+    for floorNo in 0..6 {
+        let y = 0.62 + floorNo * 0.15
+        let radius = 0.27 - floorNo * 0.043
+        let lightCount = 7 - floorNo
+        for i in 0..lightCount {
+            let angle = (i / lightCount) * FULL_TURN + floorNo * 0.7
+            lightsByColor[(i + floorNo) % 4].push([
+                Math.cos(angle) * radius,
+                y - 0.02,
+                Math.sin(angle) * radius
+            ])
+        }
+    }
+    lightsByColor.forEach((fairyLights, i) => {
+        let tint = [[0.35, 1.5, 0.5], [1.6, 0.3, 0.16], [1.5, 1, 0.3], [0.4, 0.7, 1.6]][i]
+        scene.propItem(
+            (geometry) => {
+                for [x, y, z] in fairyLights {
+                    geometry.at(
+                        x,
+                        y,
+                        z,
+                        0,
+                        (geometry) => geometry.lathe(
+                            [
+                                { y: -0.022, radius: 0.004 },
+                                { y: -0.012, radius: 0.014 },
+                                { y: 0.008, radius: 0.014 },
+                                { y: 0.014, radius: 0.006 }
+                            ],
+                            6,
+                            "lamp",
+                            { glowing: 1, color: tint, lid: true }
+                        )
+                    )
+                }
+            },
+            {
+                x: xmasTreeX,
+                y: 0,
+                z: xmasTreeZ,
+                glowing: () => {
+                    let brightness = i == 0 or (Math.floor(Game.time * 0.7) % 3) + 1 == i ? 1 : 0.22
+                    return [brightness, brightness, brightness]
+                },
+            }
+        )
+    })
+    scene.halo(xmasTreeX, 0.95, xmasTreeZ, 1, [0.08, 0.12, 0.06], () => 1)
+    scene.spot("choinkaZLampek", null, { x: xmasTreeX, z: xmasTreeZ + 0.1 })
+}
+
+/// A ship's bell that can be struck.
+function hangShipBell(scene) {
+    scene.bell = scene.propItem(model("hangShipBell"), {
+        x: -3.08,
+        y: 2.0,
+        z: -0.58,
+        refresh: (bell, moment) => {
+            bell.swing = (bell.swing or 0) * 0.985
+            bell.rx = Math.sin(moment * 7) * bell.swing
+        },
+    })
+    scene.addInteraction(
+        -3.08,
+        1.72,
+        -0.6,
+        Texts.radioHam.room.shipBell,
+        task () => {
+            scene.bell.swing = 0.35
+            if Sound.on {
+                for lag in [0, 0.42] {
+                    SoundPlayer.playSound("dzwonek_oltarz", {
+                        moment: Sound.context.currentTime + lag,
+                        volume: 0.7,
+                        tempo: 0.52,
+                    })
+                }
+            }
+            wait for say(
+                "",
+                Texts.radioHam.room.bellInTurn[(
+                    scene.bellTimes = ((scene.bellTimes == none ? -1 : scene.bellTimes) + 1) % 3
+                )]
+            )
+        },
+        { range: 1.6 }
+    )
+}
+
+/// A map of the Atlantic, and under it on a shelf a sextant, a ship in a bottle and a shell.
+function layOutSeaKeepsakes(scene) {
+    scene.spot("mapaMorska", null)
+    scene.spot("sekstans", null)
+    scene.spot("statekWButelce", null)
+    scene.spot("toiletBowl", null)
+}
+
+/// The radio: a case, a green scale, three knobs and a needle that wanders along the scale; the radio stands at depth radioZ.
+function placeRadioWithScale(scene, geometry, black, westWall, radioZ) {
+    scene.propItem(model("placeRadioWithScale"), {
+        x: westWall + 0.409,
+        y: 1.045,
+        z: radioZ,
+        ry: PI / 2,
+        refresh: (clockHand, moment) => {
+            clockHand.z = radioZ + Math.sin(moment * 0.13) * 0.28 + Math.sin(moment * 0.7) * 0.015
+        },
+    })
+}
+
+/// A desk with a radio with a green scale, a telegraph key, headphones and a log; the radio stands at depth radioZ.
+function placeRadioStation(scene, geometry, brass, black, westWall, radioZ) {
+    placeRadioWithScale(scene, geometry, black, westWall, radioZ)
+    scene.halo(westWall + 0.46, 1.13, radioZ, 0.95, [0.05, 0.2, 0.09], () => 1)
+    scene.spot("radioZZielonaSkala", null, { x: westWall + 0.42, z: radioZ })
+    scene.spot("telegraphKey", null, { x: westWall + 0.5 })
+    scene.spot("dziennikRadiowy", null, { x: westWall + 0.52 })
+    scene.spot("dziennikRadiowy2", null, { x: westWall + 0.52 })
+}
+
+/// A table set for two, with opłatek and a candle.
+function setTableForTwo(scene, geometry, isWarm) {
+    let tableX = -3.4
+    let tableZ = -2.08
+    scene.table = [tableX, tableZ]
+    let candleLampIndex = scene.addFlickeringLamp(
+        tableX,
+        1.2,
+        tableZ,
+        [1, 0.66, 0.34],
+        3.4,
+        1.7,
+        BLINK_PERIOD.flame(1)
+    )
+    scene.halo(tableX, 0.94, tableZ, 0.42, [0.5, 0.3, 0.1], () => 1)
+    scene.halos[scene.halos.length - 1].lampIndex = candleLampIndex
+    scene.spot("stolNaDwieOsoby", null, { x: tableX, z: tableZ - 0.1 })
+    scene.addInteraction(
+        tableX,
+        0.75,
+        tableZ + 0.7,
+        Texts.radioHam.room.sitAtTable,
+        () => RadioHam.sitsDown(scene),
+        {
+            range: 1.7,
+            priority: 1,
+            condition: () => isWarm() and not State.flags.radioCompleted,
+        }
+    )
+}
+
+/// The radio ham's room furnished like a cabin: a pipe with a valve, a table for two, the radio station, keepsakes, a bunk and a tree of
+/// indicator lamps.
+RadioHam.room = (scene, geometry, place) => {
+    let isWarm = () => not not State.flags.turnedOnHeating
+    let pipeX = -1.2
+    let brass = { color: [1.15, 0.88, 0.42] }
+    let black = { color: [0.12, 0.12, 0.13] }
+    isLying(geometry, -4.7, -3.2, -2.2, -0.9, 0.008, "carpet", { repeats: [1, 1], color: [0.7, 0.72, 0.9] })
+    addAugustynValve(scene, geometry, isWarm, pipeX, brass)
+    placeArmchairByPipe(scene, geometry, brass)
+    setTableForTwo(scene, geometry, isWarm, brass)
+    let westWall = -6.14
+    let radioZ = -2.1
+    placeRadioStation(scene, geometry, brass, black, westWall, radioZ)
+    layOutSeaKeepsakes(scene, geometry, brass, black)
+    hangShipBell(scene, geometry, brass)
+    hangDialAndLifebuoy(scene, geometry, brass)
+    // bunk
+    geometry.box(westWall, 0.1, -5.03, westWall + 0.8, 0.42, -3.12, "gloss", { meters: 1, collision: 1 })
+    geometry.box(
+        westWall + 0.03,
+        0.42,
+        -5.0,
+        westWall + 0.77,
+        0.52,
+        -3.15,
+        "blanket",
+        {
+            meters: 1,
+            color: [0.45, 0.55, 0.85],
+        }
+    )
+    geometry.box(westWall + 0.1, 0.52, -4.96, westWall + 0.7, 0.62, -4.62, "poduszka", { meters: 0.8 })
+    geometry.box(westWall + 0.76, 0.42, -4.9, westWall + 0.8, 0.64, -3.4, "gloss", { meters: 1 })
+    scene.spot("polkaNadKoja", null)
+    scene.spot("koja", null, { x: westWall + 0.45 })
+    placeTreeOfLights(scene, geometry, brass)
+    furnishSillWithSignalLamp(scene, geometry, place, brass)
+    hangSignalFlags(scene, geometry)
+    hangShelfOverBunk(scene, geometry)
+}
+/// A cooker, cupboards, sink, fridge, pans and a cloth.
+function placeAugustynKitchen(scene) {
+    scene.spot("fridge", null)
+    scene.spot("patelnie", null)
+}
+
+/// Hallway: a coat with a cap, a shelf readied for the phone, the application and a porthole mirror.
+function furnishAugustynHallway(scene) {
+    scene.addInteraction(
+        -1.2,
+        1.1,
+        0.85,
+        Texts.radioHam.hallway.toStairwell,
+        () => goToScene("stairwellH", "topPart", "door"),
+        { range: 1.6 }
+    )
+    scene.propItem(model("furnishAugustynHallway"), { x: -1.47, y: 1.725, z: -0.2, ry: 0.2 })
+    scene.spot("plaszczICzapka", null)
+    scene.spot("miejsceNaTelefon", null)
+    scene.spot("podanieOTelefon", null)
+    scene.spot("lustroZBulaja", null)
+}
+
+/// A kitchen with a window visible from the yard.
+function furnishAugustynKitchen(scene, geometry) {
+    scene.halo(-1.7, 2.02, 3.7, 0.5, [0.4, 0.28, 0.12], () => 1)
+    placeAugustynKitchen(scene, geometry)
+    scene.spot("pot", null)
+    scene.spot("kettle", null)
+    scene.spot("grzybyNaSznurku", null)
+    scene.spot("oknoNaPodworko", null)
+    scene.spot("kitchenTable", null)
+    scene.spot("cupboard", null)
+    scene.spot("calendar", null)
+}
+
+/// Mr Augustyn's kitchen and hallway.
+RadioHam.hallwayAndKitchen = (scene, geometry, place) => {
+    furnishAugustynHallway(scene, geometry, place)
+    furnishAugustynKitchen(scene, geometry, place)
+}
+/// Mr Augustyn's flat: solids, light and the host himself, who walks between the pipe, the table and the window.
+scene("radioHam", (scene, geometry) => {
+    geometry.fineness = 0.9
+    scene.beams = 0
+    scene.tint = [1.13, 1.05, 0.93]
+    setGloom(scene, 0.42, [6, 24], [0.012, 0.012, 0.012], [0.45, 1.45])
+    let place = placer(geometry)
+    RadioHam.view(scene, geometry)
+    RadioHam.room(scene, geometry, place)
+    RadioHam.hallwayAndKitchen(scene, geometry, place)
+    let augustyn = (
+        scene.augustyn = scene.person("mrAugustyn", { action: () => RadioHam.isChattering(scene) })
+    )
+    let previousRefresh = augustyn.update.bind(augustyn)
+    let interaction = scene.items[scene.items.length - 1]
+    letFollow(interaction, augustyn, 0.95)
+    // Mr Augustyn's three spots: by the pipe with his fingers on it, at the table and at the window with the lamp.
+    scene.setState = (spot) => {
+        augustyn.where = spot
+        augustyn.legsPair = none
+        if spot == "pipe" {
+            Object.assign(augustyn, {
+                x: -1.86,
+                z: -1.42,
+                yaw: PI / 2,
+                home: PI / 2,
+                pose: "sits",
+                armPair: [[-1.42, -0.22, 0.06], [-0.5, -0.8, -0.1]],
+                tiltIt: 0.1,
+            })
+        }
+        if spot == "table" {
+            Object.assign(augustyn, {
+                x: scene.table[0],
+                z: scene.table[1] - 0.72,
+                yaw: 0,
+                home: 0,
+                pose: "sits",
+                armPair: [[-0.95, -0.55, 0.12], [-1.0, -0.5, -0.12]],
+                tiltIt: 0.1,
+            })
+        }
+        if spot == "windowPane" {
+            Object.assign(augustyn, {
+                x: -3.72,
+                z: -4.5,
+                yaw: PI,
+                home: PI,
+                pose: "standing",
+                armPair: [[-1.0, -0.6, -0.3], [-0.1, -0.2, -0.1]],
+                tiltIt: 0.06,
+            })
+        }
+    }
+    augustyn.update = (dt, player) => {
+        previousRefresh(dt, player)
+        if augustyn.where == "pipe" and augustyn.armPair {
+            augustyn.armPair[0][1] =
+                -0.22 +
+                (
+                    augustyn.talk > 0
+                        ? 0
+                        : Math.max(0, Math.sin(Game.time * 2.3)) * Math.max(0, Math.sin(Game.time * 9)) * 0.12
+                )
+        }
+    }
+    scene.setState("pipe")
+    scene.sceneStep = () => {
+        if Game.lock { return }
+        let spot = State.flags.radioCompleted ? "table" : "pipe"
+        if augustyn.where != spot { scene.setState(spot) }
+    }
+    WalczakBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+})

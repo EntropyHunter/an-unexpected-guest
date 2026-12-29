@@ -1,0 +1,650 @@
+// The stairwell in block H: the same layout as in block 14, only five storeys and ordinary windows on the landings (from
+// the yard, as on the facade). In order: walls and stairs, riser, lights, frost, doors, tenants' things and the tenants themselves.
+// The parts go into the RadioHam object, and interiors/radioHam.krew assembles the scene from them. Almost everything has two states, before
+// and after State.flags.turnedOnHeating. Dimensions: platformEdge and landingEdge are the start and end of the flight (z),
+// paneWall is the landing wall.
+
+/// Walls, ceilings and stairs of the whole stairwell. Storey k starts at height storeyHeight(k), the landing 1,4 m
+/// higher, and the lobby lies below the ground floor.
+RadioHam.walls = (scene, geometry) => {}
+/// The pipe by the left door, from the ground floor to the roof, around which the whole story revolves: supply and return, sleeves
+/// in the ceilings, remains of lagging and paint knocked off at teaspoon height, because someone tapped here for years.
+RadioHam.vertical = (scene, geometry) => {
+    let x = RadioHam.pipeX
+    let z = RadioHam.pipeZ
+    let paint = { color: [0.74, 0.78, 0.74], sides: 7 }
+    geometry.tube([x, 0, z], [x, RadioHam.Y(4) + 2.4, z], 0.03, "whiteness", paint)
+    geometry.tube(
+        [x + 0.12, 0, z - 0.02],
+        [x + 0.12, RadioHam.Y(4) + 2.4, z - 0.02],
+        0.024,
+        "whiteness",
+        paint
+    )
+    for let floorNo = 0; floorNo <= 4; floorNo += 1 {
+        let y = RadioHam.Y(floorNo)
+        for [offset, radius] in [[0, 0.05], [0.12, 0.042]] {
+            cylinder(
+                geometry,
+                [x + offset, y, z - (offset ? 0.02 : 0)],
+                [x + offset, y + 0.05, z - (offset ? 0.02 : 0)],
+                radius,
+                "whiteness",
+                {
+                    color: [0.5, 0.55, 0.52],
+                    sides: 8,
+                }
+            )
+        }
+        for height in [0.7, 1.95] {
+            geometry.box(
+                x - 0.05,
+                y + height,
+                0.06,
+                x + 0.17,
+                y + height + 0.03,
+                z + 0.012,
+                "metal",
+                {
+                    color: [0.6, 0.6, 0.6],
+                    pieceSide: 9,
+                }
+            )
+        }
+    }
+    for [y0, y1] in [
+        [0.06, 0.52],
+        [RadioHam.Y(3) + 2.05, RadioHam.Y(3) + 2.6],
+        [RadioHam.Y(4) + 0.06, RadioHam.Y(4) + 0.4]
+    ] {
+        cylinder(geometry, [x, y0, z], [x, y1, z], 0.052, "otulina", { color: [0.9, 0.88, 0.8], sides: 8 })
+    }
+    // paint knocked off at teaspoon height
+    for nr in 0..9 {
+        let angle = nr * 2.3
+        geometry.box(
+            x + Math.sin(angle) * 0.024 - 0.008,
+            1.1 + (nr % 5) * 0.035,
+            z + 0.024,
+            x + Math.sin(angle) * 0.024 + 0.008,
+            1.112 + (nr % 5) * 0.035,
+            z + 0.0315,
+            "rdza",
+            { pieceSide: 9, color: [1.1, 0.9, 0.8] }
+        )
+    }
+}
+/// When the riser starts: a warm glow on the platforms and a bulb on the third floor (Mr Kazik screwed it in).
+function addWarmLightsH(scene, storeyHeight, bulbColor) {
+    for floorNo in [0, 2, 4] {
+        scene.addFlickeringLamp(
+            0.3,
+            storeyHeight(floorNo) + 1.0,
+            1.0,
+            [1, 0.62, 0.34],
+            4.2,
+            floorNo ? 0.8 : 0.5,
+            () => RadioHam.warmth,
+            { mainsPowered: 0, withShadows: 0 }
+        )
+    }
+    for floorNo in [0, 1, 2, 3] {
+        scene.addFlickeringLamp(
+            1.3,
+            storeyHeight(floorNo) + 2.0,
+            4.9,
+            [1, 0.6, 0.32],
+            3.4,
+            0.7,
+            () => RadioHam.warmth,
+            {
+                mainsPowered: 0,
+                withShadows: 0,
+            }
+        )
+    }
+    scene.addFlickeringLamp(
+        1.3,
+        storeyHeight(4) - 0.42,
+        0.95,
+        bulbColor,
+        5.6,
+        1.75,
+        () => State.flags.turnedOnHeating ? 1 : 0
+    )
+    scene.propItem(model(
+        "addWarmLightsH"
+    ), { x: 1.3, y: storeyHeight(4) - 0.16, z: 0.95, condition: () => not not State.flags.turnedOnHeating })
+    scene.halo(
+        1.3,
+        storeyHeight(4) - 0.38,
+        0.95,
+        0.55,
+        [0.46, 0.36, 0.18],
+        () => scene.lampBrightness > 0.1 and not not State.flags.turnedOnHeating
+    )
+}
+
+/// Switches with an orange lamp on every floor; the light goes out by itself after the time RadioHam.TIMING.
+function hangLightSwitchesH(scene, geometry, storeyHeight) {
+    for [x, y, z, whichSide] in [
+        [1.62, RadioHam.lobbyLevel + 1.15, 5.72, "nz"],
+        [2.06, storeyHeight(0) + 1.2, 0.066, "pz"],
+        [0.36, storeyHeight(1) + 1.2, 0.066, "pz"],
+        [2.06, storeyHeight(2) + 1.2, 0.066, "pz"],
+        [2.06, storeyHeight(3) + 1.2, 0.066, "pz"],
+        [2.06, storeyHeight(4) + 1.2, 0.066, "pz"]
+    ] {
+        let facing = whichSide == "pz" ? 1 : -1
+        scene.addInteraction(
+            x,
+            y,
+            z + facing * 0.05,
+            Texts.radioHam.switches.light,
+            () => {
+                if play("stair_switch", 0.6) == 0 { Sound.click() }
+                if scene.lampBrightness < 0.3 { play("fluorescent_start", 0.3) }
+                scene.time = RadioHam.TIMING
+            },
+            { range: 1.7 }
+        )
+    }
+}
+
+/// Fixtures on the ceilings, blue light from the landing windows, warm glows after the heating is turned on and light
+/// switches on the stairs.
+RadioHam.lightList = (scene, geometry) => {
+    let storeyHeight = RadioHam.Y
+    let bulbColor = [1, 0.8, 0.48]
+    for floorNo in [1, 2, 3, 5] {
+        let y = floorNo < 5 ? storeyHeight(floorNo) - 0.16 : storeyHeight(4) + 2.4
+        scene.halo(1.3, y - 0.22, 0.95, 0.55, [0.46, 0.36, 0.18], () => scene.lampBrightness > 0.1)
+    }
+    scene.halo(1.3, 1.05, 5, 0.5, [0.46, 0.36, 0.18], () => scene.lampBrightness > 0.1)
+    for floorNo in 0..4 {
+        let landingFloorY = storeyHeight(floorNo) + 1.4
+        scene.radius(
+            1.3,
+            landingFloorY + 1.62,
+            5.78,
+            1.24,
+            1.34,
+            [floorNo % 2 ? 0.2 : -0.2, -0.7, -0.68],
+            [0.05, 0.078, 0.14],
+            { flr: landingFloorY }
+        )
+    }
+    addWarmLightsH(scene, storeyHeight, bulbColor)
+    // a heater on the second floor
+    scene.addFlickeringLamp(
+        1.3,
+        storeyHeight(2) + 0.42,
+        0.8,
+        [1, 0.45, 0.16],
+        3.6,
+        1.7,
+        (moment) => State.flags.turnedOnHeating ? 0 : 0.9 + 0.1 * Math.sin(moment * 9),
+        { mainsPowered: 0 }
+    )
+    hangLightSwitchesH(scene, geometry, storeyHeight)
+}
+/// Frost on windows, radiators and pipe: one big mesh added to the picture, which fades as the
+/// pipes get warm.
+RadioHam.frost = (scene) => {
+    scene.propItem(model("frost"), {
+        add: 1,
+        glowing: () => {
+            let brightness = (1 - RadioHam.warmth) * 0.85
+            return [brightness * 0.75, brightness * 0.88, brightness]
+        },
+        condition: () => RadioHam.warmth < 0.98,
+    })
+}
+/// The empty number ten: a seal, a “they've left” note and three years' post under the door.
+function placeDoorOfTen(scene, geometry, storeyHeight) {
+    scene.addInteraction(
+        -0.86,
+        storeyHeight(3) + 1.42,
+        0.9,
+        Texts.radioHam.door.doorNo10,
+        () => RadioHam.ten(scene),
+        { range: 1.6 }
+    )
+}
+
+/// Mr Augustyn's door: green light from under the threshold and a torn-off bell.
+function placeDoorOfThirteen(scene, geometry, storeyHeight) {
+    scene.addInteraction(
+        -0.86,
+        storeyHeight(4) + 1.42,
+        0.9,
+        () => (
+            State.flags.pipeTappingStage > 3 ? Texts.radioHam.door.toMrAugustyn : Texts.radioHam.door.doorNo13
+        ),
+        () => RadioHam.thirteen(),
+        { range: 1.6, priority: 1 }
+    )
+}
+
+/// Fifteen doors with doormats and nameplates, a seal on number ten and green light under thirteen.
+RadioHam.doorP = (scene, geometry) => {
+    let storeyHeight = RadioHam.Y
+    let isCold = () => not State.flags.turnedOnHeating
+    scene.spot("doorNo1", null, { y: storeyHeight(0) + 1.42, values: () => ({ czyZ: not not isCold() }) })
+    scene.spot("doorNo2", null, { y: storeyHeight(0) + 1.42 })
+    scene.spot("doorNo3", null, { y: storeyHeight(0) + 1.42 })
+    scene.spot("doorNo4", null, { y: storeyHeight(1) + 1.42 })
+    scene.spot("doorNo5", null, { y: storeyHeight(1) + 1.42 })
+    scene.spot("doorNo6", null, { y: storeyHeight(1) + 1.42 })
+    scene.spot("doorNo7", null, { y: storeyHeight(2) + 1.42 })
+    scene.spot("doorNo9", null, { y: storeyHeight(2) + 1.42 })
+    scene.spot("doorNo11", null, { y: storeyHeight(3) + 1.42 })
+    scene.spot("doorNo12", null, { y: storeyHeight(3) + 1.42 })
+    scene.spot("doorNo14", null, { y: storeyHeight(4) + 1.42 })
+    scene.spot("doorNo15", null, { y: storeyHeight(4) + 1.42 })
+    placeDoorOfTen(scene, geometry, storeyHeight)
+    placeDoorOfThirteen(scene, geometry, storeyHeight)
+}
+/// The third floor with the bulb unscrewed and the fourth with a ladder and a hatch to the roof.
+function furnishUpperFloorsH(scene, geometry, place, storeyHeight, isCold) {
+    // third floor: dark
+    scene.spot("pustaOprawka", null, { y: storeyHeight(4) - 0.4, condition: isCold })
+    scene.spot("carton", null, { y: storeyHeight(3) + 0.3 })
+    scene.spot("pram", null, { y: storeyHeight(3) + 0.6 })
+    // fourth: ladder and roof hatch
+    let floor4Y = storeyHeight(4)
+    scene.spot("drabinaNaDach", null, { y: floor4Y + 1.6 })
+    scene.spot("plaque", null, { y: floor4Y + 1.86 })
+}
+
+/// The teaspoon on a string left by Mrs Regina and the note “who is tapping on the pipe”.
+function hangTeaspoonByPipe(scene) {
+    scene.teaspoon = scene.propItem(model("hangTeaspoonByPipe"), {
+        x: RadioHam.pipeX + 0.02,
+        y: 1.28,
+        z: RadioHam.pipeZ + 0.042,
+        condition: () => not State.flags.hasTeaspoon,
+        refresh: (teaspoon, moment) => {
+            teaspoon.rz = Math.sin(moment * 1.4) * 0.06
+        },
+        highlight: 0.12,
+    })
+    scene.addInteraction(
+        RadioHam.pipeX + 0.02,
+        1.2,
+        RadioHam.pipeZ + 0.05,
+        Texts.radioHam.stairwellThings.teaspoonOnString,
+        () => RadioHam.teaspoon(),
+        {
+            range: 1.6,
+            priority: 1,
+            condition: () => not State.flags.hasTeaspoon,
+        }
+    )
+    scene.spot("kartkaKtoStuka", null)
+}
+
+/// One heater for three flats, two chairs for the queue and a cable from under number seven's door.
+function placeHeaterOnStairwell(scene, geometry, isCold, floor2Y) {
+    scene.propItem(model("placeHeaterOnStairwell"), { x: 1.3, y: floor2Y, z: 0.5, condition: isCold })
+    scene.halo(1.3, floor2Y + 0.18, 0.62, 0.5, [0.6, 0.22, 0.06], isCold)
+}
+
+/// Lobby: the door outside, letter boxes, a note about heating, a sled, a bike and an ash bin.
+function furnishLobbyH(scene, geometry, lobbyLevel, hangNote, coldOrWarm) {
+    scene.addInteraction(
+        0.75,
+        lobbyLevel + 1.1,
+        5.6,
+        Texts.radioHam.stairwellThings.toOutside,
+        () => goToScene("yard", "blockH", "door"),
+        { range: 1.7 }
+    )
+    geometry.at(1.98, lobbyLevel, 4.4, 0.1, (geometry) => {
+        Props.sled(geometry)
+    })
+    scene.look(
+        2.28,
+        lobbyLevel + 1.5,
+        5.66,
+        Texts.radioHam.stairwellThings.heatingNotice,
+        coldOrWarm(Texts.radioHam.stairwellThings.noticeCold, Texts.radioHam.stairwellThings.noticeWarm),
+        { range: 1.6 }
+    )
+    scene.spot("skrzynkiNaListy", null, { y: lobbyLevel + 1.3 })
+    scene.spot("ogloszenia", null, { y: lobbyLevel + 1.4 })
+    scene.spot("sankiIRower", null, { y: lobbyLevel + 0.5 })
+    scene.spot("basement", null, { y: lobbyLevel + 0.8 })
+}
+
+/// Ground floor: a pot of borscht on a camping stove and the electricity meters.
+function furnishGroundFloorH(scene, geometry, coldOrWarm) {
+    scene.look(
+        1.75,
+        0.72,
+        0.5,
+        Texts.radioHam.stairwellThings.borschtPot,
+        coldOrWarm(Texts.radioHam.stairwellThings.borschtCold, Texts.radioHam.stairwellThings.borschtWarm),
+        { range: 1.6 }
+    )
+    scene.look(
+        2.86,
+        1.16,
+        0.24,
+        Texts.radioHam.stairwellThings.counters,
+        coldOrWarm(Texts.radioHam.stairwellThings.metersCold, Texts.radioHam.stairwellThings.metersWarm),
+        { range: 1.6 }
+    )
+}
+
+/// Spots for tapping on the pipe on every floor and Tomek's hand with a teaspoon, visible during the game.
+function addPipeTapping(scene, storeyHeight) {
+    for floorNo in 0..5 {
+        scene.addInteraction(
+            RadioHam.pipeX + 0.06,
+            storeyHeight(floorNo) + 1.05,
+            RadioHam.pipeZ + 0.06,
+            () => (
+                State.flags.turnedOnHeating
+                    ? Texts.radioHam.stairwellThings.warmPipe
+                    : Texts.radioHam.stairwellThings.pipeEarToIt
+            ),
+            () => RadioHam.pipe(scene, floorNo),
+            { range: 1.55 }
+        )
+    }
+    scene.knock = scene.propItem(model("addPipeTapping"), {
+        x: 0,
+        y: 0,
+        z: 0,
+        large: 1,
+        condition: () => not not RadioHam.beside and not not State.flags.hasTeaspoon,
+        refresh: (arm) => {
+            let floorNo = RadioHam.floorByPipe
+            let impact = RadioHam.power and RadioHam.isPressed ? 1 : 0
+            Object.assign(arm, {
+                x: RadioHam.pipeX + 0.06 - impact * 0.02,
+                y: storeyHeight(floorNo) + 1.545 - impact * 0.02,
+                z: RadioHam.pipeZ + 0.1 - impact * 0.055,
+                rz: -1.45 + impact * 0.22,
+                ry: -0.35,
+            })
+        },
+    })
+}
+
+/// First floor and landings: a flower in a scarf, boots, a flower stand, radiators with gloves and bigos on the sill.
+function furnishFirstFloorH(scene, geometry, place, storeyHeight, isCold, coldOrWarm) {
+    scene.spot("shoes", null, { y: storeyHeight(1) + 0.15 })
+    scene.look(
+        3.3,
+        storeyHeight(1) + 0.5,
+        1.42,
+        Texts.radioHam.stairwellThings.flowerInScarf,
+        coldOrWarm(Texts.radioHam.stairwellThings.flowerCold, Texts.radioHam.stairwellThings.flowerWarm),
+        { range: 1.5 }
+    )
+    scene.propItem(model("furnishFirstFloorH"), {
+        x: 3.3,
+        y: storeyHeight(1) + 0.19,
+        z: 1.42,
+        condition: isCold,
+    })
+    let landing0Y = 1.4
+    let landing1Y = storeyHeight(1) + 1.4
+    let landing2Y = storeyHeight(2) + 1.4
+    let landing3Y = storeyHeight(3) + 1.4
+    scene.look(
+        0.4,
+        landing1Y + 0.75,
+        5.4,
+        Texts.radioHam.stairwellThings.plantStand,
+        coldOrWarm(Texts.radioHam.stairwellThings.fernsCold, Texts.radioHam.stairwellThings.fernsWarm),
+        { range: 1.5 }
+    )
+    scene.propItem(model("furnishFirstFloorH-2"), { x: 0.4, y: landing1Y + 0.72, z: 5.5, condition: isCold })
+    for [landingFloorY, whenCold, whenWarm, x] in [
+        [
+            landing0Y,
+            Texts.radioHam.stairwellThings.radiatorCold,
+            Texts.radioHam.stairwellThings.radiatorWarm,
+            1.3
+        ],
+        [
+            landing2Y,
+            Texts.radioHam.stairwellThings.glovesCold,
+            Texts.radioHam.stairwellThings.glovesWarm,
+            1.3
+        ],
+        [landing3Y, Texts.radioHam.stairwellThings.bigosCold, Texts.radioHam.stairwellThings.bigosWarm, 1.3]
+    ] {
+        scene.look(
+            x,
+            landingFloorY + 0.55,
+            5.52,
+            Texts.radioHam.stairwellThings.radiator,
+            coldOrWarm(whenCold, whenWarm),
+            { range: 1.5 }
+        )
+    }
+    scene.propItem(model(
+        "furnishFirstFloorH-3"
+    ), { x: 0, y: landing2Y + 0.77, z: 5.6, rx: -0.5, condition: isCold })
+    scene.propItem(model(
+        "furnishFirstFloorH-4"
+    ), { x: 0, y: landing2Y + 0.73, z: 5.585, rx: 2.9, condition: () => not isCold() })
+    scene.propItem(model(
+        "furnishFirstFloorH-5"
+    ), { x: 1.7, y: landing3Y + 0.905, z: 5.68, condition: isCold })
+    scene.look(
+        1.3,
+        landing0Y + 1.6,
+        5.7,
+        Texts.radioHam.stairwellThings.frostOnGlass,
+        coldOrWarm(Texts.radioHam.stairwellThings.frostCold, Texts.radioHam.stairwellThings.frostWarm),
+        { range: 1.6 }
+    )
+}
+
+/// Everything the tenants keep on the stairwell, floor by floor; most labels have two versions, cold and warm.
+RadioHam.junk = (scene, geometry, place) => {
+    let storeyHeight = RadioHam.Y
+    let lobbyLevel = RadioHam.lobbyLevel
+    let hangNote = (x, y, z, width, height, whichSide, whichCard, options) => wallPicture(geometry, x, y, z, width, height, whichSide, "rw_kar", {
+        ..front2(whichCard),
+        ..options,
+    })
+    let isCold = () => not State.flags.turnedOnHeating
+    let coldOrWarm = (whenCold, whenWarm) => () => isCold() ? whenCold : whenWarm
+    furnishLobbyH(scene, geometry, lobbyLevel, hangNote, coldOrWarm)
+    furnishGroundFloorH(scene, geometry, coldOrWarm)
+    hangTeaspoonByPipe(scene, hangNote)
+    addPipeTapping(scene, storeyHeight)
+
+    furnishFirstFloorH(scene, geometry, place, storeyHeight, isCold, coldOrWarm)
+    // second floor: the heater queue
+    let floor2Y = storeyHeight(2)
+    placeHeaterOnStairwell(scene, geometry, isCold, floor2Y)
+    scene.look(
+        1.3,
+        floor2Y + 1.6,
+        0.14,
+        Texts.radioHam.stairwellThings.heaterRota,
+        coldOrWarm(Texts.radioHam.stairwellThings.rotaCold, Texts.radioHam.stairwellThings.rotaWarm),
+        { range: 1.6 }
+    )
+    scene.look(
+        1.3,
+        floor2Y + 0.28,
+        0.56,
+        Texts.radioHam.stairwellThings.fanHeater,
+        coldOrWarm(Texts.radioHam.stairwellThings.heaterCold, Texts.radioHam.stairwellThings.heaterWarm),
+        { range: 1.5 }
+    )
+    furnishUpperFloorsH(scene, geometry, place, storeyHeight, isCold)
+}
+/// An aluminium teaspoon, the same one on the string by the pipe and in Tomek's hand.
+RadioHam.placeTeaspoon = (geometry) => {
+    let aluminium = { color: [1.15, 1.15, 1.2], pieceSide: 9 }
+    geometry.box(-0.005, -0.06, -0.0015, 0.005, 0.05, 0.0015, "metal", aluminium)
+    geometry.lathe(
+        [
+            { y: -0.1, rx: 0.004, rz: 0.002 },
+            { y: -0.085, rx: 0.014, rz: 0.005 },
+            { y: -0.068, rx: 0.011, rz: 0.004 },
+            { y: -0.055, rx: 0.004, rz: 0.002 }
+        ],
+        7,
+        "metal",
+        aluminium
+    )
+}
+
+/// Mr Kazik crouches by the radiator between the ground and first floor, with a valve and a spanner beside him.
+function placeMrKazikOnLanding(scene, speaksInTurn, addTenant) {
+    let [
+        kazik
+    ] = addTenant(
+        "rw_kazik",
+        1.15,
+        1.4,
+        5.16,
+        PI * 0.55,
+        Texts.radioHam.tenants.mrKazik,
+        speaksInTurn(
+            Texts.radioHam.tenants.mrKazik,
+            Texts.radioHam.tenants.kazikCold,
+            Texts.radioHam.tenants.kazikWarm
+        ),
+        { pose: "crouches", afterWarming: { x: 0.75, z: 5.0, yaw: PI - 0.4 } }
+    )
+    kazik.armPair = [[-1.35, -0.45, 0.1], [-1.2, -0.6, -0.1]]
+    kazik.small = 1 // the landing is narrow: instead of a circle from the character it has a small solid, so that you can get past
+}
+
+/// The lady from number eight and the man from seven sit by the heater.
+function placeHeaterQueue(storeyHeight, speaksInTurn, addTenant) {
+    let [
+        ladyFromEight
+    ] = addTenant(
+        "rw_eighth",
+        2.12,
+        storeyHeight(2),
+        0.52,
+        -PI / 2 - 0.2,
+        Texts.radioHam.tenants.ladyFromEight,
+        speaksInTurn(
+            Texts.radioHam.tenants.ladyFromEight,
+            Texts.radioHam.tenants.eightCold,
+            Texts.radioHam.tenants.eightWarm
+        ),
+        { pose: "sits", afterWarming: { pose: "sits", x: 2.12, z: 0.52 } }
+    )
+    let [
+        manFromSeven
+    ] = addTenant(
+        "rw_seventh",
+        0.48,
+        storeyHeight(2),
+        0.52,
+        PI / 2 + 0.2,
+        Texts.radioHam.tenants.manFromSeven,
+        speaksInTurn(
+            Texts.radioHam.tenants.manFromSeven,
+            Texts.radioHam.tenants.sevenCold,
+            Texts.radioHam.tenants.sevenWarm
+        ),
+        { pose: "sits", afterWarming: { pose: "sits", x: 0.48, z: 0.52 } }
+    )
+    ladyFromEight.armPair = [[-0.9, -0.5, 0.1], [-0.95, -0.45, -0.1]]
+    manFromSeven.armPair = [[-0.95, -0.45, 0.1], [-0.9, -0.55, -0.1]]
+}
+
+/// Tenants: each in two versions, in a cap (when cold) and without (when heated).
+RadioHam.people = (scene) => {
+    let storeyHeight = RadioHam.Y
+    let isCold = () => not State.flags.turnedOnHeating
+    let isWarm = () => not not State.flags.turnedOnHeating
+    // the person spoken to says lines in turn; after the heating is turned on they start the second list from the beginning
+    let speaksInTurn = (person, whenCold, whenWarm) => {
+        let whichHour = 0
+        let lastWarm = -1
+        return task () => {
+            let warmth = isWarm()
+            let dialogueLines = warmth ? whenWarm : whenCold
+            if lastWarm != warmth {
+                lastWarm = warmth
+                whichHour = 0
+            }
+            let line = dialogueLines[Math.min(whichHour, dialogueLines.length - 1)]
+            whichHour = (whichHour + 1) % dialogueLines.length
+            if Array.isArray(line) {
+                wait for dialog(..line)
+            } else {
+                wait for say(person, line)
+            }
+        }
+    }
+    // places the tenant twice; afterWarming says what changes in the warmed version (spot, turn, pose)
+    let addTenant = (character, x, y, z, rotation, name, deed, options = {}) => {
+        let frozen = scene.addCharacter(character, x, y, z, rotation, {
+            name,
+            action: deed,
+            condition: isCold,
+            ..options,
+        })
+        let afterWarming = { x, y, z, yaw: rotation, pose: "standing", ..options.afterWarming }
+        let warmed = scene.addCharacter(
+            character + "C",
+            afterWarming.x,
+            afterWarming.y,
+            afterWarming.z,
+            afterWarming.yaw,
+            {
+                name,
+                action: deed,
+                condition: isWarm,
+                pose: afterWarming.pose,
+            }
+        )
+        (scene.coldOnes = scene.coldOnes or []).push(frozen)
+        return [frozen, warmed]
+    }
+    let [
+        jadwiga
+    ] = addTenant(
+        "rw_jadwiga",
+        1.3,
+        0,
+        0.42,
+        1.3,
+        Texts.radioHam.tenants.ladyFromTwo,
+        speaksInTurn(
+            Texts.radioHam.tenants.ladyFromTwo,
+            Texts.radioHam.tenants.twoCold,
+            Texts.radioHam.tenants.twoWarm
+        ),
+        { afterWarming: { x: 0.75, z: 0.5, yaw: 0.3 } }
+    )
+    jadwiga.armPair = [[-0.95, -0.55, 0.1], [-1.0, -0.5, -0.35]]
+    jadwiga.tiltIt = 0.12
+    scene.jadzia = jadwiga
+    let [
+        olek
+    ] = addTenant(
+        "rw_olek",
+        2.9,
+        storeyHeight(1),
+        0.62,
+        -0.35,
+        Texts.radioHam.tenants.olek,
+        speaksInTurn(
+            Texts.radioHam.tenants.olek,
+            Texts.radioHam.tenants.olekCold,
+            Texts.radioHam.tenants.olekWarm
+        )
+    )
+    olek.armPair = [[-0.5, -1.3, 0.5], [-0.5, -1.3, -0.5]]
+    placeMrKazikOnLanding(scene, speaksInTurn, addTenant)
+    placeHeaterQueue(storeyHeight, speaksInTurn, addTenant)
+}

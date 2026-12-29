@@ -1,0 +1,1052 @@
+// Incidents: each is a little skit written as a generator (yield gives back a frame and returns dt).
+// A bag sees to it that nothing comes back until the rest has come out. Accidents have a separate, rare timer.
+// Here are the passers-by and the Incidents object; the skits themselves (SCENES) are in dread/incidentSkits.krew, and the conditions for when they may
+// start, in dread/incidentConditions.krew.
+
+// Coats and faces of passers-by who are seen only in incidents.
+overcoat("sheepskinCoat", "#7a5a3a", {
+    collarColor: "#e0d6c0",
+    buttonColor: "#3a2a1a",
+    stripes: [[118, 10, "#e0d6c0"]],
+    grain: 30,
+})
+overcoat("plaszczk", "#8a2f3a", {
+    buttonColor: "#d8b04a",
+    collarColor: "#e8e0cc",
+    stripes: [[90, 8, "#d8b04a"]],
+})
+overcoat("plaszczz", "#2f5a3f", { buttonColor: "#d8b04a", stripes: [[60, 8, "#d8b04a"]] })
+overcoat("plaszczr", "#6a4a3a", { buttonColor: "#c9a54a", collarColor: "#4a3228", pocket: 1, grain: 30 })
+overcoat("plaszczb", "#d8d2c4", { buttonColor: "#8a7a5a", stripes: [[100, 6, "#9aa8c9"]] })
+personFace("gMaly", { hairColor: "#c9a05a", blush: 0.8, fringe: 46, eyes: 4.6 })
+personFace("gKrol", { hairColor: "#2b1c12", moustacheColor: "#2b1c12", blush: 0.5, fringe: 46, eyes: 4 })
+Object.assign(PEOPLE, {
+    neighbor: {
+        face: "gPan",
+        coat: "grey",
+        legs: "trousers2",
+        skirt: 0.4,
+        hat: "uszanka",
+        sleeve: "#6b6f78",
+        stature: 0.99,
+    },
+    sheepskinCoat: {
+        face: "gPodk",
+        coat: "sheepskinCoat",
+        legs: "dzins",
+        skirt: 0.42,
+        hat: "pompon",
+        hatColor: "#5a5248",
+        sleeve: "#7a5a3a",
+        stature: 1.02,
+        girth: 1.1,
+    },
+    neighborWoman: {
+        face: "gPapil",
+        coat: "paltob",
+        legs: "rajstopy",
+        skirt: 0.52,
+        isWoman: 1,
+        hair: ["#8a5a34", "perm"],
+        sleeve: "#5b3f4a",
+        stature: 0.94,
+    },
+    mother: {
+        face: "gBeata",
+        coat: "fur",
+        legs: "trousers",
+        isWoman: 1,
+        hat: "chusta",
+        hatColor: "#6a7f96",
+        sleeve: "#8a6238",
+        stature: 0.95,
+    },
+    small: {
+        face: "gMaly",
+        coat: "kurtkak",
+        legs: "trousers",
+        hat: "uszanka",
+        sleeve: "#c9526a",
+        stature: 0.52,
+        headScale: 1.26,
+        girth: 1.15,
+    },
+    slippers: {
+        face: "gPan",
+        coat: "pizama",
+        legs: "trousers2",
+        sleeve: "#8aa8c9",
+        stature: 0.97,
+        girth: 1.12,
+        shoe: "#7a2f2a",
+    },
+    caroler1: {
+        face: "gKrol",
+        coat: "plaszczk",
+        legs: "trousers",
+        skirt: 0.5,
+        hat: "crown",
+        sleeve: "#8a2f3a",
+        stature: 0.8,
+        headScale: 1.1,
+    },
+    caroler2: {
+        face: "gMarek",
+        coat: "plaszczz",
+        legs: "trousers",
+        skirt: 0.5,
+        hat: "crown",
+        sleeve: "#2f5a3f",
+        stature: 0.74,
+        headScale: 1.13,
+    },
+    caroler3: {
+        face: "gKasia",
+        coat: "plaszczb",
+        legs: "trousers",
+        skirt: 0.56,
+        hat: "crown",
+        sleeve: "#d8d2c4",
+        stature: 0.69,
+        headScale: 1.16,
+    },
+})
+Object.assign(VOICE_PITCH, {
+    "Król z gwiazdą": 275,
+    "Król z puszką": 320,
+    "Pan z choinką": 122,
+    "Pani z karpiem": 206,
+    Mikołaj: 96,
+    "Pan w kapciach": 112,
+    "Pani od pomarańczy": 214,
+    "Pan na lodzie": 126,
+    "Pani na lodzie": 216,
+    "Pan przy maluchu": 134,
+    Mama: 235,
+    "Sąsiad z dołu": 116,
+    "Mama z sankami": 220,
+})
+Object.assign(FACES, {
+    "Król z gwiazdą": "caroler1",
+    "Król z puszką": "caroler3",
+    "Pan z choinką": "sheepskinCoat",
+    "Pani z karpiem": "neighborWoman",
+    Mikołaj: "santa",
+    "Pan w kapciach": "slippers",
+    "Pani od pomarańczy": "neighborWoman",
+    "Pan na lodzie": "neighbor",
+    "Pani na lodzie": "neighborWoman",
+    "Pan przy maluchu": "sheepskinCoat",
+    "Sąsiad z dołu": "neighbor",
+    "Mama z sankami": "mother",
+})
+APPARITIONS.push("icicle", "lift", "windowPane")
+APPARITION_SPOTS.yard.push("windowPane")
+APPARITION_SPOTS.highRise = ["lift"]
+
+/// A person taken from the pool returns to the usual pose before the skit arranges them its own way.
+function setPersonAfresh(options, person) {
+    Object.assign(person, {
+        visible: 1,
+        pose: "standing",
+        armPair: none,
+        legsPair: none,
+        tiltIt: none,
+        tiltAngle: 0,
+        stance: 0,
+        ridesSled: 0,
+        chatter: null,
+        title: "",
+        small: 0,
+        looksAtTomek: 0,
+        talk: 0,
+        standing: 0,
+        look: true,
+        ..options,
+    })
+}
+
+/// Which pavement nodes connect to each other. The node positions are in Incidents.knots.
+const PAVEMENT_LINKS =
+    "dA0-A0 dA1-A1 dA2-A2 dA3-A3 A0-A1 A1-A2 A2-A3 dB0-B0 dB1-B1 dB2-B2 dB3-B3 B3-B2 B2-p53 p53-B1 B1-B0 B0-E0 " +
+    "E0-E1 E1-E3 E3-E2 E2-e98 dE1-E1 dE2-E2 A1-p12 p12-p28 p28-p44 p44-p53 p53-p72 p72-p85 p85-p98 p72-E3 p72-w73 " +
+    "w73-w53 w73-w98 w53-w28 w98-p98 p98-coach coach-e98 p85-baz p28-z28 z28-skl A2-s1 s1-s2 s2-smi A0-G1 G1-G0 G0-dG0 " +
+    "G1-dG1 w53-w53b w53b-W1 W1-W0 W0-w98b w98b-w98 W0-dW0 W1-dW1 w28-pl1 pl1-pl2 pl2-pl3 pl3-pl4 pl4-pl5 w53b-pb " +
+    "pb-pb2 w98b-zg zg-zg2 A3-ga ga-H0 H0-H1 H0-dH0 H1-dH1 ga-gb gb-g0 g0-g1 g1-g2 g2-g3 E0-e0b e0b-ke ke-cat " +
+    "cat-kot2 ke-ke2 ke2-ke4 ke4-ke5 ke5-ke3 ke3-e98 ke3-pt1 pt1-pt2"
+
+/// The same character is sometimes drawn separately for church (P) and in home clothes (D).
+const idWithoutCostume = (personId) => personId.replace(regex(r"[PD]$"), "")
+/// Names of people who stand in a scene without a caption and aren't in FACES; by the name the game finds their recordings.
+const CHARACTER_NAMES = {
+    mietek: "Pan Mietek",
+    fatOne: "Gruby",
+    aneta: "Aneta",
+    marek: "Marek",
+    kasia: "Kaśka",
+    jacek: "Jacek",
+    caroler1: "Król z gwiazdą",
+    caroler2: "Kaśka",
+    caroler3: "Król z puszką",
+    small: "Mały",
+    adas: "Adaś",
+    ewka: "Ewka",
+    zbych: "Zbychu",
+    rysiek: "Pan Rysiek",
+    sister: "Siostra Bernadeta",
+    hr_irena: "Pani z portierni",
+    skr_krysia: "Pani Wiesia",
+}
+/// Children from the yard who, once hit, start a snowball fight.
+const RETURNS_SNOWBALL = [
+    "fatOne",
+    "aneta",
+    "marek",
+    "kasia",
+    "jacek",
+    "caroler1",
+    "caroler2",
+    "caroler3",
+    "small",
+    "adas"
+]
+
+/// Incident dispatcher. Skit methods (SCENES) get it as "this", and as the first parameter their skit with
+/// props. ongoingOnes – skits happening right now; toScene and untilMishap – how many seconds until the next
+/// draw; car and movingTrain – what is driving by right now (they are heard from dread/incidentSoundsAndProps.krew).
+const Incidents = {
+    ongoingOnes: [],
+    speakerSpots: [],
+    toSkit: 9,
+    untilMishap: 95,
+    nextSpeaker: 0,
+    car: null,
+    movingTrain: null,
+
+    /// Sound at the given spot: moves one of six free speakers there and hands it to the function that plays
+    /// the noise. Through a wall it is heard quieter and muffled.
+    function dz(x, y, z, playNoise, range = 26) {
+        if not Sound.on or not Game.scene or document.hidden { return }
+        let speakers = SoundSources.sources.filter((e) => e.slot)
+        if not speakers.length { return }
+        let speaker = speakers[self.nextSpeaker++ % speakers.length]
+        let listener =
+            Game.camera or
+            { x: Game.player.x, y: Game.player.y + 1.22, z: Game.player.z, yaw: Game.player.yaw }
+        let timeNow = Sound.context.currentTime
+        let dx = x - listener.x
+        let dy = y - listener.y
+        let dz = z - listener.z
+        let distanceTo = distance(dx, dy, dz)
+        let proximity = clamp(1 - distanceTo / range, 0, 1)
+        if not proximity { return }
+        self.speakerSpots[speaker.slot] = [x, y, z]
+        speaker.range = range
+        let volume = proximity * proximity * speaker.volume * (SoundSources.power[Game.scene.id] or 2)
+        let cutoff = lerp(1100, 8000, proximity)
+        if not Game.scene.isOutdoors and
+            distanceTo > 0.8 and
+            isOccluded(
+                listener.x,
+                listener.y,
+                listener.z,
+                x - (dx / distanceTo) * 0.3,
+                y - (dy / distanceTo) * 0.3,
+                z - (dz / distanceTo) * 0.3,
+                Game.scene.builder.occluders
+            ) {
+            volume *= 0.45
+            cutoff = 900
+        }
+        speaker.currentVolume = volume
+        speaker.exit.gain.cancelScheduledValues(timeNow)
+        speaker.exit.gain.setValueAtTime(volume, timeNow)
+        speaker.lowPass.frequency.setValueAtTime(cutoff, timeNow)
+        if speaker.panorama.pan {
+            speaker.panorama.pan.setValueAtTime(
+                clamp(
+                    (dx * Math.cos(listener.yaw) + dz * Math.sin(listener.yaw)) / Math.max(distanceTo, 0.9),
+                    -1,
+                    1
+                ) *
+                    0.75,
+                timeNow
+            )
+        }
+        SoundPlayer.lastOneEnd = 0
+        SoundSources.hadVoice = 0
+        playNoise(timeNow + 0.012, speaker.exit, SoundSources, speaker)
+        // the rest of the world waits until this has sounded out
+        if volume > 0.3 and
+            SoundPlayer.lastOneEnd > timeNow + 0.3 { SoundSources.occupy(SoundPlayer.lastOneEnd) }
+    },
+    /// Solids of particles (snow, glass, ice, coal, crumbs, gherkins), built once, at first need.
+    function getParticleMeshes() {
+        if self.particleMeshes { return self.particleMeshes }
+        let shard = (tint, texture) => meshFrom((geometry) => {
+            geometry.quad(
+                [-0.05, -0.03, 0],
+                [0.04, -0.045, 0.01],
+                [0.055, 0.02, 0],
+                [-0.02, 0.06, -0.01],
+                texture,
+                {
+                    color: tint,
+                    pieceSide: 9,
+                }
+            )
+            geometry.quad(
+                [-0.03, 0, -0.04],
+                [0.03, -0.01, 0.04],
+                [0.02, 0.04, 0.03],
+                [-0.02, 0.03, -0.03],
+                texture,
+                {
+                    color: tint,
+                    pieceSide: 9,
+                }
+            )
+        }).geometry
+        return (
+            self.particleMeshes = {
+                snow: meshFrom(model("getParticleMeshes")).geometry,
+                glass: shard([0.55, 0.78, 0.66], "whiteness"),
+                ice: shard([0.62, 0.78, 0.92], "whiteness"),
+                coal: meshFrom(model("getParticleMeshes-2")).geometry,
+                crumb: meshFrom(model("getParticleMeshes-3")).geometry,
+                pickle: meshFrom(model("getParticleMeshes-4")).geometry,
+            }
+        )
+    },
+    /// Scatters particles. Options: kind (a name from getParticleMeshes), momentum, upwardToss, gravity, scatter (horizontally and
+    /// vertically), agitation (spread along the z axis), dx and dz (momentum one way), scale, lifetime (how many seconds they fly), restTime (how many seconds they lie on the ground).
+    function scatterParticles(x, y, z, count, options = {}) {
+        let scene = Game.scene
+        let pool = scene.particlePool or (scene.particlePool = [])
+        let particleMesh = self.getParticleMeshes()[options.kind or "snow"]
+        let speed = options.momentum or 1.4
+        for i in 0..count {
+            let particle = pool.find((particle) => not particle.visible)
+            if not particle {
+                if pool.length > 110 { return }
+                particle = scene.propItem(() => {}, { large: 1 })
+                particle.condition = () => particle.visible
+                pool.push(particle)
+            }
+            let angle = Sound.randomly(0, FULL_TURN)
+            let momentum = Sound.randomly(0.2, 1) * speed
+            Object.assign(particle, {
+                visible: 1,
+                geometry: particleMesh,
+                x: x + Sound.randomly(-0.5, 0.5) * (options.scatter or 0.1),
+                y: y + Sound.randomly(-0.5, 0.5) * (options.scatter or 0.1),
+                z: z + Sound.randomly(-0.5, 0.5) * (options.agitation or options.scatter or 0.1),
+                vx: Math.cos(angle) * momentum + (options.dx or 0),
+                vz: Math.sin(angle) * momentum + (options.dz or 0),
+                vy: Sound.randomly(0.2, 1) * speed * (options.upwardToss == none ? 1.2 : options.upwardToss),
+                gravity: options.gravity or 8,
+                lifeCount: 0,
+                lifetime: (options.lifetime or 1) * Sound.randomly(0.6, 1.2),
+                sizeAtStart: (options.scaling or 1) * Sound.randomly(0.5, 1.3),
+                rx: angle,
+                rz: momentum,
+                spinning: Sound.randomly(-9, 9),
+                rememberedLight: null,
+                restTime: options.restTime,
+            })
+            particle.scaling = particle.sizeAtStart
+        }
+    },
+    /// Puff of steam, smoke or exhaust that grows, rises and dissolves. Options: size (at the start), increment, brightness,
+    /// lifetime (seconds), motion ([x, y, z] in metres per second), color.
+    function releaseSmoke(x, y, z, options = {}) {
+        let scene = Game.scene
+        let pool = scene.puffs or (scene.puffs = [])
+        let puff = pool.find((puff) => not puff.visible)
+        if not puff {
+            if pool.length > 44 { return }
+            puff = { smoke: 1, w: 1, x, y, z, sizing: 0.1, color: [0, 0, 0] }
+            puff.condition = () => puff.visible
+            scene.halos.push(puff)
+            pool.push(puff)
+        }
+        Object.assign(puff, {
+            visible: 1,
+            x,
+            y,
+            z,
+            initialSize: options.sizing or 0.15,
+            increment: options.increment or 0.5,
+            brightness: options.brightness or 0.08,
+            lifetime: options.lifetime or 1.8,
+            time: 0,
+            momentum: options.motion or [0, 0.25, 0],
+            initialColor: options.color or [0.8, 0.85, 0.95],
+        })
+    },
+    /// Glowing patch from the scene's pool: headlight, cigarette ember, little lamp.
+    function halo(scene, color, sizing, intensity) {
+        let pool = scene.glows or (scene.glows = [])
+        let afterglow = pool.find((afterglow) => not afterglow.visible)
+        if not afterglow {
+            afterglow = { x: 0, y: 0, z: 0 }
+            afterglow.condition = () => afterglow.visible
+            scene.halos.push(afterglow)
+            pool.push(afterglow)
+        }
+        Object.assign(afterglow, { visible: 1, color: color, sizing: sizing, w: intensity })
+        return afterglow
+    },
+    /// Shiver: adds fear and, when bigger, gives a hit in the music.
+    function jolted(strength) {
+        Game.fright = Math.min(1, (Game.fright or 0) + strength)
+        if strength >= 0.45 { Sound.accent(strength) }
+    },
+    /// Every frame moves the particles (they fall, bounce, lie) and the puffs of smoke.
+    function moveParticlesAndSmoke(dt) {
+        let scene = Game.scene
+        for particle in scene.particlePool or [] {
+            if not particle.visible { continue }
+            particle.lifeCount += dt
+            if particle.isLying {
+                if particle.lifeCount > particle.isLying {
+                    particle.visible = 0
+                    particle.isLying = 0
+                }
+                continue
+            }
+            particle.vy -= particle.gravity * dt
+            particle.x += particle.vx * dt
+            particle.y += particle.vy * dt
+            particle.z += particle.vz * dt
+            particle.rx += particle.spinning * dt
+            particle.rz += particle.spinning * 0.7 * dt
+            let floorPanel =
+                particle.vy < 0 and (particle.floorHeight == none or particle.lifeCount % 0.1 < dt)
+                    ? scene.floorY(particle.x, particle.z, particle.y + 0.4)
+                    : null
+            let y = floorPanel ? floorPanel.y : particle.floorHeight
+            particle.floorHeight = y
+            if y != none and particle.y < y + 0.02 and particle.vy < 0 {
+                particle.y = y + 0.015
+                if particle.restTime {
+                    particle.isLying = particle.restTime
+                    particle.lifeCount = 0
+                    particle.floorHeight = none
+                } else if particle.vy < -1.5 {
+                    particle.vy *= -0.25
+                    particle.vx *= 0.5
+                    particle.vz *= 0.5
+                } else {
+                    particle.visible = 0
+                    particle.floorHeight = none
+                }
+            }
+            if particle.lifeCount > particle.lifetime and not particle.restTime {
+                particle.visible = 0
+                particle.floorHeight = none
+            } else if not particle.restTime {
+                particle.scaling = particle.sizeAtStart * (1 - (0.7 * particle.lifeCount) / particle.lifetime)
+            }
+        }
+        for puff in scene.puffs or [] {
+            if not puff.visible { continue }
+            puff.time += dt
+            let progress = puff.time / puff.lifetime
+            if progress >= 1 {
+                puff.visible = 0
+                continue
+            }
+            puff.x += puff.momentum[0] * dt
+            puff.y += puff.momentum[1] * dt
+            puff.z += puff.momentum[2] * dt
+            puff.sizing = puff.initialSize + puff.increment * progress
+            let brightness =
+                puff.brightness *
+                Math.sin((Math.min(1, progress * 4 + 0.2) * PI) / 2) *
+                (1 - progress) *
+                (scene.isOutdoors ? 0.5 + 0.5 * Game.electricity : 1)
+            puff.color = puff.initialColor.map((v) => v * brightness)
+        }
+    },
+    /// Context of one skit: remembers the people, props, lights and obstacles the skit took, and at the end
+    /// hides everything. People and things return to the pool. What else needs cleaning up, the skit adds to skit.afterScene
+    /// (dread/mood.krew adds it); this works also when the skit is cut off by a change of place.
+    function sceneContext(scene) {
+        let incidents = self
+        let skit = {
+            scene: scene,
+            participants: [],
+            requisites: [],
+            glows: [],
+            obstacles: [],
+            /// A person from the scene's pool; before the skit arranges them, they return to the usual pose.
+            function person(who, options = {}) {
+                let pools = scene.peoplePool or (scene.peoplePool = {})
+                let pool = pools[who] or (pools[who] = [])
+                let person = pool.find((person) => not person.visible)
+                if not person {
+                    person = new Person(who, 0, -50, 0, 0, {})
+                    person.condition = () => person.visible > 0
+                    let interaction = scene.addInteraction(
+                        0,
+                        0,
+                        0,
+                        () => person.title or "",
+                        () => person.chatter and person.chatter(),
+                        {
+                            range: 2.1,
+                            condition: () => person.visible > 0 and not not person.chatter,
+                            character: person,
+                        }
+                    )
+                    letFollow(interaction, person, 1.25 * (PEOPLE[who].stature or 1))
+                    scene.characters.push(person)
+                    pool.push(person)
+                }
+                setPersonAfresh(options, person)
+                person.options.dy = 0
+                skit.participants.push(person)
+                return person
+            },
+            /// Prop from the scene's pool with this name; "buildIt" draws it only the first time.
+            function thing(title, buildIt, options = {}) {
+                let pools = scene.propPool or (scene.propPool = {})
+                let pool = pools[title] or (pools[title] = [])
+                let keepsake = pool.find((keepsake) => not keepsake.visible)
+                if not keepsake {
+                    keepsake = scene.propItem(buildIt, { large: 1 })
+                    keepsake.condition = () => keepsake.visible
+                    pool.push(keepsake)
+                }
+                Object.assign(keepsake, {
+                    visible: 1,
+                    rx: 0,
+                    rz: 0,
+                    ry: 0,
+                    scaling: 0,
+                    rememberedLight: null,
+                    ..options,
+                })
+                skit.requisites.push(keepsake)
+                return keepsake
+            },
+            /// Glowing patch from the scene's pool.
+            function halo(color, sizing, intensity) {
+                let afterglow = incidents.halo(scene, color, sizing, intensity)
+                skit.glows.push(afterglow)
+                return afterglow
+            },
+            /// Obstacle Tomek won't get through.
+            function lump(x0, z0, x1, z1, y1 = 1.6) {
+                let obstacle = { x0, z0, x1, z1, y0: 0, y1 }
+                scene.builder.obstacles.push(obstacle)
+                skit.obstacles.push(obstacle)
+                return obstacle
+            },
+            function end() {
+                for person in skit.participants {
+                    person.visible = 0
+                    person.y = -50
+                    person.chatter = null
+                    person.options.dy = 0
+                }
+                for keepsake in skit.requisites { keepsake.visible = 0 }
+                for afterglow in skit.glows { afterglow.visible = 0 }
+                for obstacle in skit.obstacles {
+                    let i = scene.builder.obstacles.indexOf(obstacle)
+                    if i >= 0 { scene.builder.obstacles.splice(i, 1) }
+                }
+
+                if incidents.car and incidents.car.skit == skit { incidents.car = null }
+                if incidents.movingTrain and
+                    incidents.movingTrain.skit == skit { incidents.movingTrain = null }
+            },
+        }
+        return skit
+    },
+    /// Starts the skit with the given name. Returns null when the skit gave up at once (no room, the player is looking).
+    function start(title, ..args) {
+        let scene = Game.scene
+        let recipe = SCENES[title]
+        if not recipe { return null }
+        let skit = self.sceneContext(scene)
+        let ongoing = {
+            id: title,
+            context: skit,
+            recipe: recipe,
+            course: recipe.course.call(self, skit, ..args),
+        }
+        let firstStep = ongoing.course.next()
+        if firstStep.done {
+            skit.end()
+            return null
+        }
+        self.ongoingOnes.push(ongoing)
+        let saved = State.incidents or (State.incidents = {})
+        let timesCount = saved.count or (saved.count = {})
+        timesCount[title] = (timesCount[title] or 0) + 1
+        return ongoing
+    },
+    /// Ends a skit, also one cut off half way, and hides its people and props.
+    function takeOut(ongoing) {
+        ongoing.context.end()
+        self.ongoingOnes = self.ongoingOnes.filter((otherOne) => otherOne != ongoing)
+    },
+    /// Ends all skits on a change of place.
+    function clearAll() {
+        for ongoing in self.ongoingOnes.slice() { self.takeOut(ongoing) }
+        for particle in (Game.incidentScene and Game.incidentScene.particlePool) or [] {
+            particle.visible = 0
+            particle.isLying = 0
+            particle.floorHeight = none
+        }
+    },
+    /// Nodes of the pavements and paths in the yard: name and position [x, z]. Names starting with „d” are doors through which you can
+    /// only go in or out.
+    knots: {
+        dA0: [-18, 0.35],
+        dA1: [0, 0.35],
+        dA2: [18, 0.35],
+        dA3: [36, 0.35],
+        A0: [-18, 2.5],
+        A1: [0, 2.5],
+        A2: [18, 2.5],
+        A3: [35.4, 2.5],
+        dB0: [28.5, 57.8],
+        dB1: [10.5, 57.8],
+        dB2: [-7.5, 57.8],
+        dB3: [-25.5, 57.8],
+        B0: [28.5, 53.9],
+        B1: [10.5, 53.9],
+        B2: [-7.5, 53.9],
+        B3: [-25.5, 53.9],
+        dE1: [48.2, 62.5],
+        dE2: [48.2, 80.5],
+        E1: [43.4, 62.5],
+        E2: [43.4, 80.5],
+        E0: [43.4, 53.9],
+        E3: [43.4, 73.6],
+        p12: [0.1, 12.6],
+        p28: [0, 28],
+        p44: [0, 44],
+        p53: [0, 53.9],
+        p72: [0, 73.6],
+        p85: [0, 85],
+        p98: [0, 98.5],
+        z28: [-20.8, 28],
+        skl: [-30, 28],
+        baz: [13.4, 85],
+        coach: [16.4, 98.8],
+        e98: [43.4, 98.3],
+        w53: [-49, 55],
+        w73: [-49, 73.6],
+        w98: [-49, 98.2],
+        w28: [-49, 28],
+        s1: [22.5, 4],
+        s2: [22.5, 10.6],
+        smi: [30.6, 12.5],
+        dG0: [-96.5, 0.35],
+        dG1: [-78.5, 0.35],
+        G0: [-96.5, 2.5],
+        G1: [-78.5, 2.5],
+        dW0: [-61.5, 84.5],
+        dW1: [-61.5, 66.5],
+        W0: [-59.8, 84.5],
+        W1: [-59.8, 66.5],
+        w53b: [-59.9, 52.2],
+        w98b: [-59.9, 98.2],
+        pl1: [-60.2, 28],
+        pl2: [-73.2, 26.9],
+        pl3: [-81, 29.6],
+        pl4: [-83.1, 25],
+        pl5: [-97.6, 25],
+        pb: [-90, 52.2],
+        pb2: [-90, 58],
+        zg: [-90, 98.4],
+        zg2: [-90, 105],
+        dH0: [70.5, 0.35],
+        dH1: [88.5, 0.35],
+        H0: [70.5, 2.5],
+        H1: [88.5, 2.5],
+        ga: [53, 2.5],
+        gb: [53, 12.6],
+        g0: [53, 24],
+        g1: [62, 24.6],
+        g2: [77, 22.4],
+        g3: [96, 23.6],
+        e0b: [46.4, 51.5],
+        ke: [61.4, 51.5],
+        ke2: [61.4, 71.8],
+        ke4: [61.4, 90],
+        ke5: [63.8, 92.6],
+        ke3: [63.8, 98.2],
+        cat: [82.4, 51.6],
+        kot2: [82.4, 63],
+        pt1: [68.6, 98.2],
+        pt2: [72.6, 106.2],
+    },
+    links: PAVEMENT_LINKS.split(" ").map((steam) => steam.split("-")),
+    /// Shortest way along the pavements between two nodes, as a list of node names.
+    function route(start, goal) {
+        let queue = [[start]]
+        let costs = { [start]: 0 }
+        let knots = self.knots
+        let best = null
+        let shortest = 1e9
+        let segmentLength = (whereFrom, whereTo) => distance(
+            knots[whereFrom][0] - knots[whereTo][0],
+            knots[whereFrom][1] - knots[whereTo][1]
+        )
+        while queue.length {
+            let path = queue.shift()
+            let knot = path[path.length - 1]
+            let cost = costs[knot]
+            if knot == goal {
+                if cost < shortest and path.cost <= shortest {
+                    shortest = cost
+                    best = path
+                }
+                continue
+            }
+            for [oneNumber, second] in self.links {
+                let adjacent = oneNumber == knot ? second : second == knot ? oneNumber : null
+                if not adjacent or (adjacent[0] == "d" and adjacent != goal) { continue }
+                let newCost = cost + segmentLength(knot, adjacent)
+                if costs[adjacent] != none and costs[adjacent] <= newCost { continue }
+                costs[adjacent] = newCost
+                let longer = [..path, adjacent]
+                longer.cost = newCost
+                queue.push(longer)
+            }
+        }
+        return best
+    },
+    /// Stairwell entrances from which passers-by come out and to which they return.
+    blockDoors: [
+        "dA0",
+        "dA1",
+        "dA2",
+        "dA3",
+        "dB0",
+        "dB1",
+        "dB2",
+        "dB3",
+        "dE1",
+        "dE2",
+        "dG0",
+        "dG1",
+        "dW0",
+        "dW1",
+        "dH0",
+        "dH1"
+    ],
+    /// How far from Tomek a node or point [x, z] is.
+    function rangeTo(knot) {
+        let player = Game.player
+        let point = self.knots[knot] or knot
+        return distance(point[0] - player.x, point[1] - player.z)
+    },
+    // from where and to where: a bit of the route should pass near the player, and the starting door isn't right in front of their nose
+    function stroll(options = {}) {
+        let player = Game.player
+        let whereFrom = options.z or self.blockDoors
+        let whereTo = options.to or self.blockDoors
+        let bestRoute = null
+        let bestScore = -1e9
+        for i in 0..26 {
+            let start = whereFrom[(Math.random() * whereFrom.length) | 0]
+            let goal = whereTo[(Math.random() * whereTo.length) | 0]
+            if start == goal { continue }
+            let startDistance = self.rangeTo(start)
+            if startDistance < 9 or (startDistance < 30 and angleTo(..self.knots[start]) < 0.5) { continue }
+            let path = self.route(start, goal)
+            if not path { continue }
+            let points = path.map((knot) => self.knots[knot])
+            let nearest = 99
+            for let j = 0; j + 1 < points.length; j += 1 {
+                for let ratio = 0; ratio < 1; ratio += 0.2 {
+                    nearest = Math.min(
+                        nearest,
+                        distance(
+                            lerp(points[j][0], points[j + 1][0], ratio) - player.x,
+                            lerp(points[j][1], points[j + 1][1], ratio) - player.z
+                        )
+                    )
+                }
+            }
+            let score = -Math.abs(nearest - 4) * 2 - startDistance * 0.35 + Math.random() * 14
+            if score > bestScore {
+                bestScore = score
+                bestRoute = points
+            }
+        }
+        return bestRoute
+    },
+    /// The block's front door slams.
+    function hatchLid(x, z) {
+        self.dz(x, 1.2, z, (moment, exit, sources) => sources.playBack("brama_blok", moment, exit, 0.8))
+    },
+    /// Snow creaks under a passer-by's boot.
+    function crunch(person, volume = 1) {
+        let player = Game.player
+        if distance(person.x - player.x, person.z - player.z) > 10 { return }
+        self.dz(
+            person.x,
+            0.1,
+            person.z,
+            (moment, exit, sources) => sources.playBack("step_snow", moment, exit, 0.35 *
+                volume, { tempo: Sound.randomly(0.9, 1.1) }),
+            12
+        )
+    },
+    /// Leads a person along points. The person stops when Tomek is talking to them or stands in their way (at most 2,6
+    /// seconds, then they squeeze past).
+    generator lead(skit, person, points, speed, options = {}) {
+        let toStep = 0
+        let waitTime = 0
+        for [x, z] in points {
+            while true {
+                let dt = yield
+                let player = Game.player
+                let dx = player.x - person.x
+                let dz = player.z - person.z
+                let distanceTo = distance(dx, dz)
+                let isBlocking =
+                    distanceTo < 1.15 and
+                    Math.abs(((Math.atan2(dx, dz) - person.yaw + PI * 5) % FULL_TURN) - PI) < 1.1
+                if options.what { options.what(person, dt) }
+                if person.looksAtTomek > 0 or
+                    person.talk > 0 or
+                    (Game.lock and distanceTo < 4.5) or
+                    (isBlocking and waitTime < 2.6) {
+                    person.pose = "standing"
+                    if isBlocking { waitTime += dt }
+                    continue
+                }
+                person.small = isBlocking ? 1 : 0
+                if not isBlocking { waitTime = Math.max(0, waitTime - dt) }
+                toStep -= dt * speed
+                if toStep < 0 {
+                    toStep = 0.62
+                    self.crunch(person)
+                    if Math.random() < 0.25 {
+                        self.releaseSmoke(
+                            person.x + Math.sin(person.yaw) * 0.2,
+                            person.y + 1.5 * (PEOPLE[person.id].stature or 1),
+                            person.z + Math.cos(person.yaw) * 0.2,
+                            {
+                                sizing: 0.1,
+                                increment: 0.3,
+                                brightness: 0.24,
+                                lifetime: 1.1,
+                                motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4],
+                            }
+                        )
+                    }
+                }
+                if stride(person, x, z, speed, dt) { break }
+            }
+        }
+        person.pose = "standing"
+    },
+    /// The skit waits this many seconds.
+    generator pause(seconds) {
+        while seconds > 0 { seconds -= yield }
+    },
+    /// Whether Tomek is looking at this spot and is close enough.
+    sees: (
+        x,
+        z,
+        range = 24,
+        angle = 0.75
+    ) => distance(x - Game.player.x, z - Game.player.z) < range and angleTo(x, z) < angle,
+    /// Someone speaks from far off: chatter or a recording is heard at this spot, and a caption appears at the bottom. When whoSpeaks
+    /// is a name (and not 0) and this line is recorded, the recording is heard, the quieter the further.
+    function speaks(whoSpeaks, text, x, y, z, voicePitch = 200, syllableCount = 9, recording, person) {
+        let say = () => {
+            if not whoSpeaks or not self.speaksRecording(whoSpeaks, text, x, z) {
+                self.talksFromSpot(x, y, z, voicePitch, syllableCount, recording)
+            }
+            if text and not Game.lock { subtitle(text, 2.4 + text.length * 0.045) }
+            if person and
+                Mouth.exclamation and
+                Mouth.exclamation.content == text { Mouth.exclamation.person = person }
+        }
+        // voice and caption wait together until someone else finishes speaking
+        if whoSpeaks and AdultVoices.someoneSpeaks() and AdultVoices.exists(whoSpeaks, text) {
+            AdultVoices.whenQuiet(say)
+        } else {
+            say()
+        }
+    },
+    /// Recorded line of someone far off; doesn't interrupt someone already speaking. The further, the quieter, but always audible, because
+    /// the caption is always visible too. Gives back null when there is no recording.
+    function speaksRecording(who, text, x, z) {
+        let proximity = 1 - distance(x - Game.player.x, z - Game.player.z) / 34
+        if AdultVoices.someoneSpeaks() { return null }
+        return AdultVoices.speak(who, text, null, Math.max(0.14, 0.3 + 0.7 * proximity))
+    },
+    function talksFromSpot(x, y, z, voicePitch, syllableCount, recording) {
+        self.dz(
+            x,
+            y,
+            z,
+            (moment, exit, sources) => {
+                if recording {
+                    sources.playBack(recording, moment, exit, 0.9)
+                } else {
+                    sources.isChattering(
+                        moment,
+                        exit,
+                        voicePitch,
+                        syllableCount,
+                        0.8 / (sources.power[Game.scene.id] or 2)
+                    )
+                }
+            },
+            34
+        )
+    },
+    /// Every frame: advances the running skits and draws the next ones from the bag. Accidents have a separate, rare timer.
+    function step(dt) {
+        let scene = Game.scene
+        if not scene { return }
+        if Game.incidentScene != scene {
+            self.clearAll()
+            Game.incidentScene = scene
+            self.toSkit = scene.id == "yard" ? Sound.randomly(5, 12) : Sound.randomly(18, 40)
+            self.untilMishap = Math.max(self.untilMishap, 40)
+            if scene.id == "yard" and State.flags.cansStacked and not scene.cans { self.stackCans(scene) }
+        }
+        if scene.sceneStep { scene.sceneStep(dt) }
+        self.moveParticlesAndSmoke(dt)
+        for ongoing in self.ongoingOnes.slice() {
+            let result
+            try {
+                result = ongoing.course.next(dt)
+            } catch failure {
+                console.error("incident", ongoing.id, failure)
+                result = { done: true }
+            }
+            if result.done { self.takeOut(ongoing) }
+        }
+        if Game.lock or State.stage < 1 { return }
+        let ruleText = INCIDENT_CONDITIONS[scene.id]
+        if not ruleText { return }
+        self.untilMishap -= dt
+        self.toSkit -= dt
+        if self.untilMishap < 0 {
+            self.untilMishap = 6
+            let accident =
+                ruleText.mishaps and drawFromBag("wyp", ruleText.mishaps, (title) => self.allowed(title))
+            if accident and self.start(accident) {
+                self.untilMishap = Sound.randomly(110, 210)
+                self.toSkit = Math.max(self.toSkit, 14)
+                return
+            }
+        }
+        if self.toSkit < 0 {
+            self.toSkit = 3
+            if self.ongoingOnes.reduce((sum, ongoing) => sum + (ongoing.recipe.weight or 1), 0) > 3 { return }
+            let freshOne = drawFromBag("zd_" + scene.id, ruleText.vignettes, (title) => self.allowed(title))
+            if freshOne and self.start(freshOne) { self.toSkit = Sound.randomly(..ruleText.what) }
+        }
+    },
+    /// Whether the skit can start now: the right stage of the day, the repeat limit, no other one from the same group and
+    /// its own condition met.
+    function allowed(title) {
+        let recipe = SCENES[title]
+        return (
+            not not recipe and
+            not (
+                INCIDENT_LIMITS[title] and
+                    State.incidents and
+                    State.incidents.count and
+                    State.incidents.count[title] >= INCIDENT_LIMITS[title]
+            ) and
+            not self.ongoingOnes.some(
+                (ongoing) => ongoing.id == title or (recipe.group and ongoing.recipe.group == recipe.group)
+            ) and
+            State.stage >= (recipe.stages ? recipe.stages[0] : 1) and
+            State.stage <= (recipe.stages ? recipe.stages[1] : 3) and
+            (not recipe.condition or not not recipe.condition.call(self))
+        )
+    },
+    /// How a person is captioned in this scene; empty text when there is no caption.
+    function personCaption(person) {
+        let caption = person.title or person.options.name or ""
+        return typeof(caption) == "function" ? caption() : caption
+    },
+    /// Names under which a person may have recordings: the caption, and when there is none, everyone who has the same character.
+    function personNames(person) {
+        let caption = self.personCaption(person)
+        if caption { return [caption] }
+        let character = idWithoutCostume(person.id)
+        return [
+            CHARACTER_NAMES[character],
+            ..Object.keys(FACES).filter((firstName) => FACES[firstName] == character)
+        ].filter(Boolean)
+    },
+    /// Zbych is big already, but he doesn't count as an adult.
+    isChild: (person) => (PEOPLE[person.id].stature or 1) < 0.85 or person.id == "zbych",
+    /// Who says, and which of the given texts this person can say. Each has only some recorded, so only
+    /// the recorded ones remain; an adult without a caption speaks with a passer-by's voice. Gives back null when nobody recorded it.
+    function recordedLines(person, texts) {
+        let firstNames = self.personNames(person)
+        if not self.isChild(
+            person
+        ) { firstNames.push(PEOPLE[person.id].isWoman ? "Przechodząca pani" : "Przechodzień") }
+        for who in firstNames {
+            let recorded = texts.filter((text) => AdultVoices.exists(who, text))
+            if recorded.length { return { who, texts: recorded } }
+        }
+        return null
+    },
+    /// A person speaks to Tomek where they stand, moving their lips; without a recording (who = 0) they mumble.
+    function speakUp(person, who, text) {
+        let isChild = self.isChild(person)
+        let voicePitch = isChild ? 300 : PEOPLE[person.id].isWoman ? 215 : 118
+        let syllableCount = isChild ? 8 : 9
+        let { x, y, z } = person
+        self.speaks(who, text, x, y + (isChild ? 1 : 1.5), z, voicePitch, syllableCount, none, person)
+    },
+    /// Tomek hit someone with a snowball: an animal plays, a child throws back, an adult grumbles.
+    function gotHit(person) {
+        person.looksAtTomek = 3
+        if not (person is Person) {
+            let isDog = regex(r"szarik|mutt").test(person.coatColor or "")
+            subtitle(isDog ? Texts.incidents.hitBySnowball.dog : Texts.incidents.hitBySnowball.cat, 3.5)
+            if isDog { person.wagging = 1 }
+            return
+        }
+        // apparitions don't answer
+        if ["grandpa", "eighth"].includes(person.id) { return }
+        let { kids, adults, mrMietek } = Texts.incidents.hitBySnowball
+        let { who, texts } =
+            self.recordedLines(person, [..kids, ..adults, mrMietek]) or
+            {
+                who: 0,
+                texts: kids,
+            }
+        self.speakUp(person, who, texts[Sound.rng("obrywa_" + (who or "child"), texts.length)])
+        if not self.isChild(person) { State.flags.hitAdults = (State.flags.hitAdults or 0) + 1 }
+        if not RETURNS_SNOWBALL.includes(person.id) { return }
+        setTimeout(
+            () => {
+                if Game.scene and
+                    Game.scene.id == "yard" and
+                    not self.ongoingOnes.some((ongoing) => ongoing.id == "taunt") {
+                    self.start("taunt", person)
+                }
+            },
+            1500
+        )
+    },
+    /// It's Tomek who got hit with a snowball.
+    function gotSnowball() {
+        self.jolted(0.05)
+        if Sound.on { play("ubranie", 0.5, { moment: Sound.timeNow + 0.2, tempo: 0.9 }) }
+        subtitle(Texts.incidents.tomekGotSnowball.thoughts[Sound.rng("hit", 3)], 3.5)
+    },
+}

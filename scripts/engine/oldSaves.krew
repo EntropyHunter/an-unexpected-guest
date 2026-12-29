@@ -1,0 +1,43 @@
+// Game saves from before the renaming. Up to version 1 the state had short names (q, f, i…), now it has full ones (stage, flags, things…).
+// The list of old and new names is in data/oldSaves.json (in the game: OldSaves). The state is loaded by toCurrentVersion().
+
+/// The number saved with the game state. A save with a different number has to be converted or rejected.
+const SAVE_VERSION = 2
+
+/// The same object with its fields under the new names; whatever is not in the list stays unchanged.
+const withNewNames = (targetObject, titles) => Object.fromEntries(
+    Object.entries(targetObject).map(([title, value]) => [titles[title] or title, value])
+)
+
+/// The new name of one identifier of the old game; names with a common beginning keep it.
+function newName(word) {
+    if OldSaves.names[word] != none { return OldSaves.names[word] }
+    for prefix in Object.keys(OldSaves.families) {
+        let rest = word.slice(prefix.length)
+        if word.startsWith(prefix) and OldSaves.names[rest] != none { return OldSaves.families[prefix] + OldSaves.names[rest] }
+    }
+    return word
+}
+
+/// The same record with every key and every identifier inside it under its new name.
+function renameAll(value) {
+    if typeof(value) == "string" { return newName(value) }
+    if Array.isArray(value) { return value.map(renameAll) }
+    if not value or typeof(value) != "object" { return value }
+    return Object.fromEntries(Object.entries(value).map(([title, inner]) => [newName(title), renameAll(inner)]))
+}
+
+/// A game save in the current version, or null when it can't be used. The old game saved `wersja`, this one saves
+/// `version`.
+function toCurrentVersion(notation) {
+    if not notation { return null }
+    if notation.version == SAVE_VERSION { return notation }
+    if notation.wersja == SAVE_VERSION { return renameAll(notation) }
+    if notation.v != 1 { return null }
+    let newOne = withNewNames(notation, OldSaves.fields)
+    newOne.flags = withNewNames(newOne.flags, OldSaves.flags)
+    newOne.stuff = withNewNames(newOne.stuff, OldSaves.stuff)
+    newOne = renameAll(newOne)
+    newOne.version = SAVE_VERSION
+    return newOne
+}

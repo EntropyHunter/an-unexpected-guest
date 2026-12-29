@@ -1,0 +1,665 @@
+// The district clinic on the ground floor of the block by the arcade, Christmas Eve duty. The queue works by itself: someone is last,
+// someone “only stepped out”, and someone has a ticket. Number twelve was issued on 12 March and never came back. The bottom row on the
+// eye chart can be read only with the right eye. State.flags.clinicStage: 0 – nothing, 1 – there is ticket seven, 2 – there is
+// ticket twelve and the office door stands open, 3 – after the talk (then also clinicCompleted). Layout: waiting room x
+// 0…7, z 0…4,2; reception behind the window z < 0; office x 7…11.
+
+// Captions and pictures: signs, the eye chart, notes on the walls, envelopes, the ticket.
+{
+    texture("pr_szyld")
+    /// The eye chart: five rows, each smaller. The second version has “NIE MÓW HANI” in the last row.
+    let letterChart = (letterRows) => (canvasSurface) => {
+        rectangle(canvasSurface, "#f3f1e8")
+        rectangle(canvasSurface, "#cfcabb", 0, 0, 128, 2)
+        [
+            [26, 34],
+            [50, 22],
+            [70, 15],
+            [87, 11],
+            [108, 9.5]
+        ].forEach(
+            (
+                [y, letterHeight],
+                i
+            ) => textOnPoster(
+                canvasSurface,
+                letterRows[i],
+                64,
+                y - (i ? 0 : 4),
+                letterHeight,
+                "#1a1a1c",
+                116,
+                "Arial",
+                "900"
+            )
+        )
+        rectangle(canvasSurface, "#b03a30", 8, 96, 112, 1.2)
+    }
+    texture("pr_t1", letterChart(["E", "F  P", "T  O  Z", "L  P  E  D", "D E F P O T E C"]))
+    texture("pr_t2", letterChart(["E", "F  P", "T  O  Z", "L  P  E  D", Texts.clinic.misc.chartLastRow]))
+    /// Four notes in a 2×2 grid: rota, end of tickets, a poster about lungs, a note from the window.
+    texture("pr_kart")
+    /// A shelf with patient envelopes, labelled with letters of the alphabet.
+    texture("pr_polka")
+    texture("pr_rejt")
+    /// Ticket number twelve from 12 March, lies on the chair after the man in the flat cap.
+    texture("pr_num")
+}
+Object.assign(PEOPLE, {
+    pr_reg: {
+        face: "gPapil",
+        coat: "fartuchb",
+        legs: "rajstopy",
+        skirt: 0.5,
+        isWoman: 1,
+        hair: ["#7a4a2c", "perm"],
+        sleeve: "#b9bcbe",
+        stature: 0.94,
+        girth: 1.08,
+    },
+    pr_doc: {
+        face: "gZygmunt",
+        coat: "fartuchb",
+        legs: "trousers2",
+        skirt: 0.42,
+        sleeve: "#b9bcbe",
+        stature: 1,
+    },
+    pr_man: { face: "gRoman", coat: "sweterD", legs: "trousers", sleeve: "#6a4a38", stature: 1, girth: 1.1 },
+})
+/// The district clinic: waiting room, reception window and the office where grandpa learned in March that he was dying.
+const Clinic = {
+    tubeBrightness: 1,
+    /// Which version of the eye chart hangs: 1 – the one with “NIE MÓW HANI”.
+    readsWithRightEye: 0,
+    officeOpen: 0,
+    /// Whether the doctor has moved the chair to Tomek's side.
+    doctorSitsBeside: 0,
+    /// Whether a ticket already lies on the chair instead of the newspaper.
+    newspaperVanished: 0,
+    /// The number of the playthrough in which Tomek is waiting in the queue now, or 0.
+    waitedInPlaythrough: 0,
+    /// The duty lasts from Tomek leaving home until the lights go out.
+    openToday: () => State.stage >= 1 and State.stage < 4,
+    /// Light: a fluorescent tube that knows when to flicker.
+    function tubePower(moment) {
+        return self.tubeBrightness * (Math.sin(moment * 31) * Math.sin(moment * 2.3) > 0.97 ? 0.7 : 1)
+    },
+    /// Sets up the waiting room on every entry: the doctor at the desk, the office open only with ticket twelve.
+    function prepareWaitingRoom(scene) {
+        let doorOpen = (State.flags.clinicStage | 0) >= 2
+        Object.assign(scene.characters.find(
+            (n) => n.id == "pr_doc"
+        ), { x: 8.9, z: 0.42, yaw: 0, home: 0, pose: "standing", armPair: none, tiltIt: none })
+        self.doctorSitsBeside = 0
+        self.tubeBrightness = 1
+        self.readsWithRightEye = 0
+        self.officeOpen = doorOpen ? 1 : 0
+        self.setOfficeLock(scene, not doorOpen)
+    },
+    /// Adds or removes the invisible obstacle in the office door.
+    function setOfficeLock(scene, closedSign) {
+        let obstacles = scene.builder.obstacles
+        let i = obstacles.indexOf(scene.officeDoorObstacle)
+        if closedSign and i < 0 { obstacles.push(scene.officeDoorObstacle) }
+        if not closedSign and i >= 0 { obstacles.splice(i, 1) }
+    },
+    /// The shadow of a hand on the left half of the screen when Tomek covers his eye.
+    function coverEyeWithHand(coveredEye) {
+        let palm = element("palm")
+        if not palm {
+            palm = document.createElement("div")
+            palm.id = "palm"
+            element("scanlines").after(palm)
+        }
+        palm.className = coveredEye ? "on" : ""
+    },
+
+    /// The receptionist: gives ticket seven, and then tells him to sit.
+    task talkAtCounter() {
+        let receptionistSays = (text) => [Texts.clinic.talkAtCounter.receptionist, text]
+        let tomekSays = (text) => [Texts.clinic.talkAtCounter.tomek, text]
+        return actOut(Talks.clinic.talkAtCounter, {
+            jokesAfterTalk: () => say(
+                "Rejestratorka",
+                Texts.clinic.talkAtCounter.afterDoctorVisit[(
+                    self.whichAnswer = ((self.whichAnswer | 0) + 1) % 2
+                )]
+            ),
+            asksAboutGrandpa: () => dialog(
+                tomekSays(Texts.clinic.talkAtCounter.grandpaWasTreatedHere),
+                receptionistSays(Texts.clinic.talkAtCounter.cardsNotForReading),
+                tomekSays(Texts.clinic.talkAtCounter.asksAboutTickets),
+                receptionistSays(Texts.clinic.talkAtCounter.conjureATicket)
+            ),
+            saysThroatHurts: () => dialog(
+                tomekSays(Texts.clinic.talkAtCounter.soreThroat),
+                receptionistSays(Texts.clinic.talkAtCounter.everyonesHurtsToday),
+                tomekSays(Texts.clinic.talkAtCounter.mayIComeIn),
+                receptionistSays(Texts.clinic.talkAtCounter.givesSeventh)
+            ),
+        })
+    },
+    /// The man with a hand in a bauble; from him Tomek learns who is last.
+    task talkWithBaubleMan() {
+        let manSays = (text) => [Texts.clinic.talkWithBaubleMan.baubleMan, text]
+        let tomekSays = (text) => [Texts.clinic.talkWithBaubleMan.tomek, text]
+        return actOut(Talks.clinic.talkWithBaubleMan, {
+            asksIfHealthy: () => dialog(
+                manSays(Texts.clinic.talkWithBaubleMan.isHealthy),
+                tomekSays(Texts.clinic.talkWithBaubleMan.iAmHealthy),
+                manSays(Texts.clinic.talkWithBaubleMan.congratulate)
+            ),
+            tellsAboutBauble: () => dialog(
+                tomekSays(Texts.clinic.talkWithBaubleMan.whatAboutHand),
+                manSays(Texts.clinic.talkWithBaubleMan.itIsBauble),
+                tomekSays(Texts.clinic.talkWithBaubleMan.isItEmpty),
+                manSays(Texts.clinic.talkWithBaubleMan.notAnymore)
+            ),
+            saysWhoIsLast: () => dialog(
+                tomekSays(Texts.clinic.talkWithBaubleMan.whoIsLast),
+                manSays(Texts.clinic.talkWithBaubleMan.flatCapManBeforeMe),
+                tomekSays(Texts.clinic.talkWithBaubleMan.isItLong),
+                manSays(Texts.clinic.talkWithBaubleMan.heWasGone),
+                ..Texts.clinic.talkWithBaubleMan.newspaperOnChair
+            ),
+        })
+    },
+    /// Tomek sits down and waits; in a queue time passes differently. The light flickers, from the office they call the twelfth, and on the chair
+    /// beside him a ticket is left instead of the newspaper.
+    task sitsAndWaits(scene) {
+        let flags = State.flags
+        if flags.clinicStage != 1 { return actOut(Talks.clinic.sitsAndWaits.noPointSitting) }
+        if not flags.askedWhoIsLast { return actOut(Talks.clinic.sitsAndWaits.firstAskWhoIsLast) }
+        if self.waitedInPlaythrough == Game.playthroughNo { return }
+        let playthroughNo = (self.waitedInPlaythrough = Game.playthroughNo)
+        let player = Game.player
+        Game.lock += 1
+        try {
+            wait for fadeOut(1, 0.35)
+            Game.camera = { x: 5.5, y: 1.02, z: 3.5, yaw: 0.55, pitch: 0.02, fov: 0.98, handheld: 1 }
+            Object.assign(player, { x: 5.5, z: 3.05, yaw: 0.4 })
+            wait for actOut(Talks.clinic.sitsAndWaits.waitDrags)
+            if playthroughNo != Game.playthroughNo { return }
+            for brightness in [0.2, 0.9, 0.1, 1, 0.05] {
+                self.tubeBrightness = brightness
+                play("fluorescent_start", 0.25)
+                wait 0.13 + Math.random() * 0.15
+            }
+            self.tubeBrightness = 0.35
+            play("drzwi_otw", 0.7, { tempo: 0.82 })
+            self.officeOpen = 1
+            wait for Actions.turnCamera(1.0, 0.02, 0.9)
+            if playthroughNo != Game.playthroughNo { return }
+            wait for actOut(Talks.clinic.sitsAndWaits.callingTwelfth)
+            play("skrzyp_drewno", 0.5)
+            wait 0.8
+            // sight returns slowly, and the chair is already empty
+            self.newspaperVanished = 1
+            wait for Actions.turnCamera(-1.25, -0.42, 2.2, 0.72)
+            if playthroughNo != Game.playthroughNo { return }
+            wait for actOut(Talks.clinic.sitsAndWaits.someoneRisesFromChair)
+            self.tubeBrightness = 1
+            play("fluorescent_start", 0.3)
+            flags.clinicStage = 2
+            self.setOfficeLock(scene, 0)
+            wait for actOut(Talks.clinic.sitsAndWaits.takesTicketTwelve)
+            Director.changePhase("breath", 45)
+        } finally {
+            if playthroughNo == Game.playthroughNo {
+                wait for fadeOut(1, 0.25)
+                Game.camera = null
+                Object.assign(player, { x: 5.5, z: 2.9, yaw: 0.9, pitch: 0 })
+                self.tubeBrightness = 1
+                Game.lock -= 1
+                wait for fadeOut(0, 0.35)
+                self.waitedInPlaythrough = 0
+            }
+        }
+    },
+    /// The doctor first sends him to the chart, and after it tells about grandpa.
+    task talkWithDoctor() {
+        let flags = State.flags
+        let doctorSays = (text) => [Texts.clinic.talkWithDoctor.doctor, text]
+        let tomekSays = (text) => [Texts.clinic.talkWithDoctor.tomek, text]
+        if flags.clinicStage >= 3 {
+            return say(
+                "Doktor",
+                Texts.clinic.talkWithDoctor.adviceAfterTalk[(
+                    self.whichAdvice = ((self.whichAdvice | 0) + 1) % 2
+                )]
+            )
+        }
+        if not flags.doctorChecksEyes {
+            wait for dialog(
+                doctorSays(Texts.clinic.talkWithDoctor.asksForTicket),
+                ..Texts.clinic.talkWithDoctor.putsTwoTickets,
+                doctorSays(Texts.clinic.talkWithDoctor.whyTwelve),
+                tomekSays(Texts.clinic.talkWithDoctor.layOnChair),
+                ..Texts.clinic.talkWithDoctor.doctorKnowsTicket,
+                doctorSays(Texts.clinic.talkWithDoctor.eyesFirst)
+            )
+            flags.doctorChecksEyes = 1
+            save()
+            return
+        }
+        if not flags.hasReadChart { return actOut(Talks.clinic.talkWithDoctor.asksToReadChart) }
+        wait for self.talkAboutMarch()
+    },
+    /// Eye test: letters with both eyes, with the right alone one sees “NIE MÓW HANI”.
+    task readsChart() {
+        let flags = State.flags
+        if not flags.doctorChecksEyes { return actOut(Talks.clinic.readsChart.lettersTooSmall) }
+        let doctorSays = (text) => [Texts.clinic.readsChart.doctor, text]
+        let tomekSays = (text) => [Texts.clinic.readsChart.tomek, text]
+        let readNewOnes = 0
+        wait for ((reply) => Sequences.shot("clinic-readsChart", {
+            calls: {
+                step1: task () => {
+                    if not flags.hasReadChart {
+                                        wait for dialog(
+                                            doctorSays(Texts.clinic.readsChart.readWithBoth),
+                                            tomekSays(Texts.clinic.readsChart.readsLetters),
+                                            doctorSays(Texts.clinic.readsChart.coverLeft)
+                                        )
+                                    }
+                    self.coverEyeWithHand(1)
+                },
+                step2: () => {
+                    self.readsWithRightEye = 1
+                },
+                step3: task () => {
+                    reply = wait for inquire(
+                                        flags.hasReadChart ? "" : "Doktor",
+                                        flags.hasReadChart
+                                            ? Texts.clinic.readsChart.questionWithoutDoctor
+                                            : Texts.clinic.readsChart.doctorQuestion,
+                                        Texts.clinic.readsChart.whatRightEyeSees
+                                    )
+                    if reply == 0 { readNewOnes = 1 }
+                    if not flags.hasReadChart {
+                                        wait for dialog(
+                                            ..reply == 0
+                                                ? [
+                                                    Texts.clinic.readsChart.doctorFallsSilent,
+                                                    doctorSays(Texts.clinic.readsChart.readOnceMore),
+                                                    tomekSays(Texts.clinic.readsChart.doNotTellHania)
+                                                ]
+                                                : [
+                                                    [
+                                                        "",
+                                                        reply == 1
+                                                            ? Texts.clinic.readsChart.saysLettersSeesWords
+                                                            : Texts.clinic.readsChart.liesAboutNotSeeing
+                                                    ],
+                                                    tomekSays(Texts.clinic.readsChart.thereAreWords)
+                                                ]
+                                        )
+                                    }
+                },
+                step4: () => {
+                    self.readsWithRightEye = 0
+                    self.coverEyeWithHand(0)
+                },
+                step5: task () => {
+                    wait for say(
+                                        "",
+                                        flags.hasReadChart
+                                            ? Texts.clinic.readsChart.rereading[reply]
+                                            : Texts.clinic.readsChart.uncoversEye
+                                    )
+                },
+            },
+        }))()
+        self.readsWithRightEye = 0
+        self.coverEyeWithHand(0)
+        if not flags.hasReadChart {
+            flags.hasReadChart = 1
+            if readNewOnes { flags.readNewLetters = 1 }
+            save()
+            wait for self.talkAboutMarch()
+        }
+    },
+    /// The chair from behind the desk to the middle: the doctor sits down on Tomek's side.
+    task doctorSitsDown() {
+        let scene = Game.scene
+        let doctor = scene.characters.find((n) => n.id == "pr_doc")
+        let angle = -0.75
+        let [x, z] = scene.doctorChair
+        let playthroughNo = Game.playthroughNo
+        Game.lock += 1
+        try {
+            wait for fadeOut(1, 0.3)
+            if playthroughNo != Game.playthroughNo { return }
+            play("skrobanie", 0.4, { tempo: 0.7, length: 0.6, decaying: 0.2 })
+            self.doctorSitsBeside = 1
+            Object.assign(doctor, {
+                x: x + Math.sin(angle) * 0.06,
+                z: z + Math.cos(angle) * 0.06,
+                yaw: angle,
+                home: angle,
+                pose: "sits",
+                armPair: none,
+                tiltIt: none,
+            })
+            Object.assign(Game.player, { x: 9.05, z: 2.5, pitch: 0 })
+            Game.player.yaw = Math.atan2(x - Game.player.x, -(z - Game.player.z))
+            wait for fadeOut(0, 0.4)
+        } finally {
+            if playthroughNo == Game.playthroughNo { Game.lock -= 1 }
+        }
+    },
+    /// The most important talk in the clinic: what grandpa heard on 12 March and what he asked then.
+    task talkAboutMarch() {
+        let flags = State.flags
+        let doctorSays = (text) => [Texts.clinic.talkAboutMarch.doctor, text]
+        let tomekSays = (text) => [Texts.clinic.talkAboutMarch.tomek, text]
+        wait for actOut(Talks.clinic.talkAboutMarch, {
+            tellsAboutMarchTwelfth: task () => {
+                wait for dialog(
+                    doctorSays(Texts.clinic.talkAboutMarch.hungThatRowHimself),
+                    tomekSays(Texts.clinic.talkAboutMarch.haniaIsMum)
+                )
+                wait for self.doctorSitsDown()
+                wait for dialog(
+                    ..Texts.clinic.talkAboutMarch.doctorSitsDown,
+                    doctorSays(Texts.clinic.talkAboutMarch.grandpaAskedAboutPlaster),
+                    tomekSays(Texts.clinic.talkAboutMarch.didYouTell),
+                    doctorSays(Texts.clinic.talkAboutMarch.askedAboutSpring),
+                    tomekSays(Texts.clinic.talkAboutMarch.whatDidYouAnswer),
+                    doctorSays(Texts.clinic.talkAboutMarch.springWillCome),
+                    ..Texts.clinic.talkAboutMarch.springCame
+                )
+                wait for dialog(
+                    tomekSays(Texts.clinic.talkAboutMarch.whyNotTellMum),
+                    doctorSays(Texts.clinic.talkAboutMarch.plentyOfLightHere),
+                    doctorSays(Texts.clinic.talkAboutMarch.gaveBackReferral)
+                )
+            },
+            showsReferral: () => dialog(
+                ..Texts.clinic.talkAboutMarch.noteOnBack,
+                tomekSays(
+                    flags.hasGrandpaNotebook
+                        ? Texts.clinic.talkAboutMarch.wroteWholeNotebook
+                        : Texts.clinic.talkAboutMarch.willSeekAddedNote
+                ),
+                doctorSays(
+                    flags.hasGrandpaNotebook
+                        ? Texts.clinic.talkAboutMarch.doctorCalm
+                        : Texts.clinic.talkAboutMarch.lookForStrokes
+                ),
+                doctorSays(
+                    flags.fakedSoreThroat
+                        ? Texts.clinic.talkAboutMarch.throatAdvice
+                        : Texts.clinic.talkAboutMarch.usualAdvice
+                )
+            ),
+        })
+    },
+}
+
+/// A backlit chart in two versions (for both eyes and for the right one) and peeling plaster above it.
+function hangEyeChart(scene, geometry) {
+    for [textureName, whichEye] in [["pr_t1", 0], ["pr_t2", 1]] {
+        scene.propItem(
+            (geometry) => wallPicture(geometry, 0, 0, 0, 0.9, 0.9, "nx", textureName, {
+                pieceSide: 9,
+                glowing: 1,
+                color: [0.95, 0.95, 0.88],
+            }),
+            {
+                x: 10.872,
+                y: 1.5,
+                z: 2.1,
+                large: 1,
+                glowing: () => [1, 1, 1],
+                condition: () => Clinic.readsWithRightEye == whichEye,
+            }
+        )
+    }
+}
+
+/// Two flickering fluorescent tubes in the waiting room and lamps in reception and the office.
+function hangClinicLights(scene, ceilingHeight) {
+    let hangTubeLight = (x, z, strength = 1.9, range = 6) => {
+        scene.addFlickeringLamp(
+            x,
+            2.35,
+            z,
+            [0.86, 1, 0.92],
+            range,
+            strength,
+            (moment) => Clinic.tubePower(moment),
+            { townMap: 0 }
+        )
+        scene.propItem(model("hangTubeLight"), {
+            x,
+            y: ceilingHeight - 0.02,
+            z,
+            large: 1,
+            glowing: () => {
+                let brightness = 0.25 + 0.75 * Clinic.tubePower(Game.time)
+                return [brightness, brightness, brightness]
+            },
+        })
+    }
+    hangTubeLight(2, 2.1)
+    hangTubeLight(5.2, 2.1)
+}
+
+/// The office door on a hinge; while closed, a separate obstacle blocks it.
+function buildOfficeDoor(scene, geometry) {
+    scene.propItem(model("buildOfficeDoor"), {
+        x: 7,
+        y: 0,
+        z: 1.11,
+        large: 1,
+        ry: 0,
+        refresh: (officeDoor) => {
+            let targetAngle = Clinic.officeOpen ? 1.45 : 0
+            officeDoor.ry +=
+                (targetAngle - officeDoor.ry) *
+                Math.min(1, (Game.dt or 0.016) * (Clinic.waitedInPlaythrough ? 1.1 : 6))
+        },
+    })
+    geometry.solid(6.92, 1.1, 7.08, 2.05, 0, 2.1)
+    scene.officeDoorObstacle = geometry.obstacles[geometry.obstacles.length - 1]
+    scene.spot(
+        "gabinet",
+        () => actOut(Talks.clinic.officeDoor.mustWait),
+        {
+            range: 1.6,
+            condition: () => (State.flags.clinicStage | 0) < 2,
+        }
+    )
+}
+
+/// The receptionist, the man with a bauble on his hand and the doctor with a chair that he moves to Tomek.
+function seatClinicPeople(scene) {
+    scene.person("receptionist", { action: () => Clinic.talkAtCounter() })
+    let baubleMan = scene.person("baubleMan", { action: () => Clinic.talkWithBaubleMan() })
+    baubleMan.armPair = [[-0.55, -0.75, 0.1], [-0.75, -1.35, -0.05]]
+    let bauble = scene.propItem(model("seatClinicPeople"), { x: 3.62, y: 0.9, z: 3.27 })
+    baubleMan.grip = { thing: bauble, hands: [null, [0, -0.06, 0]] }
+    scene.person("doctor", {
+        action: () => Clinic.talkWithDoctor(),
+        condition: () => (State.flags.clinicStage | 0) >= 2 or Clinic.officeOpen > 0,
+    })
+    /// The spot [x, z] of the chair on which the doctor sits down beside Tomek.
+    scene.doctorChair = [10.05, 1.3]
+    scene.propItem(model("furnishTomekAndGrandpaRoom"), {
+        x: scene.doctorChair[0],
+        z: scene.doctorChair[1],
+        ry: -0.75,
+        condition: () => not not Clinic.doctorSitsBeside,
+    })
+}
+
+/// Chairs joined by one batten, a newspaper or a ticket on the taken seat, a bin, a clock and a little table with a Christmas tree.
+function buildClinicWaitingRoom(scene) {
+    // a newspaper on the taken seat, and then a ticket
+    scene.propItem(model("buildClinicWaitingRoom"), {
+        x: 4.8,
+        y: 0.475,
+        z: 3.7,
+        ry: 0.2 + PI,
+        condition: () => (State.flags.clinicStage | 0) < 2 and not Clinic.newspaperVanished,
+    })
+    scene.propItem(model("buildClinicWaitingRoom-2"), {
+        x: 4.8,
+        y: 0.49,
+        z: 3.7,
+        ry: 2.9,
+        condition: () => not not Clinic.newspaperVanished and (State.flags.clinicStage | 0) < 2,
+    })
+}
+
+/// The door outside, a window with glass, a counter with a bell, notes and shelves with envelopes behind the glass.
+function buildClinicReception(scene) {
+    scene.propItem(model("buildClinicReception"), { transparentOnes: 1, transparency: 0.1, large: 1 })
+}
+
+/// A desk with a little lamp, a couch, a cabinet with bottles and a stool in front of the chart.
+function furnishDoctorOffice(scene) {
+    scene.halo(9.4, 1.14, 0.75, 0.5, [0.45, 0.32, 0.14], () => 1)
+}
+
+/// Building the interior: waiting room, reception window, office and eye chart.
+scene("clinic", (scene, geometry) => {
+    let ceilingHeight = 2.6
+    let place = placer(geometry)
+    let enamelOptions = { meters: 1, color: [0.84, 0.88, 0.84] }
+    geometry.fineness = 0.9
+    scene.tint = [0.98, 1.02, 0.98]
+
+    hangClinicLights(scene, ceilingHeight)
+    buildClinicReception(scene, geometry, place)
+    buildClinicWaitingRoom(scene, geometry, place)
+    buildOfficeDoor(scene, geometry)
+    furnishDoctorOffice(scene, geometry, enamelOptions)
+    hangEyeChart(scene, geometry, enamelOptions)
+    seatClinicPeople(scene)
+    // to move and to look at
+    scene.spot(
+        "usiascICzekac",
+        () => Clinic.sitsAndWaits(scene),
+        {
+            range: 1.6,
+            condition: () => (State.flags.clinicStage | 0) < 2,
+        }
+    )
+    scene.spot("newspaperOnChair", null, { condition: () => (State.flags.clinicStage | 0) < 2 })
+    scene.spot(
+        "tablicaOkulisty",
+        () => Clinic.readsChart(),
+        {
+            range: 2.4,
+            condition: () => (State.flags.clinicStage | 0) >= 2,
+        }
+    )
+})
+/// The sign, the cross above the door and the entrance to the clinic from the arcade side.
+appendToScene("yard", (scene, geometry) => {
+    let entranceX = -96
+    scene.spawnPoints.clinicShort = [entranceX, 0.05, 1.9, PI]
+    scene.propItem(model("clinic"), {
+        x: entranceX + 1.2,
+        y: 2.72,
+        z: 0.28,
+        large: 1,
+        glowing: () => {
+            let brightness = Clinic.openToday() ? 1 : 0.22
+            return [brightness, brightness, brightness]
+        },
+    })
+    scene.halo(entranceX + 1.2, 2.72, 0.5, 1.5, [0.5, 0.26, 0.24], () => Clinic.openToday())
+    scene.spot(
+        "clinic",
+        () => actOut(Talks.clinic.entranceFromArcade, { isClinicOpen: () => Clinic.openToday() }),
+        { range: 2 }
+    )
+})
+/// Clinic sounds: a clock that sticks, fluorescent tubes, a radio from behind the window, steps in the office.
+SOURCES.clinic = [
+    {
+        position: [3.4, 2.1, 4],
+        range: 7,
+        volume: 0.4,
+        constant: 1,
+        function what(moment, source) {
+            source.isTick = not source.isTick
+            SoundPlayer.playSound("zegar_tik", {
+                moment,
+                exit: source.exit,
+                volume: 0.4,
+                variant: source.isTick ? 0 : 3,
+                tempo: 0.9,
+            })
+            return 1
+        },
+    },
+    {
+        position: [5.2, 2.5, 2.1],
+        range: 7,
+        volume: 0.3,
+        loops: [["fluorescentTube", () => 0.3 * Clinic.tubeBrightness]],
+    },
+    { position: [2.5, 0.9, -0.6], range: 4.4, volume: 0.3, loops: [["radio_szum", 0.4]] },
+    {
+        position: [2, 1.2, -1],
+        range: 5,
+        volume: 0.4,
+        condition: () => not Game.lock,
+        what: [9, 24],
+        noises: [["paper", 0.5], ["rubberStamp", 0.4], ["szuflada_zam", 0.35]],
+    },
+    {
+        position: [3.4, 1.2, 3.6],
+        range: 5,
+        volume: 0.35,
+        condition: () => not Game.lock,
+        what: [14, 34],
+        noises: [["kaszel_m", 0.35], ["ubranie", 0.4], ["brzek_szklo", 0.16]],
+    },
+    {
+        position: [8.8, 1, 1.4],
+        range: 7,
+        volume: 0.45,
+        masonry: 900,
+        condition: () => (State.flags.clinicStage | 0) < 2,
+        what: [7, 16],
+        noises: [["step_tiles", 0.5, { timesCount: [2, 2], from: [0.5, 0.6] }]],
+    }
+]
+SoundSources.PAUSE.clinic = [6, 15]
+SoundSources.power.clinic = 2.2
+Sound.PLACE_AMBIENCES.clinic = { stairwell_amb: 0.12, wind: [0.06, 420] }
+Sound.PLACE_REVERBS.clinic = ["stairwell", 0.3]
+Sound.PLACE_PRELOADS.clinic = [
+    "step_lino",
+    "step_tiles",
+    "zegar_tik",
+    "fluorescent_start",
+    "drzwi_otw",
+    "paper",
+    "rubberStamp"
+]
+FilmCamera.WHERE.clinic = Texts.clinic.placeName.clinic
+afterLoad(() => {
+    wrap entrance(scene) {
+        next(scene)
+        if scene.id == "clinic" {
+            Clinic.newspaperVanished = 0
+            Clinic.waitedInPlaythrough = 0
+            Clinic.prepareWaitingRoom(scene)
+            Clinic.coverEyeWithHand(0)
+        }
+    }
+})
+Effects.newsItems.mum.push(["clinicCompleted", () => Texts.clinic.misc.tellsMumAboutDoctor])
+wrap Effects.tally() {
+    let rows = next()
+    if State.flags.clinicCompleted { rows.push(Texts.clinic.tally.ticketTwelve) }
+    return rows
+}
+Epilogue.PANELS.splice(3, 0, ["clinicCompleted", () => Texts.clinic.misc.epilogue])

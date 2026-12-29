@@ -1,0 +1,757 @@
+// Dangling on the carpet frame: knees over the pipe and head down. The snow then falls upwards, and under the balcony, boots on the ceiling,
+// stands a queue. Each dangle at another place or another time moves it forward by one person.
+// Flags: clearedCarpetFrames ({ 'trzepak:etap': 1 }), queueStageFromHang (how many times the queue has moved),
+// manHoldsPlace, iciclesUnderFrame (how many icicles under which balcony), hangRecord, collectedNetBag.
+
+PEOPLE.hang_man = {
+    face: "gKosc",
+    coat: "jesionka",
+    legs: "trousers2",
+    skirt: 0.5,
+    hat: "uszanka",
+    sleeve: "#4a4238",
+    stature: 0.98,
+    withBag: 1,
+}
+Object.assign(FACES, { "Ostatni w kolejce": "hang_man" })
+VOICE_PITCH["Ostatni w kolejce"] = 110
+
+/// A new second of dangling: a number on the screen, and after the eighth a heartbeat and ever faster breathing.
+function countSecond(droop, screenView, previousSecond) {
+    if Math.floor(droop.secondCount) != previousSecond {
+        screenView.querySelector("b").textContent = Math.floor(droop.secondCount)
+        if droop.secondCount > 8 {
+            Breath.fear = Math.max(Breath.fear, clamp(1 - droop.strength, 0, 0.85))
+            if Math.floor(droop.secondCount) % 2 { play("heart", clamp(1 - droop.strength, 0.1, 0.6), {}) }
+        }
+        if previousSecond == 5 and State.stage < 7 and droop.isThereQueue {
+            play("whisper", 0.08, { tempo: 0.7, length: 1.4 })
+        }
+    }
+}
+
+/// Tomek hangs facing the side of the pipe where the balcony is.
+function turnToBalcony(carpetFrame, tubeX, tubeZ, balconyX, balconyZ, droop) {
+    let forwardX = Math.sin(carpetFrame[3])
+    let forwardZ = Math.cos(carpetFrame[3])
+    let whichSide = (balconyX - tubeX) * forwardX + (balconyZ - tubeZ) * forwardZ > 0 ? 1 : -1
+    droop.yaw = Math.atan2(forwardX * whichSide, -forwardZ * whichSide)
+    droop.initialYaw = droop.yaw
+    droop.frontX = forwardX * whichSide
+    droop.frontZ = forwardZ * whichSide
+}
+
+const Dangle = {
+    /// [scene, carpet frame: x, z, rotation, center of the first floor balcony: x, z, rotation]
+    CARPET_FRAMES: [
+        ["yard", 8, 22, 0.15, 3, 0.62, 0],
+        ["yard", 65, 74.6, PI / 2, 60.02, 77.5, PI / 2],
+        ["railStation", 151, 37, 0.1, 151, 20.62, 0],
+        ["north", -14, -19, 0.12, -15, -11.77, PI],
+        ["north", 50, -140, PI, 50.5, -149.38, 0]
+    ],
+    currentOne: null,
+    /// Height of the underside of the balcony on which the queue stands.
+    CEILING: 4.09,
+    /// The number of the playthrough in which a dangle is going on; does not allow starting a second one.
+    busyPlaythrough: -1,
+    /// Who stands at which dangle; hang_man keeps to the queue until he reaches the counter.
+    WHO_STANDS: [
+        [],
+        ["woman1", "fellow", "woman2", "hang_man"],
+        ["fellow", "woman2", "hang_man", "sleepyhead"],
+        ["woman2", "hang_man", "sleepyhead"],
+        ["hang_man", "sleepyhead"]
+    ],
+    /// How far from the center of the balcony the successive people stand.
+    QUEUE_SPOTS: [-0.5, 0.06, 0.62, 1.16],
+    /// Dangle key: carpet frame number and game stage.
+    hangKey: (i) => i + ":" + Math.floor(State.stage),
+    /// Dangle overlay: reddening edges, a seconds counter and a hint. Created at the first dangle.
+    function prepareScreen() {
+        let screenView = element("droop")
+        if screenView { return screenView }
+        screenView = document.createElement("div")
+        screenView.id = "droop"
+        screenView.innerHTML = "<i></i><b></b><p></p>"
+        document.body.append(screenView)
+        return screenView
+    },
+    /// A spot under the balcony: how many metres along the wall and how many out from it.
+    function spotUnderBalcony(which, along, inward) {
+        let [_pomin, _pomin2, _pomin3, _pomin4, x, z, angle] = self.CARPET_FRAMES[which]
+        let cosine = Math.cos(angle)
+        let sine = Math.sin(angle)
+        return [x + cosine * along + sine * inward, z - sine * along + cosine * inward]
+    },
+    /// The camera turns upside down and moves up under the pipe.
+    task turnUpsideDown(player, tubeX, tubeZ, droop) {
+        play("skrobanie", 0.2, { tempo: 1.5 })
+        let startAngle = player.yaw
+        let rotation = ((droop.yaw - startAngle + PI * 3) % FULL_TURN) - PI
+        self.currentOne = droop
+        wait for self.smoothly(0.95, (progress) => {
+            let smoothed = progress * progress * (3 - 2 * progress)
+            Game.camera = {
+                x: lerp(droop.start.x, tubeX + droop.frontX * 0.12, smoothed),
+                y: lerp(1.22, 0.46, smoothed) + Math.sin(smoothed * PI) * 0.25,
+                z: lerp(droop.start.z, tubeZ + droop.frontZ * 0.12, smoothed),
+                yaw: startAngle + rotation * smoothed,
+                pitch: 0.06 * smoothed,
+                roll: PI * smoothed,
+                fov: 1.05,
+            }
+        })
+    },
+    /// Turning back onto the feet. Returns the direction Tomek was looking.
+    task jumpDown(screenView, droop) {
+        screenView.className = ""
+        let initialTilt = PI
+        let endAngle = droop.yaw
+        play("stuk_metal", 0.25, { tempo: 1.1 })
+        let hasTapped = 0
+        wait for self.smoothly(0.7, (progress) => {
+            let camera = Game.camera
+            if not camera { return }
+            camera.roll = initialTilt + PI * progress
+            camera.y = lerp(0.46, 1.22, progress * progress) + Math.sin(progress * PI) * 0.3
+            camera.pitch = lerp(droop.pitch, 0.1, progress)
+            camera.yaw = endAngle
+            camera.fov = 1.05
+            if progress > 0.8 and not hasTapped {
+                hasTapped = 1
+                play("puk_drewno", 0.35, { tempo: 0.6 })
+            }
+        })
+        return endAngle
+    },
+    /// Sets the dangle state and hooks up controls: mouse, touch and keys.
+    function prepareHang(which, freshOne, playthroughNo, flags, carpetFrame, player) {
+        let cosine = Math.cos(carpetFrame[3])
+        let sine = Math.sin(carpetFrame[3])
+        Game.lock += 1
+        let screenView = self.prepareScreen()
+        let tubeX = carpetFrame[1] + cosine * 0.65
+        let tubeZ = carpetFrame[2] - sine * 0.65
+        let touchX = 0
+        let touchY = 0
+        let fingerPath = 0
+        let [balconyX, balconyZ] = self.spotUnderBalcony(which, 0, 0.2)
+        let droop = {
+            number: which,
+            playthroughNo,
+            time: 0,
+            strength: 1,
+            secondCount: 0,
+            yaw: 0,
+            pitch: 0.06,
+            stage: 0,
+            goal: null,
+            fov: 1.05,
+            watchingFor: 0,
+            start: { x: player.x, z: player.z },
+            freshOne,
+            whichHang: (flags.queueStageFromHang or 0) + (freshOne ? 1 : 0),
+            isThereQueue:
+                freshOne or
+                (
+                    flags.queueStageFromHang and
+                        self.CARPET_FRAMES[which] and
+                        (flags.clearedCarpetFrames or {})[self.hangKey(which)]
+                ),
+            hasOccurred: not freshOne,
+        }
+        turnToBalcony(carpetFrame, tubeX, tubeZ, balconyX, balconyZ, droop)
+        let lookAround = (dx, dy) => {
+            if Game.paused or droop.stage != 1 { return }
+            droop.yaw = droop.initialYaw + clamp(droop.yaw - dx * 0.0022 - droop.initialYaw, -1.25, 1.25)
+            droop.pitch = clamp(droop.pitch + dy * 0.0022, -0.35, 0.75)
+            droop.strength -= distance(dx, dy) * 0.00006
+        }
+        let letGo = () => {
+            if droop.stage == 1 and
+                droop.time > 0.5 and
+                not droop.isTalking and
+                not Game.paused { droop.stage = 2 }
+        }
+        let pianoKey = (incident) => {
+            if Game.paused or droop.stage != 1 or droop.isTalking or incident.repeat { return }
+            if ["KeyE", "Enter", "Space", "KeyX"].includes(incident.code) {
+                letGo()
+                incident.preventDefault()
+                incident.stopImmediatePropagation()
+            }
+        }
+        let mouseMotion = (incident) => {
+            if document.pointerLockElement {
+                lookAround(clamp(incident.movementX, -120, 120), clamp(incident.movementY, -120, 120))
+            }
+        }
+        let pressedMouse = (incident) => {
+            if droop.stage == 1 {
+                incident.stopPropagation()
+                letGo()
+            }
+        }
+        let touchStart = (incident) => {
+            let touch = incident.changedTouches[0]
+            touchX = touch.clientX
+            touchY = touch.clientY
+            fingerPath = 0
+        }
+        let touchMotion = (incident) => {
+            incident.preventDefault()
+            let touch = incident.changedTouches[0]
+            fingerPath += distance(touch.clientX - touchX, touch.clientY - touchY)
+            lookAround((touch.clientX - touchX) * 2.2, (touch.clientY - touchY) * 2.2)
+            touchX = touch.clientX
+            touchY = touch.clientY
+        }
+        let touchEnd = (incident) => {
+            incident.preventDefault()
+            if fingerPath < 12 { letGo() }
+        }
+        let listeners = [
+            [document, "mousemove", mouseMotion],
+            [screenView, "mousedown", pressedMouse],
+            [screenView, "touchstart", touchStart],
+            [screenView, "touchmove", touchMotion],
+            [screenView, "touchend", touchEnd]
+        ]
+        addEventListener("keydown", pianoKey, true)
+        listeners.forEach(
+            (monitoring) => monitoring[0].addEventListener(monitoring[1], monitoring[2], { passive: false })
+        )
+        self.detachControls = () => {
+            removeEventListener("keydown", pianoKey, true)
+            listeners.forEach((monitoring) => monitoring[0].removeEventListener(monitoring[1], monitoring[2]))
+            screenView.className = ""
+            self.detachControls = null
+        }
+        return { screenView, tubeX, tubeZ, droop }
+    },
+    /// The whole dangle: from grabbing the pipe to standing on one's feet. “Nowa” means that Tomek has not hung
+    /// at this place and time yet.
+    task hang(which, freshOne) {
+        if self.busyPlaythrough == Game.playthroughNo or Game.lock { return }
+        let playthroughNo = (self.busyPlaythrough = Game.playthroughNo)
+        let flags = State.flags
+        let carpetFrame = self.CARPET_FRAMES[which]
+        let player = Game.player
+        let {
+            screenView,
+            tubeX,
+            tubeZ,
+            droop
+        } = self.prepareHang(which, freshOne, playthroughNo, flags, carpetFrame, player)
+        try {
+            wait for actOut(Talks.hangOnCarpetFrame.droop.firstHang)
+            if playthroughNo != Game.playthroughNo { return }
+            wait for self.turnUpsideDown(player, tubeX, tubeZ, droop)
+            if playthroughNo != Game.playthroughNo { return }
+            play("stuk_metal", 0.3, { tempo: 0.8 })
+            droop.stage = 1
+            screenView.className = "on"
+            screenView.querySelector(
+                "p"
+            ).textContent =
+                forTouch
+                    ? Texts.hangOnCarpetFrame.hang.touchPrompt
+                    : Texts.hangOnCarpetFrame.hang.keyboardHint
+            while droop.stage == 1 {
+                wait for self.nextFrame()
+                if playthroughNo != Game.playthroughNo { return }
+                if droop.canSeeQueue and not droop.hasOccurred {
+                    droop.hasOccurred = 1
+                    droop.isTalking = 1
+                    wait for self.talkFromQueue(which, droop)
+                    if playthroughNo != Game.playthroughNo { return }
+                    droop.isTalking = 0
+                }
+            }
+            let endAngle = wait for self.jumpDown(screenView, droop)
+            if playthroughNo != Game.playthroughNo { return }
+            Object.assign(player, {
+                x: tubeX + droop.frontX * 0.55,
+                z: tubeZ + droop.frontZ * 0.55,
+                yaw: endAngle,
+                pitch: 0,
+            })
+            self.currentOne = null
+            Incidents.scatterParticles(player.x, 0.1, player.z, 7, {
+                scatter: 0.5,
+                momentum: 0.4,
+                lifetime: 0.9,
+            })
+            Game.camera = null
+            self.dizziness = 2.4
+            Breath.fear = Math.max(Breath.fear, 0.35)
+            if droop.freshOne and droop.canSeeQueue { wait for self.showIcicles(which) }
+            if playthroughNo != Game.playthroughNo { return }
+            wait for self.announceScore(which, Math.floor(droop.secondCount))
+        } finally {
+            if self.detachControls { self.detachControls() }
+            if self.currentOne == droop { self.currentOne = null }
+            if playthroughNo == Game.playthroughNo {
+                self.busyPlaythrough = -1
+                if not Shots.z { Game.camera = null }
+                Game.lock = Math.max(0, Game.lock - 1)
+                save()
+            }
+        }
+    },
+    /// Waits one picture frame.
+    nextFrame: () => new Promise((further) => requestAnimationFrame(further)),
+    /// For the given time calls the function every frame with a fraction 0–1. Pause stops time.
+    task smoothly(seconds, everyFrame) {
+        let playthroughNo = Game.playthroughNo
+        let time = 0
+        while time < seconds {
+            wait for self.nextFrame()
+            if playthroughNo != Game.playthroughNo { return }
+            if Game.paused { continue }
+            time += Game.dt
+            everyFrame(Math.min(1, time / seconds))
+        }
+    },
+    /// Every frame, from story(): dizziness after the dangle, camera sway, loss of strength and looking for the queue.
+    function refresh(dt) {
+        if self.dizziness > 0 {
+            self.dizziness -= dt
+            if not Game.camera { Game.player.pitch += Math.sin(Game.time * 5) * dt * 0.05 * self.dizziness }
+        }
+        let droop = self.currentOne
+        if not droop or droop.stage != 1 { return }
+        let camera = Game.camera
+        if not camera { return }
+        droop.time += dt
+        let screenView = element("droop")
+        if droop.goal {
+            let angleDifference = ((droop.goal[0] - droop.yaw + PI * 3) % FULL_TURN) - PI
+            let ratio = 1 - Math.exp(-dt * 3)
+            droop.yaw += angleDifference * ratio
+            droop.pitch += (droop.goal[1] - droop.pitch) * ratio
+        }
+        droop.fov += ((droop.goal ? droop.goal[2] : 1.05) - droop.fov) * (1 - Math.exp(-dt * 2.2))
+        let tremor = Math.max(0, 0.35 - droop.strength) * 0.06
+        Object.assign(camera, {
+            yaw: droop.yaw + Math.sin(droop.time * 1.1) * 0.012,
+            pitch: droop.pitch + Math.sin(droop.time * 1.7) * 0.008 + (Math.random() - 0.5) * tremor,
+            roll: PI + Math.sin(droop.time * 1.1) * 0.03,
+            fov: droop.fov,
+        })
+        if droop.isTalking != droop.hasTalkedBefore {
+            droop.hasTalkedBefore = droop.isTalking
+            screenView.classList.toggle("speak", not not droop.isTalking)
+        }
+        if droop.isTalking { return }
+        let previousSecond = Math.floor(droop.secondCount)
+        droop.strength -= dt / 52
+        droop.secondCount += dt
+        countSecond(droop, screenView, previousSecond)
+        screenView.querySelector("i").style.opacity = clamp((1 - droop.strength) * 1.15, 0, 1)
+        if droop.strength <= 0 {
+            droop.stage = 2
+            return
+        }
+        // towards the balcony: looks by himself or the head finally turns
+        if droop.isThereQueue and not droop.hasOccurred {
+            let [queueX, queueZ] = self.spotUnderBalcony(droop.number, 0.2, 0.2)
+            let dx = queueX - camera.x
+            let dz = queueZ - camera.z
+            let angleToQueue = Math.atan2(dx, -dz)
+            let angleDifference = Math.abs(((angleToQueue - droop.yaw + PI * 3) % FULL_TURN) - PI)
+            if angleDifference < 0.4 { droop.watchingFor += dt }
+            if (droop.watchingFor > 2.2 and droop.secondCount > 3) or droop.secondCount > 9 {
+                droop.canSeeQueue = 1
+                droop.goal = [
+                    angleToQueue,
+                    Math.atan2(3.25 - camera.y, distance(dx, dz)),
+                    clamp(3.5 / distance(dx, dz), 0.2, 0.6)
+                ]
+            }
+        }
+    },
+    /// Talk with the last one in the queue, depending on which dangle it is.
+    task talkFromQueue(which, droop) {
+        let flags = State.flags
+        let whichTime = droop.whichHang
+        let playthroughNo = Game.playthroughNo
+        wait 1.5
+        if playthroughNo != Game.playthroughNo { return }
+        if whichTime == 1 {
+            wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.firstTime)
+            self.isManLooking = 1
+            wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.manBehindMe)
+            let reply = wait for ask(Talks.hangOnCarpetFrame.queueUnderBalcony.shouldNod)
+            flags.manHoldsPlace = reply ? 0 : 1
+            if droop.playthroughNo == Game.playthroughNo {
+                wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.afterNod, {
+                    shookHeadNo: not not reply,
+                })
+            }
+        } else if whichTime == 2 {
+            self.isManLooking = 1
+            wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.secondTime)
+            if not flags.manHoldsPlace {
+                let reply = wait for ask(Talks.hangOnCarpetFrame.queueUnderBalcony.shouldQueue)
+                if not reply { flags.manHoldsPlace = 1 }
+                if droop.playthroughNo == Game.playthroughNo {
+                    wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.afterDecision, {
+                        preferredHanging: not not reply,
+                    })
+                }
+            }
+        } else if whichTime == 3 {
+            self.isManLooking = 1
+            wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.thirdTime)
+        } else if whichTime == 4 {
+            wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.manArrived)
+            self.isManLooking = 1
+            self.isManCapless = 1
+            wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.manTakesOffCap)
+        } else {
+            wait for dialog(["", Texts.hangOnCarpetFrame.talkFromQueue.noOne[whichTime & 1]])
+        }
+        self.isManLooking = 0
+        if droop.playthroughNo == Game.playthroughNo {
+            droop.goal = null
+            if droop.freshOne {
+                (flags.clearedCarpetFrames or (flags.clearedCarpetFrames = {}))[self.hangKey(which)] = 1
+                flags.queueStageFromHang = whichTime
+            }
+            save()
+        }
+    },
+    /// Right after the dangle: icicles remain under the balcony, one for each person in the queue.
+    task showIcicles(which) {
+        let flags = State.flags
+        let icicleCount = flags.iciclesUnderFrame or (flags.iciclesUnderFrame = {})
+        let queueStage = flags.queueStageFromHang
+        icicleCount[which] = (self.WHO_STANDS[queueStage] or []).length
+        if not icicleCount[which] { return }
+        let [x, z] = self.spotUnderBalcony(which, 0.3, 0.2)
+        if queueStage > 1 and self.wereThereIcicles { return }
+        self.wereThereIcicles = 1
+        wait for Sequences.shot("hangOnCarpetFrame-showIcicles", {
+            talks: {
+                "hangOnCarpetFrame.icicles": {
+                    showIciclesCloseUp: task () => {
+                        Shots.cameraMoves.cut([Game.player.x, 1.22, Game.player.z], [x, 3.7, z], { fov: 0.8 })
+                        wait for Shots.cameraMoves.zoom(
+                            [x, 3.75, z],
+                            1.6,
+                            clamp(3.4 / distance(x - Game.player.x, z - Game.player.z), 0.22, 0.6)
+                        )
+                    },
+                    icicleCount: () => Texts.hangOnCarpetFrame.showIcicles.count[icicleCount[which]],
+                },
+            },
+        })
+    },
+    /// Tomek counts seconds; he compares the result with the table scratched on the post.
+    task announceScore(which, seconds) {
+        let flags = State.flags
+        let recordTime = flags.hangRecord or 0
+        if seconds > recordTime { flags.hangRecord = seconds }
+        let aneta = Game.scene.characters.find(
+            (person) => (
+                person.id == "aneta" and
+                (not person.condition or person.condition()) and
+                distance(person.x - Game.player.x, person.z - Game.player.z) < 5
+            )
+        )
+        if seconds > 44 and recordTime <= 44 {
+            self.scratchOnPost()
+            if not aneta { flags.sawHangTable = 1 }
+            return actOut(Talks.hangOnCarpetFrame.result.newEstateRecord, {
+                count: self.numeral(seconds),
+                isAnetaThere: not not aneta,
+            })
+        }
+        if not flags.sawHangTable {
+            flags.sawHangTable = 1
+            return actOut(Talks.hangOnCarpetFrame.result.tableOnPost, {
+                moreThanJolka: seconds > 31,
+                count: self.numeral(seconds),
+            })
+        }
+        if seconds > recordTime and seconds > 12 {
+            subtitle(
+                insert(Texts.hangOnCarpetFrame.announceScore.countedTo, {
+                    amount: self.numeral(seconds),
+                    postscript: Texts.hangOnCarpetFrame.announceScore.annotations[seconds % 3],
+                }),
+                3.5
+            )
+        }
+    },
+    /// A numeral in the genitive: “doliczyłem do pięciu”.
+    function numeral(amount) {
+        let { upToTwenty, tens } = Texts.hangOnCarpetFrame.numeral
+        return (
+            amount < 20
+                ? upToTwenty[amount]
+                : tens[(amount / 10) | 0] + (amount % 10 ? " " + upToTwenty[amount % 10] : "")
+        )
+    },
+    /// Tomek adds his result to the table on the post.
+    function scratchOnPost() {
+        play("skrobanie", 0.25, { tempo: 2 })
+    },
+    /// Starts a dangle. It counts only after the talk, not after the dangle itself.
+    function tryToHang(which) {
+        if Game.lock or self.busyPlaythrough == Game.playthroughNo { return }
+        self.isManCapless = 0
+        return self.hang(
+            which,
+            State.stage >= 1 and
+                State.stage < 7 and
+                not (State.flags.clearedCarpetFrames or {})[self.hangKey(which)]
+                ? 1
+                : 0
+        )
+    },
+    /// Which time the queue is being seen: during a dangle the current one, outside it the last one completed.
+    function queueStage() {
+        return self.currentOne ? self.currentOne.whichHang : State.flags.queueStageFromHang or 0
+    },
+    /// Morning after Christmas Eve: one orange or four, if the man saved Tomek's place.
+    task collectNetBag() {
+        let flags = State.flags
+        wait for actOut(Talks.hangOnCarpetFrame.netBagCollection, {
+            getOranges: () => {
+                receiveThing(
+                    "orangesFromQueue",
+                    flags.manHoldsPlace
+                        ? Texts.hangOnCarpetFrame.collectNetBag.fourOranges
+                        : Texts.hangOnCarpetFrame.collectNetBag.orangeFromQueue
+                )
+            },
+        })
+    },
+}
+/// People stand on the balcony ceiling; their places depend on the queue stage.
+function setQueue(which, facingCounter, addHanger) {
+    for who in ["woman1", "fellow", "woman2", "hang_man", "sleepyhead"] {
+        let person = addHanger(
+            who,
+            0,
+            0.2,
+            facingCounter,
+            () => (Dangle.WHO_STANDS[Dangle.queueStage()] or []).includes(who)
+        )
+        wrap person.update(dt, player) {
+            next(dt, player)
+            let whichInQueue = (Dangle.WHO_STANDS[Dangle.queueStage()] or []).indexOf(who)
+            if whichInQueue < 0 { return }
+            [
+                self.x,
+                self.z
+            ] = Dangle.spotUnderBalcony(
+                which,
+                Dangle.QUEUE_SPOTS[whichInQueue],
+                0.2 + (whichInQueue % 2) * 0.06
+            )
+            let isLookingAtTomek = who == "hang_man" and Dangle.isManLooking
+            self.headTurn +=
+                (
+                    (isLookingAtTomek ? 1.15 : Math.sin(Game.time * 0.4 + whichInQueue * 2) * 0.2) -
+                        self.headTurn
+                ) *
+                Math.min(1, dt * 5)
+            self.armPair = who == "hang_man" and Dangle.isManCapless ? [[0.05, -0.12], [-2.2, -0.9]] : none
+        }
+    }
+}
+
+/// Icicles after the dangle and warm glows above those standing in the queue, visible only with the power off.
+function addIciclesAndGlows(which, scene, isHangingHere) {
+    for k in 0..4 {
+        let [icicleX, icicleZ] = Dangle.spotUnderBalcony(which, Dangle.QUEUE_SPOTS[k], 0.22)
+        scene.propItem(model("buildIcicle"), {
+            x: icicleX,
+            y: Dangle.CEILING,
+            z: icicleZ,
+            scaling: 0.8 + ((k * 7 + which) % 4) * 0.14,
+            large: 1,
+            condition: () => (
+                not Dangle.currentOne and ((State.flags.iciclesUnderFrame or {})[which] or 0) > k
+            ),
+        })
+        scene.halo(
+            icicleX,
+            Dangle.CEILING - 0.95,
+            icicleZ + 0.01,
+            0.3,
+            [0.7, 0.42, 0.14],
+            () => (
+                State.stage == 4 and
+                isHangingHere() and
+                k < (Dangle.WHO_STANDS[Dangle.queueStage()] or []).length
+            )
+        )
+    }
+}
+
+/// Morning after Christmas Eve by the first carpet frame: a net bag with oranges or the committee's note.
+function addNetBagAndNote(carpetFrame, scene, cosine, sine, x, z) {
+    let isNetBagWaiting = () => (
+        State.stage >= 7 and (State.flags.queueStageFromHang or 0) >= 4 and not State.flags.collectedNetBag
+    )
+    let hasGivenUp = () => (
+        State.stage >= 7 and State.flags.queueStageFromHang > 0 and State.flags.queueStageFromHang < 4
+    )
+    {
+        let position = {
+            x,
+            y: 1.13,
+            z,
+            refresh: (thing, moment) => {
+                thing.rz = Math.sin(moment * 1.3) * 0.08
+            },
+        }
+        scene.propItem(model("addNetBagAndNote"), { ..position, condition: isNetBagWaiting })
+        scene.propItem(model(
+            "addNetBagAndNote-2"
+        ), { ..position, condition: () => isNetBagWaiting() and State.flags.manHoldsPlace })
+    }
+    scene.addInteraction(
+        x,
+        1.45,
+        z,
+        Texts.hangOnCarpetFrame.onCarpetFrame.geometry,
+        () => Dangle.collectNetBag(),
+        {
+            range: 2,
+            condition: isNetBagWaiting,
+        }
+    )
+    scene.look(
+        carpetFrame[1] - cosine * 0.5,
+        1.6,
+        carpetFrame[2] + sine * 0.5,
+        Texts.hangOnCarpetFrame.onCarpetFrame.noteOnCarpetFrame,
+        () => [
+            Texts.hangOnCarpetFrame.onCarpetFrame.outOfStock,
+            State.flags.manHoldsPlace
+                ? Texts.hangOnCarpetFrame.onCarpetFrame.noteAboutMan
+                : Texts.hangOnCarpetFrame.onCarpetFrame.withoutNote
+        ],
+        { range: 1.7, condition: hasGivenUp }
+    )
+}
+
+// By each carpet frame: a spot for dangling, and under the balcony a hidden queue, counter and icicles.
+Dangle.CARPET_FRAMES.forEach(
+    (carpetFrame, which) => appendToScene(carpetFrame[0], (scene) => {
+        let cosine = Math.cos(carpetFrame[3])
+        let sine = Math.sin(carpetFrame[3])
+        let x = carpetFrame[1] + cosine * 0.75
+        let z = carpetFrame[2] - sine * 0.75
+        let isHangingHere = () => (
+            Dangle.currentOne and Dangle.currentOne.number == which and Dangle.currentOne.isThereQueue
+        )
+        let [counterX, counterZ] = Dangle.spotUnderBalcony(which, -1.12, 0.2)
+        let light = () => {
+            let brightness = lerp(1.05, 0.8, Game.night)
+            return [brightness, brightness, brightness * 1.12]
+        }
+        scene.addInteraction(
+            x,
+            1.02,
+            z,
+            Texts.hangOnCarpetFrame.onCarpetFrame.toHang,
+            () => Dangle.tryToHang(which),
+            {
+                range: 1.45,
+                condition: () => (
+                    State.stage >= 1 and
+                    not (
+                        State.stage >= 7 and
+                            (State.flags.queueStageFromHang or 0) >= 4 and
+                            not State.flags.collectedNetBag and
+                            which == 0
+                    )
+                ),
+            }
+        )
+        let facingCounter = Math.atan2(-Math.cos(carpetFrame[6]), Math.sin(carpetFrame[6]))
+        let addHanger = (who, along, inward, rotation, isVisible) => {
+            let [personX, personZ] = Dangle.spotUnderBalcony(which, along, inward)
+            return scene.addCharacter(who, personX, Dangle.CEILING, personZ, rotation, {
+                ceiling: 1,
+                look: false,
+                small: 1,
+                ownLamp: light,
+                condition: () => isHangingHere() and isVisible(),
+            })
+        }
+        setQueue(which, facingCounter, addHanger)
+        addHanger(
+            "jadzia",
+            -1.34,
+            0.2,
+            facingCounter + PI,
+            () => Dangle.queueStage() < 5
+        ).pose = "shopCounter"
+        scene.propItem(model("buildCounter"), {
+            x: counterX,
+            y: Dangle.CEILING,
+            z: counterZ,
+            ry: carpetFrame[6],
+            rz: PI,
+            glowing: light,
+            large: 1,
+            condition: () => isHangingHere(),
+        })
+        addIciclesAndGlows(which, scene, isHangingHere)
+        if not which {
+            addNetBagAndNote(carpetFrame, scene, cosine, sine, x, z)
+        }
+    })
+)
+
+// Appends itself to functions from other files: every frame, at mum and at mrs Jadzia.
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Dangle.refresh(dt)
+    }
+    wrap task Morning.mum(..args) {
+        return actOut(Talks.hangOnCarpetFrame.mumAboutOranges, {
+            ordinaryMum: () => next(..args),
+        })
+    }
+    wrap task Actions.jadzia() {
+        return actOut(Talks.hangOnCarpetFrame.jadziaAboutSister.hasSister, {
+            usualJadzia: () => next(),
+        })
+    }
+})
+
+// A panel in the epilogue and rows in the summary after Christmas Eve.
+Epilogue.PANELS.splice(5, 0, ["collectedNetBag", () => Texts.hangOnCarpetFrame.onCarpetFrame.epilogue])
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.queueStageFromHang {
+        rows.push([
+            Texts.hangOnCarpetFrame.tally.queueUnderBalcony,
+            flags.collectedNetBag
+                ? flags.manHoldsPlace
+                    ? Texts.hangOnCarpetFrame.tally.twoPerHead
+                    : Texts.hangOnCarpetFrame.tally.oneOutOfPity
+                : flags.queueStageFromHang > 3
+                    ? Texts.hangOnCarpetFrame.tally.arrivedNetBagHangs
+                    : Texts.hangOnCarpetFrame.tally.didNotWait
+        ])
+    }
+    if flags.hangRecord {
+        rows.push([
+            Texts.hangOnCarpetFrame.tally.carpetFrame,
+            insert(Texts.hangOnCarpetFrame.tally.countedTo, { amount: Dangle.numeral(flags.hangRecord) })
+        ])
+    }
+    return rows
+}

@@ -1,0 +1,174 @@
+// Mumbling from recordings: speech without words, in which you can hear whether someone is stating, asking, calling or sighing. This is how
+// people without a recorded line speak in the talk box, and everyone heard from afar, from behind doors and walls. There are
+// four voices, and each person speaks at their own pitch. Until the recordings arrive, the syllables from synthesis remain
+// (Sound.voice, SoundSources.isChattering). Tomek always speaks in syllables from synthesis.
+const Mumbling = {
+    /// Pitch of the recorded voices in hertz: man, woman, boy, girl.
+    RECORDING_PITCH: { mumble_m: 121, mumble_f: 204, mumble_c: 260, mumble_d: 276 },
+    /// Which variants are what: [the first one, how many there are].
+    SENTENCES: { sentence: [0, 10], question: [10, 6], exclamation: [16, 4], sigh: [20, 2] },
+    /// Children whose names don't show whether it's a girl or a boy.
+    GIRLS: ["Głos z szafy"],
+    BOYS: ["Seba", "Piotrek"],
+    /// They speak in syllables from synthesis (Sound.voice), even when there are recordings.
+    BY_SYLLABLES: ["Tomek"],
+    /// From this pitch up it is a child's voice.
+    CHILD_VOICE: 240,
+    /// Levels the mumbling with the recorded adult voices.
+    VOLUME: 1.25,
+    LETTERS_PER_SECOND: 28,
+    game: null,
+    lastOnes: [],
+    function isGirl(who) {
+        return self.GIRLS.includes(who) or (regex(r"a$").test(who) and not self.BOYS.includes(who))
+    },
+    /// The set of recordings for a voice of this pitch, or null when they haven't arrived yet.
+    function bundle(height, isChild, isGirl) {
+        let title = isChild ? isGirl ? "mumble_d" : "mumble_c" : height < 160 ? "mumble_m" : "mumble_f"
+        return Recordings.doesHave(title, 0) ? title : null
+    },
+    /// Draws a variant of the given kind, different from the last few; a short line gets the shortest of two.
+    function variant(title, kind, isShort) {
+        let [firstOne, count] = self.SENTENCES[kind]
+        let freeOnes = []
+        for let i = firstOne; i < firstOne + count; i += 1 {
+            if not self.lastOnes.includes(title + i) { freeOnes.push(i) }
+        }
+        let pickRandom = () => freeOnes.length ? freeOnes[(Math.random() * freeOnes.length) | 0] : firstOne
+        let chosen = pickRandom()
+        if isShort {
+            let otherOne = pickRandom()
+            if SoundPlayer.debt(title, otherOne) < SoundPlayer.debt(title, chosen) { chosen = otherOne }
+        }
+        self.lastOnes.push(title + chosen)
+        if self.lastOnes.length > 6 { self.lastOnes.shift() }
+        return chosen
+    },
+    /// Composes speech for this many seconds, from the end: the last sentence carries the intonation, and plain ones go before it. The first
+    /// comes in mid-word if the whole would be too long. Returns a list { variant, from, lasts, when_ } and the total time.
+    function compose(title, tempo, secondCount, kind) {
+        let pieces = []
+        let remainder = secondCount
+        let whichKind = kind
+        while remainder > 0.35 or not pieces.length {
+            let variant = self.variant(title, whichKind, remainder < 1.6)
+            let entire = SoundPlayer.debt(title, variant) / tempo
+            let lasts = Math.min(entire, Math.max(remainder * 1.15, 0.4))
+            pieces.unshift({ variant, from: (entire - lasts) * tempo, lasts })
+            remainder -= lasts + 0.18
+            whichKind = "sentence"
+        }
+        let when = 0
+        for piece in pieces {
+            piece.when = when
+            when += piece.lasts + Sound.randomly(0.08, 0.24)
+        }
+        let last = pieces[pieces.length - 1]
+        return { pieces, lasts: last.when + last.lasts }
+    },
+    function playComposed(title, tempo, composed, moment, exit, volume) {
+        for { variant, from, lasts, when } in composed.pieces {
+            SoundPlayer.playSound(title, {
+                moment: moment + when,
+                exit,
+                volume: volume * Sound.randomly(0.9, 1.05),
+                tempo,
+                variant,
+                from,
+                length: lasts,
+                fadeInTime: from > 0.02 ? 0.05 : 0,
+            })
+        }
+    },
+    /// How a line ends: the mark at the end says whether it is a question, an exclamation or a trailing voice.
+    function sentenceType(text) {
+        let end = text.replace(regex(r#"[”"»)\s]+$"#), "")
+        if regex(r"\?[!?.]*$").test(end) { return "question" }
+        if regex(r"!$").test(end) { return "exclamation" }
+        return regex(r"(…|\.\.\.)$").test(end) ? "sigh" : "sentence"
+    },
+    /// Speaks the line of a person who has no recorded text. Returns null when there is no mumbling yet, or the same handle
+    /// as AdultVoices.speak: lasts (seconds), from, playing and stop().
+    function speak(who, text, moveMouth) {
+        self.silence()
+        let height = VOICE_PITCH[who]
+        if not Sound.on or not height or not text or self.BY_SYLLABLES.includes(who) { return null }
+        let isChild = height >= self.CHILD_VOICE or self.BOYS.includes(who)
+        let title = self.bundle(height, isChild, self.isGirl(who))
+        if not title { return null }
+        let context = Sound.context
+        let tempo = clamp(height / self.RECORDING_PITCH[title], 0.76, 1.17)
+        let composed = self.compose(
+            title,
+            tempo,
+            clamp(text.length / self.LETTERS_PER_SECOND, 0.5, 5.5),
+            self.sentenceType(text)
+        )
+        let boost = context.createGain()
+        if who == "W słuchawce" {
+            boost.connect(Sound.phoneInput())
+        } else {
+            AdultVoices.throughDoor(boost)
+        }
+        let holder = {
+            game: 1,
+            lasts: composed.lasts,
+            from: context.currentTime + 0.03,
+            isMumbling: 1,
+            stop: () => {
+                if not holder.game { return }
+                holder.game = 0
+                boost.gain.setTargetAtTime(0, context.currentTime, 0.03)
+                setTimeout(() => boost.disconnect(), 300)
+            },
+        }
+        self.playComposed(title, tempo, composed, holder.from, boost, self.VOLUME)
+        let keepWatch = () => {
+            if not holder.game { return }
+            if context.currentTime > holder.from + holder.lasts {
+                holder.stop()
+                return
+            }
+            if context.state == "running" {
+                Sound.speaks = context.currentTime + 0.5
+                if moveMouth { moveMouth() }
+            }
+            setTimeout(keepWatch, 90)
+        }
+        keepWatch()
+        self.game = holder
+        return holder
+    },
+    function silence() {
+        if self.game { self.game.stop() }
+        self.game = null
+    },
+}
+
+// Talks from afar, from behind doors, walls and windows: the same recordings instead of syllables.
+{
+    let talksInSyllables = SoundSources.isChattering
+    /// How many seconds one syllable of calm speech lasts.
+    let SECONDS_PER_SYLLABLE = 0.17
+    SoundSources.isChattering = function (
+        moment,
+        exit,
+        height,
+        syllableCount,
+        volume,
+        isGirl = height >= 300,
+        ..args
+    ) {
+        let title = Mumbling.bundle(height, height >= Mumbling.CHILD_VOICE, isGirl)
+        if not title {
+            return talksInSyllables.apply(self, [moment, exit, height, syllableCount, volume, isGirl, ..args])
+        }
+        self.hadVoice = 1
+        let rng = Math.random()
+        let kind = rng < 0.62 ? "sentence" : rng < 0.8 ? "question" : rng < 0.93 ? "exclamation" : "sigh"
+        let tempo = clamp(height / Mumbling.RECORDING_PITCH[title], 0.72, 1.25) * Sound.randomly(0.96, 1.04)
+        let composed = Mumbling.compose(title, tempo, syllableCount * SECONDS_PER_SYLLABLE, kind)
+        Mumbling.playComposed(title, tempo, composed, moment, exit, volume * 0.9)
+        return composed.lasts
+    }
+}

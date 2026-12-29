@@ -1,0 +1,518 @@
+// Seven children on the hill beyond the tracks: SledPhysics (the motion of sleds, shared by the children and Tomek) and KidsOnHill
+// (who rides down on what, climbs back up and when they go home).
+
+const SledPhysics = {
+    /// One step of sled motion: slope, friction, drag, steering and flight. Returns the force of impact on landing.
+    function step(sled, dt, steer, options = {}) {
+        let groundBefore = terrainHeight(sled.x, sled.z)
+        let dx = Math.sin(sled.angle)
+        let dz = -Math.cos(sled.angle)
+        let isAirborne = sled.y > groundBefore + 0.06
+        let forwardSlope = -terrainSlope(sled.x, sled.z, sled.angle)
+        let sideSlopeDrop = -terrainSlope(sled.x, sled.z, sled.angle + PI / 2)
+        let landingForce = 0
+        if not isAirborne {
+            let flop = sled.z < 24 or sled.z > 88
+            let friction = (flop ? 1.15 : 0.34) * (options.frictionMultiplier or 1)
+            sled.speed +=
+                (
+                    (9.4 * forwardSlope) / Math.sqrt(1 + forwardSlope * forwardSlope) -
+                        (sled.speed > 0.02 ? friction : 0) -
+                        0.0105 * sled.speed * sled.speed -
+                        Math.abs(steer) * sled.speed * 0.2
+                ) *
+                dt
+            sled.angle +=
+                (steer * 1.05 + clamp(sideSlopeDrop * 0.75, -0.5, 0.5) * Math.min(1, sled.speed / 3)) * dt
+        }
+        if sled.speed < 0 { sled.speed = 0 }
+        let slopeCosine = Math.cos(Math.atan(forwardSlope))
+        let newX = sled.x + dx * sled.speed * slopeCosine * dt
+        let newZ = sled.z + dz * sled.speed * slopeCosine * dt
+        let groundAfter = terrainHeight(newX, newZ)
+        sled.x = newX
+        sled.z = newZ
+        let verticalFromTerrain = (groundAfter - groundBefore) / dt
+        let verticalInAir = sled.vy - 9.8 * dt
+        let newHeight = sled.y + verticalInAir * dt
+        if newHeight <= groundAfter + 0.004 {
+            if isAirborne { landingForce = Math.max(0, verticalFromTerrain - verticalInAir) }
+            sled.y = groundAfter
+            sled.vy = verticalFromTerrain
+        } else {
+            sled.y = newHeight
+            sled.vy = verticalInAir
+        }
+        return landingForce
+    },
+}
+/// A little cloud of snow behind a speeding sled, when Tomek is near.
+function kidSledSpray(dt, player, sledder, sled) {
+    sledder.toSpray = (sledder.toSpray or 0) - dt
+    if sledder.toSpray < 0 and sled.speed > 4 and distance(sled.x - player.x, sled.z - player.z) < 30 {
+        sledder.toSpray = 0.16
+        Incidents.scatterParticles(sled.x, sled.y +
+            0.1, sled.z + 0.5, 1, { momentum: 0.6, lifetime: 0.4, scatter: 0.5 })
+    }
+}
+
+/// The second child from the same sled waits beside it at the top.
+function setSecondAtTop(secondOne, sled, unseat) {
+    if secondOne {
+        unseat(secondOne)
+        secondOne.pose = "standing"
+        secondOne.x = sled.x - 0.5
+        secondOne.z = sled.z + 0.4
+        secondOne.y = terrainHeight(secondOne.x, secondOne.z)
+        secondOne.home = PI + 0.4
+    }
+}
+
+/// The path back to the top, off to the side, so as not to get in the way of those riding down.
+function uphillRoute(sledder, sled) {
+    let pathX =
+        HILL_CENTER_X +
+        sledder.whichSide * 14 +
+        sledder.whichSide * (sledder.number == 1 ? 1.4 : sledder.number == 3 ? -1.6 : 0)
+    let route = [
+        sledder.number == 1 and sled.z < 21 ? [-2.6, 21.5] : [sled.x, sled.z],
+        [pathX, Math.max(24, sled.z)],
+        [pathX - sledder.whichSide * 0.6, 42],
+        [pathX - sledder.whichSide * 3, 56],
+        [sledder.x0 + sledder.whichSide * 0.8, 59.4]
+    ]
+    return route
+}
+
+/// The children have reached home: they disappear together with the sled.
+function hideKidsOnWayHome(sledder, person, secondOne) {
+    person.visible = 0
+    person.y = -60
+    if secondOne {
+        secondOne.visible = 0
+        secondOne.y = -60
+    }
+    sledder.vehicle.y = -60
+    sledder.situation = "not"
+}
+
+/// The basin and the sack have one string, tied by the handle.
+function tautenOneString(sledder, vehicle, hands) {
+    let sine = Math.sin(vehicle.ry)
+    let cosine = Math.cos(vehicle.ry)
+    let toEar = 0.36
+    let x = vehicle.x + sine * toEar
+    let y = vehicle.y + 0.16 - Math.sin(vehicle.rx) * toEar
+    let z = vehicle.z + cosine * toEar
+    let toHand = [hands[1][0] - x, hands[1][1] - y, hands[1][2] - z]
+    let length = distance(..toHand) or 1
+    for string in sledder.strings {
+        Object.assign(string, {
+            x,
+            y,
+            z,
+            ry: Math.atan2(toHand[0], toHand[2]),
+            rx: -Math.asin(toHand[1] / length),
+            scaling: length,
+        })
+    }
+}
+
+/// The one waiting stands beside the sled, and the sled slides up onto their track.
+function setWaiterAtTop(dt, sledder, person, sled) {
+    sled.x = lerp(sled.x, sledder.x0, Math.min(1, dt * 2))
+    sled.z = lerp(sled.z, 58.9, Math.min(1, dt * 2))
+    sled.angle = 0
+    sled.y = terrainHeight(sled.x, sled.z)
+    sled.speed = 0
+    sled.vy = 0
+    person.x = sled.x + 0.55
+    person.z = sled.z + 0.3
+    person.y = terrainHeight(person.x, person.z)
+    person.home = PI
+}
+
+/// After the ride the children get up on two sides of the sled.
+function standBesideSled(sledder, person, secondOne, sled, unseat) {
+    let nextTo = (whoStandsUp, sideways) => {
+        unseat(whoStandsUp)
+        whoStandsUp.pose = "standing"
+        let progress = Math.min(1, sledder.time * 2.2)
+        whoStandsUp.x = sled.x + Math.cos(sled.angle) * sideways * progress
+        whoStandsUp.z = sled.z + Math.sin(sled.angle) * sideways * progress
+        whoStandsUp.y = terrainHeight(whoStandsUp.x, whoStandsUp.z)
+    }
+    nextTo(person, 0.52)
+    if secondOne { nextTo(secondOne, -0.52) }
+}
+
+/// The riders sit; how low and where their legs are depends on the vehicle.
+function seatOnVehicles(sledder, person, secondOne, seat) {
+    seat(
+        person,
+        [[-0.75, -0.5], [-0.75, -0.5]],
+        sledder.vehicleKind == "washbasin"
+            ? { height: 0.05, aheadOfCenter: -0.04, feetBeforeHips: 0.47, feetBelowHips: 0.08 }
+            : sledder.vehicleKind == "sack"
+                ? { height: 0.2, aheadOfCenter: -0.02, feetBeforeHips: 0.5, feetBelowHips: 0.16 }
+                : secondOne
+                    ? { aheadOfCenter: -0.31, feetBeforeHips: 0.3, spacing: 0.42 }
+                    : {}
+    )
+    if secondOne {
+        seat(secondOne, [[-0.5, -0.9], [-0.5, -0.9]], { aheadOfCenter: 0.06, feetBeforeHips: 0.44 })
+    }
+}
+
+/// Seven children on five sleds: they wait at the top, ride down, get up and pull the sleds uphill, and at
+/// dusk they go home.
+const KidsOnHill = {
+    sledders: [],
+    /// Places the children at the top and gives each a vehicle: a sled, a basin or a fertiliser sack.
+    function construct(scene) {
+        /// [who, firstName, track, vehicle, start delay, who sits at the back, their name].
+        let HILL_CREW = [
+            ["zbych", Texts.beyondTracks.kids.zbychu, 1, "sled", 0],
+            [
+                "ewka",
+                Texts.beyondTracks.kids.ewka,
+                -2.6,
+                "sled",
+                5,
+                "krzys",
+                Texts.beyondTracks.kids.littleKrzys
+            ],
+            ["sylwek", Texts.beyondTracks.kids.sylwek, -6.2, "washbasin", 9],
+            ["darek7", Texts.beyondTracks.kids.darekFromSeven, 10.4, "sack", 13],
+            [
+                "malgo",
+                Texts.beyondTracks.kids.malgosia,
+                13.6,
+                "sled",
+                17,
+                "pawel",
+                Texts.beyondTracks.kids.pawel
+            ]
+        ]
+        let whatTheyRideOn = {
+            sled: (geometry) => Props.sled(geometry),
+            washbasin: (geometry) => Furnishings.washbasin(geometry, [0.85, 0.45, 0.4]),
+            sack: (geometry) => {
+                geometry.lathe(
+                    [
+                        { y: 0, rx: 0.3, rz: 0.42 },
+                        { y: 0.1, rx: 0.36, rz: 0.48 },
+                        { y: 0.2, rx: 0.28, rz: 0.38 },
+                        { y: 0.24, rx: 0.1, rz: 0.15 }
+                    ],
+                    9,
+                    "worekN",
+                    { lid: true }
+                )
+            },
+        }
+        self.sledders = []
+        let kidLines = Texts.beyondTracks.kids.dialogueLines
+        HILL_CREW.forEach(([kidId, firstName, trackX, vehicle, lag, secondId, secondName], i) => {
+            let placeKid = (whoIsIt, kidName) => {
+                let person = scene.addCharacter(whoIsIt, trackX, terrainHeight(trackX, 59), 59, PI, {
+                    name: kidName,
+                    condition: () => self.exists(),
+                    action: successiveLines(kidName, kidLines[whoIsIt]),
+                })
+                person.small = 1
+                letFollow(
+                    scene.items.find((item) => item.character == person),
+                    person,
+                    1.1 * PEOPLE[whoIsIt].stature
+                )
+                return person
+            }
+            let sledder = {
+                number: i,
+                id: kidId,
+                x0: trackX,
+                vehicleKind: vehicle,
+                person: placeKid(kidId, firstName),
+                secondOne: secondId and placeKid(secondId, secondName),
+                descent: { x: trackX, y: terrainHeight(trackX, 59), z: 59, speed: 0, vy: 0, angle: 0 },
+                situation: "waits",
+                time: -lag * 0.55 - 1,
+                whichSide: trackX > 4 ? 1 : -1,
+            }
+            sledder.vehicle = scene.propItem(whatTheyRideOn[vehicle], { x: trackX, y: 0, z: 59, large: 1 })
+            sledder.vehicle.condition = () => self.exists()
+            sledder.strings = [0, 1].map(() => {
+                let string = scene.propItem(model("string"), { x: trackX, y: -60, z: 59 })
+                string.condition = () => self.exists() and sledder.isRopeVisible > 0
+                return string
+            })
+            self.sledders.push(sledder)
+        })
+        // An invisible thing under the ground that moves the children every frame.
+        scene.propItem(model("invisibleSpeck"), {
+            large: 1,
+            refresh: () => {
+                if not Game.paused and not Game.menu { self.step(Math.min(0.05, Game.dt or 0)) }
+            },
+        })
+
+        scene.kids = self
+    },
+    exists: () => State.stage < 2,
+    /// In a new game puts back at the top the children who went home in the previous one.
+    function fromScratch() {
+        self.sledders.forEach((sledder, i) => {
+            Object.assign(sledder, { situation: "waits", time: -1 - i * 2.5, homeRoutePoint: 0 })
+            Object.assign(sledder.descent, {
+                x: sledder.x0,
+                y: terrainHeight(sledder.x0, 59),
+                z: 59,
+                speed: 0,
+                vy: 0,
+            })
+            for child in [sledder.person, sledder.secondOne] {
+                if child { Object.assign(child, { x: sledder.x0, y: sledder.descent.y, z: 59, visible: 1 }) }
+            }
+        })
+    },
+    /// The end of a ride: the child gets up and takes the sled uphill.
+    function stopKidAtBottom(sledder, sled) {
+        if sled.speed < 0.3 and sledder.time > 2.5 {
+            sledder.situation = "getsUp"
+            sledder.time = 0
+            if Math.random() < 0.7 { self.voice(sledder, "down") }
+            if sledder.vehicleKind == "washbasin" or Math.random() < 0.2 {
+                Incidents.scatterParticles(sled.x, sled.y + 0.2, sled.z, 9, { momentum: 1.1 })
+            }
+        }
+    },
+    /// The start of a ride: the child sits on the sled and sets off.
+    function startKidFromTop(player, sledder, sled) {
+        if sledder.time > 2.4 and
+            not (Math.abs(player.x - sled.x) < 1.3 and player.z < sled.z + 1 and player.z > 24) and
+            not (Game.descent and Math.abs(SledRun.sled.x - sled.x) < 2.2) {
+            sledder.situation = "dolly"
+            sledder.time = 0
+            sled.speed = 1.4
+            self.voice(sledder, "start")
+        }
+    },
+    /// Braking with the heels before a bench, a tree and the embankment.
+    function brakeBeforeObstacle(dt, sledder, sled) {
+        let directionX = Math.sin(sled.angle)
+        let directionZ = -Math.cos(sled.angle)
+        let near = sled.z < 9 ? 1 : 0
+        if not near and Game.scene and Game.scene.kids == self {
+            for obstacle in self.obstacles or
+                (
+                    self.obstacles = Game.scene.builder.obstacles.filter(
+                        (obstacle) => (
+                            obstacle.x1 > -26 and
+                            obstacle.x0 < 28 and
+                            obstacle.z1 > -2 and
+                            obstacle.z0 < 58 and
+                            not obstacle.condition and
+                            obstacle.y1 -
+                                terrainHeight(
+                                    (obstacle.x0 + obstacle.x1) / 2,
+                                    (obstacle.z0 + obstacle.z1) / 2
+                                ) >
+                                0.1
+                        )
+                    )
+                ) {
+                for howFar in [0.9, 1.7, 2.6] {
+                    let aheadOfSledX = sled.x + directionX * howFar
+                    let aheadOfSledZ = sled.z + directionZ * howFar
+                    if aheadOfSledX > obstacle.x0 - 0.45 and
+                        aheadOfSledX < obstacle.x1 + 0.45 and
+                        aheadOfSledZ > obstacle.z0 - 0.45 and
+                        aheadOfSledZ < obstacle.z1 + 0.45 {
+                        near = 1
+                    }
+                }
+            }
+        }
+        if near {
+            sled.speed = Math.max(0, sled.speed - dt * 24)
+            if sled.speed < 0.3 { sledder.time = Math.max(sledder.time, 2.6) }
+        }
+    },
+    /// Takes each sled through the successive states: waits, ride, getsUp, topPart, home_, no.
+    function step(dt) {
+        if not self.exists() { return }
+        let player = Game.player
+        let isGoingHome = Game.night > 0.43 and State.flags.visitToWanda
+        for sledder in self.sledders {
+            sledder.isRopeVisible = 0
+            let { person, secondOne, descent: sled } = sledder
+            let isTalking = person.looksAtTomek > 0 or (secondOne and secondOne.looksAtTomek > 0)
+            sledder.time += dt
+            let seat = (whoSits, armPair, layout) => {
+                whoSits.armPair = armPair
+                Ruch.onSled(whoSits, sledder.vehicle, layout)
+            }
+            let unseat = Ruch.fromSled
+            let laySled = () => {
+                // The basin goes a bit sideways.
+                let fishtail =
+                    sledder.vehicleKind == "washbasin"
+                        ? Math.sin(sledder.time * 1.3) * 0.5 * Math.min(1, sled.speed / 3)
+                        : 0
+                Object.assign(sledder.vehicle, {
+                    x: sled.x,
+                    y: sled.y + 0.02,
+                    z: sled.z,
+                    ry: PI - sled.angle + fishtail,
+                    rx: -Math.atan(terrainSlope(sled.x, sled.z, sled.angle)),
+                })
+            }
+            if sledder.situation == "waits" {
+                unseat(person)
+                if isTalking { sledder.time = Math.min(sledder.time, 0.5) }
+                if isGoingHome and sledder.time > 0 {
+                    sledder.situation = "house"
+                    sledder.time = 0
+                    continue
+                }
+                person.pose = "standing"
+                setWaiterAtTop(dt, sledder, person, sled)
+                setSecondAtTop(secondOne, sled, unseat)
+                laySled()
+                self.startKidFromTop(player, sledder, sled)
+            } else if sledder.situation == "dolly" {
+                SledPhysics.step(
+                    sled,
+                    dt,
+                    clamp(
+                        (sledder.x0 + Math.sin(sledder.time * 1.7 + sledder.number) * 0.5 - sled.x) * 0.5 -
+                            sled.angle * 1.1,
+                        -1,
+                        1
+                    ),
+                    {
+                        frictionMultiplier: [1, 1.12, 1.3, 0.94, 1.05][sledder.number],
+                    }
+                )
+                if distance(sled.x - player.x, sled.z - player.z) < 1.1 and not Game.descent {
+                    sled.speed = Math.max(0, sled.speed - dt * 22)
+                }
+                self.brakeBeforeObstacle(dt, sledder, sled)
+                laySled()
+                seatOnVehicles(sledder, person, secondOne, seat)
+                kidSledSpray(dt, player, sledder, sled)
+                self.stopKidAtBottom(sledder, sled)
+            } else if sledder.situation == "getsUp" {
+                standBesideSled(sledder, person, secondOne, sled, unseat)
+                if sledder.time > 1.6 and not isTalking {
+                    sledder.situation = isGoingHome ? "house" : "topPart"
+                    sledder.time = 0
+                    sledder.climbPoint = 0
+                }
+            } else if sledder.situation == "topPart" {
+                if isTalking {
+                    person.pose = "standing"
+                    if secondOne { secondOne.pose = "standing" }
+                    continue
+                }
+                let route = uphillRoute(sledder, sled)
+                let routePoint =
+                    sledder.climbPoint
+                        ? route[sledder.climbPoint]
+                        : sledder.climbStart or (sledder.climbStart = route[0])
+                if stride(person, routePoint[0], routePoint[1], 1.58 + sledder.number * 0.06, dt) {
+                    sledder.climbPoint += 1
+                    sledder.climbStart = null
+                    if sledder.climbPoint >= route.length {
+                        sledder.situation = "waits"
+                        person.armPair = none
+                        sledder.time = -Math.random() * 3
+                        continue
+                    }
+                }
+                self.pull(sledder, dt)
+            } else if sledder.situation == "house" {
+                if isTalking {
+                    person.pose = "standing"
+                    continue
+                }
+                let route = [[-9 + sledder.number, 22], [0.2, 13], [0, 1.4]]
+                let routePoint = route[Math.min(2, sledder.homeRoutePoint or 0)]
+                if person.visible != 0 and stride(person, routePoint[0], routePoint[1], 1.25, dt) {
+                    sledder.homeRoutePoint = (sledder.homeRoutePoint or 0) + 1
+                    if sledder.homeRoutePoint > 2 {
+                        hideKidsOnWayHome(sledder, person, secondOne)
+                        continue
+                    }
+                }
+                self.pull(sledder, dt)
+            }
+        }
+    },
+    // The string from the runners to the hand; the basin and the sack have one, tied by the handle.
+    function cord(sledder) {
+        let { person, vehicle } = sledder
+        let hands = person.palmPosition or (person.palmPosition = [])
+        sledder.isRopeVisible = 1
+        person.armPair = [[-0.05, -0.1], [0.45, -0.1]]
+        if not hands[1] {
+            sledder.isRopeVisible = 0
+            return
+        }
+        let [leftString, rightString] = sledder.strings
+        if sledder.vehicleKind == "sled" {
+            sledRope(vehicle, leftString, rightString, hands[1])
+        } else {
+            tautenOneString(sledder, vehicle, hands)
+        }
+    },
+    /// A child pulls the sled uphill, and the other walks beside; Little Krzyś rides on the sled.
+    function pull(sledder, dt) {
+        let { person, secondOne, descent: sled } = sledder
+        let sine = Math.sin(person.yaw)
+        let cosine = Math.cos(person.yaw)
+        person.y = terrainHeight(person.x, person.z)
+        let behindBackX = person.x - sine * 1.2
+        let behindBackZ = person.z - cosine * 1.2
+        sled.x += (behindBackX - sled.x) * Math.min(1, dt * 5)
+        sled.z += (behindBackZ - sled.z) * Math.min(1, dt * 5)
+        sled.y = terrainHeight(sled.x, sled.z)
+        sled.angle = PI - person.yaw
+        Object.assign(sledder.vehicle, {
+            x: sled.x,
+            y: sled.y + 0.02,
+            z: sled.z,
+            ry: person.yaw,
+            rx: -Math.atan(terrainSlope(sled.x, sled.z, PI - person.yaw)),
+        })
+        if secondOne {
+            if secondOne.id == "krzys" {
+                Ruch.onSled(secondOne, sledder.vehicle)
+                secondOne.armPair = [[-0.6, -0.5], [-0.6, -0.5]]
+            } else {
+                Ruch.fromSled(secondOne)
+                secondOne.pose = "isWalking"
+                secondOne.x = person.x + cosine * 0.6 - sine * 0.3
+                secondOne.z = person.z - sine * 0.6 - cosine * 0.3
+                secondOne.y = terrainHeight(secondOne.x, secondOne.z)
+                secondOne.yaw = (secondOne.home = person.yaw)
+            }
+        }
+        self.cord(sledder)
+    },
+    /// A shout at the start or laughter at the bottom.
+    function voice(sledder, when) {
+        let person = sledder.person
+        Incidents.dz(
+            person.x,
+            person.y + 1,
+            person.z,
+            (time, exit, instruments) => {
+                instruments.playBack(when == "start" ? "dzieci_krzyk" : "dzieci_smiech", time, exit, 0.8)
+            },
+            46
+        )
+    },
+}
+texture("worekN")

@@ -1,0 +1,1564 @@
+// Overload. High-rise, stages 2…<3, once and optional: three neighbours with shopping yield to each other
+// before the lift. When Tomek makes room for them, the lift buzzes, although all together weigh 279 kg of 320. The sum is
+// honest: in the car stand 75 kg more that nobody talks about. The rule hangs on the plate: continuous signal =
+// overload, intermittent = someone is inside and hasn't chosen a floor. Lift.z lives only in the high-rise and doesn't go into
+// the save: after loading, going outside or to the menu the three stand before the lift again. State.flags.liftOverload:
+// 1 = an adult gave up their place, 2 = Tomek asked which floor, 3 = it left without asking;
+// State.flags.calculatedExcess = calculated down to the carp; State.flags.przeciazenieByloJuz = in the morning at the lift.
+
+/// After the ride the part of the neighbours left on a different floor than Tomek disappears.
+function hideTheUnseen(tomekRides, rider, waiting) {
+    if not tomekRides {
+        for neighbor in rider { neighbor.character.visible = 0 }
+    } else {
+        for neighbor in waiting { neighbor.character.visible = 0 }
+    }
+}
+
+/// Sound of the car jerking between the sixth and seventh floor.
+function jerkNoise() {
+    if Sound.on {
+        play("lift_flap", 0.8, { tempo: 0.8 })
+        play("skrzyp_metal", 0.5, { tempo: 0.5 })
+        play("zarowka_trzask", 0.4)
+    }
+}
+
+/// Jerk of the car: the light blinks, Tomek and the riding neighbours sway; jerk rises from 1 to 2.
+function jerkCar(highRise, player, rider, rideTime, jerk) {
+    highRise.lampBrightness = Math.random() < 0.5 ? 0.25 : 0.8
+    player.pitch += Math.sin(rideTime * 31) * 0.006 * (2 - jerk)
+    for neighbor in rider {
+        neighbor.character.tiltIt = Math.sin(jerk * 9 + neighbor.character.x * 5) * 0.1 * (2 - jerk)
+    }
+    if jerk >= 2 {
+        highRise.lampBrightness = 1
+        for neighbor in rider { neighbor.character.tiltIt = none }
+    }
+}
+
+/// The overloaded lift adventure and the floor indicators that work on every ride.
+const Lift = {
+    /// The adventure in progress (fields described at set) or null.
+    z: null,
+    /// Tasks (generators) advanced every frame.
+    quests: [],
+    /// Floor in the indicator, also fractional while riding.
+    floorNo: 0,
+    /// The floor needle motion in progress or null.
+    motion: null,
+    /// Tomek chose to ride by himself.
+    ridesAlone: 0,
+    /// How many seconds Tomek has stood in the car without choosing a floor.
+    timeInEmptyCar: 0,
+    signalTime: 0,
+    /// Buzzer signal: 0 = silence, 1 = continuous, 2 = intermittent.
+    signal: 0,
+    /// Lit lamp: 0 = none, 1 = overload, 2 = occupied.
+    shines: 0,
+    /// The invisible one's wet tracks on the tenth floor and how many seconds they have been drying.
+    hasTracks: 0,
+    tracksTime: 0,
+    /// Who weighs how much, in kilograms.
+    WEIGHTS: { tomek: 32, lady: 65, carp: 3, rug: 90, carpet: 16, drip: 73 },
+    /// That's what the one nobody talks about weighs.
+    INVISIBLE_WEIGHT: 75,
+    LOAD_CAPACITY: 320,
+    /// Places in the car: x, z, rotation.
+    PLACES_IN_CAR: {
+        tomek: [1.42, 6.42, 2.2],
+        lady: [2.37, 6.42, PI + 0.55],
+        drip: [1.87, 7.13, PI + 0.06],
+        rug: [2.37, 7.0, PI + 0.3],
+    },
+    /// Places in the corridor: x, z, rotation.
+    PLACES_IN_CORRIDOR: { lady: [3.12, 4.75, -0.75], drip: [0.98, 4.55, 0.55], rug: [2.95, 3.5, -0.35] },
+    NEIGHBOR_NAMES: Texts.liftOverload.neighborNames.titles,
+    timeOfDay: () => State.stage >= 2 and State.stage < 3 and not State.flags.liftOverload and not Morning.on,
+    // ---------- per-frame tasks: run only when the game is running ----------
+    /// Adds a task (generator) that step() advances every frame; the promise resolves when the task ends.
+    function performQuest(quest) {
+        return new Promise((readyOnes) => {
+            self.quests.push({ generatorFn: quest, readyOnes, playthroughNo: Game.playthroughNo, z: self.z })
+        })
+    },
+    /// A task that only waits the given number of seconds.
+    generator waitingQuest(count) {
+        while count > 0 { count -= yield }
+    },
+    /// Waits in little scenes written with await.
+    function choc(count) {
+        return self.performQuest(self.waitingQuest(count))
+    },
+    /// Little scene during which the player can't walk.
+    task doorLock(skit) {
+        let episode = Game.playthroughNo
+        Game.lock += 1
+        try {
+            return wait for skit()
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// Sound at the given place.
+    function dz(recording, x, y, z, volume = 0.6, options = {}, range = 12) {
+        Director.game(recording, x, y, z, volume, options, range)
+    },
+    // ---------- who stands where ----------
+    highRise: () => SceneList.highRise,
+    lift: () => SceneList.highRise.lift,
+    /// The upper corridor stands in the same scene, shifted by 40 metres.
+    function corridorOffset() {
+        return self.lift().where * 40
+    },
+    function inCar(someone = Game.player) {
+        let leftWall = someone.x > 20 ? 40 : 0
+        return someone.x > leftWall + 1.05 and someone.x < leftWall + 2.75 and someone.z > 6.0
+    },
+    function neighborList() {
+        return self.z ? Object.values(self.z.neighbors) : []
+    },
+    /// Weight of those who are visible, with the carp and rug if they are in hands.
+    function visibleSum() {
+        let z = self.z
+        let together = self.inCar() ? self.WEIGHTS.tomek : 0
+        if z {
+            for which in Object.keys(z.neighbors ?? {}) {
+                if z.neighbors[which].inCar { together += self.WEIGHTS[which] }
+            }
+            if z.neighbors.lady.inCar and z.carp == "r" { together += self.WEIGHTS.carp }
+            if z.neighbors.rug.inCar and z.carpet == "r" { together += self.WEIGHTS.carpet }
+        }
+        return together
+    },
+    function weightInCar() {
+        return self.visibleSum() + (self.z and self.z.invisible ? self.INVISIBLE_WEIGHT : 0)
+    },
+    function allWeightsKnown() {
+        let z = self.z
+        return (
+            not not z and
+            z.neighbors.lady.knownWeight and
+            z.neighbors.rug.knownWeight and
+            z.neighbors.drip.knownWeight
+        )
+    },
+    // ---------- start and end ----------
+    /// Starts the adventure: three neighbours stand before the open lift. In the adventure: phase (hol, wsiada, stoi, wysyla,
+    /// drugi, jedzie, gora, koniec), carp and carpet ('r' = in hands, 'k' = in the corridor), buzzingSince = the least at which
+    /// it buzzed, silentUntil = the most at which it was silent.
+    function arrange() {
+        let highRise = self.highRise()
+        self.z = {
+            playthroughNo: Game.playthroughNo,
+            phase: "hall",
+            /// Whether the one who can't be seen stands in the car.
+            invisible: 0,
+            carp: "r",
+            carpet: "r",
+            neighbors: {},
+            refusalCount: 0,
+            buzzingSince: null,
+            silentUntil: null,
+            time: 0,
+            untilBow: 3,
+        }
+        for which in ["lady", "rug", "drip"] {
+            let neighbor = highRise.neighborsAtLift[which]
+            let [x, z, rotation] = self.PLACES_IN_CORRIDOR[which]
+            Object.assign(neighbor, {
+                visible: 1,
+                x,
+                y: 0,
+                z,
+                yaw: rotation,
+                home: rotation,
+                pose: "standing",
+                armPair: none,
+                grip: none,
+                tiltIt: none,
+                look: true,
+                looksAtTomek: 0,
+                talk: 0,
+            })
+            neighbor.motionState = null
+            self.z.neighbors[which] = {
+                character: neighbor,
+                who: which,
+                inCar: 0,
+                knownWeight: 0,
+                chatNumber: 0,
+            }
+        }
+        let lift = highRise.lift
+        if not lift.dolly and
+            Game.player.z < 3 { Object.assign(lift, { where: 0, opening: 1, goal: 1, untilClose: 6 }) }
+        self.keepHold(0)
+    },
+    /// Cleans up after every ending and every abandonment.
+    function endAdventure() {
+        let highRise = self.highRise()
+        let z = self.z
+        self.quests = self.quests.filter((quest) => quest.z != z)
+        self.z = null
+        if highRise.built {
+            for neighbor in Object.values(highRise.neighborsAtLift) {
+                neighbor.visible = 0
+                neighbor.grip = none
+            }
+            highRise.tomekInLift.visible = 0
+            let lift = highRise.lift
+            if z and z.holding {
+                lift.dolly = 0
+                lift.untilClose = 2
+                highRise.lampBrightness = 1
+            }
+            self.blockedAngle(0)
+        }
+        self.showNote()
+    },
+    /// Invisible obstacle in the corner of the car: the player won't step where someone stands.
+    function blockedAngle(standing) {
+        let lump = self.highRise().invisibleSolid
+        let offset = self.corridorOffset()
+        if not lump { return }
+        lump.x0 = offset + 1.1
+        lump.x1 = offset + 1.62
+        lump.y0 = standing ? 0 : 90
+        lump.y1 = standing ? 1.7 : 91
+    },
+    // ---------- what they carry ----------
+    /// Every frame arranges the carp and rug in hands or in the corridor.
+    function keepHold(dt) {
+        let z = self.z
+        let highRise = self.highRise()
+        if not z { return }
+        let lady = z.neighbors.lady.character
+        let manWithRug = z.neighbors.rug.character
+        let carp = highRise.bagWithCarp
+        let carpet = highRise.rolledRug
+        // in a crowd nobody waves their arms
+        for neighbor in self.neighborList() {
+            if neighbor.inCar and
+                neighbor.character.motionState and
+                not neighbor.character.motionState.gesture {
+                neighbor.character.motionState.toGesture = Math.max(
+                    neighbor.character.motionState.toGesture,
+                    4
+                )
+            }
+        }
+        if z.carp == "r" {
+            z.carpTwitch = Math.max(0, (z.carpTwitch or 0) - dt)
+            if Math.random() < dt * 0.13 {
+                z.carpTwitch = 0.7
+                if lady.visible { self.dz("ubranie", lady.x, 0.6, lady.z, 0.5, { tempo: 0.75 }) }
+            }
+            let jerk = z.carpTwitch
+            lady.armPair = [
+                [-0.12 - jerk * 0.4, -0.14, 0.1 + Math.sin(Game.time * 34) * 0.14 * jerk],
+                [-0.05, -0.1]
+            ]
+            carries(lady, carp, 0.26, 0.74, 0.08, 0, [[0, 0, 0], null])
+            carp.rz = Math.sin(Game.time * 38) * 0.4 * jerk
+            carp.rx = lady.pose == "isWalking" ? Math.sin(lady.time) * 0.1 : 0
+        } else {
+            lady.armPair = none
+            Object.assign(carp, {
+                x: 2.62,
+                y: 0.42,
+                z: 5.72,
+                ry: PI + 0.45,
+                rx: 0,
+                rz: Math.random() < 0.02 ? 0.12 : carp.rz * 0.9,
+            })
+        }
+        if z.carpet == "r" {
+            carries(manWithRug, carpet, -0.13, 0.2, 0.335)
+            carpet.rx = -0.05
+            carpet.rz = manWithRug.pose == "isWalking" ? Math.sin(manWithRug.time) * 0.03 : 0
+            manWithRug.grip = {
+                thing: carpet,
+                hands: [[0.1, 0.92, -0.02], [-0.07, 0.6, -0.08]],
+            }
+        } else {
+            manWithRug.grip = none
+            Object.assign(carpet, { x: 1.16, y: 0.01, z: 5.66, ry: PI, rx: -0.13, rz: 0 })
+        }
+    },
+    // ---------- walking ----------
+    /// Task: the neighbour walks along points, and at the end stands exactly in place and turns.
+    generator walk(neighbor, points, speed = 1.15, endRotation) {
+        let person = neighbor.character
+        for [x, z] in points {
+            let travelTime = 0
+            while travelTime < 8 {
+                let dt = yield
+                travelTime += dt
+                let hasArrived = stride(person, x, z, speed, dt, 8)
+                let isInCar = person.z > 5.98 and (person.x < 5 or (person.x > 40 and person.x < 45))
+                if isInCar != (not not neighbor.inCar) and person.visible {
+                    neighbor.inCar = isInCar ? 1 : 0
+                    self.change()
+                }
+                if Math.random() < dt * 2.2 {
+                    self.dz("step_tiles", person.x, 0.1, person.z, 0.35, { tempo: Sound.randomly(0.8, 1) }, 9)
+                }
+                if hasArrived { break }
+            }
+        }
+        person.pose = "standing"
+        let [x, z] = points[points.length - 1]
+        let x0 = person.x
+        let z0 = person.z
+        let y0 = person.yaw
+        let steer =
+            endRotation == none
+                ? 0
+                : ((((endRotation - y0 + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+        for let progress = 0; progress < 1; {
+            progress = Math.min(1, progress + (yield) * 2.2)
+            let smoothed = progress * progress * (3 - 2 * progress)
+            person.x = lerp(x0, x, smoothed)
+            person.z = lerp(z0, z, smoothed)
+            person.yaw = (person.home = y0 + steer * smoothed)
+        }
+    },
+    /// Task: Tomek steps aside by himself, with small steps; forWhat = what to look at, or nothing.
+    generator repositionTomek(points, forWhat) {
+        let player = Game.player
+        let turnBefore = player.yaw
+        let leanBefore = player.pitch
+        let wholeWay =
+            points.reduce(
+                (sum, point, i) => (
+                    sum +
+                    distance(
+                        point[0] - (i ? points[i - 1][0] : player.x),
+                        point[1] - (i ? points[i - 1][1] : player.z)
+                    )
+                ),
+                0
+            ) or
+            0.01
+        let travelled = 0
+        for [x, z] in points {
+            let i = 0
+            while i++ < 600 {
+                let dt = yield
+                let dx = x - player.x
+                let dz = z - player.z
+                let toPoint = distance(dx, dz)
+                let step = Math.min(toPoint, dt * 1.5)
+                if toPoint < 0.015 { break }
+                player.x += (dx / toPoint) * step
+                player.z += (dz / toPoint) * step
+                travelled += step
+                if forWhat {
+                    let progress = clamp(travelled / wholeWay, 0, 1)
+                    let smoothed = progress * progress * (3 - 2 * progress)
+                    let steer =
+                        (
+                            (
+                                (
+                                    (Math.atan2(forWhat[0] - x, -(forWhat[2] - z)) - turnBefore + PI * 5) %
+                                        FULL_TURN
+                                ) +
+                                    FULL_TURN
+                            ) %
+                                FULL_TURN
+                        ) -
+                        PI
+                    player.yaw = turnBefore + steer * smoothed
+                    player.pitch = leanBefore * (1 - smoothed)
+                }
+            }
+        }
+    },
+    /// Task: Tomek turns his head to the given place.
+    generator rotation(goalX, targetY, goalZ, howLongItLasts = 0.8) {
+        let player = Game.player
+        let turnBefore = player.yaw
+        let leanBefore = player.pitch
+        let steer =
+            (
+                (
+                    ((Math.atan2(goalX - player.x, -(goalZ - player.z)) - turnBefore + PI * 5) % FULL_TURN) +
+                        FULL_TURN
+                ) %
+                    FULL_TURN
+            ) -
+            PI
+        let newSwing = Math.atan2(targetY - 1.22, distance(goalX - player.x, goalZ - player.z))
+        for let progress = 0; progress < 1; {
+            progress = Math.min(1, progress + (yield) / howLongItLasts)
+            let smoothed = progress * progress * (3 - 2 * progress)
+            player.yaw = turnBefore + steer * smoothed
+            player.pitch = lerp(leanBefore, newSwing, smoothed)
+        }
+    },
+    /// The player doesn't block the way: in the car stands by the buttons, in the corridor steps aside.
+    function getOutOfTheWay() {
+        let player = Game.player
+        let offset = self.corridorOffset()
+        let [x, z] = self.PLACES_IN_CAR.tomek
+        if self.inCar() {
+            return (
+                distance(player.x - offset - x, player.z - z) > 0.06
+                    ? self.performQuest(self.repositionTomek([[offset + x, z]]))
+                    : null
+            )
+        }
+        let sideStep =
+            Math.abs(player.x - 1.9) < 0.75 and player.z > 3.6
+                ? [[player.x < 1.9 and player.x > 1.4 and player.z < 5 ? 1.75 : 2.05, 3.0]]
+                : null
+        return sideStep ? self.performQuest(self.repositionTomek(sideStep)) : null
+    },
+    /// The neighbour leaves the car to their place in the corridor.
+    function goOut(neighbor) {
+        let [x, z, rotation] = self.PLACES_IN_CORRIDOR[neighbor.who]
+        return self.performQuest(self.walk(neighbor, [[1.9, 6.35], [1.9, 5.45], [x, z]], 1.15, rotation))
+    },
+    /// The neighbour enters from the corridor to their place in the car.
+    function comeIn(neighbor) {
+        let [x, z, rotation] = self.PLACES_IN_CAR[neighbor.who]
+        return self.performQuest(self.walk(neighbor, [[1.9, 5.45], [1.92, 6.3], [x, z]], 1.05, rotation))
+    },
+    // ---------- weight ----------
+    /// Someone came in or went out: the car creaks, and the relay clicks when the load capacity is exceeded.
+    function change() {
+        let z = self.z
+        if not z { return }
+        let together = self.weightInCar()
+        if together == z.lastWeight { return }
+        let added = together > (z.lastWeight or 0)
+        let tooHeavy = together > self.LOAD_CAPACITY
+        z.lastWeight = together
+        z.timeSinceChange = 0
+        if self.lift().opening > 0.5 {
+            self.dz(
+                "skrzyp_metal",
+                self.corridorOffset() + 1.9,
+                1.8,
+                6.8,
+                added ? 0.35 : 0.22,
+                {
+                    tempo: added ? 0.55 : 0.75,
+                }
+            )
+            if tooHeavy != (not not z.wasTooHeavy) {
+                self.dz("lift_flap", self.corridorOffset() + 1.9, 2, 6.8, 0.3, { tempo: 1.3 })
+            }
+        }
+        z.wasTooHeavy = tooHeavy
+        clearTimeout(self.saveTimer)
+        self.saveTimer = setTimeout(() => self.saveAttempt(), 350)
+        self.showNote()
+    },
+    /// The result of an attempt goes on the note when everyone stands and everything inside is counted.
+    function saveAttempt() {
+        let z = self.z
+        if not z or
+            z.phase != "standing" or
+            not self.allWeightsKnown() or
+            self.quests.some((q) => q.z == z) { return }
+        let together = self.visibleSum()
+        if not together or (not self.neighborList().some((o) => o.inCar) and not z.invisible) { return }
+        let tooHeavy = self.weightInCar() > self.LOAD_CAPACITY
+        if tooHeavy
+            ? z.buzzingSince != null and together >= z.buzzingSince
+            : z.silentUntil != null and together <= z.silentUntil { return }
+        if tooHeavy {
+            z.buzzingSince = together
+        } else {
+            z.silentUntil = together
+        }
+        if Sound.on { play("paper", 0.25, { tempo: 1.5, length: 0.3 }) }
+        if z.buzzingSince != null and
+            z.silentUntil != null and
+            z.buzzingSince - z.silentUntil <= 5 and
+            not State.flags.calculatedExcess {
+            State.flags.calculatedExcess = 1
+            save()
+        }
+        self.showNote()
+    },
+    /// Note in the corner of the screen with weights and the sum; those not in the car are crossed out.
+    function showNote() {
+        let paperNote = element("liftSheet")
+        if not paperNote {
+            paperNote = document.createElement("div")
+            paperNote.id = "liftSheet"
+            element("hud").append(paperNote)
+        }
+        let z = self.z
+        let canBeSeen = z and z.isNote
+        paperNote.className = canBeSeen ? "on" : ""
+        if not canBeSeen { return }
+        let neighbors = z.neighbors
+        let rows = []
+        let append = (title, value, classRef = "") => rows.push([title, value, classRef])
+        let tomekInside = self.inCar()
+        let knownRug = neighbors.rug.knownWeight
+        let knownLady = neighbors.lady.knownWeight
+        let knownHat = neighbors.drip.knownWeight
+        append("me", "32", tomekInside ? "" : "p")
+        append("lady", knownLady ? "65" : "?", neighbors.lady.inCar ? "" : "p")
+        if knownLady { append("carp", "3", neighbors.lady.inCar and z.carp == "r" ? "" : "p") }
+        append(
+            Texts.liftOverload.weightsNote.manWithRug,
+            knownRug ? "90" : "?",
+            neighbors.rug.inCar ? "" : "p"
+        )
+        if knownRug { append("carpet", "16", neighbors.rug.inCar and z.carpet == "r" ? "" : "p") }
+        append(
+            Texts.liftOverload.weightsNote.manInHat,
+            knownHat ? "73" : "?",
+            neighbors.drip.inCar ? "" : "p"
+        )
+        let someoneUnknown = self.neighborList().some((q) => q.inCar and not q.knownWeight)
+        append(
+            "together",
+            someoneUnknown
+                ? self.visibleSum() -
+                    self.neighborList().reduce(
+                        (sum, neighbor) => (
+                            sum +
+                            (
+                                neighbor.inCar and not neighbor.knownWeight
+                                    ? self.WEIGHTS[neighbor.who] +
+                                        (neighbor.who == "lady" and z.carp == "r" ? 3 : 0) +
+                                        (neighbor.who == "rug" and z.carpet == "r" ? 16 : 0)
+                                    : 0
+                            )
+                        ),
+                        0
+                    ) +
+                    " + ?"
+                : String(self.visibleSum()),
+            "s"
+        )
+        append("slowly", "320")
+        if z.buzzingSince !=
+            null { append(Texts.liftOverload.weightsNote.buzzingSince, String(z.buzzingSince), "m n") }
+        if z.silentUntil !=
+            null { append(Texts.liftOverload.weightsNote.silentUntil, String(z.silentUntil), "m") }
+        if z.buzzingSince != null and
+            z.silentUntil != null and
+            z.buzzingSince - z.silentUntil <= 5 { append("", "75", "s") }
+        paperNote.textContent = ""
+        for [title, value, classRef] in rows {
+            let row = document.createElement("div")
+            let nameField = document.createElement("span")
+            let valueField = document.createElement("span")
+            row.className = classRef
+            nameField.textContent = title
+            valueField.textContent = value
+            row.append(nameField, valueField)
+            paperNote.append(row)
+        }
+    },
+    // ---------- buzzer: a plate by a coil, a hundred hertz and nothing more ----------
+    /// Builds the buzzer: two generators, overdrive and filters; volume starts at zero.
+    function connectBuzzer(audioNode, timeNow) {
+        let saw = audioNode.createOscillator()
+        let squareWave = audioNode.createOscillator()
+        let resonance = audioNode.createBiquadFilter()
+        let lowPass = audioNode.createBiquadFilter()
+        let boost = audioNode.createGain()
+        let overdrive = audioNode.createWaveShaper()
+        let curve = new Float32Array(256)
+        for i in 0..256 { curve[i] = Math.tanh((i / 127.5 - 1) * 2.6) }
+        overdrive.curve = curve
+        saw.type = "sawtooth"
+        saw.frequency.value = 100
+        squareWave.type = "square"
+        squareWave.frequency.value = 201.4
+        resonance.type = "peaking"
+        resonance.frequency.value = 1150
+        resonance.Q.value = 2.4
+        resonance.gain.value = 13
+        lowPass.type = "lowpass"
+        lowPass.frequency.value = 2700
+        boost.gain.value = 0
+        let quietening = audioNode.createGain()
+        quietening.gain.value = 0.35
+        saw.connect(overdrive)
+        squareWave.connect(quietening)
+        quietening.connect(overdrive)
+        overdrive.connect(resonance)
+        resonance.connect(lowPass)
+        lowPass.connect(boost)
+        boost.connect(Sound.worldBus)
+        if Sound.toReverb {
+            let reverb = audioNode.createGain()
+            reverb.gain.value = 0.4
+            boost.connect(reverb)
+            reverb.connect(Sound.toReverb)
+        }
+        saw.start()
+        squareWave.start()
+        self.buzzer = { saw, squareWave, boost, lastBuzz: timeNow }
+    },
+
+    /// Turns the buzzer on for a short moment; called every frame as long as it is to buzz.
+    function buzz(volume) {
+        if not Sound.on or not Sound.context { return }
+        let audioNode = Sound.context
+        let timeNow = audioNode.currentTime
+        if not self.buzzer {
+            if not volume { return }
+            self.connectBuzzer(audioNode, timeNow)
+        }
+        let buzzer = self.buzzer
+        if volume { buzzer.lastBuzz = timeNow }
+        buzzer.boost.gain.cancelScheduledValues(timeNow)
+        buzzer.boost.gain.setTargetAtTime(volume, timeNow, 0.008)
+        // when frames stop (pause, menu), it goes silent by itself
+        buzzer.boost.gain.setTargetAtTime(0, timeNow + 0.22, 0.02)
+        // after twenty seconds of silence the generators are released
+        if timeNow - buzzer.lastBuzz > 20 {
+            try {
+                buzzer.saw.stop()
+                buzzer.squareWave.stop()
+                buzzer.boost.disconnect()
+            } catch {
+                // the generators are already there
+            }
+            self.buzzer = null
+        }
+    },
+
+    /// The needle in the floor indicators moves with the lift.
+    function moveFloorIndicators(dt, lift) {
+        let motion = self.motion
+        if motion {
+            motion.time += dt
+            let motionProgress = clamp((motion.time - 0.7) / Math.max(0.5, motion.lastingTime - 1.3), 0, 1)
+            self.floorNo = lerp(motion.fromFloor, motion.toFloor, motionProgress)
+            if motion.time >= motion.lastingTime or (not lift.dolly and motion.time > 0.5) {
+                self.floorNo = motion.time >= motion.lastingTime ? motion.toFloor : lift.where * 10
+                self.motion = null
+            }
+        } else if not lift.dolly { self.floorNo = lift.where * 10 }
+    },
+    /// Advances all tasks by one frame; tasks from an abandoned session vanish.
+    function advanceQuest(dt) {
+        for quest in self.quests.slice() {
+            if quest.playthroughNo != Game.playthroughNo {
+                self.quests = self.quests.filter((x) => x != quest)
+                continue
+            }
+            if not quest.isStarted {
+                quest.isStarted = 1
+                quest.generatorFn.next()
+            }
+            let result = quest.generatorFn.next(dt)
+            if result.done {
+                self.quests = self.quests.filter((x) => x != quest)
+                quest.readyOnes(result.value)
+            }
+        }
+    },
+    /// Car, bows and shopping during the adventure; „przepraszam” when Tomek bumps into someone who can't be seen.
+    function watchNeighbors(dt, lift, adventure, tomekInside) {
+        adventure.time += dt
+        adventure.timeSinceChange = (adventure.timeSinceChange or 0) + dt
+        self.keepHold(dt)
+        if tomekInside != adventure.tomekInside {
+            adventure.tomekInside = tomekInside
+            if adventure.phase != "hall" { self.change() }
+        }
+        if adventure.phase == "hall" and not Game.lock { self.theyBow(adventure, dt) }
+        if adventure.holding or (adventure.phase == "hall" and not lift.where) { lift.untilClose = 6 }
+        if adventure.invisible and
+            adventure.phase == "standing" and
+            not adventure.hasApologized and
+            tomekInside and
+            not Game.lock and
+            Game.player.x < 1.92 and
+            Game.player.z > 6.4 and
+            Math.abs(Game.speedX or 0) + Math.abs(Game.speedZ or 0) > 0.3 and
+            distance(
+                clamp(Game.player.x, 1.1, 1.62) - Game.player.x,
+                Math.max(6.72, Game.player.z) - Game.player.z
+            ) <
+                0.262 {
+            adventure.hasApologized = 1
+            subtitle(Texts.liftOverload.bumpedIntoInvisible.sorry, 3)
+        }
+        if adventure.phase == "standing" { self.theyLookAtEmptyCar(adventure, dt) }
+    },
+    /// Every frame: tasks, neighbours, floor indicators and the overload signal.
+    function step(dt) {
+        let scene = Game.scene
+        let inHighRise = scene and scene.id == "highRise"
+        if self.z and (not inHighRise or self.z.playthroughNo != Game.playthroughNo) { self.endAdventure() }
+        if not inHighRise or not scene.neighborsAtLift {
+            self.signal = 0
+            if self.buzzer { self.buzz(0) }
+            if self.ridesAlone and not inHighRise { self.ridesAlone = 0 }
+            return
+        }
+        if not self.z and self.timeOfDay() and Game.player.x < 20 { self.arrange() }
+        if self.z and self.z.phase == "hall" and not self.timeOfDay() { self.endAdventure() }
+        let lift = scene.lift
+        let adventure = self.z
+        let tomekInside = self.inCar()
+        self.advanceQuest(dt)
+        if adventure and self.z == adventure {
+            self.watchNeighbors(dt, lift, adventure, tomekInside)
+        }
+        // floors in the indicator
+        self.moveFloorIndicators(dt, lift)
+        // signal
+        let doorOpen = lift.opening > 0.8 and lift.goal
+        let newSignal = 0
+        if adventure and adventure.phase != "hall" {
+            if doorOpen and not adventure.silence {
+                let together = self.weightInCar()
+                if together > self.LOAD_CAPACITY {
+                    newSignal = 1
+                } else if together and
+                    adventure.timeSinceChange >
+                        (self.neighborList().some((o) => o.inCar) or tomekInside ? 2.6 : 1.1) {
+                    newSignal = 2
+                }
+            }
+        } else {
+            self.timeInEmptyCar =
+                tomekInside and doorOpen and not lift.dolly and not Game.lock ? self.timeInEmptyCar + dt : 0
+            if self.timeInEmptyCar > 9 { newSignal = 2 }
+        }
+        self.signalTime += dt
+        self.signal = newSignal
+        let isFlash =
+            self.signalTime % 1.5 < 0.16 or (self.signalTime % 1.5 > 0.3 and self.signalTime % 1.5 < 0.46)
+        self.shines = newSignal == 1 ? 1 : newSignal == 2 and isFlash ? 2 : 0
+        let player = Game.player
+        let offset = self.corridorOffset()
+        let distanceTo = distance(player.x - offset - 1.9, player.z - 6.7)
+        self.buzz(
+            self.shines and Math.abs(player.x - offset - 1.9) < 9
+                ? (newSignal == 1 ? 0.05 : 0.035) *
+                    clamp(1.25 - distanceTo * 0.16, 0.25, 1) *
+                    (
+                        document.body.classList.contains("frameShot")
+                            ? 0.6
+                            : adventure and adventure.isTalk
+                                ? 0.45
+                                : 1
+                    )
+                : 0
+        )
+        // during a talk the buzzer is quieter, so the talk can be heard
+        if adventure { adventure.isTalk = element("dialog").className ? 1 : 0 }
+    },
+    /// Once every few seconds one of the neighbours bows, points at the door and mutters. Nobody gets in.
+    function theyBow(adventure, dt) {
+        adventure.untilBow -= dt
+        if adventure.untilBow > 0 { return }
+        adventure.untilBow = Sound.randomly(3.4, 6)
+        let ORDER = ["lady", "drip", "rug"]
+        let which = ORDER[(adventure.whoBows = ((adventure.whoBows or 0) + 1) % 3)]
+        let neighbor = adventure.neighbors[which].character
+        if neighbor.talk > 0 { return }
+        self.performQuest(
+            generator () {
+                for let progress = 0; progress < 1; {
+                    progress = Math.min(1, progress + (yield) * 0.6)
+                    neighbor.tiltIt = 0.26 * Math.sin(progress * PI)
+                    if which == "drip" {
+                        neighbor.armPair = [
+                            [-0.1, -0.2],
+                            [-0.2 - 0.75 * Math.sin(progress * PI), -0.25, -0.35 * Math.sin(progress * PI)]
+                        ]
+                    }
+                }
+                neighbor.tiltIt = none
+                if which == "drip" { neighbor.armPair = none }
+            }()
+        )
+        if distance(Game.player.x - neighbor.x, Game.player.z - neighbor.z) < 6 {
+            neighbor.talk = 1
+            Incidents.dz(
+                neighbor.x,
+                1.4,
+                neighbor.z,
+                (moment, exit, voices) => voices.isChattering(
+                    moment,
+                    exit,
+                    VOICE_PITCH[self.NEIGHBOR_NAMES[which]],
+                    5,
+                    0.5 / (voices.power.highRise or 2)
+                ),
+                8
+            )
+        }
+    },
+    /// Gesture of adjusting the hat.
+    function adjustHat(neighbor) {
+        let person = neighbor.character
+        person.armPair = none
+        if person.motionState { person.motionState.gesture = { kind: "hat", time: 0 } }
+    },
+    // ---------- talk before the lift ----------
+    /// Speaking to the neighbours who haven't got in yet.
+    task hall() {
+        let z = self.z
+        if not z or z.phase != "hall" { return }
+        let episode = Game.playthroughNo
+
+        if not z.didYieldToEachOther {
+            z.didYieldToEachOther = 1
+            wait for actOut(Talks.liftOverload.beforeLift.theyYieldToEachOther)
+            if episode != Game.playthroughNo or self.z != z { return }
+        }
+        if wait for ask(Talks.liftOverload.beforeLift.boardQuestion) == 0 and self.z == z {
+            wait for self.start()
+        }
+    },
+    /// The ordinary button „X piętro” downstairs: during the adventure something has to be done about the neighbours first.
+    task buttonKnob(usualRide) {
+        let z = self.z
+        if not z or z.phase == "hall" {
+            if not z or self.ridesAlone { return usualRide() }
+            let choice = wait for ask(Talks.liftOverload.buttonDownstairs.makeRoomQuestion)
+            if self.z != z { return }
+            if choice == 0 { return self.start() }
+            self.ridesAlone = 1
+            return usualRide()
+        }
+        if z.phase == "standing" or z.phase == "second" { return self.pushButton() }
+    },
+    /// Everyone gets in one by one, and the lift starts buzzing.
+    task start() {
+        let adventure = self.z
+        let highRise = self.highRise()
+        let lift = highRise.lift
+        let episode = Game.playthroughNo
+        let player = Game.player
+        if not adventure or adventure.phase != "hall" or lift.dolly { return }
+        adventure.phase = "wsiada"
+        adventure.holding = 1
+        let isOngoing = () => episode == Game.playthroughNo and self.z == adventure
+        wait for self.doorLock(task () => {
+            lift.dolly = 1
+            if lift.where {
+                Sound.click()
+                self.move(0, 3)
+                SoundSources.hit("lift", "drives", 3)
+                wait for self.choc(3)
+                lift.where = 0
+            }
+            if lift.opening < 0.9 {
+                SoundSources.hit("lift", "door")
+                lift.goal = 1
+                wait for self.choc(1)
+            }
+            lift.goal = 1
+            if not isOngoing() { return }
+            let SPOTS = self.PLACES_IN_CAR
+            wait for self.performQuest(
+                self.repositionTomek(
+                    self.inCar()
+                        ? [[SPOTS.tomek[0], SPOTS.tomek[1]]]
+                        : [
+                            ..player.z < 4.6 ? [[1.95, 4.8]] : [],
+                            [1.9, 5.7],
+                            [1.8, 6.3],
+                            [SPOTS.tomek[0], SPOTS.tomek[1]]
+                        ],
+                    [2.3, 0, 4.6]
+                )
+            )
+            wait for self.performQuest(self.rotation(2.25, 1.2, 5, 0.5))
+            wait for self.comeIn(adventure.neighbors.lady)
+            // the man in the hat first lets others go, though only the rug stands behind him
+            let manInHat = adventure.neighbors.drip
+            wait for self.performQuest(self.walk(manInHat, [[1.55, 5.35]], 1.1, 0.9))
+            self.adjustHat(manInHat)
+            adventure.invisible = 1
+            self.change()
+            wait for self.choc(1.9)
+            if manInHat.character.motionState { manInHat.character.motionState.gesture = null }
+            manInHat.character.armPair = none
+            self.performQuest(
+                self.waitingQuest(0.7)
+            ).then(() => isOngoing() and self.performQuest(self.rotation(1.95, 1.2, 7.05, 1.3)))
+            wait for self.performQuest(self.walk(manInHat, [[1.9, 5.7], [1.92, 6.35], [1.62, 6.84]], 1.05))
+            wait for self.choc(0.45)
+            let manSpot = self.PLACES_IN_CAR.drip
+            wait for self.performQuest(self.walk(manInHat, [[manSpot[0], manSpot[1]]], 0.8, manSpot[2]))
+            wait for self.comeIn(adventure.neighbors.rug)
+            wait for self.choc(1.2)
+            if not isOngoing() { return }
+            wait for self.shot()
+            if not isOngoing() { return }
+            wait for actOut(Talks.liftOverload.afterBoarding.whoGetsOff)
+            if not isOngoing() { return }
+            wait for actOut(Talks.liftOverload.afterBoarding.tomekGivesWeight)
+            if not isOngoing() { return }
+            adventure.phase = "standing"
+            adventure.isNote = 1
+            adventure.timeSinceChange = 0
+            self.blockedAngle(1)
+            self.showNote()
+            if Sound.on { play("paper", 0.4) }
+        })
+    },
+    /// Shot in the crowded car: first from under the ceiling, then from the corner where nobody stands. The text only says
+    /// that it is crowded; the bow is for the corner.
+    function shot() {
+        let z = self.z
+        let highRise = self.highRise()
+        let tomek = highRise.tomekInLift
+        let player = Game.player
+        Object.assign(tomek, {
+            visible: 1,
+            x: player.x,
+            y: 0,
+            z: player.z,
+            yaw: 1.1,
+            home: 1.1,
+            pose: "standing",
+        })
+        let neighbors = [z.neighbors.lady.character, z.neighbors.drip.character, z.neighbors.rug.character]
+        for neighbor in neighbors {
+            neighbor.look = false
+            if neighbor.motionState {
+                neighbor.motionState.gesture = null
+                neighbor.motionState.toGesture = 12
+            }
+        }
+        let manInHat = z.neighbors.drip.character
+        let turnBefore = manInHat.home
+        return Sequences.shot("liftOverload-shot", {
+            calls: {
+                step1: () => {
+                    if not Shots.cameraMoves.skipped {
+                    for neighbor in neighbors { neighbor.headTurn = (neighbor.headTilt = 0) }
+                    tomek.yaw = (
+                                        tomek.home = Math.atan2(
+                                            player.x - 1.24,
+                                            player.z -
+                                                7.02 // back to the camera
+                                        )
+                                    )
+                    }
+                },
+                step2: task () => {
+                    if not Shots.cameraMoves.skipped {
+                    manInHat.home = (manInHat.yaw = turnBefore)
+                    for let i = 1; i <= 14; i += 1 {
+                                        let progress = i / 14
+                                        manInHat.home = (manInHat.yaw = turnBefore + 0.95 * progress)
+                                        wait for Shots.cameraMoves.stand(0.035)
+                                    }
+                    for let i = 1; i <= 24; i += 1 {
+                                        manInHat.tiltIt = 0.2 * Math.sin((i / 24) * PI)
+                                        wait for Shots.cameraMoves.stand(0.035)
+                                    }
+                    }
+                },
+            },
+        }).then(() => {
+            tomek.visible = 0
+            manInHat.tiltIt = none
+            manInHat.home = turnBefore
+            for neighbor in neighbors { neighbor.look = true }
+        })
+    },
+    // ---------- talks in the car ----------
+    NEIGHBOR_DESCRIPTIONS: Texts.liftOverload.neighborDescriptions.descriptions,
+    /// The neighbour steps out into the corridor; the second time without description.
+    task askOutOfCar(which, z, episode, neighbor) {
+        wait for self.doorLock(task () => {
+            wait for actOut(Talks.liftOverload.talkWithNeighbor.getsOut, {
+                hasLeftBefore: () => neighbor.hasLeftBefore,
+                rememberExit: () => {
+                    neighbor.hasLeftBefore = 1
+                },
+                exitDescription: () => ({
+                    lady:
+                        self.neighborList().every((someone) => someone.inCar)
+                            ? Texts.liftOverload.talkWithNeighbor.ladyLeavesFirst
+                            : Texts.liftOverload.talkWithNeighbor.ladyLeaves,
+                    rug:
+                        z.carpet == "k"
+                            ? Texts.liftOverload.talkWithNeighbor.manGoesToRug
+                            : Texts.liftOverload.talkWithNeighbor.manLeavesWithRug,
+                    drip: Texts.liftOverload.talkWithNeighbor.manInHatLeaves,
+                }[which]),
+                isInterrupted: () => episode != Game.playthroughNo,
+                sticksOut: task () => {
+                    wait for self.getOutOfTheWay()
+                    wait for self.goOut(neighbor)
+                },
+            })
+        })
+    },
+    /// The lady puts the carp out into the corridor, the man the rug; the second time takes it back.
+    task carryOutOrReturn(which, z, neighbor, neighborItem) {
+        wait for self.doorLock(task () => {
+            let person = neighbor.character
+            wait for self.getOutOfTheWay()
+            if neighbor.inCar {
+                wait for self.performQuest(
+                    self.walk(
+                        neighbor,
+                        [
+                            [1.92, 6.35],
+                            [which == "lady" ? 2.2 : 1.7, 5.85]
+                        ],
+                        1.1,
+                        which == "lady" ? 0.9 : -0.9
+                    )
+                )
+            } else {
+                wait for self.performQuest(
+                    self.walk(neighbor, [[which == "lady" ? 2.45 : 1.55, 5.2]], 1.1, 0)
+                )
+            }
+            person.tiltIt = 0.5
+            wait for self.choc(0.45)
+            z[neighborItem.title] = z[neighborItem.title] == "r" ? "k" : "r"
+            self.dz(
+                which == "lady" ? "ubranie" : "stuk_tepy",
+                person.x,
+                0.5,
+                person.z,
+                0.7,
+                {
+                    tempo: which == "lady" ? 0.8 : 0.6,
+                }
+            )
+            if which ==
+                "lady" { self.dz("splash", person.x, 0.3, person.z, 0.2, { tempo: 1.5, length: 0.25 }) }
+            wait for self.choc(0.4)
+            person.tiltIt = none
+            let destination =
+                (neighbor.inCar or person.z > 5.7 ? self.PLACES_IN_CAR : self.PLACES_IN_CORRIDOR)[which]
+            wait for self.performQuest(
+                self.walk(
+                    neighbor,
+                    person.z > 5.7
+                        ? [
+                            [1.92, 6.3],
+                            [destination[0], destination[1]]
+                        ]
+                        : [[destination[0], destination[1]]],
+                    1.1,
+                    destination[2]
+                )
+            )
+        })
+    },
+    /// Talk with one of the neighbours in the car: weight, putting out the carp or rug, getting off.
+    task person(which) {
+        let z = self.z
+        let episode = Game.playthroughNo
+        if not z { return }
+        if z.phase == "hall" { return self.hall() }
+        let neighbor = z.neighbors[which]
+
+        if z.phase == "second" { return actOut(Talks.liftOverload.talkWithNeighbor.theyWait) }
+        if z.phase != "standing" { return }
+        let texts = Texts.liftOverload.talkWithNeighbor
+        let neighborItem =
+            {
+                lady: { title: "carp", expose: texts.carryOutCarp, giveBack: texts.returnCarp },
+                rug: { title: "carpet", expose: texts.carryOutRug, giveBack: texts.returnRug },
+            }[which]
+        // talk options: caption and what happens after it
+        let options = []
+        if not neighbor.knownWeight { options.push([texts.optionWeight, "weight"]) }
+        options.push(neighbor.inCar ? [texts.optionGetOff, "getsOut"] : [texts.optionReturn, "isReturning"])
+        if neighborItem and (neighbor.inCar or z[neighborItem.title] == "k") {
+            options.push([
+                z[neighborItem.title] == "r" ? neighborItem.expose : neighborItem.giveBack,
+                "thing"
+            ])
+        }
+        if which == "drip" and z.refusalCount > 1 and self.neighborList().some((someone) => someone.inCar) {
+            options.push([texts.optionEveryone, "together"])
+        }
+        options.push([texts.optionNothing, ""])
+        let whichDescription = neighbor.chatNumber++ % 3
+        let choice =
+            options[wait for inquire(
+                "",
+                which == "lady" and not whichDescription and z.carp == "k"
+                    ? texts.ladyWithoutCarp
+                    : which == "rug" and not whichDescription and z.carpet == "k"
+                        ? texts.manWithoutRug
+                        : which == "drip" and whichDescription == 2 and not neighbor.inCar
+                            ? texts.manInCorridor
+                            : self.NEIGHBOR_DESCRIPTIONS[which][whichDescription],
+                options.map((option) => option[0])
+            )][1]
+        if episode != Game.playthroughNo or self.z != z or not choice { return }
+        if choice == "weight" { return self.weight(which, neighbor) }
+        if choice == "together" { return self.everyone() }
+        if choice == "thing" {
+            wait for self.carryOutOrReturn(which, z, neighbor, neighborItem)
+            return self.afterMove()
+        }
+        if choice == "getsOut" {
+            wait for self.askOutOfCar(which, z, episode, neighbor)
+            return self.afterMove()
+        }
+        wait for self.doorLock(task () => {
+            wait for self.getOutOfTheWay()
+            wait for self.comeIn(neighbor)
+        })
+        return self.afterMove()
+    },
+    /// The neighbour gives their weight; when all are known, Tomek adds up.
+    task weight(which, neighbor) {
+        let z = self.z
+        let episode = Game.playthroughNo
+        let isOngoing = () => episode == Game.playthroughNo and self.z == z
+        if which == "lady" {
+            wait for actOut(Talks.liftOverload.weightQuestion.lady)
+        }
+        if which == "drip" {
+            wait for actOut(Talks.liftOverload.weightQuestion.manInHat)
+        }
+        if which == "rug" {
+            wait for actOut(Talks.liftOverload.weightQuestion.manWithRug)
+            if not isOngoing() { return }
+            let attemptCount = 0
+            while isOngoing() {
+                let choice = wait for ask(Talks.liftOverload.weightQuestion.todaysWeightQuestion, {
+                    nextAttempt: not not attemptCount,
+                })
+                if not isOngoing() { return }
+                if choice == 1 { break }
+                attemptCount += 1
+                wait for actOut(Talks.liftOverload.weightQuestion.wrongAnswer, { tooMuch: not not choice })
+            }
+            wait for actOut(Talks.liftOverload.weightQuestion.rugTag)
+        }
+        if not isOngoing() { return }
+        neighbor.knownWeight = 1
+        if Sound.on { play("paper", 0.3, { tempo: 1.4, length: 0.3 }) }
+        self.showNote()
+        self.saveAttempt()
+        if self.allWeightsKnown() and not z.didTomekAdd {
+            z.didTomekAdd = 1
+            wait for actOut(Talks.liftOverload.weightQuestion.tomekAdds)
+            if isOngoing() and self.neighborList().every((q) => q.inCar) { wait for self.persuasion() }
+        }
+    },
+    /// The man in the hat suggests that everyone get out.
+    task persuasion() {
+        let z = self.z
+        let episode = Game.playthroughNo
+        return actOut(Talks.liftOverload.persuadeToGetOff, {
+            alreadyPersuaded: () => z.alreadyPersuaded,
+            isManVisible: () => z.neighbors.drip.character.visible,
+            rememberPersuasion: () => {
+                z.alreadyPersuaded = 1
+            },
+            isInterrupted: () => episode != Game.playthroughNo,
+            isAdventureOver: () => self.z != z,
+            isAdventureRunning: () => self.z == z,
+            everyoneGetsOff: () => self.everyone(),
+        })
+    },
+    /// Everyone gets out into the corridor, and Tomek looks at the empty car.
+    task everyone() {
+        let z = self.z
+        wait for self.doorLock(task () => {
+            if self.inCar() {
+                wait for self.performQuest(self.repositionTomek([[1.9, 5.9], [1.98, 3.1]]))
+            } else {
+                wait for self.getOutOfTheWay()
+            }
+            let exiting = [
+                "lady",
+                "drip",
+                "rug"
+            ].map((which) => z.neighbors[which]).filter((neighbor) => neighbor.inCar)
+            for neighbor in exiting {
+                let leaving = self.goOut(neighbor)
+                wait for self.choc(1.25)
+                if neighbor == exiting[exiting.length - 1] { wait for leaving }
+            }
+            wait for self.performQuest(self.rotation(1.9, 1.15, 6.8, 0.9))
+        })
+        return self.afterMove()
+    },
+    /// After every pass writes the attempt on the note.
+    function afterMove() {
+        let z = self.z
+        if not z { return }
+        z.timeSinceChange = Math.max(z.timeSinceChange, 1.4)
+        self.saveAttempt()
+        self.showNote()
+    },
+    /// When everyone is already in the corridor and the lift still buzzes, the neighbours look at the empty car. Nobody says anything.
+    function theyLookAtEmptyCar(adventure, dt) {
+        let isItEmpty = not self.inCar() and not self.neighborList().some((o) => o.inCar)
+        adventure.emptyCarTime =
+            isItEmpty and not self.quests.some((quest) => quest.z == adventure)
+                ? (adventure.emptyCarTime or 0) + dt
+                : 0
+        for neighbor in self.neighborList() {
+            if isItEmpty and adventure.emptyCarTime > 0.4 and not neighbor.character.looksAtTomek {
+                neighbor.character.home = Math.atan2(1.9 - neighbor.character.x, 6.7 - neighbor.character.z)
+            }
+        }
+        if adventure.emptyCarTime > 3.4 and not adventure.hasAdjustedHat {
+            adventure.hasAdjustedHat = 1
+            self.adjustHat(adventure.neighbors.drip)
+            self.dz(
+                "ubranie",
+                adventure.neighbors.drip.character.x,
+                1.5,
+                adventure.neighbors.drip.character.z,
+                0.3,
+                { tempo: 1.3 }
+            )
+        }
+    },
+    // ---------- button ----------
+    BUTTON_REFUSALS: Texts.liftOverload.buttonRefusals.refusals,
+    /// Button in the car: too heavy, someone without their thing, or ride.
+    task pushButton() {
+        let z = self.z
+        let episode = Game.playthroughNo
+        let isOngoing = () => episode == Game.playthroughNo and self.z == z
+        if not z { return }
+        let tomekInside = self.inCar()
+        let insideCar = self.neighborList().filter((o) => o.inCar)
+        Sound.click()
+        if self.weightInCar() > self.LOAD_CAPACITY {
+            wait for say("", self.BUTTON_REFUSALS[z.refusalCount++ % 4])
+            if isOngoing() and z.refusalCount > 2 and insideCar.length == 3 { wait for self.persuasion() }
+            return
+        }
+        if z.neighbors.lady.inCar and z.carp == "k" {
+            return actOut(Talks.liftOverload.buttonInCar.ladyWithoutCarp)
+        }
+        if z.neighbors.rug.inCar and z.carpet == "k" {
+            return actOut(Talks.liftOverload.buttonInCar.manWithoutRug)
+        }
+        if z.phase == "second" {
+            if not tomekInside or
+                insideCar.length < 3 { return actOut(Talks.liftOverload.buttonInCar.notEveryone) }
+            return self.dolly(2)
+        }
+        if not tomekInside and not insideCar.length { return self.askEmptyCar() }
+        if tomekInside or insideCar.length { return self.dolly(insideCar.length ? 1 : 3) }
+    },
+    /// Empty car: one can ask which floor and send it up alone.
+    task askEmptyCar() {
+        let z = self.z
+        let episode = Game.playthroughNo
+        let lift = self.lift()
+        let isOngoing = () => episode == Game.playthroughNo and self.z == z
+        if not z or z.phase != "standing" { return }
+        let choice = wait for ask(Talks.liftOverload.emptyCar.questionWhatToDo)
+        if not isOngoing() or choice == 2 { return }
+        z.phase = "wysyla"
+        wait for self.doorLock(task () => {
+            if choice == 0 {
+                wait for self.performQuest(self.repositionTomek([[1.9, 5.35]], [1.7, 0, 7]))
+                wait for actOut(Talks.liftOverload.emptyCar.tomekAsks)
+                if not isOngoing() { return }
+                z.silence = 1
+                self.dz("lift_flap", 1.9, 2, 6.8, 0.25, { tempo: 1.5 })
+                wait for self.choc(2.6)
+                wait for actOut(Talks.liftOverload.emptyCar.silenceInCar)
+            }
+            if not isOngoing() { return }
+            wait for self.performQuest(self.repositionTomek([[1.72, 5.84]], [1.18, 0, 6.75]))
+            Sound.click()
+            z.silence = 1
+            wait for self.choc(0.35)
+            wait for self.performQuest(self.repositionTomek([[2.02, 4.4], [2.05, 3.5]]))
+            self.performQuest(self.rotation(1.9, 1.7, 6, 0.7))
+            self.blockedAngle(0)
+            lift.goal = 0
+            SoundSources.hit("lift", "door")
+            wait for self.choc(1.1)
+            if isOngoing() { wait for actOut(Talks.liftOverload.emptyCar.wellWait) }
+            if not isOngoing() { return }
+            SoundSources.hit("lift", "drives", 6.5)
+            self.move(10, 6.5)
+            wait for self.choc(6.5)
+            lift.where = 1
+            wait for self.choc(1.6)
+            z.invisible = 0
+            self.hasTracks = 1
+            SoundSources.hit("lift", "drives", 5)
+            self.move(0, 5)
+            wait for self.choc(5)
+            lift.where = 0
+            SoundSources.hit("lift", "door")
+            lift.goal = 1
+            z.rideResult = choice == 0 ? 2 : 3
+            z.silence = 0
+            z.phase = "second"
+            z.isNote = 0
+            self.showNote()
+            wait for self.choc(1.2)
+            if not isOngoing() { return }
+            if z.carp == "k" { z.carp = "r" }
+            if z.carpet == "k" { z.carpet = "r" }
+            for which in ["lady", "drip", "rug"] {
+                let entry = self.comeIn(z.neighbors[which])
+                wait for self.choc(1.5)
+                if which == "rug" { wait for entry }
+            }
+            z.timeSinceChange = 0
+        })
+    },
+    // ---------- ride ----------
+    /// The needle in the floor indicators sets off to the given floor.
+    function move(toWhichFloor, howLongItLasts) {
+        self.motion = { fromFloor: self.floorNo, toFloor: toWhichFloor, time: 0, lastingTime: howLongItLasts }
+    },
+    /// Tomek and the riding neighbours get to the upper corridor, 40 metres further in the same scene.
+    function moveUpstairs(z, player, rider) {
+        player.x += 40
+        for neighbor in rider {
+            neighbor.character.x += 40
+            neighbor.character.motionState = null
+        }
+        self.keepHold(0)
+        if z.invisible { self.blockedAngle(1) }
+    },
+    /// When the car empties (at most after 12 seconds), the lift runs normally again.
+    function releaseLift(z, lift) {
+        self.performQuest(
+            generator () {
+                let waitingTime = 0
+                while waitingTime < 12 and Lift.neighborList().some((o) => o.inCar) { waitingTime += yield }
+                z.holding = 0
+                lift.dolly = 0
+                lift.untilClose = 6
+            }()
+        )
+    },
+    /// The neighbour who didn't ride takes their things and leaves the stairwell.
+    task goOutside(z, neighbor) {
+        if z.carp == "k" and neighbor.who == "lady" { z.carp = "r" }
+        if z.carpet == "k" and neighbor.who == "rug" { z.carpet = "r" }
+        wait for self.performQuest(self.walk(neighbor, [[2.5, 2.4], [2.5, 0.5]], 1.2, PI))
+    },
+    /// Neighbours get off upstairs one by one and vanish behind flat doors; returns the promises of their returns.
+    function disperseToFlats(rider) {
+        let FLAT_DOORS = {
+            lady: [[43.2, 3.75], [43.2, 3.2]],
+            rug: [[44.4, 5.3], [44.4, 5.75]],
+            drip: [[39.6, 5.3], [39.6, 5.75]],
+        }
+        let ORDER = ["lady", "drip", "rug"]
+        let returns = rider.sort(
+            (first, second) => ORDER.indexOf(first.who) - ORDER.indexOf(second.who)
+        ).map(task (neighbor, i) => {
+            wait for self.performQuest(self.waitingQuest(i * 1.3 + 0.1))
+            neighbor.character.look = true
+            wait for self.performQuest(
+                self.walk(
+                    neighbor,
+                    [[41.92, 6.3], [41.9, 5.3], FLAT_DOORS[neighbor.who][0]],
+                    1.2,
+                    neighbor.who == "lady" ? PI : 0
+                )
+            )
+            self.dz("doorHandle", neighbor.character.x, 1.1, neighbor.character.z, 0.5)
+            wait for self.performQuest(self.waitingQuest(0.35))
+            self.dz("drzwi_zam", neighbor.character.x, 1.1, neighbor.character.z, 0.6)
+            neighbor.character.visible = 0
+        })
+        return returns
+    },
+    /// Neighbours go off to their flats, the lift works again, and at the end the invisible one gets off.
+    function gettingOffUpstairs(z, lift, rider, isOngoing) {
+        let returns = self.disperseToFlats(rider)
+        z.silence = 0
+        self.releaseLift(z, lift)
+        Promise.all([..returns, self.performQuest(self.getsOut(z))]).then(() => {
+            if isOngoing() { self.endAdventure() }
+        })
+    },
+    /// Ride to the tenth: 1 = some of the neighbours, 2 = everyone after the empty car returns, 3 = Tomek alone.
+    task dolly(method) {
+        let z = self.z
+        let highRise = self.highRise()
+        let lift = highRise.lift
+        let player = Game.player
+        let episode = Game.playthroughNo
+        let tomekRides = self.inCar()
+        let rider = self.neighborList().filter((o) => o.inCar)
+        let waiting = self.neighborList().filter((o) => not o.inCar)
+        let isOngoing = () => episode == Game.playthroughNo and self.z == z
+        let rideResult = method == 2 ? z.rideResult : method
+        z.phase = "drives"
+        z.isNote = 0
+        self.showNote()
+        z.silence = 1
+        let RIDE_TIME = 8
+        wait for self.doorLock(task () => {
+            if tomekRides { wait for self.getOutOfTheWay() }
+            lift.goal = 0
+            SoundSources.hit("lift", "door")
+            wait for self.choc(1.2)
+            if not isOngoing() { return }
+            SoundSources.hit("lift", "drives", RIDE_TIME)
+            self.move(10, RIDE_TIME)
+            let someoneSpeaks = 0
+            if tomekRides and rider.some((o) => o.who == "drip") {
+                someoneSpeaks = 1
+                self
+                    .choc(1.6)
+                    .then(() => isOngoing() and actOut(Talks.liftOverload.liftRide.manLivesOnFirst))
+                    .then(() => {
+                        someoneSpeaks = 0
+                    })
+            }
+            let mainLift = self
+
+            wait for self.performQuest(
+                generator () {
+                    let rideTime = 0
+                    let jerk = 0
+                    while rideTime < RIDE_TIME {
+                        let dt = yield
+                        rideTime += dt
+                        if not tomekRides { continue }
+                        player.pitch +=
+                            Math.sin(rideTime * 40) *
+                            (rideTime < 0.4 or rideTime > RIDE_TIME - 0.4 ? 0.0016 : 0.0004)
+                        let onWhichFloor = mainLift.floorNo
+                        if onWhichFloor > 6.35 and not jerk {
+                            jerk = 1
+                            jerkNoise()
+                        }
+                        if jerk and jerk < 2 {
+                            jerk += dt * 1.4
+                            jerkCar(highRise, player, rider, rideTime, jerk)
+                        }
+                    }
+                    while someoneSpeaks { yield }
+                    highRise.lampBrightness = 1
+                }()
+            )
+            if not isOngoing() { return }
+            lift.where = 1
+            if tomekRides {
+                self.moveUpstairs(z, player, rider)
+            }
+            State.flags.liftOverload = rideResult
+            wait for self.choc(0.3)
+            SoundSources.hit("lift", "door")
+            lift.goal = 1
+            z.phase = "topPart"
+            z.timeSinceChange = 0
+            hideTheUnseen(tomekRides, rider, waiting)
+            save()
+            wait for self.choc(0.9)
+        })
+        if not isOngoing() { return }
+        if not tomekRides {
+            z.holding = 0
+            z.invisible = 0
+            lift.goal = 0
+            lift.dolly = 0
+            z.phase = "end"
+            for neighbor in waiting {
+                wait for self.goOutside(z, neighbor)
+                if not isOngoing() { return }
+                self.dz("brama_blok", 2.5, 1, 0, 0.6)
+                neighbor.character.visible = 0
+            }
+            self.endAdventure()
+            return
+        }
+        // upstairs each goes their own way, without goodbyes longer than a bow
+        self.gettingOffUpstairs(z, lift, rider, isOngoing)
+    },
+    /// Task: the invisible one waits until I get off, and only then the lift stops buzzing.
+    generator getsOut(adventure) {
+        if not adventure.invisible { return }
+        while self.inCar() or self.neighborList().some((o) => o.inCar and o.character.visible) {
+            yield
+            if Game.player.x < 20 {
+                adventure.invisible = 0
+                return
+            }
+        }
+        self.blockedAngle(0)
+        yield ..self.waitingQuest(1.5)
+        if Game.player.x < 20 { return }
+        adventure.invisible = 0
+        adventure.silence = 1
+        self.hasTracks = 1
+        self.tracksTime = 0
+        yield ..self.waitingQuest(3.4)
+        self.dz("doorHandle", 45, 1.1, 3.1, 0.3, { tempo: 0.9 })
+        yield ..self.waitingQuest(0.5)
+        self.dz("drzwi_zam", 45, 1.1, 3.1, 0.4, { tempo: 0.85 })
+    },
+    /// In the morning the man in the hat already knows how to ride this lift.
+    task inMorning() {
+        let highRise = self.highRise()
+        let lift = highRise.lift
+        let episode = Game.playthroughNo
+        let manInHat = highRise.manInHatMorning
+        wait for actOut(Talks.liftOverload.manInHatMorning, {
+            isLiftMoving: () => lift.dolly,
+            isLiftUpstairs: () => lift.where,
+            manSendsEmptyLift: task () => self.doorLock(task () => {
+                lift.dolly = 1
+                if lift.where {
+                    self.move(0, 3)
+                    SoundSources.hit("lift", "drives", 3)
+                    wait for self.choc(3)
+                    lift.where = 0
+                }
+                if lift.opening < 0.9 {
+                    lift.goal = 1
+                    SoundSources.hit("lift", "door")
+                    wait for self.choc(1.2)
+                }
+                if episode != Game.playthroughNo { return }
+                let gestures = manInHat.motionState
+                if gestures { gestures.gesture = { kind: "hat", time: 0 } }
+                self.dz("ubranie", manInHat.x, 1.5, manInHat.z, 0.3, { tempo: 1.3 })
+                wait for self.choc(1.7)
+                if State.flags.liftOverload == 2 {
+                    wait for actOut(Talks.liftOverload.manSendsLift.manAsks)
+                    if episode != Game.playthroughNo { return }
+                    wait for self.choc(1.8)
+                }
+                Sound.click()
+                manInHat.armPair = [[-0.1, -0.2], [-1.35, -0.2, 0.1]]
+                wait for self.choc(0.6)
+                manInHat.armPair = none
+                lift.goal = 0
+                SoundSources.hit("lift", "door")
+                wait for self.choc(1.2)
+                SoundSources.hit("lift", "drives", 6.5)
+                self.move(10, 6.5)
+                wait for self.choc(1.6)
+                wait for actOut(Talks.liftOverload.manSendsLift.emptyOneLeaves)
+                if episode != Game.playthroughNo { return }
+                wait for self.performQuest(
+                    generator () {
+                        while Lift.motion { yield }
+                    }()
+                )
+                lift.where = 1
+                lift.dolly = 0
+                lift.goal = 0
+                save()
+            }),
+        })
+    },
+}

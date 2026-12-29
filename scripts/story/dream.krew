@@ -1,0 +1,264 @@
+// Dream: after Pasterka Tomek lies down on the sofa bed “just for a moment” and wakes on the building site of his own block, in winter, when
+// the block didn't exist yet. The story stage stays 5.5, and the dream progress is State.flags.dreamStage (1–9). After waking
+// State.flags.wokeFromDream = 1; whoever didn't fall asleep has State.flags.didntSleep = 1.
+// The block stands facing z = 10, the stairwell at x = 0, same as in the yard (there the front is at z = 0).
+// In this file: textures, terrain shape and the solids of things. The scene is assembled by story/dreamSite.krew, and the dream's course is
+// in story/dreamFlow.krew.
+// lightsBrightness and goalBrightness: light group → 0–1; the first approaches the second frame by frame
+const Dream = { lightsBrightness: {}, goalBrightness: {}, stageNo: () => State.flags.dreamStage or 0 }
+
+// =================== TEXTURES ===================
+/// Imprint of the right hand in concrete: fingers, thumb and heel. Proportions like the hand in characters/tomekHands.krew, at scale 1
+/// one pixel is 2 mm, and (x, y) is the middle of the picture. Drawn three times, with different thickening and offset, gives
+/// the edge, bottom and shadow.
+Dream.imprintHand = (canvasSurface, color, scaling, x, y, thickening = 0, missingFingertip = 0) => {
+    canvasSurface.save()
+    canvasSurface.translate(x, y)
+    canvasSurface.scale(scaling, scaling)
+    canvasSurface.strokeStyle = (canvasSurface.fillStyle = color)
+    canvasSurface.lineCap = (canvasSurface.lineJoin = "round")
+    let dash = (thickness, ..points) => {
+        canvasSurface.lineWidth = thickness + thickening
+        canvasSurface.beginPath()
+        points.forEach(([a, b], i) => i ? canvasSurface.lineTo(a, b) : canvasSurface.moveTo(a, b))
+        canvasSurface.stroke()
+    }
+    dash(10, [-14, 0], [-17, -23])
+    dash(10.5, [-5, -2], [-5.5, -32])
+    dash(10, [5, -2], [6, -29])
+    dash(9, [13.5, 2], missingFingertip ? [15, -6] : [17, -19])
+    dash(11, [-13, 24], [-24, 14], [-33, 7])
+    canvasSurface.beginPath()
+    canvasSurface.ellipse(0, 14, 19 + thickening / 2, 18 + thickening / 2, 0, 0, FULL_TURN)
+    canvasSurface.fill()
+    canvasSurface.beginPath()
+    canvasSurface.ellipse(1, 30, 15 + thickening / 2, 9 + thickening / 2, 0, 0, FULL_TURN)
+    canvasSurface.fill()
+    canvasSurface.restore()
+}
+texture("sen_dlon")
+texture("sen_stara")
+texture("sen_mokry")
+texture("sen_pd")
+texture("sen_tablica")
+texture("sen_haslo")
+texture("sen_kal")
+texture("sen_plan")
+texture("sen_x")
+texture("sen_mama")
+texture("sen_waciak")
+texture("sen_glowa")
+PEOPLE.dream_man = {
+    face: "sen_glowa",
+    coat: "sen_waciak",
+    legs: "trousers",
+    hat: "flatCap",
+    sleeve: "#4a5560",
+    stature: 1,
+    girth: 1.1,
+    shoe: "#2a2420",
+}
+Object.assign(VOICE_PITCH, { "Pan w kaszkiecie": 106, "Z trzeciego piętra": 235 })
+
+// =================== TERRAIN SHAPE ===================
+/// Snowdrifts: [x, z, radius in x, radius in z, height].
+Dream.SNOWDRIFTS = [
+    [-8.6, 28.6, 4.2, 1.9, 1.35],
+    [6.8, 29.4, 3.6, 1.6, 0.95],
+    [-14.4, 26, 3, 4.5, 1.7],
+    [18, 28, 3.4, 5, 1.6],
+    [-3.4, 33.2, 2.6, 2.4, 0.85],
+    [4.9, 32.4, 1.5, 2.3, 0.8],
+    [-16.6, 13, 3.6, 4, 1.9],
+    [19.5, 13.6, 3.6, 4.4, 1.9],
+    [12.5, 38, 5, 3.2, 1.1],
+    [-3, 43, 6, 3, 0.9],
+    [-15, 38, 3, 3.4, 0.8],
+    [3.3, 12.3, 1, 0.7, 0.22],
+    [-5.6, 11.6, 2.2, 0.9, 0.5],
+    [13.2, 12.4, 2.4, 1.5, 0.7]
+]
+/// Trodden paths as polylines [x, z].
+Dream.ROADS = [
+    [[1.5, 32], [1.5, 26], [0, 21], [0.1, 10.5]],
+    [[1.5, 30.6], [-4.6, 33.6], [-8.2, 36.8]],
+    [[1.5, 28.4], [3.1, 32.2], [4.1, 36], [7, 45], [9.4, 62]]
+]
+/// Distance of a point from the nearest trodden path: on paths the snow is low and packed.
+Dream.distanceFromPath = (x, z) => {
+    let nearest = 99
+    for path in Dream.ROADS {
+        for let i = 0; i + 1 < path.length; i += 1 {
+            let [originX, originZ] = path[i]
+            let [endX, endZ] = path[i + 1]
+            let segmentX = endX - originX
+            let segmentZ = endZ - originZ
+            let progress = clamp(
+                ((x - originX) * segmentX + (z - originZ) * segmentZ) /
+                    (segmentX * segmentX + segmentZ * segmentZ),
+                0,
+                1
+            )
+            nearest = Math.min(
+                nearest,
+                distance(x - originX - segmentX * progress, z - originZ - segmentZ * progress)
+            )
+        }
+    }
+    return nearest
+}
+/// Snow height at a given spot: flat on the square, further out waves and drifts, and by the paths almost nothing.
+Dream.terrainHeight = (x, z) => {
+    let dx = Math.max(-9.6 - x, 0, x - 13)
+    let dz = Math.max(z - 26.4, 0)
+    let drooping = smoothStep(0, 7, distance(dx, dz))
+    let height =
+        drooping *
+        (0.34 + 0.2 * Math.sin(x * 0.21 + 1) * Math.cos(z * 0.17) + 0.1 * Math.sin(x * 0.6 + z * 0.33))
+    for [centerX, centerZ, radiusX, radiusZ, driftHeight] in Dream.SNOWDRIFTS {
+        let fromX = (x - centerX) / radiusX
+        let fromZ = (z - centerZ) / radiusZ
+        let fromCenter = fromX * fromX + fromZ * fromZ
+        if fromCenter < 5 { height += driftHeight * Math.exp(-fromCenter) }
+    }
+    if height > 0.02 { height *= 0.16 + 0.84 * smoothStep(0.8, 2.5, Dream.distanceFromPath(x, z)) }
+    return height
+}
+/// Which way the man in the flat cap walks off into the field.
+Dream.DEPARTURE_ROUTE = [[2.1, 27.2], [3.1, 32], [4, 36], [7, 45], [9.4, 60]]
+/// Farther than DREAM_RANGE metres from this point Tomek returns to the site.
+Dream.DREAM_CENTER = [0, 26]
+Dream.DREAM_RANGE = 33
+
+// =================== THINGS ===================
+/// Solids of the building site props: crane, hanging slab, brazier, the foreman's site trailer and bricklaying tools.
+Dream.Solids = {
+    function crane(geometry, height) {
+    },
+    function slabHanging(geometry) {
+        // slab with our window on the hook; frame origin = trolley on the jib, 7.6 m above the window
+        let y0 = -9.2
+        let y1 = -6.4
+        geometry.tube([0, 0, 0], [0, -3.4, 0], 0.022, "rod", { sides: 4 })
+        geometry.box(-0.16, -3.9, -0.1, 0.16, -3.4, 0.1, "rdza", { color: [1.1, 0.85, 0.3] })
+        for x in [-1.2, 1.2] { geometry.tube([0, -3.85, 0], [x, y1, 0], 0.018, "rod", { sides: 4 }) }
+        let slabOptions = { meters: 3, color: [0.92, 0.92, 0.92] }
+        geometry.box(-1.5, y0, -0.1, -0.85, y1, 0.1, "panel", slabOptions)
+        geometry.box(0.85, y0, -0.1, 1.5, y1, 0.1, "panel", slabOptions)
+        geometry.box(-0.85, y0, -0.1, 0.85, y0 + 0.85, 0.1, "panel", slabOptions)
+        geometry.box(-0.85, y0 + 2.25, -0.1, 0.85, y1, 0.1, "panel", slabOptions)
+        geometry.box(-1.5, y1, -0.11, 1.5, y1 + 0.07, 0.11, "snow", { meters: 1 })
+        geometry.box(-0.95, y0 + 0.8, 0.1, 0.95, y0 + 0.85, 0.26, { all: "metal", py: "snow" }, { meters: 1 })
+        let frameOptions = { color: [0.82, 0.82, 0.78] }
+        for [leftHand, underside, rightSide, topSide] in [
+            [-0.85, y0 + 0.85, -0.79, y0 + 2.25],
+            [0.79, y0 + 0.85, 0.85, y0 + 2.25],
+            [-0.85, y0 + 0.85, 0.85, y0 + 0.92],
+            [-0.85, y0 + 2.18, 0.85, y0 + 2.25],
+            [-0.03, y0 + 0.85, 0.03, y0 + 2.25]
+        ] {
+            geometry.box(leftHand, underside, -0.075, rightSide, topSide, 0.07, "whiteness", frameOptions)
+        }
+    },
+    function barrel() {},
+    function barrack() {},
+    function wheelbarrow() {},
+    function spiritLevel(geometry) {
+        // long wooden one, with a green vial in the middle; the bubble is a separate solid, because it moves
+        geometry.box(-0.3, 0, -0.024, 0.3, 0.062, 0.024, "wood", { meters: 0.4, color: [1.15, 0.92, 0.56] })
+        for x in [-0.302, 0.282] {
+            geometry.box(x, -0.001, -0.025, x + 0.02, 0.063, 0.025, "metal", { color: [0.8, 0.72, 0.45] })
+        }
+        geometry.box(-0.088, 0.0615, -0.017, 0.088, 0.0635, 0.017, "whiteness", { color: [0.2, 0.18, 0.14] })
+        geometry.box(-0.08, 0.063, -0.0125, 0.08, 0.0655, 0.0125, "whiteness", {
+            color: [0.62, 0.85, 0.3],
+            glowing: 0.35,
+        })
+        for x in [-0.027, 0.024] {
+            geometry.box(x, 0.0655, -0.0125, x +
+                0.003, 0.067, 0.0125, "whiteness", { color: [0.05, 0.06, 0.03] })
+        }
+    },
+    function bubble(geometry) {
+        geometry.lathe(
+            [{ y: 0, rx: 0.019, rz: 0.0095 }, { y: 0.0025, rx: 0.014, rz: 0.0065 }],
+            10,
+            "whiteness",
+            { color: [0.93, 1, 0.72], lid: true, glowing: 0.5 }
+        )
+    },
+    function trowel(geometry) {
+        geometry.quad(
+            [-0.05, 0, -0.02],
+            [0.05, 0, -0.02],
+            [0.006, 0, -0.19],
+            [-0.006, 0, -0.19],
+            "metal",
+            {
+                color: [0.8, 0.82, 0.85],
+                pieceSide: 9,
+            }
+        )
+        geometry.quad(
+            [0.05, -0.002, -0.02],
+            [-0.05, -0.002, -0.02],
+            [-0.006, -0.002, -0.19],
+            [0.006, -0.002, -0.19],
+            "metal",
+            {
+                color: [0.5, 0.5, 0.52],
+                pieceSide: 9,
+            }
+        )
+        geometry.tube([0, 0.002, -0.03], [0, 0.035, 0.01], 0.005, "metal")
+        geometry.tube(
+            [0, 0.035, 0.01],
+            [0, 0.035, 0.12],
+            0.014,
+            "wood",
+            { sides: 7, color: [0.85, 0.68, 0.46] }
+        )
+    },
+    function bigArm(geometry, reversed) {
+        // forearm in a quilted jacket, trowel in the fist; odwrotnie = 1: handle forward
+        geometry.at(0, 0, 0, reversed ? PI : 0, (b) => Dream.Solids.trowel(b))
+        geometry.at(0, 0.035, 0.065, 0, (geometry) => {
+            solidFromSections(
+                geometry,
+                [
+                    { z: 0.045, rx: 0.03, ry: 0.032 },
+                    { z: 0.01, rx: 0.042, ry: 0.036 },
+                    { z: -0.035, rx: 0.042, ry: 0.035 },
+                    { z: -0.052, rx: 0.028, ry: 0.024 }
+                ],
+                8,
+                "leather",
+                { color: [0.82, 0.74, 0.7] }
+            )
+            for i in 0..4 {
+                geometry.tube(
+                    [-0.03 + i * 0.001, -0.018, -0.038 + i * 0.023],
+                    [0.032, -0.02, -0.036 + i * 0.023],
+                    0.0118,
+                    "leather",
+                    {
+                        sides: 5,
+                        color: [0.86, 0.76, 0.72],
+                    }
+                )
+            }
+        })
+        solidFromSections(
+            geometry,
+            [
+                { z: 0.72, rx: 0.1, ry: 0.095, y: 0.16 },
+                { z: 0.4, rx: 0.082, ry: 0.078, y: 0.095 },
+                { z: 0.13, rx: 0.062, ry: 0.058, y: 0.04 },
+                { z: 0.115, rx: 0.05, ry: 0.046, y: 0.036 }
+            ],
+            9,
+            "sen_waciak",
+            { color: [1, 1, 1] }
+        )
+    },
+}

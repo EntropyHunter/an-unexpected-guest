@@ -1,0 +1,752 @@
+// Grandpa's camera: a Smiena with film from last winter. Grandpa took three frames, twelve are left for Tomek. The photos
+// cannot be seen until the very end, because nobody has developed them yet: after the holidays dad does it in the bathroom, under a red
+// bulb. The Z key raises the camera, E or the mouse takes a photo. The picture is a real frame from the game, only
+// black and white. Two things on the film do not agree with what happened. Nobody talks about them.
+
+const FilmCamera = {
+    FRAME_COUNT: 12,
+    /// Photo images by their `id`. They are kept apart from the game save, so that the save stays small.
+    pictures: {},
+    atEye: 0,
+    /// How many more seconds winding the film will take; only then can the next photo be taken.
+    windingSeconds: 0,
+    /// Key of the images in localStorage.
+    KEY: "gosc_klisza",
+    /// The camera cannot be raised during talks, shots, rides and after Christmas Eve.
+    function canDo() {
+        return (
+            State.stuff and
+            State.stuff.grandpaCamera and
+            not Game.menu and
+            not Game.paused and
+            not Game.lock and
+            not Game.camera and
+            not Game.descent and
+            not Game.race and
+            State.stage < 7
+        )
+    },
+    /// The list of photos in the game save. Fields: `n` number, `who` (d = grandpa, n = nobody, none = Tomek), `sc` scene, `co` the name
+    /// of what is in the center, `os` whether it is a human, `sx` and `hissSy` grandpa's place in the background.
+    function allPhotos() {
+        return State.photos or (State.photos = [])
+    },
+    function tomekShotCount() {
+        return self.allPhotos().filter((photo) => not photo.who).length
+    },
+    function loadGame() {
+        if self.isLoaded { return }
+        self.isLoaded = 1
+        try {
+            self.pictures = JSON.parse(localStorage.getItem(self.KEY) or "{}")
+        } catch {
+            self.pictures = {}
+        }
+    },
+    /// Adds a photo to the game save, and its image to localStorage.
+    function putAway(photo, picture) {
+        self.loadGame()
+        let photos = self.allPhotos()
+        if not photos.length { self.pictures = {} }
+        photo.id = photos.length + "_" + (Date.now() % 1e6)
+        photos.push(photo)
+        self.pictures[photo.id] = picture
+        if Game.withoutSaving { return }
+        try {
+            localStorage.setItem(self.KEY, JSON.stringify(self.pictures))
+        } catch {
+            // no room in browser storage: the image stays only until the end of this game
+        }
+    },
+    /// The on-screen viewfinder; created together with its styles on first use.
+    function viewfinder() {
+        let viewfinder = document.getElementById("peephole")
+        if viewfinder { return viewfinder }
+        viewfinder = document.createElement("div")
+        viewfinder.id = "peephole"
+        viewfinder.innerHTML = "<i></i><b></b>"
+        document.body.insertBefore(viewfinder, document.getElementById("hud"))
+        return viewfinder
+    },
+    /// Raises or puts away the camera; without an argument it toggles.
+    function raise_it(shouldRaise) {
+        shouldRaise = shouldRaise == none ? not self.atEye : shouldRaise
+        if shouldRaise and not self.canDo() {
+            if not State.stuff or not State.stuff.grandpaCamera { return }
+            shouldRaise = 0
+        }
+        if shouldRaise and self.tomekShotCount() >= self.FRAME_COUNT {
+            subtitle(Texts.photoCamera.raising.filmFinished, 4)
+            return
+        }
+        if shouldRaise == self.atEye { return }
+        self.atEye = shouldRaise ? 1 : 0
+        self.viewfinder().className = shouldRaise ? "on" : ""
+        document.body.classList.toggle("peephole", not not shouldRaise)
+        if shouldRaise {
+            play("ubranie", 0.3)
+            self.showCounter()
+            if not State.flags.cameraHint {
+                State.flags.cameraHint = 1
+                subtitle(
+                    forTouch
+                        ? Texts.photoCamera.raising.touchControls
+                        : Texts.photoCamera.raising.keyboardControls,
+                    5
+                )
+            }
+        }
+    },
+    function showCounter() {
+        self.viewfinder().lastChild.textContent = insert(Texts.photoCamera.meterBox.remainder, {
+            x: self.FRAME_COUNT - self.tomekShotCount(),
+        })
+    },
+    /// What is in the center of the shot: a person or a thing that has a name.
+    function whatInCenter() {
+        let player = Game.player
+        let foundThings = null
+        let lowestScore = 9
+        let offsetFromCenter = (x, y, z) => {
+            let dx = x - player.x
+            let dz = z - player.z
+            let distanceTo = distance(dx, dz)
+            let sideways = Math.abs(
+                ((((Math.atan2(dx, -dz) - player.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+            )
+            let vertically = Math.abs(Math.atan2(y - player.y - 1.22, distanceTo) - player.pitch)
+            return [distanceTo, sideways, vertically]
+        }
+        for person in Game.scene.characters {
+            if not person.options or
+                person.ghost or
+                person.options.ghost or
+                (person.condition and not person.condition()) or
+                not PEOPLE[person.id] {
+                continue
+            }
+            let [distanceTo, sideways, vertically] = offsetFromCenter(person.x, person.y + 1.1, person.z)
+            if distanceTo > 11 or sideways > 0.3 or vertically > 0.5 { continue }
+            let score = distanceTo * 0.06 + sideways * 2
+            if score < lowestScore {
+                lowestScore = score
+                foundThings = { person, distanceTo, caption: Incidents.personCaption(person) }
+            }
+        }
+        if foundThings { return foundThings }
+        for spot in Game.scene.items {
+            if spot.character or (spot.condition and not spot.condition()) { continue }
+            let caption
+            try {
+                caption = typeof(spot.label) == "function" ? spot.label() : spot.label
+            } catch {
+                continue
+            }
+            if not caption or
+                caption.length > 34 or
+                regex(r"^(Na |Do |Wyj|Wej|Zej|Idź|Kapsel)").test(caption) { continue }
+            let [distanceTo, sideways, vertically] = offsetFromCenter(spot.x, spot.y, spot.z)
+            if distanceTo > 14 or sideways > 0.26 or vertically > 0.3 { continue }
+            let score = distanceTo * 0.07 + sideways * 2.4 + vertically
+            if score < lowestScore {
+                lowestScore = score
+                foundThings = { spot, distanceTo, caption }
+            }
+        }
+        return foundThings
+    },
+    /// One frame of the game on paper: the middle of the image 4:3, black and white, with grain and corrected exposure.
+    function developFrame(brightening = 1) {
+        let screenView = Graphics.image or document.querySelector("canvas")
+        let screenHeight = screenView.height
+        let shotWidth = Math.min(screenView.width, Math.round((screenHeight * 4) / 3))
+        let width = 320
+        let height = 240
+        let image = document.createElement("canvas")
+        image.width = width
+        image.height = height
+        let canvasSurface = image.getContext("2d", { willReadFrequently: true })
+        canvasSurface.imageSmoothingEnabled = false
+        let shotHeight = Math.round((shotWidth * 3) / 4)
+        canvasSurface.drawImage(
+            screenView,
+            (screenView.width - shotWidth) / 2,
+            (screenHeight - shotHeight) / 2,
+            shotWidth,
+            shotHeight,
+            0,
+            0,
+            width,
+            height
+        )
+        let pixels = canvasSurface.getImageData(0, 0, width, height)
+        let data = pixels.data
+        let brightnessTally = new Uint32Array(256)
+        let brightnesses = new Uint8Array(width * height)
+        for let i = 0, j = 0; i < data.length; (i += 4; j += 1) {
+            let brightness = data[i] * 0.3 + data[i + 1] * 0.56 + data[i + 2] * 0.14
+            brightnesses[j] = brightness
+            brightnessTally[brightness | 0] += 1
+        }
+        let brightnessThreshold = (fraction) => {
+            let sum = 0
+            for brightness in 0..256 {
+                if (sum += brightnessTally[brightness]) > fraction * width * height { return brightness }
+            }
+            return 255
+        }
+        let darkest = brightnessThreshold(0.02)
+        let brightest = Math.max(darkest + 34, brightnessThreshold(0.985))
+        for let i = 0, j = 0; i < data.length; (i += 4; j += 1) {
+            let x = (j % width) / width - 0.5
+            let y = ((j / width) | 0) / height - 0.5
+            let ratio = clamp((brightnesses[j] - darkest) / (brightest - darkest), 0, 1)
+            let brightness = clamp(
+                (Math.pow(ratio, 0.82) * 214 * brightening + 20) * (1 - (x * x + y * y) * 0.75) +
+                    (Math.random() - 0.5) * 26,
+                0,
+                255
+            )
+            data[i] = brightness * 1.02
+            data[i + 1] = brightness
+            data[i + 2] = brightness * 0.93
+            data[i + 3] = 255
+        }
+        canvasSurface.putImageData(pixels, 0, 0)
+        return image.toDataURL("image/jpeg", 0.74)
+    },
+    /// An image without showing it: sets up the world, draws, grabs the image and puts everything back.
+    function makePicture(camera, setBefore, restoreAfter, brightening) {
+        let player = Game.player
+        let previousCamera = Game.camera
+        let previousYaw = player.yaw
+        let previousPitch = player.pitch
+        let previousBrightness = Game.brightness
+        let picture = null
+        self.isDrawingOn = 1
+        try {
+            if setBefore { setBefore() }
+            if camera { Game.camera = camera }
+            Game.brightness = 1
+            self.drawWorld()
+            picture = self.developFrame(brightening)
+        } finally {
+            self.isDrawingOn = 0
+            Game.camera = previousCamera
+            player.yaw = previousYaw
+            player.pitch = previousPitch
+            Game.brightness = previousBrightness
+            if restoreAfter { restoreAfter() }
+        }
+        return picture
+    },
+    /// The viewing angle through the viewfinder, in radians.
+    VIEW_ANGLE: 0.78,
+    /// A spot where someone could stand: there is floor, nothing is in the way, a bit to the side.
+    function spotForGrandpa() {
+        let player = Game.player
+        let scene = Game.scene
+        for i in 0..40 {
+            let angle = (Math.random() < 0.5 ? -1 : 1) * (0.1 + Math.random() * 0.22)
+            let distanceTo = 6.5 + Math.random() * 5
+            let x = player.x + Math.sin(player.yaw + angle) * distanceTo
+            let z = player.z - Math.cos(player.yaw + angle) * distanceTo
+            let floorPanel = scene.floorY(x, z, player.y)
+            if not floorPanel or
+                Math.abs(floorPanel.y - player.y) > 0.4 or
+                scene.builder.obstacles.some(
+                    (obstacle) => (
+                        x > obstacle.x0 - 0.35 and
+                        x < obstacle.x1 + 0.35 and
+                        z > obstacle.z0 - 0.35 and
+                        z < obstacle.z1 + 0.35 and
+                        obstacle.y1 > floorPanel.y + 0.3 and
+                        obstacle.y0 < floorPanel.y + 1.6
+                    )
+                ) or
+                not Shots.canBeSeen(x, floorPanel.y + 1, z) {
+                continue
+            }
+            let verticalAngle = Math.atan2(floorPanel.y + 0.95 - player.y - 1.22, distanceTo) - player.pitch
+            let halfPicture = Math.tan(self.VIEW_ANGLE / 2)
+            return {
+                x,
+                y: floorPanel.y,
+                z,
+                sx: 0.5 + Math.tan(angle) / ((2 * halfPicture * 4) / 3),
+                hissSy: 0.5 - Math.tan(verticalAngle) / (2 * halfPicture),
+            }
+        }
+        return null
+    },
+    /// These will not say anything after a photo: one is asleep, and two should not be here.
+    NO_COMMENT: ["sj_sleeper", "ki_ktos", "dream_man"],
+    /// What someone says when Tomek has taken their photo. Acquaintances have their own remarks, strangers share some; we pick among those this
+    /// person has recorded, and when there are none, they mumble.
+    function commentOnPhoto(person) {
+        let { remarks } = Texts.photoCamera.friendRemarks
+        let friend = (
+            remarks[person.id] or remarks[idWithoutCostume(person.id)] or []
+        ).map((warning) => "„${warning}”")
+        let strangers = Texts.photoCamera.strangerRemarks.remarks
+        let {
+            who,
+            texts
+        } =
+            Incidents.recordedLines(person, friend) or
+            Incidents.recordedLines(person, strangers) or
+            { who: 0, texts: friend.length ? friend : strangers }
+        Incidents.speakUp(person, who, texts[Sound.rng("zdjecie_" + (who or "someone"), texts.length)])
+    },
+    /// Takes a photo and records what was in the center. In one photo, taken outdoors, grandpa stands in the background, though
+    /// nobody was there.
+    function takePhoto() {
+        if self.windingSeconds > 0 or not self.atEye or self.tomekShotCount() >= self.FRAME_COUNT { return }
+        let player = Game.player
+        let scene = Game.scene
+        let number = self.tomekShotCount() + 1
+        let inCenter = self.whatInCenter()
+        let photo = {
+            n: number,
+
+            sc: scene.id,
+            what: inCenter ? inCenter.caption : "",
+            os: inCenter and inCenter.person ? 1 : 0,
+            itIsDark: scene.isOutdoors and Game.night > 0.7 ? 1 : 0,
+        }
+        let grandpaSpot = null
+        let grandpa = null
+        if not State.flags.grandpaInPhoto and
+            number > 2 and
+            scene.isOutdoors and
+            State.stage >= 1.5 and
+            State.stage < 5 and
+            not (inCenter and inCenter.person) and
+            (grandpaSpot = self.spotForGrandpa()) {
+            State.flags.grandpaInPhoto = number
+            grandpa =
+                scene.grandpaForPhoto or
+                (
+                    scene.grandpaForPhoto = scene.addCharacter("grandpa", 0, -50, 0, 0, {
+                        ghost: 1,
+                        look: false,
+                        condition: () => not not scene.grandpaForPhoto.visible,
+                    })
+                )
+            photo.sx = +grandpaSpot.sx.toFixed(3)
+            photo.hissSy = +grandpaSpot.hissSy.toFixed(3)
+        }
+        let picture = self.makePicture(
+            null,
+            () => {
+                if grandpa {
+                    let towardsTomek = Math.atan2(player.x - grandpaSpot.x, player.z - grandpaSpot.z)
+                    Object.assign(grandpa, {
+                        x: grandpaSpot.x,
+                        y: grandpaSpot.y,
+                        z: grandpaSpot.z,
+                        yaw: towardsTomek,
+                        home: towardsTomek,
+                        visible: 1,
+                        pose: "standing",
+                    })
+                }
+            },
+            () => {
+                if grandpa {
+                    grandpa.visible = 0
+                    grandpa.y = -50
+                }
+            }
+        )
+        self.putAway(photo, picture)
+        self.showCounter()
+        save()
+        self.windingSeconds = 1.5
+        let viewfinder = self.viewfinder()
+        viewfinder.className = "on crack"
+        setTimeout(
+            () => {
+                viewfinder.classList.remove("crack")
+            },
+            70
+        )
+        play("click", 0.8)
+        play("click", 0.5, { tempo: 0.7, length: 0.06 })
+        // the winding lever on the sprocket
+        for i in 0..7 { play("zegar_tik", 0.32, { tempo: 1.7 + i * 0.05, length: 0.55 + i * 0.075 }) }
+        if inCenter and inCenter.person and inCenter.distanceTo < 5.5 {
+            let { person } = inCenter
+            let flag = "ap_" + idWithoutCostume(person.id)
+            if not State.flags[flag] and not self.NO_COMMENT.includes(person.id) {
+                State.flags[flag] = 1
+                person.looksAtTomek = 2.5
+                setTimeout(
+                    () => {
+                        if not Game.lock and Game.scene == scene { self.commentOnPhoto(person) }
+                    },
+                    650
+                )
+            }
+        }
+        if number == self.FRAME_COUNT {
+            setTimeout(
+                () => {
+                    self.raise_it(0)
+                    subtitle(Texts.photoCamera.photo.lastFrame, 4)
+                },
+                1300
+            )
+        } else if number == 1 and not (inCenter and inCenter.person) {
+            setTimeout(() => subtitle(Texts.photoCamera.photo.windingSkips, 4), 900)
+        }
+    },
+    /// Grandpa's three frames: last winter. They are drawn quietly, at the first opportunity.
+    function grandpaPhotos() {
+        if State.flags.grandpaPhotoMask == none or State.stage >= 4 or self.isDrawingOn { return }
+        let scene = Game.scene
+        let flags = State.flags
+        let takePhoto = (number, camera, setBefore, restoreAfter) => {
+            self.putAway({ who: "d", n: number }, self.makePicture(camera, setBefore, restoreAfter, 0.92))
+            flags.grandpaPhotoMask |= 1 << number
+        }
+        if scene.id == "house" and not (flags.grandpaPhotoMask & 2) {
+            let mum = scene.characters.find(
+                (person) => person.id == "mum" and (not person.condition or person.condition())
+            )
+            if mum {
+                let dx = 2.6 - mum.x
+                let dz = 2.0 - mum.z
+                takePhoto(1, { x: 2.6, y: 1.45, z: 2.0, yaw: Math.atan2(-dx, dz), pitch: -0.1, fov: 0.8 })
+            } else {
+                flags.grandpaPhotoMask |= 2
+            }
+            return
+        }
+        if scene.id != "yard" or (Game.brightness > 0.5 and not (Game.lock and Game.camera)) { return }
+        if not (flags.grandpaPhotoMask & 4) {
+            takePhoto(2, {
+                x: -4.5,
+                y: 1.3,
+                z: 21.3,
+                ..Shots.angle([-4.5, 1.3, 21.3], [-6.1, 0.85, 17.6]),
+                fov: 0.72,
+            })
+            return
+        }
+        if not (flags.grandpaPhotoMask & 8) {
+            let person =
+                scene.shotTomek or
+                (
+                    scene.shotTomek = scene.addCharacter("tomek", 0, -50, 0, 0, {
+                        look: false,
+                        small: 1,
+                        condition: () => not not scene.shotTomek.visible,
+                    })
+                )
+            let previously = {
+                x: person.x,
+                y: person.y,
+                z: person.z,
+                yaw: person.yaw,
+                home: person.home,
+                visible: person.visible,
+                pose: person.pose,
+                time: person.time,
+            }
+            takePhoto(
+                3,
+                { x: 1.2, y: 1.45, z: 6.2, ..Shots.angle([1.2, 1.45, 6.2], [4.4, 0.7, 13.4]), fov: 0.7 },
+                () => Object.assign(person, {
+                    x: 4.2,
+                    y: 0,
+                    z: 12.6,
+                    yaw: 0.45,
+                    home: 0.45,
+                    visible: 1,
+                    pose: "isWalking",
+                    time: 1.1,
+                    headTurn: 0,
+                    headTilt: 0,
+                }),
+                () => Object.assign(person, previously)
+            )
+        }
+    },
+    /// The frame nobody took: Christmas Eve, everyone sitting at the table.
+    function photoTakenByItself() {
+        if State.flags.photoTookItself or
+            not (State.stuff and State.stuff.grandpaCamera) or
+            State.stage != 5 or
+            self.isDrawingOn {
+            return
+        }
+        let scene = Game.scene
+        let camera = Game.camera
+        if scene.id != "house" or
+            not camera or
+            not Game.lock or
+            camera.x != 1.85 or
+            Math.abs(camera.z - 5.72) > 0.01 or
+            Game.brightness < 0.9 {
+            return
+        }
+        State.flags.photoTookItself = 1
+        let secondTomek =
+            scene.tomekAtTable or
+            (
+                scene.tomekAtTable = scene.addCharacter("tomekD", 1.85, 0, 5.72, PI, {
+                    look: false,
+                    small: 1,
+                    condition: () => not not scene.tomekAtTable.visible,
+                })
+            )
+        self.putAway(
+            { who: "n", n: 99 },
+            self.makePicture(
+                {
+                    x: 3.75,
+                    y: 1.62,
+                    z: 6.45,
+                    ..Shots.angle([3.75, 1.62, 6.45], [2.2, 0.85, 5.05]),
+                    fov: 0.95,
+                },
+                () => Object.assign(secondTomek, {
+                    x: 1.85,
+                    y: 0,
+                    z: 5.78,
+                    yaw: PI,
+                    home: PI,
+                    pose: "sits",
+                    visible: 1,
+                }),
+                () => {
+                    secondTomek.visible = 0
+                }
+            )
+        )
+    },
+    /// Place names for captions, by scene id.
+    WHERE: Texts.photoCamera.placeNames.byScene,
+    /// Two lines of caption under a photo.
+    function caption(photo) {
+        if photo.who == "d" { return Texts.photoCamera.captions.grandpaPhotos[photo.n - 1] }
+        if photo.who { return Texts.photoCamera.captions.photoTakenByItself }
+        let spot = self.WHERE[photo.sc] or Texts.photoCamera.captions.strangeFrame
+        let captions =
+            photo.os
+                ? Texts.photoCamera.captions.people
+                : photo.itIsDark
+                    ? Texts.photoCamera.captions.inTheDark
+                    : Texts.photoCamera.captions.stuff
+        return [
+            "${photo.n}. ${spot}${photo.what ? ": " + photo.what[0].toLowerCase() + photo.what.slice(1) : ""}.".replace(
+                regex(r": (pan|pani) "),
+                (entire, manOrWoman) => ": " + manOrWoman + " "
+            ),
+            photo.sx != none
+                ? Texts.photoCamera.captions.photoWithGrandpaBehind
+                : captions[photo.n % captions.length]
+        ]
+    },
+    /// Developing after the holidays. Shows all the photos in turn: first grandpa's, then Tomek's, at the end the one nobody
+    /// took.
+    task album() {
+        self.loadGame()
+        let photos = self.allPhotos().filter((photo) => self.pictures[photo.id])
+        if not self.tomekShotCount() or not photos.length { return }
+        let playthroughNo = Game.playthroughNo
+        let order = (photo) => photo.who == "d" ? photo.n : photo.who ? 999 : 10 + photo.n
+        photos.sort((firstThing, secondThing) => order(firstThing) - order(secondThing))
+        self.viewfinder()
+        let album = document.getElementById("album")
+        if not album {
+            album = document.createElement("div")
+            album.id = "album"
+            album.innerHTML = "<figure><div><img alt=\"\"></div></figure><p></p>"
+            document.body.append(album)
+            album.addEventListener("click", () => further())
+        }
+        let image = album.querySelector("img")
+        let description = album.querySelector("p")
+        Game.lock += 1
+        try {
+            wait for actOut(Talks.photoCamera.album.dadDevelopsFilm)
+            for photo in photos {
+                if playthroughNo != Game.playthroughNo { return }
+                album.className = ""
+                image.style.transition = "none"
+                image.src = self.pictures[photo.id]
+                image.style.transformOrigin =
+                    photo.sx != none ? "${photo.sx * 100}% ${photo.hissSy * 100}%" : "50% 50%"
+                album.style.setProperty("--k", (((order(photo) * 37) % 7) - 3) * 0.5 + "deg")
+                description.textContent = ""
+                album.className = "on"
+                image.offsetWidth // the read forces a style recalculation, so that the transition starts over
+                image.style.transition = ""
+                play("splash", 0.22, { tempo: 1.5 })
+                wait 0.15
+                let isLonger = photo.sx != none or photo.who == "n"
+                album.className = photo.sx != none ? "on wyw flashFade" : "on wyw"
+                play("droplet", 0.5, { length: 1.2 })
+                let [firstRow, secondRow] = self.caption(photo)
+                description.innerHTML = ""
+                wait for self.waitOrClick(isLonger ? 1.4 : 0.7)
+                if playthroughNo != Game.playthroughNo { return }
+                for row in [firstRow, secondRow] {
+                    let paragraph = document.createElement("div")
+                    paragraph.textContent = row
+                    description.append(paragraph)
+                }
+                wait for self.waitOrClick(isLonger ? 9 : 4.6)
+            }
+            if playthroughNo == Game.playthroughNo {
+                album.className = ""
+                wait for card([
+                    Texts.photoCamera.album.photosOnLine,
+                    State.flags.photoTookItself
+                        ? Texts.photoCamera.album.whoTookLast
+                        : Texts.photoCamera.album.greyPhotos
+                ])
+            }
+        } finally {
+            album.className = ""
+            if playthroughNo == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// Waits the given time, but a click or a key shortens the wait.
+    function waitOrClick(seconds) {
+        let playthroughNo = Game.playthroughNo
+        return new Promise((finish) => {
+            let isEnd = 0
+            let continueOnce = () => {
+                if isEnd { return }
+                isEnd = 1
+                if nextLine == continueOnce { nextLine = null }
+                finish()
+            }
+            setTimeout(
+                () => {
+                    if not isEnd and playthroughNo == Game.playthroughNo { nextLine = continueOnce }
+                },
+                250
+            )
+            setTimeout(continueOnce, seconds * 1000)
+        })
+    },
+    /// Winding the film and putting the camera away when something starts during which taking photos is not allowed.
+    function everyStairwell(dt) {
+        self.windingSeconds = Math.max(0, self.windingSeconds - dt)
+        if self.atEye and not self.canDo() { self.raise_it(0) }
+    },
+}
+
+/// Grandpa's camera lies on the little table at home until Tomek takes it.
+appendToScene("house", (scene) => {
+    let isOnTable = () => (
+        not not State.stuff and not State.stuff.grandpaCamera and State.stage >= 0.5 and State.stage < 5
+    )
+    scene.propItem(model(
+        "photoCamera"
+    ), { x: 5.02, y: 0.545, z: 4.52, ry: 0.9, scaling: 1.25, highlight: 0.16, condition: isOnTable })
+    scene.spot(
+        "grandpaCamera",
+        task () => {
+            wait for actOut(Talks.photoCamera.takeCamera, {
+                isOnTouch: () => forTouch,
+            })
+        },
+        { range: 1.7, condition: () => isOnTable() and State.stuff.torch }
+    )
+})
+wrap story(dt) {
+    next(dt)
+    FilmCamera.everyStairwell(dt)
+}
+afterLoad(() => {
+    {
+        let previousDrawFn = paint
+        FilmCamera.drawWorld = previousDrawFn
+        paint = () => {
+            if State and State.stuff and State.stuff.grandpaCamera and Game.scene and not Game.menu {
+                try {
+                    FilmCamera.grandpaPhotos()
+                    FilmCamera.photoTakenByItself()
+                } catch failure {
+                    console.error(failure)
+                    State.flags.grandpaPhotoMask = none
+                    State.flags.photoTookItself = 1
+                }
+            }
+            previousDrawFn()
+        }
+    }
+    wrap Graphics.begin(camera, ..rest) {
+        if FilmCamera.atEye and not Game.camera { camera.fov = FilmCamera.VIEW_ANGLE }
+        return next(camera, ..rest)
+    }
+    wrap action() {
+        if FilmCamera.atEye {
+            FilmCamera.takePhoto()
+            return
+        }
+        next()
+    }
+    wrap endCredits() {
+        if Morning.collects or
+            not FilmCamera.tomekShotCount() or
+            FilmCamera.albumShownInPlaythrough == Game.playthroughNo {
+            return next()
+        }
+        FilmCamera.albumShownInPlaythrough = Game.playthroughNo
+        let playthroughNo = Game.playthroughNo
+        FilmCamera
+            .album()
+            .catch(console.error)
+            .then(() => {
+                if playthroughNo != Game.playthroughNo { return }
+                let photoCount = FilmCamera.tomekShotCount()
+                next()
+                let row = document.createElement("div")
+                let title = document.createElement("dt")
+                let value = document.createElement("dd")
+                title.textContent = Texts.photoCamera.gameUi.negativeFilm
+                value.textContent = "${photoCount} z ${FilmCamera.FRAME_COUNT}"
+                row.append(title, value)
+                element("tally").append(row)
+            })
+    }
+    addEventListener("keydown", (incident) => {
+        if incident.code == "KeyZ" and
+            not incident.repeat and
+            incident.target.tagName != "INPUT" and
+            not Game.menu and
+            not Game.paused and
+            not incident.ctrlKey and
+            not incident.metaKey and
+            document.body.className.indexOf("machine") < 0 {
+            FilmCamera.raise_it()
+        }
+    })
+    let pressButton = document.createElement("button")
+    pressButton.id = "touchCamera"
+    pressButton.textContent = Texts.photoCamera.gameUi.photoCamera
+    pressButton.style.cssText = "right:200px;bottom:104px;display:none"
+    element("touch").append(pressButton)
+    pressButton.addEventListener(
+        "touchstart",
+        (incident) => {
+            incident.preventDefault()
+            incident.stopPropagation()
+            FilmCamera.raise_it()
+        },
+        { passive: false }
+    )
+    setInterval(
+        () => {
+            pressButton.style.display =
+                State and State.stuff and State.stuff.grandpaCamera and State.stage < 7 ? "" : "none"
+        },
+        1000
+    )
+})

@@ -1,0 +1,849 @@
+// Colonia B models: tram (Konstal 105N, outside and inside), catenary mast, satellite dish,
+// shop window, phone booth and the vehicles that drive along the street and stop in front of a person.
+
+/// Panes on one side of the car, with a metal strip and rubber frames.
+function insertTramWindows(wall, whichSide, windows) {
+    for [startPoint, end] in windows {
+        wall(whichSide, startPoint, end, 1.55, 2.48, "szybak", { transparentOnes: 1, pieceSide: 9 })
+        wall(
+            whichSide,
+            startPoint,
+            end,
+            2.14,
+            2.18,
+            "metal",
+            { pieceSide: 9, color: [0.6, 0.6, 0.6] },
+            -0.006
+        )
+        for y in [1.52, 2.46] {
+            wall(whichSide, startPoint - 0.03, end + 0.03, y, y + 0.05, "shoes", { pieceSide: 9 }, -0.008)
+        }
+    }
+}
+
+/// Little seats along both walls, with gaps for the doors.
+function placeTramSeats(geometry, interiorLight, doorCenters) {
+    let seatsTint = [0.9, 0.34, 0.2]
+    for i in 0..8 {
+        for whichSide in [1, -1] {
+            let z = -4.3 + i * 1.12
+            if whichSide < 0 and
+                doorCenters.some((doorCenter) => Math.abs(doorCenter - z) < 0.85) { continue }
+            geometry.box(
+                whichSide * 0.92 - 0.2,
+                1.28,
+                z - 0.2,
+                whichSide * 0.92 + 0.2,
+                1.34,
+                z + 0.2,
+                "paintwork",
+                interiorLight(0.7, seatsTint)
+            )
+            geometry.box(
+                whichSide * 0.92 - 0.2,
+                1.34,
+                z - 0.24,
+                whichSide * 0.92 + 0.2,
+                1.78,
+                z - 0.19,
+                "paintwork",
+                interiorLight(0.62, seatsTint)
+            )
+            geometry.box(
+                whichSide * 0.92 - 0.04,
+                0.9,
+                z - 0.05,
+                whichSide * 0.92 + 0.04,
+                1.28,
+                z + 0.05,
+                "metal",
+                interiorLight(0.35)
+            )
+        }
+    }
+}
+
+/// The driver or an empty chair in the cab, then the passengers.
+function seatTramPeople(geometry, options, interiorLight) {
+    if options.tramman {
+        ColoniaB.passenger(geometry, {
+            x: 0,
+            z: 5.42,
+            facePortrait: "gHeniek",
+            overcoat: "grey",
+            hat: "k",
+            sleeveTint: [0.36, 0.38, 0.4],
+            brightness: 0.8,
+        })
+        geometry.box(-0.2, 0.9, 5.2, 0.2, 1.32, 5.6, "shoes", interiorLight(0.3))
+    }
+    for passenger in options.strip or [] { ColoniaB.passenger(geometry, passenger) }
+}
+
+/// Step deep in the doorway and the little walls that close it.
+function placeTramStep(geometry, options, halfSpan, interiorLight, startPoint, end) {
+    geometry.box(
+        -halfSpan + (options.opening == none ? 0.02 : -0.06),
+        0.42,
+        startPoint,
+        -0.76,
+        0.5,
+        end,
+        "metal",
+        {
+            pieceSide: 9,
+            color: [0.5, 0.5, 0.5],
+        }
+    )
+    geometry.quad(
+        [-1.17, 0.502, end],
+        [-0.76, 0.502, end],
+        [-0.76, 0.502, startPoint],
+        [-1.17, 0.502, startPoint],
+        "lino",
+        {
+            meters: 1.2,
+            ..interiorLight(0.3),
+        }
+    )
+    geometry.quad(
+        [-0.76, 0.5, startPoint],
+        [-0.76, 0.5, end],
+        [-0.76, 0.9, end],
+        [-0.76, 0.9, startPoint],
+        "lino",
+        {
+            meters: 1.2,
+            ..interiorLight(0.26),
+        }
+    )
+    geometry.quad(
+        [-1.17, 0.5, startPoint],
+        [-0.76, 0.5, startPoint],
+        [-0.76, 0.9, startPoint],
+        [-1.17, 0.9, startPoint],
+        "paintwork",
+        interiorLight(0.24)
+    )
+    geometry.quad(
+        [-0.76, 0.5, end],
+        [-1.17, 0.5, end],
+        [-1.17, 0.9, end],
+        [-0.76, 0.9, end],
+        "paintwork",
+        interiorLight(0.24)
+    )
+    geometry.box(-0.78, 0.885, startPoint, -0.745, 0.905, end, "metal", interiorLight(0.5, [1, 0.85, 0.3]))
+}
+
+/// Headlights in front, red lamps only on the last car.
+function lightTram(geometry, options, frontEnd, frontBack) {
+    if frontBack > 0 and not options.withoutLights {
+        for x in [-0.74, 0.74] {
+            geometry.quad(
+                [x - 0.14, 0.86, frontEnd + 0.012],
+                [x + 0.14, 0.86, frontEnd + 0.012],
+                [x + 0.14, 1.14, frontEnd + 0.012],
+                [x - 0.14, 1.14, frontEnd + 0.012],
+                "lamp",
+                { glowing: 1, pieceSide: 9, color: [1.5, 1.4, 1.1] }
+            )
+        }
+    }
+    if frontBack < 0 and options.tail {
+        for x in [-0.8, 0.8] {
+            geometry.box(
+                x - 0.06,
+                0.72,
+                -frontEnd - 0.012,
+                x + 0.06,
+                0.84,
+                -frontEnd,
+                "lamp",
+                {
+                    glowing: 1,
+                    pieceSide: 9,
+                    color: [1.6, 0.2, 0.1],
+                }
+            )
+        }
+    }
+}
+
+/// Undercarriage, roof with snow, boxes and pantograph.
+function buildTramRoof(geometry, options, sideEnd, frontEnd) {
+    geometry.box(-1.1, 0.42, -frontEnd +
+        0.3, 1.1, 0.5, frontEnd - 0.3, "shoes", { meters: 2, color: [0.6, 0.6, 0.6] })
+    geometry.at(
+        0,
+        2.92,
+        0,
+        0,
+        (roofMesh) => solidFromRings(
+            roofMesh,
+            [
+                [-frontEnd + 0.1, 0.02, 0.95, 0.05],
+                [-sideEnd, 0.06, 1.2, 0.2],
+                [sideEnd, 0.06, 1.2, 0.2],
+                [frontEnd - 0.28, 0.02, 0.98, 0.05]
+            ],
+            10,
+            "snow",
+            { repeatsU: 2, repeatsV: 5, color: [0.86, 0.88, 0.92] }
+        )
+    )
+    geometry.box(-0.5, 3.12, -4.4, 0.5, 3.36, -2.2, "metal", { meters: 1, color: [0.55, 0.56, 0.58] })
+    geometry.box(-0.4, 3.12, -0.8, 0.4, 3.3, 0.6, "metal", { meters: 1, color: [0.5, 0.5, 0.52] })
+    if options.pantograph {
+        let tubeLook = { color: [0.8, 0.3, 0.22], sides: 4 }
+        let y = 5.36
+        for x in [-0.55, 0.55] {
+            geometry.tube([x, 3.2, 2.2], [x * 0.9, 4.2, 3.2], 0.022, "rdza", tubeLook)
+            geometry.tube([x * 0.9, 4.2, 3.2], [x * 0.7, y, 2.4], 0.018, "rdza", tubeLook)
+            geometry.tube([x, 3.2, 3.0], [x * 0.9, 4.2, 1.9], 0.022, "rdza", tubeLook)
+            geometry.tube([x * 0.9, 4.2, 1.9], [x * 0.7, y, 2.4], 0.018, "rdza", tubeLook)
+        }
+        geometry.tube([-0.8, y, 2.4], [0.8, y, 2.4], 0.03, "metal", { sides: 4 })
+        geometry.box(-0.7, 3.1, 1.9, 0.7, 3.22, 3.2, "metal", { meters: 1, color: [0.4, 0.4, 0.42] })
+    }
+}
+
+/// Floor, ceiling, lamps, seats, poles, grips and the driver's cab.
+function furnishTramInterior(geometry, sideEnd, interiorLight, doorCenters, halfDoor) {
+    geometry.quad(
+        [-0.76, 0.9, sideEnd],
+        [1.15, 0.9, sideEnd],
+        [1.15, 0.9, -sideEnd],
+        [-0.76, 0.9, -sideEnd],
+        "lino",
+        { meters: 1.2, ..interiorLight(0.42) }
+    )
+    let fromWhere = -sideEnd
+    for z in [-5.35, -1.8, 1.8, 5.35, sideEnd + halfDoor] {
+        if z - halfDoor > fromWhere {
+            geometry.quad(
+                [-1.15, 0.9, z - halfDoor],
+                [-0.76, 0.9, z - halfDoor],
+                [-0.76, 0.9, fromWhere],
+                [-1.15, 0.9, fromWhere],
+                "lino",
+                {
+                    meters: 1.2,
+                    ..interiorLight(0.42),
+                }
+            )
+        }
+        fromWhere = z + halfDoor
+    }
+    geometry.quad(
+        [-1.15, 2.74, -sideEnd],
+        [1.15, 2.74, -sideEnd],
+        [1.15, 2.74, sideEnd],
+        [-1.15, 2.74, sideEnd],
+        "whiteness",
+        { meters: 2, ..interiorLight(0.85) }
+    )
+    for let z = -5; z <= 5.1; z += 2 {
+        geometry.box(-0.09, 2.66, z - 0.5, 0.09, 2.72, z + 0.5, "lamp", {
+            glowing: 1,
+            pieceSide: 9,
+            color: [1.5, 1.35, 1],
+        })
+    }
+    placeTramSeats(geometry, interiorLight, doorCenters)
+    for z in [-4.5, -0.9, 2.7, 4.5] {
+        for x in [-0.68, 0.68] {
+            geometry.tube(
+                [x, 0.9, z],
+                [x, 2.73, z],
+                0.016,
+                "metal",
+                { sides: 4, glowing: 1, color: [0.8, 0.66, 0.3] }
+            )
+        }
+    }
+    for x in [-0.42, 0.42] {
+        geometry.tube(
+            [x, 2.62, -5],
+            [x, 2.62, 4.6],
+            0.014,
+            "metal",
+            {
+                sides: 4,
+                glowing: 1,
+                color: [0.8, 0.66, 0.3],
+                pieceSide: 9,
+            }
+        )
+    }
+    geometry.quad(
+        [-1.1, 0.9, 4.66],
+        [1.1, 0.9, 4.66],
+        [1.1, 1.9, 4.66],
+        [-1.1, 1.9, 4.66],
+        "paintwork",
+        interiorLight(0.4)
+    )
+    geometry.quad(
+        [1.1, 0.9, 4.64],
+        [-1.1, 0.9, 4.64],
+        [-1.1, 1.9, 4.64],
+        [1.1, 1.9, 4.64],
+        "paintwork",
+        interiorLight(0.4)
+    )
+    geometry.box(-0.95, 1.2, 6.2, 0.95, 1.5, 6.55, "metal", interiorLight(0.32, [0.8, 0.9, 0.8]))
+    for i in 0..6 {
+        geometry.box(-0.6 + i * 0.2, 1.5, 6.34, -0.52 + i * 0.2, 1.53, 6.42, "lamp", {
+            glowing: 1,
+            pieceSide: 9,
+            color: [[1.4, 0.3, 0.2], [0.3, 1.2, 0.4], [1.3, 1, 0.3]][i % 3],
+        })
+    }
+    // Crosswise hand rails branch off the poles.
+    for z in [-4.5, -0.9, 2.7] {
+        for whichSide in [-1, 1] {
+            geometry.tube(
+                [whichSide * 0.42, 2.62, z],
+                [whichSide * 0.68, 2.62, z],
+                0.012,
+                "metal",
+                {
+                    sides: 4,
+                    glowing: 1,
+                    color: [0.7, 0.58, 0.28],
+                    pieceSide: 9,
+                }
+            )
+        }
+    }
+}
+
+/// Front slightly tapered, as on a real car: slanted walls on one side, at the front and the back.
+function buildTramFrontBevels(geometry, whichSide, dimensions, creamMetal, interiorLight) {
+    let { halfSpan, sideEnd, frontEnd } = dimensions
+    for frontBack in [1, -1] {
+        let x0 = whichSide * halfSpan
+        let x1 = whichSide * 1.02
+        let outerBevel = (y0, y1, texture, appearance) => (
+            whichSide * frontBack > 0
+                ? geometry.quad(
+                    [x1, y0, frontBack * frontEnd],
+                    [x0, y0, frontBack * sideEnd],
+                    [x0, y1, frontBack * sideEnd],
+                    [x1, y1, frontBack * frontEnd],
+                    texture,
+                    appearance
+                )
+                : geometry.quad(
+                    [x0, y0, frontBack * sideEnd],
+                    [x1, y0, frontBack * frontEnd],
+                    [x1, y1, frontBack * frontEnd],
+                    [x0, y1, frontBack * sideEnd],
+                    texture,
+                    appearance
+                )
+        )
+        outerBevel(0.42, 1.55, "pn_tram", { pieceSide: 9, uv: [0, 0, 0.2, 1] })
+        outerBevel(1.55, 2.48, "szybak", { transparentOnes: 1, pieceSide: 9 })
+        outerBevel(2.48, 2.92, "paintwork", creamMetal)
+        let innerBevel = (y0, y1, brightness) => (
+            whichSide * frontBack > 0
+                ? geometry.quad(
+                    [x0 - whichSide * 0.05, y0, frontBack * sideEnd],
+                    [x1 - whichSide * 0.05, y0, frontBack * (frontEnd - 0.04)],
+                    [x1 - whichSide * 0.05, y1, frontBack * (frontEnd - 0.04)],
+                    [x0 - whichSide * 0.05, y1, frontBack * sideEnd],
+                    "paintwork",
+                    interiorLight(brightness)
+                )
+                : geometry.quad(
+                    [x1 - whichSide * 0.05, y0, frontBack * (frontEnd - 0.04)],
+                    [x0 - whichSide * 0.05, y0, frontBack * sideEnd],
+                    [x0 - whichSide * 0.05, y1, frontBack * sideEnd],
+                    [x1 - whichSide * 0.05, y1, frontBack * (frontEnd - 0.04)],
+                    "paintwork",
+                    interiorLight(brightness)
+                )
+        )
+        innerBevel(0.9, 1.55, 0.42)
+        innerBevel(2.48, 2.76, 0.5)
+    }
+}
+
+/// Front and back of the car: panes, number board, lights, bumpers and bogies.
+function buildTramFronts(geometry, options, sideEnd, frontEnd, creamMetal, interiorLight) {
+    for frontBack in [1, -1] {
+        let halfFront = frontBack * 1.02
+        let outerFront = (y0, y1, z0, z1, texture, appearance) => geometry.quad(
+            [-halfFront, y0, frontBack * z0],
+            [halfFront, y0, frontBack * z0],
+            [halfFront, y1, frontBack * z1],
+            [-halfFront, y1, frontBack * z1],
+            texture,
+            appearance
+        )
+        outerFront(0.42, 1.55, frontEnd, frontEnd, "pn_tprzod", { pieceSide: 9, uv: [0, 0, 1, 1] })
+        outerFront(1.55, 2.48, frontEnd, frontEnd - 0.16, "szybak", { transparentOnes: 1, pieceSide: 9 })
+        outerFront(2.48, 2.92, frontEnd - 0.16, frontEnd - 0.3, "paintwork", creamMetal)
+        geometry.quad(
+            [-halfFront * 0.6, 2.52, frontBack * (frontEnd - 0.15)],
+            [halfFront * 0.6, 2.52, frontBack * (frontEnd - 0.15)],
+            [halfFront * 0.6, 2.86, frontBack * (frontEnd - 0.26)],
+            [-halfFront * 0.6, 2.86, frontBack * (frontEnd - 0.26)],
+            "pn_tab2",
+            { uv: plateWithText(6), pieceSide: 9, glowing: 1, color: [1.2, 1.1, 0.8] }
+        )
+        let innerFront = (y0, y1, z, brightness) => geometry.quad(
+            [halfFront, y0, frontBack * z],
+            [-halfFront, y0, frontBack * z],
+            [-halfFront, y1, frontBack * z],
+            [halfFront, y1, frontBack * z],
+            "paintwork",
+            interiorLight(brightness)
+        )
+        innerFront(0.9, 1.55, frontEnd - 0.05, 0.4)
+        innerFront(2.46, 2.76, frontEnd - 0.3, 0.5)
+        geometry.quad(
+            [-1.12, 0.9, frontBack > 0 ? frontEnd - 0.04 : -sideEnd],
+            [1.12, 0.9, frontBack > 0 ? frontEnd - 0.04 : -sideEnd],
+            [1.12, 0.9, frontBack > 0 ? sideEnd : -frontEnd + 0.04],
+            [-1.12, 0.9, frontBack > 0 ? sideEnd : -frontEnd + 0.04],
+            "lino",
+            { meters: 1.2, ..interiorLight(0.4) }
+        )
+        geometry.quad(
+            [-1.12, 2.74, frontBack > 0 ? sideEnd : -frontEnd + 0.2],
+            [1.12, 2.74, frontBack > 0 ? sideEnd : -frontEnd + 0.2],
+            [1.12, 2.74, frontBack > 0 ? frontEnd - 0.2 : -sideEnd],
+            [-1.12, 2.74, frontBack > 0 ? frontEnd - 0.2 : -sideEnd],
+            "whiteness",
+            { meters: 2, ..interiorLight(0.7) }
+        )
+        for x in [-1.02, 1.02] {
+            geometry.tube(
+                [x, 1.55, frontBack * frontEnd],
+                [x, 2.48, frontBack * (frontEnd - 0.16)],
+                0.035,
+                "shoes",
+                {
+                    sides: 4,
+                }
+            )
+        }
+        geometry.box(
+            -1.05,
+            0.34,
+            frontBack > 0 ? frontEnd - 0.1 : -frontEnd - 0.06,
+            1.05,
+            0.52,
+            frontBack > 0 ? frontEnd + 0.06 : -frontEnd + 0.1,
+            "shoes",
+            {
+                pieceSide: 9,
+                color: [0.8, 0.8, 0.8],
+            }
+        )
+        lightTram(geometry, options, frontEnd, frontBack)
+        for z in [frontBack * 3.6 - 0.95, frontBack * 3.6 + 0.95] {
+            for x in [-0.75, 0.75] {
+                geometry.at(
+                    x,
+                    0.33,
+                    z,
+                    0,
+                    (geometry) => geometry.lathe([{ y: -0.01, radius: 0.01 }], 3, "metal")
+                )
+                cylinder(
+                    geometry,
+                    [x - 0.06, 0.35, z],
+                    [x + 0.06, 0.35, z],
+                    0.33,
+                    "rdza",
+                    { sides: 10, color: [0.5, 0.46, 0.44] }
+                )
+            }
+        }
+        geometry.box(
+            -1.0,
+            0.28,
+            frontBack * 3.6 - 0.8,
+            1.0,
+            0.5,
+            frontBack * 3.6 + 0.8,
+            "rdza",
+            {
+                meters: 1,
+                color: [0.35, 0.33, 0.32],
+            }
+        )
+    }
+}
+
+const ColoniaB = {
+    /// A plate from two shared sheets: nos. 0–7 from the first, 8–15 from the second. Bare metal at the back.
+    function plaque(structure, x, y, z, width, height, nr, angle = 0, options = {}) {},
+
+    /// Konstal 105N, front towards +z, doors on the right (−x). The interior lights itself, because the tram has its own power.
+    /// Options: opening (of the open doors; only then does the interior have details), tramman (someone sits in the cab),
+    /// strip (passengers), pantograph (pantograph on the roof), tail (last car, with red lamps), withoutLights.
+    function wagon(geometry, options = {}) {
+        let halfSpan = 1.2
+        let sideEnd = 6.2
+        let frontEnd = 6.72
+        let creamMetal = { color: [1.02, 0.94, 0.74], pieceSide: 3 }
+        let interiorLight = (brightness, tint = [1, 0.84, 0.56]) => ({
+            glowing: 1,
+            pieceSide: 9,
+            color: tint.map((component) => component * brightness * 1.6),
+        })
+        /// A section of the side wall; the "inside" option turns it to the inside of the car, inward moves it away from the side.
+        let wall = (whichSide, z0, z1, y0, y1, texture, appearance = {}, inward = 0) => {
+            let x = whichSide * (halfSpan - inward)
+            if whichSide > 0 != (not not appearance.inside) {
+                geometry.quad([x, y0, z1], [x, y0, z0], [x, y1, z0], [x, y1, z1], texture, appearance)
+            } else {
+                geometry.quad([x, y0, z0], [x, y0, z1], [x, y1, z1], [x, y1, z0], texture, appearance)
+            }
+        }
+        let doorCenters = [5.35, 1.8, -1.8, -5.35]
+        let halfDoor = 0.66
+        for whichSide in [1, -1] {
+            let doorOpenings =
+                whichSide < 0 ? doorCenters.map((z) => [z - halfDoor, z + halfDoor]).reverse() : []
+            let windows =
+                whichSide < 0
+                    ? [[-4.55, -2.65], [-0.95, 0.95], [2.65, 4.55]]
+                    : [-5.3, -3.55, -1.8, -0.05, 1.7, 3.45, 5.2].map((z) => [z - 0.72, z + 0.72])
+            let fromWhere = -sideEnd
+            for [startPoint, end] in [..doorOpenings, [sideEnd, sideEnd]] {
+                if startPoint > fromWhere {
+                    wall(whichSide, fromWhere, startPoint, 0.42, 1.55, "pn_tram", {
+                        pieceSide: 3,
+                        uv: [fromWhere / 3, 0, startPoint / 3, 1],
+                    })
+                    wall(
+                        whichSide,
+                        fromWhere,
+                        startPoint,
+                        0.9,
+                        1.55,
+                        "paintwork",
+                        { inside: 1, ..interiorLight(0.5) },
+                        0.05
+                    )
+                }
+                fromWhere = end
+            }
+            wall(whichSide, -sideEnd, sideEnd, 2.48, 2.92, "paintwork", creamMetal)
+            wall(
+                whichSide,
+                -sideEnd,
+                sideEnd,
+                2.48,
+                2.92,
+                "paintwork",
+                { inside: 1, ..interiorLight(0.62) },
+                0.05
+            )
+            fromWhere = -sideEnd
+            for [
+                startPoint,
+                end
+            ] in [..doorOpenings, ..windows].sort((x, y) => x[0] - y[0]).concat([[sideEnd, sideEnd]]) {
+                if startPoint > fromWhere + 0.01 {
+                    wall(whichSide, fromWhere, startPoint, 1.55, 2.48, "paintwork", creamMetal)
+                    wall(
+                        whichSide,
+                        fromWhere,
+                        startPoint,
+                        1.55,
+                        2.48,
+                        "paintwork",
+                        { inside: 1, ..interiorLight(0.5) },
+                        0.05
+                    )
+                }
+                fromWhere = end
+            }
+            insertTramWindows(wall, whichSide, windows)
+            for [startPoint, end] in doorOpenings {
+                if options.opening != none and
+                    Math.abs((startPoint + end) / 2 - options.opening) < 0.1 {} else {
+                    wall(
+                        whichSide,
+                        startPoint,
+                        end,
+                        0.5,
+                        2.48,
+                        "pn_tdrzwi",
+                        { pieceSide: 9, uv: [0, 0, 1, 1] },
+                        0.03
+                    )
+                    wall(
+                        whichSide,
+                        startPoint,
+                        end,
+                        0.5,
+                        2.48,
+                        "pn_tdrzwi",
+                        { inside: 1, pieceSide: 9, uv: [0, 0, 1, 1], glowing: 1, color: [0.55, 0.48, 0.36] },
+                        0.06
+                    )
+                }
+                placeTramStep(geometry, options, halfSpan, interiorLight, startPoint, end)
+            }
+            buildTramFrontBevels(
+                geometry,
+                whichSide,
+                { halfSpan, sideEnd, frontEnd },
+                creamMetal,
+                interiorLight
+            )
+        }
+        buildTramFronts(geometry, options, sideEnd, frontEnd, creamMetal, interiorLight)
+        buildTramRoof(geometry, options, sideEnd, frontEnd)
+        furnishTramInterior(geometry, sideEnd, interiorLight, doorCenters, halfDoor)
+        seatTramPeople(geometry, options, interiorLight)
+    },
+    /// Coupling and cable between two cars.
+    function carCoupling(geometry) {
+        geometry.tube([0, 0.5, -0.4], [0, 0.5, 0.4], 0.06, "rdza", { sides: 6 })
+        geometry.tube([0.4, 0.7, -0.4], [0.4, 0.55, 0], 0.02, "rod")
+        geometry.tube([0.4, 0.55, 0], [0.4, 0.7, 0.4], 0.02, "rod")
+    },
+    /// Catenary mast between the tracks, with arms over both.
+    function catenaryMast() {},
+    /// The first satellite dish on the estate: a bowl, one metre eighty and a bucket of screws.
+    function aerial(geometry) {
+        let radius = 1.0
+        let ringCount = 5
+        let segmentCount = 16
+        let dishPoint = (ring, i) => {
+            let pointRadius = (radius * ring) / ringCount
+            let angle = (i / segmentCount) * FULL_TURN
+            return [
+                Math.cos(angle) * pointRadius,
+                Math.sin(angle) * pointRadius,
+                (0.34 * (pointRadius * pointRadius)) / (radius * radius)
+            ]
+        }
+        for ring in 0..ringCount {
+            for i in 0..segmentCount {
+                let corners = [
+                    dishPoint(ring, i),
+                    dishPoint(ring + 1, i),
+                    dishPoint(ring + 1, i + 1),
+                    dishPoint(ring, i + 1)
+                ]
+                geometry.quad(..corners, "whiteness", { pieceSide: 9, color: [0.95, 0.96, 1] })
+                geometry.quad(
+                    ..[
+                        corners[3],
+                        corners[2],
+                        corners[1],
+                        corners[0]
+                    ].map((corner) => [corner[0], corner[1], corner[2] - 0.02]),
+                    "metal",
+                    {
+                        pieceSide: 9,
+                        color: [0.6, 0.62, 0.64],
+                    }
+                )
+            }
+        }
+        for i in 0..3 {
+            let angle = (i / 3) * FULL_TURN + 0.5
+            geometry.tube(
+                [Math.cos(angle) * radius, Math.sin(angle) * radius, 0.34],
+                [0, 0, 0.95],
+                0.012,
+                "metal",
+                { sides: 3 }
+            )
+        }
+        geometry.cylinder(0, -0.05, 0.95, 0.06, 0.12, 8, "metal", {})
+        // The head grips the end of the mast.
+        geometry.box(-0.1, -0.13, -0.17, 0.1, 0.13, 0, "metal", { pieceSide: 9, color: [0.55, 0.55, 0.55] })
+    },
+    /// Shop window: what stands right behind the glass, so you can see that it is there. The shop number decides what lies in it.
+    function shopWindow() {},
+    /// Token phone booth; a light in the ceiling, so at night it can be seen from far away.
+    function booth(geometry) {
+        geometry.box(-0.5, 0, -0.5, 0.5, 0.1, 0.5, "concrete", { meters: 1 })
+        geometry.box(-0.5, 2.2, -0.5, 0.5, 2.42, 0.5, { all: "booth", py: "snow" }, { meters: 1 })
+        for x in [-0.5, 0.44] {
+            for z in [-0.5, 0.44] {
+                geometry.box(x, 0.1, z, x +
+                    0.06, 2.2, z + 0.06, "rdza", { pieceSide: 9, color: [1.3, 0.75, 0.3] })
+            }
+        }
+        /// Booth wall: metal at the bottom, glass at the top, visible from both sides.
+        let glassPane = (startPoint, end) => {
+            for [leftOne, rightOne] in [[startPoint, end], [end, startPoint]] {
+                geometry.quad(
+                    [leftOne[0], 0.1, leftOne[1]],
+                    [rightOne[0], 0.1, rightOne[1]],
+                    [rightOne[0], 0.7, rightOne[1]],
+                    [leftOne[0], 0.7, leftOne[1]],
+                    "paintwork",
+                    {
+                        pieceSide: 9,
+                        color: [0.95, 0.55, 0.16],
+                    }
+                )
+            }
+            geometry.quad(
+                [startPoint[0], 0.7, startPoint[1]],
+                [end[0], 0.7, end[1]],
+                [end[0], 2.2, end[1]],
+                [startPoint[0], 2.2, startPoint[1]],
+                "szybak",
+                { transparentOnes: 1, pieceSide: 9 }
+            )
+            geometry.quad(
+                [end[0], 0.7, end[1]],
+                [startPoint[0], 0.7, startPoint[1]],
+                [startPoint[0], 2.2, startPoint[1]],
+                [end[0], 2.2, end[1]],
+                "szybak",
+                { transparentOnes: 1, pieceSide: 9 }
+            )
+        }
+        glassPane([-0.47, -0.47], [-0.47, 0.47])
+        glassPane([0.47, 0.47], [0.47, -0.47])
+        geometry.quad(
+            [-0.46, 0.1, -0.46],
+            [0.46, 0.1, -0.46],
+            [0.46, 2.2, -0.46],
+            [-0.46, 2.2, -0.46],
+            "paintwork",
+            {
+                pieceSide: 9,
+                color: [0.7, 0.66, 0.55],
+            }
+        )
+        geometry.quad(
+            [0.46, 0.1, -0.49],
+            [-0.46, 0.1, -0.49],
+            [-0.46, 2.2, -0.49],
+            [0.46, 2.2, -0.49],
+            "paintwork",
+            {
+                pieceSide: 9,
+                color: [0.95, 0.55, 0.16],
+            }
+        )
+    },
+    /// Street vehicle: drives, stops at the stop and in front of a person. The field direction is the direction along x (1 or -1),
+    /// length and back are metres ahead of the middle and behind it, stop is the x of the stop, break_ is seconds until the next run,
+    /// and glows is a list [front-back, height, side, radius, tint].
+    function streetVehicle(scene, options) {
+        let vehicle = {
+            x: -options.direction * 190,
+            speed: 0,
+            phase: "waits",
+            time: options.start or 5,
+            nextBell: 0,
+            ..options,
+        }
+        let obstacle = {
+            x0: 0,
+            z0: options.z - options.halfWidth,
+            x1: 0,
+            z1: options.z + options.halfWidth,
+            y0: -90,
+            y1: -80,
+        }
+        scene.builder.obstacles.push(obstacle)
+        let vehicleRumble = (options.glows or []).map(([dx, y, dz, radius, tint]) => {
+            scene.halo(0, y, options.z + dz, radius, tint, () => vehicle.phase != "waits", 1)
+            let halo = scene.halos[scene.halos.length - 1]
+            halo.dx = dx
+            halo.dz = dz
+            return halo
+        })
+        /// Per-frame motion: waiting out of sight, driving, the stop, braking and ringing at Tomek.
+        vehicle.step = (dt) => {
+            let player = Game.player
+            if vehicle.phase == "waits" {
+                vehicle.time -= dt
+                if vehicle.time <= 0 {
+                    vehicle.phase = "drives"
+                    vehicle.x = -vehicle.direction * 175
+                    vehicle.speed = vehicle.topSpeed
+                    vehicle.wasAtStop = 0
+                }
+            } else {
+                let forward = vehicle.x + vehicle.direction * vehicle.length
+                let freeGap = 1e3
+                let beforeBumper = (player.x - forward) * vehicle.direction
+                vehicle.player = 0
+                if Math.abs(player.z - vehicle.z) < vehicle.halfWidth + 1 and
+                    beforeBumper > -0.4 and
+                    beforeBumper < 26 {
+                    freeGap = Math.max(0, beforeBumper - 2.6)
+                    vehicle.player = beforeBumper < 22
+                }
+                if vehicle.stop != none and not vehicle.wasAtStop {
+                    let toStop = (vehicle.stop - vehicle.x) * vehicle.direction
+                    if toStop > -0.5 { freeGap = Math.min(freeGap, Math.max(0, toStop)) }
+                    if toStop < 0.15 and vehicle.speed < 0.2 {
+                        vehicle.wasAtStop = 1
+                        vehicle.hold = vehicle.stand or 9
+                        if vehicle.beside { vehicle.beside() }
+                    }
+                }
+                if vehicle.hold > 0 {
+                    vehicle.hold -= dt
+                    freeGap = 0
+                    if vehicle.hold <= 0 and vehicle.drivingAway { vehicle.drivingAway() }
+                }
+                let targetSpeed = Math.min(vehicle.topSpeed, Math.sqrt(2 * 2.6 * freeGap))
+                vehicle.speed += clamp(targetSpeed - vehicle.speed, -7 * dt, 1.3 * dt)
+                if freeGap < 0.05 { vehicle.speed = 0 }
+                vehicle.x += vehicle.direction * vehicle.speed * dt
+                if vehicle.player and Game.time > vehicle.nextBell {
+                    vehicle.nextBell = Game.time + Sound.randomly(2.2, 3.6)
+                    vehicle.bell()
+                }
+                if vehicle.x * vehicle.direction > 178 {
+                    vehicle.phase = "waits"
+                    vehicle.time = Sound.randomly(..vehicle.intermission)
+                }
+            }
+            if vehicle.drivingLane {
+                vehicle.z = vehicle.drivingLane(vehicle.x)
+                obstacle.z0 = vehicle.z - vehicle.halfWidth
+                obstacle.z1 = vehicle.z + vehicle.halfWidth
+            }
+            let isOnStreet = vehicle.phase != "waits"
+            obstacle.y0 = isOnStreet ? 0 : -90
+            obstacle.y1 = isOnStreet ? 3 : -80
+            obstacle.x0 = vehicle.x - (vehicle.direction > 0 ? vehicle.back : vehicle.length)
+            obstacle.x1 = vehicle.x + (vehicle.direction > 0 ? vehicle.length : vehicle.back)
+            for halo in vehicleRumble {
+                halo.x = vehicle.x + vehicle.direction * halo.dx
+                halo.z = vehicle.z + halo.dz
+            }
+        }
+        return vehicle
+    },
+    /// A solid that rides along with the vehicle; behindFront moves it back (second car, second half of the bus).
+    function placeVehicle(scene, vehicle, buildSolid, behindFront = 0, options = {}) {
+        return scene.propItem(buildSolid, {
+            z: vehicle.z,
+            y: 0,
+            x: 999,
+            ry: (vehicle.direction * PI) / 2,
+            large: 1,
+            motion: 1,
+            condition: () => vehicle.phase != "waits",
+            ..options,
+            refresh: (thing) => {
+                thing.x = vehicle.x - vehicle.direction * behindFront
+                thing.z = vehicle.z
+            },
+        })
+    },
+}

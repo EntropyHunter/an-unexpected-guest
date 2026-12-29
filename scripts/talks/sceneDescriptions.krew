@@ -1,0 +1,91 @@
+// Joins scenes with their descriptions from the dane/sceny/*.json files: mood, entrances, passages, items, spots and persons.
+
+const degreesToRadians = (angle) => (angle * PI) / 180
+
+/// Item texts for now: constant ("opisy") or dependent on the story ("warianty").
+function currentDescriptions(item, values) {
+    if item.descriptions { return item.descriptions }
+    let variant = chooseVariant(item.variants, values)
+    return variant ? variant.descriptions : []
+}
+
+/// Looking at an item: a next description each time, after the last the first again. "giveValues" fills in texts and conditions.
+function viewing(item, giveValues = () => ({})) {
+    let number = 0
+    return task () => {
+        let values = giveValues()
+        let descriptions = currentDescriptions(item, values)
+        let description = descriptions[Math.min(number, descriptions.length - 1)]
+        number = (number + 1) % descriptions.length
+        if typeof(description) == "string" {
+            wait for say("", insert(description, values))
+        } else {
+            wait for actOut(Array.isArray(description) ? description : [description], values)
+        }
+    }
+}
+
+function actionFromDescription(description, giveValues) {
+    if description.leadsTo {
+        return () => goToScene(
+            description.leadsTo.scene,
+            description.leadsTo.entrance,
+            description.leadsTo.sound
+        )
+    }
+    if description.steps or
+        (description.variants and description.variants[0].steps) { return () => actOut(description) }
+    return viewing(description, giveValues)
+}
+
+function optionsFromDescription(description) {
+    let options = {}
+    if description.range != none { options.range = description.range }
+    if description.fromAfar != none { options.fromAfar = description.fromAfar }
+    if description.precedence != none { options.priority = description.precedence }
+    if description.when { options.condition = () => fulfilled(description.when) }
+    return options
+}
+
+const sceneDescription = (scene) => Scenes[scene.id] or {}
+
+Object.assign(Scene.prototype, {
+    /// A place something can be done with. Name from the scene file or the description itself; without a deed, what is in the description works.
+    function spot(title, activity, options = {}) {
+        let description = typeof(title) == "string" ? sceneDescription(self).places[title] : title
+        let { x = description.x, y = description.y, z = description.z, values, ..rest } = options
+        return self.addInteraction(x, y, z, description.label, activity or
+            actionFromDescription(description, values), {
+            ..optionsFromDescription(description),
+            ..not activity and not description.leadsTo ? { lookOnly: 1 } : {},
+            ..rest,
+        })
+    },
+    /// A person from the scene file. Options from code (e.g. a deed) complete the description.
+    function person(title, options = {}) {
+        let { character, firstName, x, y, z, rotation, posture } = sceneDescription(self).persons[title]
+        let fromFile = {}
+        if firstName { fromFile.name = firstName }
+        if posture { fromFile.pose = posture }
+        return self.addCharacter(character, x, y, z, degreesToRadians(rotation), { ..fromFile, ..options })
+    },
+    /// Everything that needs no code: mood, entrances, passages and items to look at.
+    function loadDescription() {
+        let { atmosphere = {}, entrances = {}, passages = [], things = [] } = sceneDescription(self)
+        if atmosphere.fog { self.fog = [atmosphere.fog.from, atmosphere.fog.to] }
+        if atmosphere.fogColor { self.fogTint = [..atmosphere.fogColor] }
+        if atmosphere.surroundingLight {
+            self.ambientLight = {
+                lightFromAbove: [..atmosphere.surroundingLight.fromTop],
+                lightFromBelow: [..atmosphere.surroundingLight.fromBottom],
+            }
+        }
+        if atmosphere.floorPanel { self.surface = atmosphere.floorPanel }
+        if atmosphere.reverb != none { self.echo = atmosphere.reverb }
+        self.spawnPoints = {}
+        for [title, spot] in Object.entries(entrances) {
+            self.spawnPoints[title] = [spot.x, spot.y, spot.z, degreesToRadians(spot.rotation)]
+        }
+        for description in [..passages, ..things] { self.spot(description) }
+    },
+})

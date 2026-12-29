@@ -1,0 +1,394 @@
+// Debug menu: F2 or the ` key under Esc. Jumps to any scene and stage, changes time of day, weather, power and fear,
+// shows Tomek's position, light sources (engine/lightPreview.krew) and a few numbers about the image, and a free camera flies around the scene without collisions. After a jump the game doesn't
+// save until you return to the main menu, so the real save stays untouched. Texts: screens.json,
+// „debug”; panel: #debug in index.html.
+const DebugMenu = {
+    openOnes: false,
+    /// Free camera { x, y, z, yaw, pitch } or null when seen through Tomek's eyes.
+    eye: null,
+    /// Metres per second; the mouse wheel changes it, and Shift speeds up four times.
+    speed: 6,
+    pressed: {},
+    /// Chosen values; undefined means „as the story wants”.
+    forced: { night: none, electricity: none, fright: none },
+    /// Counting frames since the last refresh of the numbers.
+    meterBox: { animationFrames: 0, sinceWhen: 0 },
+    /// Whether keys and mouse now belong to the menu, not the game.
+    function isControlling() {
+        return self.openOnes or not not self.eye
+    },
+
+    // ---------- jump to scene and stage ----------
+
+    /// Stages to choose from: those from story.json that need no extra condition.
+    function stages() {
+        return Story.stages.filter((stage) => not stage.when).sort((a, b) => self.order(a) - self.order(b))
+    },
+    /// A stage without a chapter number is the last of its chapters (return after the telegram).
+    function chapterNumber(stage) {
+        if stage.chapter != none { return stage.chapter }
+        let chapters = Story.stages.filter(
+            (another) => another.stage == stage.stage and another.chapter != none
+        )
+        return chapters.length ? Math.max(..chapters.map((another) => another.chapter)) + 1 : none
+    },
+    function order(stage) {
+        return stage.stage * 100 + (self.chapterNumber(stage) or 0)
+    },
+    /// Changes the game state so that the condition from story.json is met.
+    function fulfil(condition, situation) {
+        if not condition { return }
+        for thing in condition.has or [] { situation.stuff[thing] = situation.stuff[thing] or 1 }
+        for incident in condition.was or [] { situation.flags[incident] = situation.flags[incident] or 1 }
+        for [flag, pattern] in (Object.entries(condition.flags or {})) {
+            if fits(situation.flags[flag], pattern) { continue }
+            let [_pomin, sign, amount] = String(pattern).match(regex(r"^(\D*)(.*)$"))
+            situation.flags[flag] = +amount + (sign == ">" ? 1 : sign == "<" ? -1 : 0)
+        }
+        if condition.any { self.fulfil(condition.any[0], situation) }
+    },
+    /// A new game in which everything before the given stage is already settled.
+    function stateForStage(stage) {
+        let situation = freshState()
+        for earlier in self.stages() {
+            if self.order(earlier) >= self.order(stage) { break }
+            for goal in earlier.goals { self.fulfil(goal.finished, situation) }
+        }
+        situation.stage = stage.stage
+        let chapter = self.chapterNumber(stage)
+        if chapter != none { situation.chapter = chapter }
+        return situation
+    },
+    /// Interrupts what is going on and starts the game in the chosen place. Without a stage change what Tomek already has remains.
+    function jumpToStage() {
+        let stage = self.stages()[+element("debugStage").value]
+        let sameStage =
+            not Game.menu and
+            State.stage == stage.stage and
+            (State.chapter or 1) == (self.chapterNumber(stage) or State.chapter or 1)
+        let situation = sameStage ? State : self.stateForStage(stage)
+        self.closeIt(true)
+        self.returnToTomek()
+        toMenu()
+        if not sameStage { rewindScenes() }
+        State = situation
+        State.scene = element("debugScene").value
+        // a dream without a dream stage number ends at once
+        if State.scene == "dream" {
+            State.stage = 5.5
+            State.flags.dreamStage = State.flags.dreamStage or 1
+        }
+        Game.withoutSaving = true
+        startGame(false)
+    },
+
+    // ---------- free camera ----------
+
+    /// Detaches the camera from what is seen at the moment.
+    function detachCamera() {
+        let source = Game.camera or Object.assign({}, Game.player, { y: Game.player.y + 1.22 })
+        self.eye = { x: source.x, y: source.y, z: source.z, yaw: source.yaw or 0, pitch: source.pitch or 0 }
+        document.body.classList.add("freeCamera")
+        element("debugCamera").checked = true
+    },
+    function returnToTomek() {
+        if self.eye and Game.scene.shotTomek and self.showsTomek { Game.scene.shotTomek.visible = 0 }
+        self.showsTomek = false
+        self.eye = null
+        self.pressed = {}
+        document.body.classList.remove("freeCamera")
+        element("debugCamera").checked = false
+        if not self.openOnes { self.resumeWorld() }
+    },
+    /// Puts Tomek where the camera is, on the nearest floor below it.
+    function placeTomek() {
+        let eye = self.eye
+        if not eye or Game.menu { return }
+        let floorPanel = Game.scene.floorY(eye.x, eye.z, eye.y)
+        Object.assign(Game.player, {
+            x: eye.x,
+            y: floorPanel ? floorPanel.y : eye.y - 1.22,
+            z: eye.z,
+            yaw: eye.yaw,
+            pitch: clamp(eye.pitch, -1.35, 1.35),
+        })
+        self.returnToTomek()
+    },
+    /// Flight: forward and back where you look, sideways level, up and down with separate keys.
+    function fly(dt) {
+        let eye = self.eye
+        let heldDown = (..pianoKeys) => pianoKeys.some((pianoKey) => self.pressed[pianoKey]) ? 1 : 0
+        let forward = heldDown("KeyW", "ArrowUp") - heldDown("KeyS", "ArrowDown")
+        let side = heldDown("KeyD", "ArrowRight") - heldDown("KeyA", "ArrowLeft")
+        let topPart = heldDown("KeyE", "Space") - heldDown("KeyQ", "KeyC")
+        let path = self.speed * dt * (heldDown("ShiftLeft", "ShiftRight") ? 4 : 1)
+        let horizontally = Math.cos(eye.pitch) * forward
+        eye.x += (Math.sin(eye.yaw) * horizontally + Math.cos(eye.yaw) * side) * path
+        eye.z += (-Math.cos(eye.yaw) * horizontally + Math.sin(eye.yaw) * side) * path
+        eye.y += (Math.sin(eye.pitch) * forward + topPart) * path
+    },
+    /// When the camera is outside Tomek, puts a character in his place, unless some shot is using it.
+    function showTomek() {
+        if Game.menu or Game.camera or Shots.z or TalkCamera.shotFromPlan { return }
+        TalkCamera.showTomek([Game.player.x, Game.player.y, Game.player.z, PI - Game.player.yaw])
+        self.showsTomek = true
+    },
+
+    // ---------- every frame ----------
+
+    /// Before drawing the frame: forced values, camera flight and numbers in the panel.
+    function step(dt) {
+        let { night, electricity, fright } = self.forced
+        if not Game.menu {
+            if night != none { Game.night = night }
+            if electricity != none { Game.electricity = electricity }
+            if fright != none { Darkness.fright = fright }
+        }
+        self.meterBox.animationFrames += 1
+        if self.eye {
+            self.fly(dt)
+            self.showTomek()
+        }
+        if self.openOnes { self.printNumbers() }
+    },
+    /// Camera to draw the frame: the free one if on, otherwise the same.
+    function camera(gameCamera) {
+        if not self.eye { return gameCamera }
+        let { x, y, z, yaw, pitch } = self.eye
+        return { position: [x, y, z], yaw, pitch, fov: 1.1, roll: 0 }
+    },
+    /// In buildings lamps don't ask Game.electricity, so a forced power cut puts them out here.
+    function image(scene, surroundings) {
+        if self.forced.electricity == 0 and
+            not scene.isOutdoors and
+            not Game.menu { surroundings.lampsTint = [0, 0, 0] }
+    },
+    /// Four times a second refreshes position, frame count and the other numbers.
+    function printNumbers() {
+        let timeNow = performance.now()
+        let elapsed = timeNow - self.meterBox.sinceWhen
+        if elapsed < 250 { return }
+        let perSecond = Math.round((self.meterBox.animationFrames * 1000) / elapsed)
+        self.meterBox = { animationFrames: 0, sinceWhen: timeNow }
+        let scene = Game.scene
+        let visiblePeople =
+            scene.characters.filter((person) => not person.condition or person.condition()).length
+        let amount = (value) => value.toFixed(2)
+        element("debugNumbers").textContent = insert(Texts.screens.debug.numbers, {
+            spot: self.placeDescription(),
+            animationFrames: perSecond,
+            shadows: LampShadows.steamNoise.length,
+            lamps: scene.lights.length,
+            people: visiblePeople,
+            stuff: scene.props.length,
+            night: amount(Game.night),
+            electricity: amount(Game.electricity),
+            wind: amount(Weather.situation.wind),
+            snowfall: amount(Weather.situation.snowfall),
+            fog: amount(Weather.situation.fog),
+            fright: amount(Darkness.fright),
+            tension: amount(Director.tension),
+            thread: Director.thread or "–",
+        })
+    },
+    /// Scene, stage, position and look direction: that is enough to return to the same place.
+    function placeDescription() {
+        let { x, y, z, yaw, pitch } = self.eye or Game.player
+        let degrees = (angle) => Math.round((angle * 180) / PI)
+        return insert(
+            self.eye ? Texts.screens.debug.cameraSpot : Texts.screens.debug.tomekPlace,
+            {
+                scene: Game.scene.id,
+                stage: State.stage,
+                x: x.toFixed(2),
+                y: y.toFixed(2),
+                z: z.toFixed(2),
+                rotation: ((degrees(yaw) % 360) + 360) % 360,
+                tilting: degrees(pitch),
+            }
+        )
+    },
+    /// Copies the place description; when the browser doesn't allow it, selects it so it can be copied by hand.
+    task copyPlace() {
+        let cellArea = element("debugPlace")
+        cellArea.value = self.placeDescription()
+        cellArea.select()
+        try {
+            wait for navigator.clipboard.writeText(cellArea.value)
+        } catch {
+            document.execCommand("copy")
+        }
+    },
+
+    // ---------- panel ----------
+
+    function openUp() {
+        self.openOnes = true
+        element("debug").className = "on"
+        if element("pause").className { element("pause").className = "" }
+        self.refreshPanel()
+        if document.exitPointerLock { document.exitPointerLock() }
+        for pianoKey in Object.keys(Keys ?? {}) { Keys[pianoKey] = 0 }
+    },
+    /// Gives the mouse back to the game. Not before a jump: toMenu() would release it right away, and the game would take it as Esc and pause.
+    function closeIt(beforeJump) {
+        if not self.openOnes { return }
+        self.openOnes = false
+        element("debug").className = ""
+        document.activeElement?.blur()
+        if not self.eye { self.resumeWorld() }
+        if not Game.menu and not beforeJump { blockIt() }
+    },
+    function resumeWorld() {
+        Game.paused = false
+        element("debugStop").checked = false
+    },
+    /// Sets in the lists the current scene and stage and the director's threads that suit this scene.
+    function refreshPanel() {
+        element("debugScene").value = Game.menu ? "house" : Game.scene.id
+        let stages = self.stages()
+        let currentOne = stages.findIndex(
+            (stage) => stage.stage == State.stage and (self.chapterNumber(stage) or 1) == (State.chapter or 1)
+        )
+        element(
+            "debugStage"
+        ).value = Math.max(
+            0,
+            currentOne >= 0 ? currentOne : stages.findIndex((stage) => stage.stage == State.stage)
+        )
+        element("debugStop").checked = not not Game.paused
+        self.fillIn(
+            "debugThread",
+            Object
+                .keys(THREADS)
+                .filter((title) => THREADS[title].where(Game.scene))
+                .map((title) => [title, title]),
+            Texts.screens.debug.withoutWorker
+        )
+    },
+    /// Puts [value, caption] items into the list; the empty value at the start means „as the story wants”.
+    function fillIn(listIds, positions, emptyLabel) {
+        let listing = element(listIds)
+        listing.replaceChildren()
+        if emptyLabel { listing.append(new Option(emptyLabel, "")) }
+        for [value, subtitle] in positions { listing.append(new Option(subtitle, value)) }
+    },
+    /// Once at page start: contents of the lists and what the buttons do.
+    function plugIn() {
+        let texts = Texts.screens.debug
+        self.fillIn("debugScene", Object.entries(texts.scenes))
+        self.fillIn(
+            "debugStage",
+            self.stages().map((stage, number) => [number, "${stage.stage}  ${stage.title}"])
+        )
+        for [
+            listIds,
+            title
+        ] in [["debugNight", "night"], ["debugPower", "electricity"], ["debugFear", "fright"]] {
+            self.fillIn(listIds, texts.values[title], texts.byStory)
+            element(listIds).onchange = (incident) => {
+                let value = incident.target.value
+                self.forced[title] = value == "" ? none : +value
+            }
+        }
+        self.fillIn("debugWeather", Object.entries(texts.weathers), texts.byStory)
+        element("debugWeather").onchange = (incident) => {
+            Weather.isForced = incident.target.value or null
+            Weather.firstFrame = 1
+        }
+        element("debugThread").onchange = (incident) => {
+            Director.abandon()
+            if incident.target.value { Director.startNow(incident.target.value) }
+        }
+        element("debugJump").onclick = () => self.jumpToStage()
+        element("debugClose").onclick = () => self.closeIt()
+        element(
+            "debugCamera"
+        ).onchange = (incident) => incident.target.checked ? self.detachCamera() : self.returnToTomek()
+        element("debugStop").onchange = (incident) => (Game.paused = incident.target.checked)
+        element("debugLights").onchange = (incident) => LightPreview.turnOn(incident.target.checked)
+        element("debugCopy").onclick = () => self.copyPlace()
+        element("debugTorch").onclick = () => {
+            Object.assign(State.stuff, { torch: 1, battery: 1 })
+            refreshSheet()
+        }
+        self.attachControls()
+    },
+
+    // ---------- keys and mouse ----------
+
+    /// Listens earlier than the game (capture phase) and takes from it what the menu or free camera controls.
+    function attachControls() {
+        addEventListener("keydown", (incident) => self.pianoKey(incident), true)
+        addEventListener("keyup", (incident) => (self.pressed[incident.code] = 0), true)
+        addEventListener("blur", () => (self.pressed = {}))
+        addEventListener(
+            "mousedown",
+            (incident) => {
+                if not self.isControlling() or incident.target != gameCanvas { return }
+                incident.stopPropagation()
+                document.activeElement?.blur()
+                self.drags = true
+                if not self.openOnes { blockIt() }
+            },
+            true
+        )
+        addEventListener("mouseup", () => (self.drags = false), true)
+        addEventListener(
+            "mousemove",
+            (incident) => {
+                if not self.isControlling() { return }
+                incident.stopPropagation()
+                if mouseBtn or self.drags { self.keepLooking(incident.movementX, incident.movementY) }
+            },
+            true
+        )
+        addEventListener(
+            "wheel",
+            (incident) => {
+                if not self.eye or incident.target != gameCanvas { return }
+                incident.stopPropagation()
+                self.speed = clamp(self.speed * (incident.deltaY > 0 ? 0.8 : 1.25), 0.5, 60)
+            },
+            { capture: true, passive: true }
+        )
+    },
+    function pianoKey(incident) {
+        let pianoKey = incident.code
+        let cellArea = incident.target
+        let typingInField = cellArea.tagName == "INPUT" and cellArea.type == "text" and not cellArea.readOnly
+        if (pianoKey == "F2" or pianoKey == "Backquote") and not typingInField {
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+            if incident.repeat { return }
+            if self.openOnes {
+                self.closeIt()
+            } else {
+                self.openUp()
+            }
+            return
+        }
+        if not self.isControlling() { return }
+        incident.stopImmediatePropagation()
+        if self.openOnes and pianoKey == "Escape" { self.closeIt() }
+        if not self.eye or cellArea.closest?.("#debug") { return }
+        if regex(r"^Arrow|^Space$|^Tab$").test(pianoKey) { incident.preventDefault() }
+        if pianoKey == "KeyV" {
+            self.returnToTomek()
+        } else if pianoKey == "KeyT" {
+            self.placeTomek()
+        } else {
+            self.pressed[pianoKey] = 1
+        }
+    },
+    /// Turns the free camera, and without it Tomek's head.
+    function keepLooking(dx, dy) {
+        if not self.eye {
+            lookAt(dx, dy)
+            return
+        }
+        let sensitivity = 0.0024 * Settings.sensitivity
+        self.eye.yaw += clamp(dx, -160, 160) * sensitivity
+        self.eye.pitch = clamp(self.eye.pitch - clamp(dy, -160, 160) * sensitivity, -1.55, 1.55)
+    },
+}

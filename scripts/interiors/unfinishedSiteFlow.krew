@@ -1,0 +1,886 @@
+// The block 17 construction in motion: chalk walls, signs of life on the floors, the wind and the carried flame,
+// talks with the watchman and the Sikoras, and building site noises in the background.
+
+/// Snowflakes carried by the herald of a gust and the gust itself.
+function carrySnowWithWind(dt, wind, player, dx, dz) {
+    if wind.situation {
+        wind.toFlake = (wind.toFlake or 0) - dt
+        if wind.toFlake < 0 {
+            wind.toFlake = wind.situation == 1 ? 0.16 : 0.07
+            let sideways = Sound.randomly(-1.6, 1.6)
+            let y = player.y + Sound.randomly(0.5, 1.9)
+            let againstWind = Sound.randomly(2, 3.6)
+            Incidents.releaseSmoke(
+                player.x - dx * againstWind - dz * sideways,
+                y,
+                player.z - dz * againstWind + dx * sideways,
+                {
+                    sizing: 0.07,
+                    increment: 0.12,
+                    brightness: wind.situation == 1 ? 0.22 : 0.34,
+                    lifetime: 0.62,
+                    motion: [dx * 8, -0.2, dz * 8],
+                    color: [0.85, 0.9, 1],
+                }
+            )
+        }
+    }
+}
+
+// =================== EVERY FRAME: CHALK, WIND AND FLAME ===================
+Object.assign(Construction, {
+    /// Performs an action at most once in this playthrough (the key says which).
+    function onlyOnce(key, activity) {
+        if self.alreadyHappened[key] { return }
+        self.alreadyHappened[key] = 1
+        activity()
+    },
+    /// A sound from flat 27, heard throughout the frame.
+    function soundFromFlat(x, z, playSound, range = 22) {
+        let [mapX, mapZ] = self.onMap(x, z)
+        Incidents.dz(mapX, 10.2, mapZ, playSound, range)
+    },
+    /// Tomek walked through a wall. The walls are chalk, the indignation real.
+    function protestWallCrossing() {
+        if self.lastOutrage and Game.time - self.lastOutrage < 2.2 { return }
+        self.lastOutrage = Game.time
+        let whichTime = (State.flags.wallPassCount = (State.flags.wallPassCount or 0) + 1)
+        let isAnyoneSeated = self.areResidents() and not self.isVisitOn
+        if Sound.on { play("chalk", 0.5, { moment: Sound.timeNow, tempo: 0.8 }) }
+        if not isAnyoneSeated {
+            return subtitle(Texts.unfinishedSite.wallCrossing.nobodyThere[whichTime % 2], 4)
+        }
+        self.hidingMoment = 5
+        let { throughWallWithFire, outrageFromAbove } = Texts.unfinishedSite.wallCrossing
+        let outrage = self.flame ? throughWallWithFire[whichTime % 2] : outrageFromAbove[(whichTime - 1) % 4]
+        let voice =
+            AdultVoices.quote(outrage, "Pani Sikora", 0.75) or AdultVoices.quote(outrage, "Ola Sikora", 0.75)
+        self.soundFromFlat(16, 12, (start, exit, sound) => {
+            if not voice {
+                sound.playBack("whisper", start, exit, 0.9, { tempo: 1.1 })
+                sound.isChattering(start + 0.1, exit, whichTime % 3 ? 214 : 330, 5, 0.9)
+            }
+            sound.playBack("kroki_nad", start + 0.9, exit, 0.7)
+        })
+        subtitle(outrage, 4.5)
+    },
+    /// Every frame it checks whether Tomek has crossed the chalk line: through the door is fine, through the wall causes outrage, and there is no getting
+    /// into flat 27 other than through the door.
+    function watchChalkWalls(player) {
+        let onSiteX = player.x - self.originX
+        let onSiteZ = player.z - self.originZ
+        let floorNo = Math.round(player.y / 3)
+        let standing = floorNo > 0 and Math.abs(player.y - floorNo * 3) < 0.12
+        if not standing or
+            floorNo != self.previousFloorNo or
+            distance(onSiteX - self.previousX, onSiteZ - self.previousZ) > 1.2 {
+            self.previousFloorNo = standing ? floorNo : 0
+            self.previousX = onSiteX
+            self.previousZ = onSiteZ
+            return
+        }
+        for [wallFloorNo, wallAxis, constantAt, fromSpot, toSpot, door, kind] in self.CHALK_WALLS {
+            if wallFloorNo != floorNo { continue }
+            let beforehand = wallAxis == "x" ? self.previousZ : self.previousX
+            let timeNow = wallAxis == "x" ? onSiteZ : onSiteX
+            let alongWall = wallAxis == "x" ? onSiteX : onSiteZ
+            if (beforehand - constantAt) * (timeNow - constantAt) > 0 or
+                beforehand == timeNow or
+                alongWall < fromSpot or
+                alongWall > toSpot {
+                continue
+            }
+            let throughDoor = door.some(
+                ([doorFrom, doorTo]) => alongWall > doorFrom - 0.06 and alongWall < doorTo + 0.06
+            )
+            let entersNow = timeNow > beforehand
+            if kind == 1 {
+                let rewind = () => {
+                    player.x = self.originX + self.previousX - (entersNow ? 0.06 : -0.06)
+                    player.z = self.originZ + self.previousZ
+                }
+                if not throughDoor {
+                    rewind()
+                    if not self.lastOutrage or Game.time - self.lastOutrage > 3 {
+                        self.lastOutrage = Game.time
+                        let { residentGuardsWall, tomekRemembersWall } = Texts.unfinishedSite.chalkWalls
+                        subtitle(self.areResidents() ? residentGuardsWall : tomekRemembersWall, 3.5)
+                        if self.areResidents() { AdultVoices.quote(residentGuardsWall, "Pan Sikora", 0.85) }
+                    }
+                    break
+                }
+                if entersNow and self.areResidents() {
+                    if not State.flags.buildStage {
+                        rewind()
+                        self.ringFlat27()
+                        break
+                    }
+                    if self.flame {
+                        self.carryInFire()
+                        break
+                    }
+                }
+                self.onlyOnce(
+                    "shoes",
+                    () => (
+                        State.flags.siteCompleted and subtitle(Texts.unfinishedSite.chalkWalls.wipingShoes, 3)
+                    )
+                )
+                if Sound.on { play("chalk", 0.25, { moment: Sound.timeNow, tempo: 1.4 }) }
+                break
+            }
+            if throughDoor {
+                if Sound.on { play("chalk", 0.22, { moment: Sound.timeNow, tempo: 1.3 }) }
+                if wallFloorNo == 2 and self.areResidents() {
+                    self.onlyOnce("roadTree" + constantAt, () => {
+                        self.doorPassCount += 1
+                        if self.doorPassCount == 2 and not State.flags.wallPassCount {
+                            let praise = Texts.unfinishedSite.chalkWalls.praiseForDoor
+                            subtitle(praise, 4)
+                            AdultVoices.quote(praise, "Pani Sikora", 0.6)
+                        }
+                    })
+                }
+            } else if kind == 2 {
+                if not self.lastOutrage or Game.time - self.lastOutrage > 6 {
+                    self.lastOutrage = Game.time
+                    let { olaRoom, throughWallToOlaRoom } = Texts.unfinishedSite.chalkWalls
+                    subtitle(self.areResidents() ? olaRoom : throughWallToOlaRoom, 3.5)
+                    if self.areResidents() { AdultVoices.quote(olaRoom, "Ola Sikora", 0.85) }
+                }
+            } else {
+                self.protestWallCrossing()
+            }
+            break
+        }
+        self.previousX = player.x - self.originX
+        self.previousZ = player.z - self.originZ
+    },
+    /// Props for the fear: until Tomek knows who is there, only steps can be heard and a moving light can be seen. One sign
+    /// on each floor.
+    function showSignsOfLife(player) {
+        let onSiteX = player.x - self.originX
+        let onSiteZ = player.z - self.originZ
+        if onSiteX < -1 or onSiteX > 31 or onSiteZ < 4 or onSiteZ > 18 { return }
+        if player.y < 0.4 and onSiteX > 14 {
+            self.onlyOnce("p0", () => {
+                self.soundFromFlat(
+                    onSiteX,
+                    onSiteZ,
+                    (start, exit, sound) => {
+                        sound.playBack("kroki_nad", start + 0.2, exit, 1)
+                        sound.playBack("kroki_gora", start + 1.4, exit, 0.8)
+                    },
+                    26
+                )
+                pause(0.9).then(() => {
+                    if Game.scene != self.coloniaScene { return }
+                    Incidents.scatterParticles(player.x +
+                        0.4, 2.7, player.z - 0.8, 8, { momentum: 0.3, gravity: 2, scaling: 0.5 })
+                    subtitle(Texts.unfinishedSite.signsOfLife.stepsOverhead, 5)
+                })
+            })
+        }
+        if player.y > 2.6 and player.y < 3.4 {
+            self.onlyOnce("p1", () => {
+                self.soundFromFlat(
+                    16,
+                    12,
+                    (start, exit, sound) => {
+                        sound.playBack("whisper", start + 0.3, exit, 0.9)
+                        sound.playBack("mebel_gora", start + 1.5, exit, 0.8)
+                    },
+                    30
+                )
+                subtitle(Texts.unfinishedSite.signsOfLife.whisperAndChair, 5)
+            })
+        }
+        if player.y > 5.6 and player.y < 6.4 and onSiteX < 24 {
+            self.onlyOnce("p2", () => {
+                self.hidingMoment = 3.2
+                self.soundFromFlat(
+                    16,
+                    12,
+                    (start, exit, sound) => {
+                        sound.playBack("kroki_nad", start, exit, 1)
+                        sound.playBack("whisper", start + 1.2, exit, 0.8)
+                    },
+                    30
+                )
+                subtitle(Texts.unfinishedSite.signsOfLife.lightInHole, 5)
+            })
+        }
+        if player.y >
+            8.7 {
+            self.onlyOnce("p3", () => subtitle(Texts.unfinishedSite.signsOfLife.threePeopleBehindWall, 6))
+        }
+    },
+    /// Successive wind phases. The first gust blows in the face, and the next ones change sides by a fixed list.
+    function changeSiteWindPhase(wind, player, longerOnThird) {
+        if wind.situation == 0 and wind.time < 0 {
+            wind.situation = 1
+            wind.time = 1.25
+            wind.gustCount += 1
+            wind.direction =
+                wind.gustCount == 1
+                    ? player.yaw + PI
+                    : [
+                        player.yaw + PI,
+                        player.yaw + PI / 2,
+                        player.yaw - PI / 2,
+                        player.yaw + PI + 0.5,
+                        player.yaw - PI / 2 + 0.3
+                    ][wind.gustCount % 5]
+            let windSource = [
+                player.x - Math.sin(wind.direction) * 7,
+                player.y + 1.5,
+                player.z + Math.cos(wind.direction) * 7
+            ]
+            Incidents.dz(
+                ..windSource,
+                (start, exit, sound) => {
+                    sound.playBack("wind_whistle", start, exit, 1.1, {
+                        length: 3.4,
+                        fadeInTime: 0.9,
+                        decaying: 1,
+                    })
+                    sound.playBack("foil_wind", start +
+                        0.3, exit, 0.8, { length: 2.6, fadeInTime: 0.4, decaying: 0.8 })
+                },
+                30
+            )
+            if wind.gustCount < 4 {
+                subtitle(
+                    wind.gustCount == 1
+                        ? Texts.unfinishedSite.windGust.firstGust
+                        : (
+                            wind.gustCount == 2
+                                ? Texts.unfinishedSite.windGust.secondGust
+                                : Texts.unfinishedSite.windGust.thirdGust
+                        ) +
+                            self.windFrom(wind.direction, player.yaw) +
+                            (
+                                wind.gustCount == 2
+                                    ? Texts.unfinishedSite.windGust.backToWind
+                                    : Texts.unfinishedSite.windGust.turnAway
+                            ),
+                    3.4
+                )
+            }
+        } else if wind.situation == 1 and wind.time < 0 {
+            wind.situation = 2
+            wind.time = 2.5
+        } else if wind.situation == 2 and wind.time < 0 {
+            wind.situation = 0
+            wind.time = Sound.randomly(6, 9) + longerOnThird
+        }
+    },
+    /// The wind has three phases: calm (0), warning (1) and gust (2). The flame survives a gust when Tomek stands with his back
+    /// to it; after it goes out the wick keeps glowing for another six seconds.
+    function blowAndGuardFlame(dt) {
+        let wind = self.wind
+        let flame = self.flame
+        let player = Game.player
+        wind.time -= dt
+        let longerOnThird = player.y > 7.6 ? 1 : 0
+        self.changeSiteWindPhase(wind, player, longerOnThird)
+        let dx = Math.sin(wind.direction)
+        let dz = -Math.cos(wind.direction)
+        carrySnowWithWind(dt, wind, player, dx, dz)
+        if not flame { return }
+        let backToWind = Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz > 0.32
+        let running = Arms.speed > 3.3
+        let gentler = self.attempts > 1 ? 0.5 : 1
+
+        if flame.power > 0 {
+            flame.power +=
+                dt *
+                (wind.situation == 2 ? backToWind ? 0.05 : -0.52 * gentler : running ? -0.16 * gentler : 0.09)
+            if running {
+                self.onlyOnce("running", () => subtitle(Texts.unfinishedSite.windGust.noRunning, 4))
+            }
+            flame.power = Math.min(1, flame.power)
+            if flame.power <= 0 {
+                flame.power = 0
+                flame.emberTime = 6
+                flame.shieldingTime = 0
+                if Sound.on { play("candle", 0.5, { moment: Sound.timeNow, tempo: 0.7 }) }
+                subtitle(Texts.unfinishedSite.windGust.outButGlowing, 4)
+            }
+        } else {
+            flame.emberTime -= dt
+            flame.shieldingTime =
+                Arms.speed < 0.3 and (wind.situation != 2 or backToWind) ? flame.shieldingTime + dt : 0
+            if Math.random() < dt * 5 {
+                let wickPoint = self.pointBeforeTomek(0.44, 0.09, 0.98)
+                Incidents.releaseSmoke(..wickPoint, {
+                    sizing: 0.03,
+                    increment: 0.14,
+                    brightness: 0.12,
+                    lifetime: 1,
+                    motion: [dx * 0.2, 0.3, dz * 0.2],
+                })
+            }
+            if flame.shieldingTime > 1.4 {
+                flame.power = 0.45
+                if Sound.on { play("candle", 0.5, { moment: Sound.timeNow }) }
+                subtitle(Texts.unfinishedSite.windGust.caughtFromEmber, 3.5)
+            } else if flame.emberTime < 0 {
+                self.flame = null
+                self.attempts += 1
+                refreshSheet()
+                subtitle(
+                    self.attempts > 1
+                        ? Texts.unfinishedSite.windGust.wentOutAgain
+                        : Texts.unfinishedSite.windGust.wentOutForGood,
+                    5
+                )
+            }
+        }
+    },
+    /// Wind direction relative to where Tomek is looking, in words for the caption.
+    function windFrom(windAngle, gazeAngle) {
+        let difference = ((windAngle + PI - gazeAngle + PI * 5) % FULL_TURN) - PI
+        return (
+            Math.abs(difference) < 0.8
+                ? Texts.unfinishedSite.windFrom.fromFront
+                : Math.abs(difference) > 2.3
+                    ? Texts.unfinishedSite.windFrom.fromBehindBack
+                    : difference > 0
+                        ? Texts.unfinishedSite.windFrom.fromRight
+                        : Texts.unfinishedSite.windFrom.fromLeft
+        )
+    },
+    /// Sends a character along a path (in skeleton metres); the promise resolves when they arrive. They walk also while someone is speaking.
+    function guideCharacter(character, route, speed = 1.15) {
+        return new Promise((readyOnes) => {
+            self.motion = {
+                character,
+                route: route.map((point) => self.onMap(..point)),
+                speed,
+                readyOnes,
+                toStep: 0,
+            }
+        })
+    },
+    /// Every frame: the next step of a character sent by `guideCharacter`.
+    function guideCharacterOnSite(dt) {
+        let motion = self.motion
+        if motion {
+            let [x, z] = motion.route[0]
+            motion.toStep -= dt
+            if motion.toStep < 0 {
+                motion.toStep = 0.52
+                Incidents.dz(
+                    motion.character.x,
+                    motion.character.y + 0.1,
+                    motion.character.z,
+                    (start, exit, sound) => sound.playBack("step_concrete", start, exit, 0.8, {
+                        tempo: 0.84,
+                    }),
+                    16
+                )
+            }
+            if stride(motion.character, x, z, motion.speed, dt) {
+                motion.route.shift()
+                if not motion.route.length {
+                    motion.character.pose = "standing"
+                    self.motion = null
+                    motion.readyOnes()
+                }
+            }
+        }
+    },
+    /// Before anyone rings, dad walks around the flat with the jar and checks that nobody is coming; then the candle stands on
+    /// the table.
+    function mrSikoraRound(dt, player, areResidents, onTable) {
+        if areResidents and not State.flags.buildStage and not self.isVisitOn {
+            let person = self.dad
+            let roundMoment = Game.time % 30
+            let dadGoal =
+                player.y > 7 or roundMoment < 13
+                    ? [16.8, 13.7]
+                    : roundMoment < 19
+                        ? [20.6, 13.4]
+                        : roundMoment < 24
+                            ? [14.6, 14.6]
+                            : [16.8, 13.7]
+            if stride(person, ..self.onMap(..dadGoal), 0.85, dt) {
+                person.pose = "standing"
+                person.home = dadGoal[0] == 14.6 ? 0 : PI
+            }
+            let isWalking = player.y <= 7 and roundMoment >= 13 and roundMoment < 27
+            person.armPair = isWalking ? [[0.05, -0.12], [-0.7, -1.1]] : none
+            let jarSpot =
+                isWalking
+                    ? [person.x + Math.sin(person.yaw) * 0.34, 10.08, person.z + Math.cos(person.yaw) * 0.34]
+                    : onTable
+            let smoothing = Math.min(1, dt * 5)
+            self.jar.x += (jarSpot[0] - self.jar.x) * smoothing
+            self.jar.y += (jarSpot[1] - self.jar.y) * smoothing
+            self.jar.z += (jarSpot[2] - self.jar.z) * smoothing
+        } else if not self.isVisitOn {
+            Object.assign(self.jar, { x: onTable[0], y: onTable[1], z: onTable[2] })
+            if areResidents and not self.motion {
+                self.dad.armPair = none
+                self.dad.pose = "standing"
+                Object.assign(self.dad, ((point) => ({ x: point[0], z: point[1] }))(self.onMap(16.8, 13.7)))
+                self.dad.home = PI
+            }
+        }
+    },
+    /// Every frame: the gate, walking characters, the light in flat 27, chalk and wind.
+    function step(dt) {
+        if self.lastState != State or self.playthroughNo != Game.playthroughNo { self.resetToZero() }
+        // new game or exit to the menu mid-sentence
+        if self.flame and Game.time - self.lastMoment > 1 { self.flame = null }
+        self.lastMoment = Game.time
+        let player = Game.player
+        let areResidents = self.areResidents()
+        self.setGate()
+        self.guideCharacterOnSite(dt)
+        self.hidingMoment = Math.max(0, self.hidingMoment - dt)
+        let goalBrightness =
+            not areResidents
+                ? 0
+                : self.isVisitOn
+                    ? self.targetCandle
+                    : State.flags.buildStage
+                        ? 0
+                        : self.hidingMoment > 0
+                            ? 0.06
+                            : 1
+        self.candleBrightness += (goalBrightness - self.candleBrightness) * Math.min(1, dt * 7)
+        if distance(player.x - 262, player.z - 22) > 60 { return }
+        let onTable = self.onTable
+        self.mrSikoraRound(dt, player, areResidents, onTable)
+        if Game.lock or Game.menu { return }
+        self.watchChalkWalls(player)
+        if areResidents and not State.flags.buildStage { self.showSignsOfLife(player) }
+        if self.flame {
+            self.blowAndGuardFlame(dt)
+        } else if self.wind.situation { self.wind.situation = 0 }
+    },
+})
+
+/// Tomek adds to the drawing on the plank a Christmas tree (0), a dog (1) or a window onto the sea (2).
+task addChalkOnPlank(setCamera, choice) {
+    setCamera(19.7, 13.6, PI, -0.06, 10.05, 1.0)
+    for i in 0..4 {
+        if Sound.on { play("chalk", 0.7, { moment: Sound.timeNow }) }
+        wait 0.55
+    }
+    State.flags.drawingAtSikoras = choice + 1
+    wait 0.7
+}
+
+/// Each drawing has its own three comments.
+task commentOnTomekDrawing(watchmanFirstName, mumFirstName, dadFirstName, olaFirstName, choice) {
+    wait for dialog(
+        ..[
+            [
+                [olaFirstName, Texts.unfinishedSite.carryInFire.olaOnTree],
+                [dadFirstName, Texts.unfinishedSite.carryInFire.dadOnTree],
+                [watchmanFirstName, Texts.unfinishedSite.carryInFire.watchmanOnTree]
+            ],
+            [
+                [olaFirstName, Texts.unfinishedSite.carryInFire.olaOnDog],
+                Texts.unfinishedSite.carryInFire.tomekOnDog,
+                [watchmanFirstName, Texts.unfinishedSite.carryInFire.watchmanOnDog]
+            ],
+            [
+                [mumFirstName, Texts.unfinishedSite.carryInFire.mumOnWindow],
+                Texts.unfinishedSite.carryInFire.tomekOnWindow,
+                [dadFirstName, Texts.unfinishedSite.carryInFire.dadOnWindow]
+            ]
+        ][choice]
+    )
+}
+
+// =================== TALKS ===================
+Object.assign(Construction, {
+    /// Talk with the watchman downstairs; depends on whether Tomek has already been at 27 and whether he is carrying fire.
+    function talkToWatchman() {
+        if State.flags.siteCompleted {
+            return (
+                self.talksAfterVisit =
+                    self.talksAfterVisit or inTurn(Talks.unfinishedSite.talkWithWatchman.afterVisitAt27)
+            )()
+        }
+        if State.flags.buildStage == 1 {
+            return (
+                self.flame
+                    ? actOut(Talks.unfinishedSite.talkWithWatchman.guardsCarriedFire, {
+                        flameBurns: self.flame.power > 0,
+                    })
+                    : self.lightAtWatchman()
+            )
+        }
+        if State.stage >= 4 { return actOut(Talks.unfinishedSite.talkWithWatchman.closesSite) }
+        return (
+            self.talksBeforeVisit =
+                self.talksBeforeVisit or inTurn(Talks.unfinishedSite.talkWithWatchman.pretendsNotLit)
+        )()
+    },
+    /// The watchman lights a candle from the brazier; from now on Tomek carries the flame.
+    task lightAtWatchman() {
+        let watchmanFirstName = Texts.unfinishedSite.lightAtWatchman.siteWatchman
+        Game.lock += 1
+        try {
+            if not self.attempts {
+                wait for actOut(Talks.unfinishedSite.lightAtWatchman.requestForFire)
+            } else {
+                wait for say(
+                    watchmanFirstName,
+                    Texts.unfinishedSite.lightAtWatchman.watchmanComfort[Math.min(2, self.attempts - 1)]
+                )
+            }
+            Incidents.dz(
+                266,
+                1,
+                31,
+                (start, exit, sound) => {
+                    sound.playBack("fire", start, exit, 0.8, { length: 1.2, fadeInTime: 0.1, decaying: 0.5 })
+                    sound.playBack("candle", start + 0.6, exit, 0.9)
+                },
+                12
+            )
+            wait 1
+            if not self.attempts { wait for actOut(Talks.unfinishedSite.lightAtWatchman.teachesCarryingFire) }
+            self.flame = { power: 1, emberTime: 0, shieldingTime: 0 }
+            Object.assign(self.wind, { situation: 0, time: 3.5 })
+            if not self.attempts { self.wind.gustCount = 0 }
+            Director.changePhase("breath", 60)
+            wait for actOut(Talks.unfinishedSite.lightAtWatchman.tomekSetsOff)
+        } finally {
+            Game.lock -= 1
+        }
+    },
+    /// The chalk bell by number 27: the first visit to the Sikoras, after which their last match goes out.
+    task ringFlat27() {
+        if self.isBellRinging { return }
+        self.isBellRinging = 1
+        try {
+            if not self.areResidents() {
+                wait for actOut(Talks.unfinishedSite.ringFlat27.nobodyThere)
+                return
+            }
+            if State.flags.buildStage == 1 {
+                if self.flame { return wait for self.carryInFire() }
+                wait for actOut(Talks.unfinishedSite.ringFlat27.waitingForFire)
+                return
+            }
+            Game.lock += 1
+            try {
+                self.isVisitOn = 1
+                self.targetCandle = 1
+                let [x, z] = self.onMap(10.3, 13.25)
+                let setCamera = (yaw = PI / 2 - 0.05, pitch = -0.12, fov = 1) => {
+                    Game.camera = { x, y: 10.3, z, yaw, pitch, fov, handheld: 1 }
+                }
+                setCamera()
+                let wallPassCount = State.flags.wallPassCount or 0
+                let dad = self.dad
+                if distance(dad.x - self.onMap(16.8, 0)[0], 0) > 0.3 {
+                    wait for self.guideCharacter(dad, [[16.8, 13.7]], 1.6)
+                }
+                dad.home = -PI / 2
+                Game.player.x = self.onMap(11.5, 0)[0]
+                Game.player.z = z
+                let mum = self.mum
+                let mumTurn = mum.yaw
+                mum.yaw = (
+                    mum.home =
+                        mumTurn - 0.55 // turns towards the door
+                )
+                wait for actOut(Talks.unfinishedSite.ringFlat27.firstVisit, {
+                    passedSeveralTimes: wallPassCount > 1,
+                    timesInWords: Texts.unfinishedSite.ringFlat27.passCountFromTwo[Math.min(5, wallPassCount) - 2],
+                    passedOnce: not not wallPassCount,
+                })
+                self.soundFromFlat(12, 16, (start, exit, sound) => {
+                    sound.playBack("wind_whistle", start, exit, 1.2, {
+                        length: 2.2,
+                        fadeInTime: 0.4,
+                        decaying: 0.8,
+                    })
+                    sound.playBack("foil_wind", start +
+                        0.2, exit, 0.8, { length: 1.8, fadeInTime: 0.3, decaying: 0.6 })
+                    sound.playBack("candle", start + 1, exit, 0.8, { tempo: 0.7 })
+                })
+                wait 1
+                self.targetCandle = 0
+                wait for actOut(Talks.unfinishedSite.ringFlat27.lastMatchDies)
+            } finally {
+                Game.camera = null
+                self.isVisitOn = 0
+                Game.lock -= 1
+                self.mum.yaw = (self.mum.home = 0)
+                Object.assign(Game.player, { x: self.onMap(10.6, 0)[0], z: self.originZ + 13.25 })
+            }
+        } finally {
+            self.isBellRinging = 0
+        }
+    },
+    /// The scolded watchman backs out behind the chalk door to come in properly.
+    task moveWatchmanBehindDoor(watchman) {
+        watchman.home = PI / 2 + 0.3
+        wait for actOut(Talks.unfinishedSite.carryInFire.watchmanWalksThroughWall)
+        wait for self.guideCharacter(watchman, [[10.9, 14.7], [10.7, 13.3]], 1.3)
+    },
+    /// After the visit: the Sikoras vanish, the bulb stays and Tomek by the door.
+    task endSikoraVisit() {
+        State.flags.buildStage = 3
+        State.flags.siteCompleted = 1
+        self.isVisitOn = 0
+        self.watchmanUpstairs = 0
+        self.targetCandle = 0
+        self.bulb = 1
+        let point = self.onMap(13.4, 13.25)
+        Object.assign(Game.player, { x: point[0], y: 9, z: point[1], yaw: PI / 2 + 0.1, pitch: -0.12 })
+        wait for actOut(Talks.unfinishedSite.carryInFire.afterSikorasLeft)
+        Director.changePhase("breath", 60)
+        wait for actOut(Talks.unfinishedSite.carryInFire.lightStays)
+    },
+    /// The candle stands on the table again, Tomek sits down, and the hosts turn towards him.
+    task seatTomekAtTable(setCamera) {
+        self.flame = null
+        self.targetCandle = 1
+        Object.assign(self.jar, { x: self.onTable[0], y: self.onTable[1], z: self.onTable[2] })
+        self.dad.home = (self.dad.yaw = PI)
+        self.mum.yaw = (self.mum.home = 0)
+        setCamera(14.55, 12.35, PI / 2 + 0.06, -0.17, 10.05)
+        let [tomekX, tomekZ] = self.onMap(14.7, 12.35)
+        Game.player.x = tomekX
+        Game.player.z = tomekZ
+        if Sound.on { play("candle", 0.6, { moment: Sound.timeNow }) }
+        wait for actOut(Talks.unfinishedSite.carryInFire.atTable)
+    },
+    /// Heavy steps are heard, the light dims, and the watchman comes in through the chalk wall.
+    task bringWatchmanToThird(watchman, setCamera) {
+        self.soundFromFlat(
+            8,
+            9,
+            (start, exit, sound) => {
+                for i in 0..6 {
+                    sound.playBack("step_concrete", start + i * 0.75, exit, 0.7 + i * 0.1, { tempo: 0.8 })
+                }
+                sound.playBack("kaszel_m", start + 4.8, exit, 0.9)
+            },
+            30
+        )
+        wait for actOut(Talks.unfinishedSite.carryInFire.someoneComing)
+        self.targetCandle = 0.3
+        wait for actOut(Talks.unfinishedSite.carryInFire.watchmanSteps)
+        self.watchmanUpstairs = 1
+        let [watchmanX, watchmanZ] = self.onMap(8, 13)
+        Object.assign(watchman, { x: watchmanX, z: watchmanZ, yaw: PI / 2, home: PI / 2 })
+        setCamera(16.6, 12.9, -PI / 2 + 0.02, -0.1, 10.25, 1.0)
+        self.targetCandle = 0.75
+        wait for self.guideCharacter(watchman, [[10.8, 14.7], [13.1, 14.75]])
+    },
+    /// The watchman shares the opłatek and hangs the bulb, and Ola "turns it on" with a drawn switch.
+    task hangAndTestBulb(watchman, setCamera) {
+        self.targetCandle = 1
+        watchman.home = PI / 2
+        wait for actOut(Talks.unfinishedSite.carryInFire.sharingOplatek)
+        self.bulbHangs = 1
+        Incidents.dz(
+            self.onTable[0],
+            11,
+            self.onTable[2],
+            (start, exit, sound) => {
+                sound.playBack("stuk_metal", start, exit, 0.4, { tempo: 1.5 })
+                sound.playBack("stair_switch", start + 0.7, exit, 0.8)
+                sound.playBack("prad_wraca", start + 0.75, exit, 0.5)
+            },
+            14
+        )
+        wait 0.75
+        self.bulb = 1
+        setCamera(14.4, 14.6, PI / 2 - 0.55, 0.12, 10.0, 1.15)
+        wait for actOut(Talks.unfinishedSite.carryInFire.bulbLightsUp)
+        self.targetCandle = 0.45
+        setCamera(17.3, 15.2, 0.33, -0.02, 10.1, 1.05)
+        wait for actOut(Talks.unfinishedSite.carryInFire.olaFlicksSwitch)
+        let flick = task (brightness) => {
+            play("click", 0.6, { moment: Sound.timeNow })
+            wait 0.12
+            self.bulb = brightness
+            wait 0.8
+        }
+        if Sound.on {
+            wait for flick(0)
+        } else {
+            self.bulb = 0
+            wait 0.8
+        }
+        wait for actOut(Talks.unfinishedSite.carryInFire.switchWorks)
+        if Sound.on {
+            wait for flick(1)
+        } else {
+            self.bulb = 1
+        }
+        wait for actOut(Talks.unfinishedSite.carryInFire.worksBothWays)
+    },
+    /// Ending: Tomek brings in the fire, the watchman comes, the bulb lights up in flat 27 and Tomek draws in what is
+    /// missing.
+    task carryInFire() {
+        if self.isFinaleOn { return }
+        self.isFinaleOn = 1
+        Game.lock += 1
+        let stateAtStart = State
+        let scene = self.coloniaScene
+        let isSameGameRunning = () => State == stateAtStart and Game.scene == scene
+        let watchman = self.watchmanOnFloor
+        let watchmanFirstName = Texts.unfinishedSite.carryInFire.siteWatchman
+        let mumFirstName = Texts.unfinishedSite.carryInFire.mrsSikora
+        let dadFirstName = Texts.unfinishedSite.carryInFire.mrSikora
+        let olaFirstName = Texts.unfinishedSite.carryInFire.olaSikora
+        let carriedFlame = self.flame
+        let setCamera = (x, z, yaw, pitch = -0.1, y = 10.12, fov = 1.05) => {
+            let point = self.onMap(x, z)
+            Game.camera = { x: point[0], y, z: point[1], yaw, pitch, fov, handheld: 1 }
+        }
+        try {
+            Director.changePhase("breath", 120)
+            self.isVisitOn = 1
+            self.targetCandle = 0
+            setCamera(10.5, 13.25, PI / 2 - 0.05, -0.12, 10.3)
+            wait for actOut(Talks.unfinishedSite.carryInFire.entryWithFire)
+            wait for fadeOut(1, 0.45)
+            if not isSameGameRunning() { return }
+            wait for self.seatTomekAtTable(setCamera)
+            wait for self.bringWatchmanToThird(watchman, setCamera)
+            if not isSameGameRunning() { return }
+            wait for self.moveWatchmanBehindDoor(watchman)
+            if not isSameGameRunning() { return }
+            watchman.home = PI / 2
+            wait 0.4
+            Incidents.dz(
+                watchman.x,
+                10.2,
+                watchman.z,
+                (start, exit, sound) => {
+                    for i in 0..3 { sound.playBack("puk_drewno", start + i * 0.38, exit, 0.7) }
+                },
+                14
+            )
+            wait for actOut(Talks.unfinishedSite.carryInFire.watchmanRings)
+            wait for self.guideCharacter(watchman, [[13.6, 13.25]])
+            if not isSameGameRunning() { return }
+            wait for self.hangAndTestBulb(watchman, setCamera)
+            let choice = wait for ask(Talks.unfinishedSite.carryInFire.whatToAddToDrawing)
+            if not isSameGameRunning() { return }
+            wait for addChalkOnPlank(setCamera, choice)
+            wait for commentOnTomekDrawing(
+                watchmanFirstName,
+                mumFirstName,
+                dadFirstName,
+                olaFirstName,
+                choice
+            )
+            setCamera(20.8, 15.2, -1.05, -0.16, 10.35, 1.15)
+            self.dad.home = -PI / 2
+            wait for actOut(Talks.unfinishedSite.carryInFire.farewell)
+            wait for fadeOut(1, 0.7)
+            if not isSameGameRunning() { return }
+            wait for self.endSikoraVisit()
+        } finally {
+            Game.camera = null
+            self.isVisitOn = 0
+            self.watchmanUpstairs = 0
+            self.isFinaleOn = 0
+            self.motion = null
+            Game.lock -= 1
+            if not State.flags.siteCompleted {
+                self.bulb = 0
+                self.bulbHangs = 0
+                if State == stateAtStart and carriedFlame and carriedFlame.power > 0 and not self.flame {
+                    self.flame = carriedFlame
+                }
+            }
+            if Game.brightness < 0.1 and Game.scene == scene { fadeOut(0, 0.4) }
+        }
+    },
+})
+
+// =================== SOUNDS ===================
+{
+    /// Sounds from upstairs are heard only until the first ring: after that it is known who lives there.
+    let quiet = () => (
+        Construction.areResidents() and
+        not State.flags.buildStage and
+        not Construction.isVisitOn and
+        not Game.lock
+    )
+    let aboveMe = () => quiet() and Game.player.y < 8
+    let isInSkeleton = (player) => player.x > 246 and player.x < 278 and player.z > 7 and player.z < 26
+    SOURCES.railStation.push(
+        {
+            key: "bd_kroki",
+            position: [262, 10, 21],
+            range: 30,
+            volume: 0.8,
+            reverbStrength: 1.4,
+            condition: aboveMe,
+            what: [9, 20],
+            noises: [
+                ["kroki_nad", 0.8],
+                ["step_concrete", 0.6, { timesCount: [3, 5], from: [0.5, 0.7], tempo: [0.85, 1] }],
+                ["whisper", 0.5],
+                ["kaszel_m", 0.3, { tempo: [1.05, 1.15] }]
+            ],
+        },
+        {
+            key: "bd_glosy",
+            position: [262.4, 10, 20.4],
+            range: 13,
+            volume: 0.5,
+            condition: () => quiet() and Game.player.y > 5,
+            what: [5, 12],
+            noises: [
+                (start, source, sound) => sound.isChattering(start, source.exit, 214, 6, 0.5),
+                (start, source, sound) => sound.isChattering(start, source.exit, 112, 4, 0.5),
+                (start, source, sound) => sound.isChattering(start, source.exit, 330, 5, 0.5),
+                ["ubranie", 0.4]
+            ],
+        },
+        {
+            key: "bd_wiatr",
+            livePosition: (player) => [player.x, player.y + 1.6, player.z - 1],
+            range: 6,
+            volume: 0.5,
+            reverbStrength: 1.2,
+            condition: () => isInSkeleton(Game.player),
+            // the wind plays on the rods
+            loops: [["wind_panel", 0.55]],
+            what: [11, 26],
+            noises: [
+                ["dzwigary", 0.5],
+                ["wind_gap", 0.5, { length: [2, 3.4], fadeInTime: 0.6, decaying: 1 }],
+                ["stuk_metal", 0.3, { tempo: [0.6, 0.8] }]
+            ],
+        },
+        { key: "bd_koks", position: [266, 0.9, 31], range: 7, volume: 0.6, loops: [["fire", 0.5]] },
+        {
+            key: "bd_zarowka",
+            position: [262.5, 11.1, 20.4],
+            range: 4,
+            volume: 0.16,
+            mainsPowered: 1,
+            condition: () => Construction.bulb > 0.5,
+            loops: [["bulb", 1]],
+        },
+        {
+            key: "bd_plyta",
+            position: [283, 13, 26],
+            range: 34,
+            volume: 0.7,
+            reverbStrength: 1.3,
+            onlyFromAfar: 1,
+            what: [16, 38],
+            noises: [["linka_maszt", 0.7], ["skrzyp_metal", 0.7, { tempo: [0.45, 0.6] }]],
+        }
+    )
+}

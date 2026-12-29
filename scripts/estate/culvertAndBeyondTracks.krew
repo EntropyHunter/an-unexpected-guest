@@ -1,0 +1,372 @@
+// Two scenes: „tunel”, that is, the culvert under the tracks (what happens in it is described by estate/underpass.krew),
+// and „zatorze” beyond the tracks: the sledding hill, the frozen clay pit, the unfinished building site, familoki and allotments.
+// The shape of the terrain, the hill and the models are described by the other files about Zatorze.
+
+/// Daylight in both mouths and a weak bulb in the middle.
+function lightCulvert(scene, geometry, halfSpan, height, length) {
+    let mouthLamps = [
+        scene.addFlickeringLamp(0, 1.1, 0.7, [0.62, 0.74, 1.05], 9, 2.3, () => Tunnel.mouthLight[0]),
+        scene.addFlickeringLamp(0, 1.1, length - 0.7, [0.7, 0.8, 1.08], 10, 2.5, () => Tunnel.mouthLight[1])
+    ]
+    let middleLamp = scene.addFlickeringLamp(0, 1.72, 8.46, [1.15, 0.82, 0.46], 6, 2.6, () => Tunnel.lamp)
+    for [z, radius, color, lampIndex] in [
+        [0.1, 2.6, [0.16, 0.2, 0.3], mouthLamps[0]],
+        [length - 0.1, 2.8, [0.18, 0.22, 0.32], mouthLamps[1]],
+        [8.46, 1.5, [0.5, 0.34, 0.16], middleLamp]
+    ] {
+        scene.halo(0, z > 8 and z < 9 ? 1.78 : 1.05, z, radius, color, () => State.stage < 5, 1)
+        scene.halos[scene.halos.length - 1].lampIndex = lampIndex
+    }
+}
+
+// ---------- the culvert under the tracks ----------
+/// A concrete pipe seventeen metres long, with ribs every two and a half metres.
+scene("tunnel", (scene, geometry) => {
+    let halfSpan = 1.05
+    let height = 2.0
+    let length = 17
+    geometry.fineness = 0.8
+    scene.ambientStrength = 0.5
+    scene.core = [0.7, 1.2]
+    scene.tint = [0.98, 1.02, 1.12]
+    scene.beams = 0
+    // Both mouths and the lamp in the middle have a life of their own, ruled by estate/underpass.krew.
+    lightCulvert(scene, geometry, halfSpan, height, length)
+
+    scene.spot("estate", () => Actions.fromTunnel(0), { range: 1.8, nearPlayer: 1 })
+    scene.spot("beyondTracks", () => Actions.fromTunnel(1), { range: 1.8, nearPlayer: 1 })
+    shadowUnderThing(scene)
+    scene.shadow.options.cane = 0
+})
+
+// ---------- Zatorze ----------
+/// Snow on the hillocks and flat snow all around, so that the end of the world can't be seen.
+function layZatorzeGround(geometry) {
+    layTerrain(geometry, terrainHeight, -60, -0.4, 60, 128, 1.7, "snow")
+}
+
+/// The eighth child, whom nobody counted; dread/fearsNotebook.krew knows when it shows up.
+function addEighthChild(scene) {
+    let person = (scene.eighthOne = new Person("eighth", 0, -50, 0, 0, { look: false }))
+    person.ghost = 1
+    person.visible = 0
+    person.transparency = 0
+    person.condition = () => person.visible > 0
+    scene.characters.push(person)
+}
+
+/// The man with the ice hole, his stool and bucket.
+function seatIceHoleMan(scene, place, day, x, z, y) {
+    scene.addCharacter("angler", x + 4.1, y, z - 2.1, PI, {
+        name: "Pan z przeręblem",
+        pose: "sits",
+        condition: day,
+        look: true,
+        action: inTurn(Talks.beyondTracks.peopleBeyondTracks.iceHoleMan),
+    })
+}
+
+/// The floor is the terrain, ice on the pond, and higher up whatever someone has put there.
+function giveZatorzeFloor(scene) {
+    let previousFloorY = Scene.prototype.floorY
+    scene.floorY = function (x, z, y) {
+        if x < -60 or x > 60 or z < -1 or z > 128 { return null }
+        let floorPanel = previousFloorY.call(self, x, z, y)
+        let fromPondCenter = distance((x - POND.x) / POND.rx, (z - POND.z) / POND.rz)
+        let height = terrainHeight(x, z)
+        let surface = "snow"
+        if fromPondCenter < 1.2 and height < POND.y {
+            height = POND.y
+            surface = "ice"
+        } else if Math.abs(x) < 1.3 and z < 21 { surface = "packed" }
+        if height > y + 0.9 { return floorPanel and floorPanel.y > height - 0.02 ? floorPanel : null }
+        return floorPanel and floorPanel.y > height - 0.02 ? floorPanel : { y: height, surface: surface }
+    }
+}
+
+/// Mrs Wanda's summerhouse: light in the window and smoke from the chimney.
+function buildMrsWandasShed(scene) {
+    scene.addLamp(17.4, 1.5, 116.2, [1.1, 0.74, 0.36], 7, 2.2, { withShadows: 0 })
+    scene.halo(17.4, 1.4, 117.2, 2, [0.42, 0.26, 0.1], () => 1, 1)
+    scene.propItem(
+        () => {},
+        {
+            x: 17.8,
+            y: 4.1,
+            z: 120,
+            large: 1,
+            refresh: (chimney) => {
+                chimney.countdown = (chimney.countdown or 0) - Game.dt
+                if chimney.countdown < 0 {
+                    chimney.countdown = 0.7
+                    Incidents.releaseSmoke(17.8, 4.1, 120, {
+                        sizing: 0.3,
+                        increment: 1.6,
+                        brightness: 0.07,
+                        lifetime: 4.5,
+                        motion: [0.4, 0.75, 0.1],
+                        color: [0.75, 0.73, 0.75],
+                    })
+                }
+            },
+        }
+    )
+}
+
+/// The ice on the pond: two rings of triangles with an ice texture computed from position.
+function freezePond(geometry, x, z, radiusX, radiusZ, y) {
+    let pieceTotal = 26
+    let onShore = (i) => [
+        x + Math.cos((i / pieceTotal) * FULL_TURN) * radiusX * 1.12,
+        y,
+        z + Math.sin((i / pieceTotal) * FULL_TURN) * radiusZ * 1.12
+    ]
+    for i in 0..pieceTotal {
+        let shoreFrom = onShore(i)
+        let shoreTo = onShore(i + 1)
+        let halfway = (point) => [x + (point[0] - x) * 0.5, y, z + (point[2] - z) * 0.5]
+        let centerFrom = halfway(shoreFrom)
+        let centerTo = halfway(shoreTo)
+        let pondCenter = [x, y, z]
+        let addIceSheet = (first, second, third, fourth) => {
+            let textureNo = TEXTURE_INDEX.iceG
+            let meshData = geometry.vertices
+            let vertex = (point) => [
+                ..point,
+                point[0] / 6,
+                point[2] / 6,
+                textureNo,
+                0.92,
+                0.97,
+                1.05,
+                0,
+                1,
+                0,
+                0.06
+            ]
+            meshData.push(
+                ..vertex(first),
+                ..vertex(second),
+                ..vertex(third),
+                ..vertex(first),
+                ..vertex(third),
+                ..vertex(fourth)
+            )
+        }
+        addIceSheet(shoreTo, shoreFrom, centerFrom, centerTo)
+        addIceSheet(centerTo, centerFrom, pondCenter, pondCenter)
+    }
+}
+
+/// A chain with a hook that swings under the crane.
+function hangCraneChain(scene) {
+    scene.propItem(model("hangCraneChain"), {
+        x: 44 - Math.sin(0.5) * 7.2,
+        y: 14.9,
+        z: 34 + Math.cos(0.5) * 7.2,
+        large: 1,
+        refresh: (swingingChain, moment) => {
+            swingingChain.rx = Math.sin(moment * 0.72) * 0.045
+            swingingChain.rz = Math.sin(moment * 0.53 + 1) * 0.035
+        },
+    })
+}
+
+/// The scarecrow, the entrances to the tunnel and the summerhouse, and bottle caps to find.
+function addZatorzeExitsAndCaps(scene) {
+    scene.scarecrow = scene.propItem(model("addZatorzeExitsAndCaps"), {
+        x: 9.6,
+        y: 0,
+        z: 97,
+        ry: PI + 0.3,
+    })
+    scene.spot("underpass", () => goToScene("tunnel", "beyondTracks"), { range: 2.5, nearPlayer: 1 })
+    scene.addInteraction(
+        15.5,
+        1.1,
+        117.4,
+        () => (
+            State.flags.visitToWanda
+                ? Texts.beyondTracks.gazebo.mrsWandasShed
+                : Texts.beyondTracks.gazebo.toKnock
+        ),
+        () => Actions.toWanda(),
+        { range: 2 }
+    )
+    addBottleCap(scene, "z1", -20.2, 0, 17.6)
+    addBottleCap(scene, "z2", -24.2, POND.y + 0.37, 45.4)
+    addBottleCap(scene, "z3", 53, 0.12, 25.8)
+    addBottleCap(scene, "z4", 46.6, 0, 69.6)
+    addBottleCap(scene, "z5", -12.4, 0, 120.8)
+}
+
+/// The embankment with two tracks, the overhead line and the culvert mouth.
+function raiseTrackEmbankment(scene) {
+    scene.halo(0, 1, 0, 1.6, [0.02, 0.02, 0.035], () => 1, 1)
+}
+
+/// The ice hole and a fishing rod that sometimes twitches, though nothing bites.
+function cutIceHole(scene, geometry, x, z, y) {
+    scene.propItem(model("cutIceHole"), {
+        x: x + 4.05,
+        y: y,
+        z: z - 2.45,
+        refresh: (fishingRod, moment) => {
+            fishingRod.rx =
+                Math.sin(moment * 0.7) * 0.02 +
+                (Math.sin(moment * 0.19) > 0.985 ? Math.sin(moment * 20) * 0.05 : 0)
+        },
+    })
+}
+
+/// Wooden poles with lamps.
+function placeHillLamps(scene, onTerrain, HILL_LAMPS) {
+    for [x, z, whichSide] in HILL_LAMPS {
+        scene.addLamp(
+            x + whichSide * 0.8,
+            terrainHeight(x, z) + 5.6,
+            z,
+            [1, 0.66, 0.3],
+            13,
+            2.5,
+            {
+                mainsPowered: 1,
+                withShadows: 0,
+            }
+        )
+        scene.halo(x + whichSide * 0.8, terrainHeight(x, z) + 5.75, z, 2.8, [0.5, 0.32, 0.14], () => 1)
+    }
+}
+
+/// Two railwaymen's houses, sheds, coal and smoke from the chimneys.
+function buildFamiloks(scene, geometry, onTerrain, placeOnTerrain, day) {
+    scene.person("ladyWithCoal", {
+        condition: day,
+        action: inTurn(Talks.beyondTracks.peopleBeyondTracks.ladyWithCoal),
+    })
+    for [x, y, z] in [[-48.6, 9.8, 69.4], [-48.6, 9.8, 61.8], [-48.6, 9.8, 105.4]] {
+        scene.propItem(
+            () => {},
+            {
+                x,
+                y,
+                z,
+                large: 1,
+                refresh: (chimney) => {
+                    chimney.countdown = (chimney.countdown or Math.random()) - Game.dt
+                    if chimney.countdown < 0 {
+                        chimney.countdown = 1.1
+                        Incidents.releaseSmoke(x, y, z, {
+                            sizing: 0.5,
+                            increment: 2.4,
+                            brightness: 0.06,
+                            lifetime: 6,
+                            motion: [0.5, 0.7, 0.2],
+                            color: [0.62, 0.6, 0.62],
+                        })
+                    }
+                },
+            }
+        )
+    }
+}
+
+/// A brazier with flame, light and smoke, two benches beside it.
+function placeBrazierUnderHill(scene) {
+    let fireX = -6.4
+    let fireZ = 17.4
+    scene.halo(fireX, 0.9, fireZ, 2.1, [0.62, 0.24, 0.07], () => 1, 1)
+    scene.propItem(model("placeBrazierUnderHill"), {
+        x: fireX,
+        y: 0.74,
+        z: fireZ,
+        refresh: (flame, moment) => {
+            flame.sx = 0.85 + Math.sin(moment * 11) * 0.12
+            flame.hissSy = 0.8 + Math.sin(moment * 7.3) * 0.16 + Math.sin(moment * 17) * 0.08
+            flame.ry = Math.sin(moment * 2.3) * 0.5
+            if Math.random() < 0.02 {
+                Incidents.releaseSmoke(fireX + Sound.randomly(-0.1, 0.1), 1.2, fireZ, {
+                    sizing: 0.14,
+                    increment: 1.1,
+                    brightness: 0.035,
+                    lifetime: 3,
+                    motion: [0.12, 0.55, 0.05],
+                    color: [0.8, 0.7, 0.62],
+                })
+            }
+        },
+    })
+}
+
+/// The crane, the watchman's shed, a cement mixer, bricks, a board and the deadline on the wall.
+function furnishBuildingSite(scene, geometry, onTerrain, placeOnTerrain, day) {
+    hangCraneChain(scene)
+    scene.masonry = [41.3, 1.35, 21.4]
+    scene.person("mrWatchman", {
+        condition: day,
+        action: inTurn(Talks.beyondTracks.peopleBeyondTracks.mrWatchman),
+    })
+}
+
+/// Lamps, cables between them and a floodlight hooked up illegally.
+function lightZatorze(scene, geometry, onTerrain) {
+    let HILL_LAMPS = [[-3.4, 9, 1], [-16.6, 29, 1], [19, 26, -1], [2, 92, 1], [-37.6, 93, -1]]
+    placeHillLamps(scene, onTerrain, HILL_LAMPS)
+    scene.halo(18.1, terrainHeight(18.6, 44) + 4.3, 44, 2.6, [0.5, 0.42, 0.26], () => 1)
+    scene.lamps = HILL_LAMPS.map((lamp) => [lamp[0], lamp[1]])
+}
+
+/// A frozen pond with reeds, a jetty and a man who fishes through an ice hole.
+function makeClayPit(scene, geometry, place, onTerrain, day) {
+    let { x, z, rx: radiusX, rz: radiusZ, y } = POND
+    freezePond(geometry, x, z, radiusX, radiusZ, y)
+    cutIceHole(scene, geometry, x, z, y)
+    seatIceHoleMan(scene, place, day, x, z, y)
+}
+
+/// Zatorze: here only the order of building, each part has its own function above.
+scene("beyondTracks", (scene, geometry) => {
+    geometry.fineness = 2.3
+    setNightOutdoors(scene)
+    scene.rails = [-4.6, -6.1]
+    let place = placer(geometry)
+    let onTerrain = (x, z, rotation, construct, scaling) => geometry.at(
+        x,
+        terrainHeight(x, z),
+        z,
+        rotation or 0,
+        construct,
+        scaling
+    )
+    let placeOnTerrain = (
+        title,
+        x,
+        z,
+        rotation,
+        ..rest
+    ) => place(title, x, terrainHeight(x, z), z, rotation or 0, ..rest)
+    let day = () => State.stage < 4
+    layZatorzeGround(geometry)
+    giveZatorzeFloor(scene)
+    raiseTrackEmbankment(scene, geometry)
+    // Poles with lamps and a floodlight that someone has hooked up illegally.
+    lightZatorze(scene, geometry, onTerrain)
+    // The brazier at the foot of the hill: this is where everyone warms up.
+    placeBrazierUnderHill(scene, onTerrain, placeOnTerrain)
+    scene.spot("flag", null, { y: terrainHeight(5.5, 59.7) + 1.9 })
+    scene.spot("view", null, { y: terrainHeight(4, 63.6) + 1 })
+    makeClayPit(scene, geometry, place, onTerrain, day)
+    furnishBuildingSite(scene, geometry, onTerrain, placeOnTerrain, day)
+    buildFamiloks(scene, geometry, onTerrain, placeOnTerrain, day)
+    buildMrsWandasShed(scene, geometry)
+
+    addZatorzeExitsAndCaps(scene, geometry, placeOnTerrain)
+    shadowUnderThing(scene)
+    scene.shadow.options.cane = 0
+    addEighthChild(scene)
+    scene.farPlane = SceneList.yard.farPlane
+    KidsOnHill.construct(scene)
+})
+
+/// The flame in the brazier.
+texture("plomienZ")

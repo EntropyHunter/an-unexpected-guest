@@ -1,0 +1,489 @@
+// School interior: ground floor with the hall, porter's desk, dentist's office, cloakroom and biology, a gym two
+// storeys high, the stairs and the upper floor with class I a. At the end of the file the “szkola” scene, which calls everything in turn. Furniture,
+// lamps and people's behaviour are handled by the School object in the other school files.
+
+/// Cloakroom walls and the double entrance from the corridor.
+function buildSchoolCloakroom(geometry, ceilingHeight, floorLevel, wallOptions, wainscot) {
+    School.masonry(geometry, "z", 21, -6.2, -0.1, 0, floorLevel, wainscot, wainscot, [], wallOptions)
+    School.masonry(geometry, "z", 27, -6.2, -0.1, 0, floorLevel, wainscot, wainscot, [], wallOptions)
+    School.masonry(
+        geometry,
+        "x",
+        -6.2,
+        21,
+        27,
+        0,
+        floorLevel,
+        wainscot,
+        wainscot,
+        [[22.9, 25.1, 0, 2.5]],
+        wallOptions
+    )
+}
+
+/// Walls and door of the dentist's office.
+function buildDentistOffice(geometry, ceilingHeight, floorLevel, wallOptions, wainscot) {
+    School.masonry(geometry, "z", 12, -6.2, -0.1, 0, floorLevel, wainscot, null, [], wallOptions)
+    School.masonry(
+        geometry,
+        "z",
+        11.99,
+        -6.2,
+        -0.1,
+        0,
+        1.6,
+        null,
+        "kafelki",
+        [],
+        {
+            meters: 1.6,
+            verticalMeters: 1.6,
+            pieceSide: 1,
+        }
+    )
+    School.masonry(geometry, "z", 11.99, -6.2, -0.1, 1.6, floorLevel, null, "sz_limewash", [], wallOptions)
+    School.masonry(
+        geometry,
+        "x",
+        -6.2,
+        9,
+        15,
+        0,
+        floorLevel,
+        wainscot,
+        wainscot,
+        [[10, 10.9, 0, 2.04]],
+        wallOptions
+    )
+}
+
+/// Numbered electric lamps and two ordinary ones in class I a.
+function hangSchoolLamps(scene, geometry, ceilingHeight) {
+    let bulbLight = [1, 0.8, 0.5]
+    let lamps = [
+        [12.5, 2.5, -7.5, 1.9],
+        [18, 2.5, -4.6, 2.2],
+        [25.6, 2.5, -7.5, 1.9],
+        [34.4, 5.7, -4.4, 2.1],
+        [4.5, 5.7, -4.5, 2.7],
+        [29, 5.7, -7.5, 1.8],
+        [21, 5.7, -7.5, 1.8],
+        [12.5, 5.7, -7.5, 1.8]
+    ]
+    lamps.forEach(([x, y, z, power], number) => {
+        scene.addFlickeringLamp(
+            x,
+            y,
+            z,
+            bulbLight,
+            number == 4 ? 9.5 : 7.4,
+            power,
+            (moment) => School.lampPower(number + 1, moment),
+            { townMap: 0 }
+        )
+        School.globeLamp(geometry, scene, x, y > 4 ? 6.25 : ceilingHeight, z, number + 1)
+    })
+    for x in [11.6, 15.6] { School.globeLamp(geometry, scene, x, 6.25, -3.2, 0) }
+}
+
+/// The hall with the door outside, the passage to the corridor and the wall newspaper.
+function buildSchoolHall(scene, geometry, ceilingHeight, floorLevel, wallOptions, wainscot) {
+    School.masonry(geometry, "x", -0.1, 15, 21, 0, floorLevel, null, wainscot, [], wallOptions)
+    scene.spot("toOutside", () => School.goOutside(), { range: 1.7, priority: 1 })
+    School.masonry(
+        geometry,
+        "x",
+        -6.2,
+        15,
+        21,
+        0,
+        floorLevel,
+        wainscot,
+        wainscot,
+        [[15.6, 20.4, 0, 2.62]],
+        wallOptions
+    )
+}
+
+/// A hall two storeys high, with a little window onto the upstairs corridor.
+function buildGym(geometry, floorLevel, wallOptions, wainscot) {
+    let gymWallOptions = { meters: 3.2, verticalMeters: 3.2, pieceSide: 1 }
+    for [y0, y1, picture] in [[0, floorLevel, wainscot], [floorLevel, 6.4, "sz_limewash"]] {
+        School.masonry(geometry, "z", 0, -8.85, -0.1, y0, y1, picture, null, [], gymWallOptions)
+        School.masonry(geometry, "x", -8.85, 0, 9, y0, y1, picture, null, [], gymWallOptions)
+        School.masonry(
+            geometry,
+            "z",
+            9,
+            -8.85,
+            -0.1,
+            y0,
+            y1,
+            wainscot,
+            picture,
+            [y0 ? [-8.1, -7, floorLevel + 1.05, floorLevel + 2] : [-8.1, -7, 0, 2.2]],
+            wallOptions
+        )
+    }
+}
+
+/// Walls of the porter's desk and the little window with a counter on the hall side.
+function buildSchoolPorterDesk(geometry, ceilingHeight, floorLevel, wallOptions, wainscot) {
+    School.masonry(
+        geometry,
+        "z",
+        15,
+        -6.2,
+        -0.1,
+        0,
+        floorLevel,
+        wainscot,
+        wainscot,
+        [[-3.7, -2.3, 1, 2], [-1.75, -0.85, 0, 2.05]],
+        wallOptions
+    )
+}
+
+/// The chairs lie on the desks, as they should; someone has taken one down.
+function arrangeClass3B(scene, geometry, floorLevel) {
+    scene.propItem(model("arrangeClass3B"), {
+        x: 24.4,
+        y: floorLevel,
+        z: -4.1,
+        ry: -PI / 2,
+        condition: () => School.stage() >= 3,
+        refresh: (chair) => {
+            chair.ry = School.stage() >= 6 ? 1.2 : 2.9
+        },
+    })
+}
+
+/// The door of class I a, the doors of neighbouring rooms ajar, ferns and the wall newspaper.
+function furnishUpperCorridor(scene, geometry, floorLevel) {
+    scene.classroomDoor = scene.propItem(model(
+        "furnishUpperCorridor"
+    ), { x: 16.99, y: floorLevel + 0.01, z: -6.2, ry: PI, large: 1 })
+    geometry.solid(16.1, -6.26, 17, -6.14, floorLevel, floorLevel + 2.04)
+    scene.doorObstacles = geometry.obstacles[geometry.obstacles.length - 1]
+}
+
+/// The right leaf of the entrance door and the snow visible behind it.
+function movingEntranceLeaf(scene) {
+    scene.propItem(model(
+        "movingEntranceLeaf"
+    ), { x: 18.02, y: 0.01, z: -0.21, condition: () => School.doorAjarness > 0.02 })
+    scene.propItem(model("movingEntranceLeaf-2"), {
+        x: 19.07,
+        y: 0.01,
+        z: -0.25,
+        ry: PI,
+        condition: () => School.doorAjarness > 0.02,
+        refresh: (wing) => {
+            wing.ry = PI - School.doorAjarness * 1.5
+        },
+    })
+}
+
+/// Returns a function that puts up a wall with a row of three-metre windows, sills and radiators. Its options: the wall
+/// texture and withoutRadiators.
+function prepareSchoolWindows() {
+    return (x0, x1, y, appearance, glassBrightness = 0.3) => {
+        let windowCount = Math.round((x1 - x0) / 3)
+        let openings = []
+        for i in 0..windowCount { openings.push([x0 + i * 3 + 0.35, x0 + i * 3 + 2.65, y + 0.8, y + 2.75]) }
+    }
+}
+
+/// Biology room: desks, charts and a cabinet with jars.
+function buildBiologyRoom(geometry, ceilingHeight, floorLevel, wallOptions, wainscot) {
+    School.masonry(
+        geometry,
+        "x",
+        -6.2,
+        27,
+        33,
+        0,
+        floorLevel,
+        wainscot,
+        wainscot,
+        [[28, 28.9, 0, 2.04]],
+        wallOptions
+    )
+    School.masonry(geometry, "z", 33, -6.2, -0.1, 0, 6.4, wainscot, wainscot, [], wallOptions)
+}
+
+/// Three ropes hang still, the fourth cannot stop swinging.
+function hangGymRopes(scene) {
+    scene.rope = scene.propItem(model("buildRope"), {
+        x: 3.4,
+        y: 5.95,
+        z: -4,
+        refresh: (rope) => {
+            rope.rz = School.ropeAngle or 0
+            rope.rx = (School.ropeAngle or 0) * 0.14
+        },
+    })
+}
+
+/// Corridor and classroom walls upstairs.
+function buildSchoolFloor(geometry, floorLevel, wallOptions, wainscot) {
+    School.masonry(geometry, "x", -8.85, 9, 36, floorLevel, 6.4, wainscot, null, [], wallOptions)
+    School.masonry(
+        geometry,
+        "x",
+        -6.2,
+        9,
+        33,
+        floorLevel,
+        6.4,
+        wainscot,
+        wainscot,
+        [
+            [16.1, 17, floorLevel, floorLevel + 2.04],
+            [19, 19.9, floorLevel, floorLevel + 2.04],
+            [22, 22.9, floorLevel, floorLevel + 2.04]
+        ],
+        wallOptions
+    )
+    for x in [18, 21, 30] {
+        School.masonry(geometry, "z", x, -6.2, -0.1, floorLevel, 6.4, wainscot, wainscot, [], wallOptions)
+    }
+}
+
+/// The key board (one nail empty), a couch and a hand bell on the counter.
+function hangJanitorKeys(scene) {
+    scene.propItem(model("hangJanitorKeys"), {
+        x: 14.72,
+        y: 1,
+        z: -2.2,
+        condition: () => not School.carriesBell,
+    })
+}
+
+/// Bartek, his mum, the janitor with a shovel, and the slipper and bell that follow Tomek's hand.
+function placeSchoolPeople(scene, floorLevel) {
+    let bartek = (
+        scene.bartek = scene.addCharacter("sz_bartek", 15.6, floorLevel, -3.5, -PI / 2, {
+            name: "Bartek",
+            small: 1,
+            pose: "crouches",
+            condition: () => not not School.isBartekVisible,
+            action: () => School.accostBartek(),
+        })
+    )
+    let mum = (
+        scene.mum = scene.person("mamaBartka", {
+            condition: () => not not School.isMumVisible,
+            action: () => School.accostMum(),
+        })
+    )
+    let janitor = scene.person("janitor", { condition: () => not not School.isJanitorVisible, look: false })
+    let shovel = scene.propItem(model("placeSchoolPeople"), {
+        x: 17.15 + Math.sin(PI - 0.4) * 0.3 - Math.cos(PI - 0.4) * 0.3,
+        y: 0,
+        z: -0.75 + Math.cos(PI - 0.4) * 0.3 + Math.sin(PI - 0.4) * 0.3,
+        ry: PI - 0.4,
+        condition: () => not not School.isJanitorVisible,
+    })
+    janitor.grip = { thing: shovel, hands: [null, [0, 1.12, 0]] }
+    for person in [bartek, mum] {
+        letFollow(
+            scene.items.find((spot) => spot.character == person),
+            person,
+            () => person.headHeight() - 0.12
+        )
+    }
+    scene.slipper = scene.propItem(model("placeSchoolPeople-2"), {
+        x: 0,
+        y: floorLevel,
+        z: 0,
+        scaling: 0.86,
+        condition: () => School.stage() == 5 and School.slipperInPlay and School.slipperInPlay.phase != "not",
+    })
+    scene.bellInHand = scene.propItem(model("hangJanitorKeys"), {
+        x: 0,
+        y: 1,
+        z: 0,
+        scaling: 0.8,
+        condition: () => not not School.carriesBell and not Game.camera,
+    })
+}
+
+/// Tracks of a single slipper, always the right one, different at each stage.
+function leaveOneSlipperTracks(scene, floorLevel) {
+    let scatterTracks = (points, condition) => {
+        let rest = 0
+        for let i = 0; i < points.length - 1; i += 1 {
+            let [x0, z0, y] = points[i]
+            let [x1, z1] = points[i + 1]
+            let length = distance(x1 - x0, z1 - z0)
+            let angle = Math.atan2(x1 - x0, z1 - z0)
+            let distances = []
+            let following = rest
+            for ; following < length; following += 0.6 { distances.push(following) }
+            rest = following - length
+            for let startPoint = 0; startPoint < distances.length; startPoint += 4 {
+                let parcel = distances.slice(startPoint, startPoint + 4)
+                let first = parcel[0]
+                scene.propItem(
+                    (tracksMesh) => parcel.forEach(
+                        (trackDistance) => tracksMesh.at(
+                            Math.sin(angle) * (trackDistance - first),
+                            0,
+                            Math.cos(angle) * (trackDistance - first),
+                            angle,
+                            (geometry) => geometry.quad(
+                                [-0.06, 0, -0.13],
+                                [0.06, 0, -0.13],
+                                [0.06, 0, 0.13],
+                                [-0.06, 0, 0.13],
+                                "sz_trace",
+                                {
+                                    pieceSide: 9,
+                                }
+                            )
+                        )
+                    ),
+                    {
+                        x: x0 + Math.sin(angle) * first,
+                        y: (y or 0) + 0.006,
+                        z: z0 + Math.cos(angle) * first,
+                        condition: condition,
+                    }
+                )
+            }
+        }
+    }
+    scatterTracks([[24, -5.6], [24, -7.3], [10, -7.45], [7.6, -6.4]], () => School.stage() == 2)
+    scatterTracks([[8.6, -7.2], [20, -8], [32.8, -7.9], [33.8, -6.3]], () => School.stage() == 3)
+    scatterTracks(
+        [
+            [35.2, -6.3, floorLevel],
+            [34, -7.4, floorLevel],
+            [17.2, -7.5, floorLevel],
+            [16.6, -6.5, floorLevel]
+        ],
+        () => School.stage() == 3
+    )
+}
+
+/// The board, the teacher's desk with the register and an abacus in the only warmly lit classroom.
+function setFrontOfClassOne(scene, geometry, floorLevel) {
+    scene.chair = scene.propItem(model("arrangeClass3B"), {
+        x: 9.75,
+        y: floorLevel,
+        z: -5.1,
+        ry: PI / 2,
+    })
+}
+
+/// Stairwell: two flights, a landing, a handrail and windows.
+function buildSchoolStairs(geometry, floorLevel, wallOptions, wainscot) {
+    School.masonry(geometry, "z", 34.5, -6, -2.3, 0, 2.6, wainscot, wainscot, [], wallOptions)
+    School.masonry(geometry, "x", -6, 34.56, 36, 0, 3.05, null, wainscot, [], wallOptions)
+}
+
+/// The skeleton stands on wheels, so it can be turned around.
+function placeBiologySkeleton(scene) {
+    scene.skeleton = scene.propItem(model("placeBiologySkeleton"), {
+        x: 31.9,
+        y: 0,
+        z: -5.3,
+        ry: 0,
+        refresh: (skeleton) => {
+            skeleton.ry = School.stage() >= 3 and School.dreadLevel() ? PI + 0.5 : 0.4
+        },
+    })
+}
+
+/// The counter with a little lamp, two glasses of tea and a radio, and the janitor's chair.
+function furnishSchoolPorterDesk(scene) {
+    scene.halo(14.3, 1.24, -3.4, 0.5, [0.5, 0.34, 0.14], () => 1)
+}
+
+/// Vaulting buck, mattress, box with a removable top, a small bench and balls.
+function placeGymEquipment(scene) {
+    // the top of the box, askew from the third stage
+    scene.propItem(model("placeGymEquipment"), {
+        x: 7.6,
+        y: 0.8,
+        z: -5.2,
+        ry: 0.08,
+        refresh: (topSide) => {
+            let isCrooked = School.stage() >= 3
+            topSide.ry = isCrooked ? 0.3 : 0.08
+            topSide.x = isCrooked ? 7.72 : 7.6
+        },
+    })
+}
+
+/// Two mesh cubicles on each side of the passage; in the last one on the right hang class I a and Tomek's bag.
+function buildCloakroomCubicles(scene, geometry, ceilingHeight) {
+    School.globeLamp(geometry, scene, 24, ceilingHeight, -3.3, 0)
+    // Tomek's bag
+    scene.propItem(model("buildCloakroomCubicles"), { x: 26.77, y: 1.47, z: -2.25, ry: -PI / 2 })
+}
+
+/// The whole school interior: ground floor, a gym two storeys high and the upper floor with class I a.
+scene("school", (scene, geometry) => {
+    let ceilingHeight = School.ceilingHeight
+    let floorLevel = School.floorLevel
+    let place = placer(geometry)
+    let wallOptions = { meters: 3.2, verticalMeters: 3.2, pieceSide: 0.72 }
+    let wainscot = "sz_lam"
+    geometry.fineness = 1
+    geometry.finenessFactor = 0.78
+    scene.tint = [1.02, 1, 1]
+    scene.spawnPoints.outdoors = [18, 0, -1.2, 0]
+    scene.spawnPoints.topPart = [28, floorLevel, -7.5, -PI / 2]
+    hangSchoolLamps(scene, geometry, ceilingHeight)
+
+    School.masonry(geometry, "x", -8.85, 9, 36, 0, floorLevel, wainscot, null, [], wallOptions)
+    School.masonry(geometry, "z", 36, -8.85, -0.1, 0, 6.4, null, wainscot, [], wallOptions)
+    let windows = prepareSchoolWindows(geometry, floorLevel, wallOptions, wainscot)
+
+    buildSchoolHall(scene, geometry, ceilingHeight, floorLevel, wallOptions, wainscot)
+
+    buildSchoolPorterDesk(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
+    furnishSchoolPorterDesk(scene, geometry, place)
+    hangJanitorKeys(scene, geometry)
+
+    buildDentistOffice(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
+    buildSchoolCloakroom(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
+    buildCloakroomCubicles(scene, geometry, ceilingHeight)
+    buildBiologyRoom(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
+    placeBiologySkeleton(scene, geometry)
+    buildSchoolStairs(geometry, floorLevel, wallOptions, wainscot, windows)
+
+    buildGym(geometry, floorLevel, wallOptions, wainscot, windows)
+    placeGymEquipment(scene, geometry, place)
+    hangGymRopes(scene, geometry)
+
+    buildSchoolFloor(geometry, floorLevel, wallOptions, wainscot, windows)
+    furnishUpperCorridor(scene, geometry, floorLevel)
+
+    setFrontOfClassOne(scene, geometry, floorLevel)
+
+    arrangeClass3B(scene, geometry, floorLevel)
+
+    leaveOneSlipperTracks(scene, floorLevel)
+
+    placeSchoolPeople(scene, floorLevel)
+    movingEntranceLeaf(scene)
+    // Letters on the classroom panes: 1 = from the back, i.e. straight from outside; 2 = from the heart, i.e. reversed from outside
+    for writingStyle in [1, 2] {
+        scene.propItem(
+            (builder) => School.lettersOnPanes(builder, writingStyle, 1),
+            {
+                x: 0,
+                y: floorLevel + 0.96,
+                z: -0.175,
+                large: 1,
+                condition: () => State.flags.writeIAmInWindow == writingStyle,
+            }
+        )
+    }
+    School.placeInteractions(scene, geometry)
+    WalczakBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+})

@@ -1,0 +1,378 @@
+// Stairwell in block 14 (scene klatkaL): masonry and stairs, timer lights, doors, tenants' things, a man
+// with a Christmas tree who blocks the way to the third floor, and steps behind your back. The parts are in the WalczakBlock object.
+// Plan: landing x −1…3,6, z 0…1,7; flight up x 1,4…2,6; half-landing z 4,5…5,8; second flight x 0…1,2. Under the half-landing
+// is the lobby, six steps below the ground floor.
+
+WalczakBlock.LOBBY_FLOOR = -0.84
+
+/// Walls, slabs, stair flights and lobby; the floors differ only in the glass blocks and the last slab.
+WalczakBlock.buildWalls = (scene, geometry) => {}
+/// Glow of the bulbs and blue night light through the glass blocks.
+function letNightThroughGlassBlocks(scene, storeyHeight) {
+    for [y, z] in [
+        [storeyHeight(1) - 0.38, 0.85],
+        [storeyHeight(3) - 0.38, 0.85],
+        [1.05, 5]
+    ] {
+        scene.halo(1.3, y, z, 0.55, [0.5, 0.36, 0.15], () => scene.lampBrightness > 0.1)
+    }
+    for [floorNo, brightness] in [[0, 0.85], [1, 1], [2, 0.8]] {
+        let halfLanding = storeyHeight(floorNo) + 1.4
+        scene.radius(
+            1.3,
+            halfLanding + 1.54,
+            5.78,
+            1.3,
+            1.3,
+            [floorNo % 2 ? 0.2 : -0.2, -0.7, -0.68],
+            [0.05, 0.075, 0.13],
+            {
+                flr: halfLanding,
+            }
+        )
+    }
+}
+
+/// Timer light buttons; they glow in the dark.
+function hangTimerButtons(scene, geometry, storeyHeight) {
+    for [x, y, z, whichSide] in [
+        [1.62, WalczakBlock.LOBBY_FLOOR + 1.15, 5.72, "nz"],
+        [2.06, storeyHeight(0) + 1.2, 0.066, "pz"],
+        [0.62, storeyHeight(1) + 1.2, 0.066, "pz"],
+        [2.06, storeyHeight(2) + 1.2, 0.066, "pz"]
+    ] {
+        let direction = whichSide == "pz" ? 1 : -1
+        scene.addInteraction(
+            x,
+            y,
+            z + direction * 0.05,
+            Texts.mrWalczakBlock.hangLights.light,
+            () => WalczakBlock.switchLightOn(scene),
+            { range: 1.7, priority: 1 }
+        )
+    }
+}
+
+/// The bulb shines on the ground floor and the second floor, on the first there is an empty socket. Between the half-landings there is only
+/// the light that gets through the glass blocks.
+WalczakBlock.hangLights = (scene, geometry) => {
+    let storeyHeight = WalczakBlock.storeyHeight
+    letNightThroughGlassBlocks(scene, storeyHeight)
+    hangTimerButtons(scene, geometry, storeyHeight)
+}
+/// Switches on the stairwell light. After the steps behind your back, switching on the light leaves a crumb of opłatek on the empty chair.
+WalczakBlock.switchLightOn = (scene) => {
+    if play("stair_switch", 0.6) == 0 { Sound.click() }
+    if scene.lampBrightness < 0.3 { play("fluorescent_start", 0.3) }
+    scene.time = WalczakBlock.LIGHT_SECONDS
+    scene.switchOnMoment = Game.time
+    let flags = State.flags
+    if flags.stepsBehindMeInBlock14 and not flags.crumbOnChair { flags.crumbOnChair = 1 }
+}
+/// Doors, numbers and doormats of all the flats except eight.
+WalczakBlock.placeNeighborDoors = (scene, geometry) => {
+    let storeyHeight = WalczakBlock.storeyHeight
+
+    scene.spot("doorNo1", null, { y: storeyHeight(0) + 1.35 })
+    scene.spot("doorNo2", null, { y: storeyHeight(0) + 1.35 })
+    scene.spot("doorNo3", null, { y: storeyHeight(0) + 1.35 })
+    scene.spot("doorNo4", null, { y: storeyHeight(1) + 1.35 })
+    scene.spot("doorNo5", null, { y: storeyHeight(1) + 1.35 })
+    scene.spot("doorNo6", null, { y: storeyHeight(1) + 1.35 })
+    scene.spot("doorNo7", null, { y: storeyHeight(2) + 1.35 })
+    scene.spot("doorNo9", null, { y: storeyHeight(2) + 1.35 })
+}
+/// Mr Walczak's door: three locks, a doormat made of a tyre and a peephole that goes dark.
+WalczakBlock.placeDoorEight = (scene, geometry) => {
+    let y = WalczakBlock.storeyHeight(2)
+    let peepholeLight = scene.propItem(model("placeDoorEight"), { x: 1.3, y: y + 1.69, z: 0.1115 })
+    // whoever comes near, the peephole darkens for them
+    peepholeLight.condition = () => not (
+        distance(Game.player.x - 1.3, Game.player.z - 0.1) < 1.15 and Math.abs(Game.player.y - y) < 0.6
+    )
+    scene.addInteraction(
+        1.24,
+        y + 1.42,
+        0.12,
+        Texts.mrWalczakBlock.placeDoorEight.doorNo8,
+        () => Actions.toWalczak(),
+        { range: 1.7, priority: 1 }
+    )
+    scene.spot("trzyZamki", null, { y: y + 1.0 })
+    scene.spot("sladPoTabliczce", null, { y: y + 1.6 })
+    scene.spot("wycieraczkaZOpony", null, { y: y + 0.06 })
+}
+/// First floor: note about the bulb, empty socket, boots and a snake plant.
+function placeFirstFloorThings(scene, geometry, place, storeyHeight) {
+    scene.spot("paperNote", null, { y: storeyHeight(1) + 1.5 })
+    scene.spot("pustaOprawka", null, { y: storeyHeight(2) - 0.35 })
+}
+
+/// Ground floor: power meters, a broom with a bucket, the duty rota and a little bike.
+function hangPowerMeters(scene, geometry, place, lobbyFloor) {
+    scene.spot("basement", null, { y: lobbyFloor + 0.75 })
+    // marks on the meter dials; the fifth spins the fastest
+    for i in 0..6 {
+        scene.propItem(model("hangPowerMeters"), {
+            y: i < 3 ? 1.376 : 1.012,
+            z: 0.2025,
+            meterSpeed: [0.02, 0.05, 0.012, 0.031, 0.19, 0.008][i],
+            refresh: (keepsake, moment) => {
+                keepsake.x =
+                    2.36 +
+                    0.052 +
+                    (i % 3) * 0.308 +
+                    0.166 * (1 - ((moment * keepsake.meterSpeed * 3 + i * 0.3) % 1))
+            },
+        })
+    }
+    scene.spot("licznikiPradu", null)
+    scene.spot("listaDyzurow", null)
+}
+
+/// Door to outside and the intercom from inside: box open, cables exposed.
+function placeLobbyIntercom(scene, geometry, lobbyFloor) {
+    scene.addInteraction(
+        0.75,
+        lobbyFloor + 1.1,
+        5.6,
+        Texts.mrWalczakBlock.placeThings.toOutside,
+        () => goToScene("railStation", "blockL", "door"),
+        { range: 1.7 }
+    )
+    scene.spot("domofonOdSrodka", null, { y: lobbyFloor + 1.25 })
+    scene.spot("zbiorka", null, { y: lobbyFloor + 1.42 })
+}
+
+/// Second half-landing: a chair someone sits on, and a crumb of opłatek after the steps in the dark.
+function placeEmptyLandingChair(scene, geometry, place, secondHalfLanding) {
+    scene.spot("chair", null, { y: secondHalfLanding + 0.6 })
+    scene.propItem(model(
+        "placeEmptyLandingChair"
+    ), {
+        x: 1.3,
+        y: secondHalfLanding + 0.478,
+        z: 5.3,
+        ry: 0.3,
+        condition: () => not not State.flags.crumbOnChair,
+    })
+    scene.spot("chair2", null, { y: secondHalfLanding + 0.6 })
+    scene.spot("luksfery", null, { y: secondHalfLanding + 1.4 })
+}
+
+/// Mailboxes, tenant list and bikes chained to a pipe.
+function placeMailboxesAndBikes(scene, geometry, lobbyFloor) {
+    scene.spot("skrzynkiNaListy", null, { y: lobbyFloor + 1.3 })
+    scene.spot("tenantList", null, { y: lobbyFloor + 1.36 })
+    scene.spot("roweryNaLancuchu", null, { y: lobbyFloor + 0.7 })
+}
+
+/// First half-landing: plant stand and a warm radiator, gloves on it; a red one hangs on the handrail.
+function setPlantStandAndRadiator(scene, geometry, place, firstHalfLanding) {
+    scene.spot("plantStand", null, { y: firstHalfLanding + 0.75 })
+    scene.spot("rekawiczkiNaKaloryferze", null, { y: firstHalfLanding + 0.72 })
+    scene.spot("jednaRekawiczka", null, { y: firstHalfLanding + 1.76 })
+}
+
+/// Everything that stands and hangs on the stairwell, from the lobby to the second floor.
+WalczakBlock.placeThings = (scene, geometry, place) => {
+    let storeyHeight = WalczakBlock.storeyHeight
+    let lobbyFloor = WalczakBlock.LOBBY_FLOOR
+    let hangNote = (x, y, z, width, height, whichSide, number) => wallPicture(
+        geometry,
+        x,
+        y,
+        z,
+        width,
+        height,
+        whichSide,
+        "bl_kartki",
+        front2(number)
+    )
+    placeLobbyIntercom(scene, geometry, lobbyFloor, hangNote)
+    placeMailboxesAndBikes(scene, geometry, lobbyFloor)
+    hangPowerMeters(scene, geometry, place, lobbyFloor, hangNote)
+
+    let firstHalfLanding = 1.4
+    let secondHalfLanding = 4.2
+    setPlantStandAndRadiator(scene, geometry, place, firstHalfLanding, secondHalfLanding)
+    placeFirstFloorThings(scene, geometry, place, storeyHeight, hangNote)
+    placeEmptyLandingChair(scene, geometry, place, secondHalfLanding)
+    scene.spot("obrazekZJeziorem", null, { y: storeyHeight(2) + 1.62 })
+}
+/// You can't get higher: a Christmas tree wedged between the wall and the handrail, and by it a man looking for his brother-in-law.
+WalczakBlock.blockStairs = (scene, geometry) => {
+    let y = WalczakBlock.storeyHeight(2)
+    scene.propItem(model("blockStairs"), {
+        x: 2.4,
+        y: y + 1.5,
+        z: 2.2,
+        rx: 0.95,
+        ry: -0.2,
+        refresh: (keepsake, moment) => {
+            keepsake.rz =
+                Math.sin(moment * 1.3) * 0.02 +
+                (Math.sin(moment * 0.7) > 0.93 ? Math.sin(moment * 31) * 0.03 : 0)
+        },
+    })
+    let UTTERANCES = Texts.mrWalczakBlock.blockStairs.manOnStairs
+    let whichUtterance = 0
+    let brotherInLaw = scene.addCharacter("bl_brotherinlaw", 1.76, y + 0.42, 2.42, PI, {
+        name: "Pan na schodach",
+        action: task () => {
+            wait for say(..UTTERANCES[whichUtterance])
+            whichUtterance = (whichUtterance + 1) % 2
+        },
+    })
+    brotherInLaw.armPair = [[-1.0, -1.15, -0.25], [-2.35, -1.75, 0.3]]
+    brotherInLaw.tiltIt = 0.08
+    scene.spot("christmasTree", null, { y: y + 1.35 })
+}
+/// Happens once: the light goes out and someone else walks behind Tomek, half a step longer than him.
+WalczakBlock.stepsBehind = {
+    /// Starts the haunting, if there hasn't been one yet, and silences the fear director for that time.
+    function start() {
+        if State.flags.stepsBehindMeInBlock14 { return }
+        State.flags.stepsBehindMeInBlock14 = 1
+        Object.assign(self, {
+            lasts: 1,
+            time: 0,
+            path: 0,
+            stepCount: 0,
+            standingTime: 0,
+            phase: 0,
+            x: Game.player.x,
+            z: Game.player.z,
+        })
+        Breath.fear = 0.7
+        Director.abandon(0)
+        Director.thought = null
+        Director.changePhase("breath", 90)
+    },
+    /// One step behind the player's back, into the depth of the stairwell.
+    function stomp(volume, tempo = 0.9, lag = 0) {
+        let player = Game.player
+        let y = player.y - 1.1
+        let z = player.z > 3.1 ? player.z - 1.5 : player.z + 1.5
+        Incidents.dz(
+            1.3,
+            y,
+            z,
+            (moment, exit, sounds) => sounds.playBack("step_concrete", moment + lag, exit, volume, { tempo }),
+            9
+        )
+    },
+    /// The steps imitate Tomek's; when he stops, the other one takes two more and breathes right beside him.
+    function step(scene, dt) {
+        if not self.lasts or Game.lock { return }
+        self.time += dt
+        let player = Game.player
+        let distanceCovered = distance(player.x - self.x, player.z - self.z)
+        self.x = player.x
+        self.z = player.z
+        self.path += distanceCovered
+        Breath.fear = Math.max(Breath.fear, 0.5)
+        if distanceCovered > dt * 0.15 {
+            self.standingTime = 0
+            if self.path > 0.72 {
+                self.path = 0
+                self.stepCount += 1
+                self.stomp(0.8, 0.88, 0.3)
+            }
+        } else {
+            self.standingTime += dt
+        }
+        // Tomek has stopped, and the other one is still putting a foot down
+        if not self.phase and
+            ((self.standingTime > 0.4 and self.stepCount > 1) or self.time > 7 or self.standingTime > 2.4) {
+            self.phase = 1
+            self.time = 0
+            self.stomp(0.9, 0.86, 0.12)
+            self.stomp(0.4, 0.72, 0.62)
+        }
+        if self.phase == 1 and self.time > 1.5 {
+            self.phase = 2
+            let x = player.x
+            let y = player.y + 0.9
+            let z = player.z
+            Incidents.dz(
+                x + 0.2,
+                y,
+                z > 3.1 ? z - 0.9 : z + 0.9,
+                (moment, exit, sounds) => sounds.playBack(
+                    Pr.recipes.breath_stranger ? "breath_stranger" : "breath",
+                    moment,
+                    exit,
+                    0.7,
+                    { tempo: 0.9 }
+                ),
+                6
+            )
+        }
+        if self.phase == 2 and self.time > 4 {
+            self.lasts = 0
+        }
+    },
+}
+/// The timer light goes out after a while, and in the dark, on the stairs between floors, the steps begin.
+WalczakBlock.stairwellStep = (scene, dt) => {
+    let player = Game.player
+    let flags = State.flags
+    let isOnStairs = player.z > 1.75 and player.y > 2.9 and player.y < 5.5
+    if Game.lock or Game.menu { return }
+    if scene.time > 0 {
+        if State.stage == 2.5 and
+            not flags.stepsBehindMeInBlock14 and
+            isOnStairs and
+            Game.time - (scene.switchOnMoment or 0) > 2.5 {
+            scene.time = Math.min(scene.time, 1.3)
+        }
+        scene.time -= lightStep(scene, dt)
+        scene.lampBrightness =
+            scene.time > 1.2
+                ? 1
+                : scene.time > 0
+                    ? Math.sin(scene.time * 43) * Math.sin(scene.time * 17) > -0.15 ? 0.85 : 0.08
+                    : 0
+        if scene.time <= 0 {
+            Sound.click()
+            if State.stage == 2.5 and
+                not flags.stepsBehindMeInBlock14 and
+                player.z > 1.75 and
+                player.y > 0.3 and
+                player.y < 5.5 {
+                WalczakBlock.stepsBehind.start()
+            }
+        }
+    } else {
+        scene.lampBrightness = 0
+        // whoever walks in the dark will hear it too
+        if State.stage == 2.5 and
+            not flags.stepsBehindMeInBlock14 and
+            isOnStairs { WalczakBlock.stepsBehind.start() }
+    }
+    WalczakBlock.stepsBehind.step(scene, dt)
+}
+
+/// Stairwell in block 14, from the lobby to the second floor.
+scene("stairwellL", (scene, geometry) => {
+    geometry.fineness = 0.9
+    scene.ambientStrength = 0.32
+    scene.core = [0.5, 1.35]
+    scene.tint = [1.1, 1.06, 0.9]
+    scene.lampBrightness = 0
+    scene.time = 0
+    let place = placer(geometry)
+    WalczakBlock.hangLights(scene, geometry)
+    WalczakBlock.placeNeighborDoors(scene, geometry)
+    WalczakBlock.placeDoorEight(scene, geometry)
+    WalczakBlock.placeThings(scene, geometry, place)
+    WalczakBlock.blockStairs(scene, geometry)
+    WalczakBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+    scene.spawnPoints = {
+        outdoors: [0.75, WalczakBlock.LOBBY_FLOOR, 5.25, 0],
+        floorNo: [1.3, WalczakBlock.storeyHeight(2), 0.85, PI],
+    }
+    scene.sceneStep = (dt) => WalczakBlock.stairwellStep(scene, dt)
+})

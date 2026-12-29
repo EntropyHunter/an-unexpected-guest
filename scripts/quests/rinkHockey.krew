@@ -1,0 +1,549 @@
+// Hockey on the rink: children, sticks, broom, beater and can in the yard scene, players' poses, the sound of the can,
+// then the can in the kitchen and what is said about it. At the bottom the hook-up of the match (Hockey, quests/hockey.krew) to motion, hands and camera.
+
+/// Karolina defends with a broom, and outside the match sweeps with it.
+function giveKarolinaBroom(scene, kids, isNear, isItTime) {
+    let broom = scene.propItem(model("giveKarolinaBroom"), {
+        x: -35,
+        y: 0.03,
+        z: 84.2,
+        castsShadow: 1,
+        condition: () => isItTime() and isNear(),
+    })
+    kids.karolina.broomMotion = Ruch.sweep(kids.karolina.person, broom, {
+        hands: [[0, 1.12, -0.088], [0, 0.74, -0.047]],
+        angle: 0.109,
+        y: 0.035,
+        tempo: 3,
+    })
+}
+
+/// A small glint, so the can doesn't get lost at the end of the ice.
+function addCanGlint(scene) {
+    scene.halo(
+        0,
+        0.09,
+        0,
+        0.42,
+        [0.55, 0.5, 0.38],
+        () => (
+            not not Hockey.on and
+            not Game.camera and
+            distance(Hockey.tin.x - Game.player.x, Hockey.tin.z - Game.player.z) > 3.2
+        ),
+        1
+    )
+    let reflection = scene.halos[scene.halos.length - 1]
+    Object.defineProperty(reflection, "x", { get: () => Hockey.tin.x, function set() {} })
+    Object.defineProperty(reflection, "z", { get: () => Hockey.tin.z, function set() {} })
+}
+
+/// Hazel sticks.
+function giveSticksToRafalAndEdyta(scene, kids, isNear, isItTime) {
+    let giveStick = (child, tint) => {
+        let stature = PEOPLE[child.person.id].stature
+        let hockeyStick = scene.propItem(
+            (builder) => Hockey.buildStick(builder, tint),
+            {
+                y: stature,
+                scaling: stature / 0.8,
+                rx: -0.55,
+                castsShadow: 1,
+                condition: () => isItTime() and isNear(),
+                refresh: (thing) => Hockey.stickOn(child, thing),
+            }
+        )
+        child.hockeyStick = hockeyStick
+        child.person.grip = {
+            thing: hockeyStick,
+            hands: [[0, -0.05, 0.013], [0, -0.4, 0.107]],
+        }
+    }
+    giveStick(kids.rafal, [1.45, 1.15, 0.75])
+    giveStick(kids.edyta, [1.1, 0.95, 0.75])
+}
+
+/// Five children; Hockey.poses corrects their pose on the ice every frame.
+function addChildrenToRink(scene, kids, isNear, isItTime) {
+    let addChild = (identifier, firstName, x, z, angle, number, options = {}) => {
+        let person = scene.addCharacter(identifier, x, 0, z, angle, {
+            name: firstName,
+            condition: () => isItTime() and isNear(),
+            action: () => Hockey.invite(),
+            ..options,
+        })
+        let interaction = scene.items.find((entry) => entry.character == person)
+        if interaction { letFollow(interaction, person, PEOPLE[identifier].stature * 1.3) }
+        return { person, number, vx: 0, vz: 0, intermission: 0, windup: 0 }
+    }
+    kids.rafal = addChild("hock_Rafal", "Rafał", -30.6, 87.6, 1.5, 1)
+    kids.edyta = addChild("hock_Edyta", "Edyta", -25.4, 88.2, -1.5, 2)
+    kids.przemek = addChild("hock_Przem", "Przemek", -19.3, 84.2, -PI / 2, 3)
+    kids.karolina = addChild("hock_Karol", "Karolina", -35.3, 84.2, PI / 2, 4)
+    kids.kamil = addChild("hock_Kamil", "Kamil", -27.3, 89.9, PI, 5)
+    kids.kamil.fixedOne = 1
+    kids.rafal.id = "rafal"
+    kids.edyta.id = "edyta"
+    kids.przemek.isGoalkeeper = (kids.karolina.isGoalkeeper = 1)
+    for child in [kids.rafal, kids.edyta, kids.przemek, kids.karolina, kids.kamil] {
+        child.person.small = 1
+        let usualMotion = child.person.update.bind(child.person)
+        child.person.update = (dt, player) => {
+            let rotation = child.person.yaw
+            usualMotion(dt, player)
+            if child != kids.kamil { child.person.yaw = (child.person.home = rotation) }
+            if child.person.talk > 0 { child.person.looksAtTomek = Math.min(child.person.looksAtTomek, 0.1) }
+            Hockey.poses(child, dt)
+        }
+    }
+}
+
+/// Can on the ice; travels to where Hockey.tin is.
+function putCanOnIce(scene, isNear, isItTime) {
+    scene.propItem(model("putCanOnIce"), {
+        y: 0.031,
+        castsShadow: 1,
+        large: 1,
+        condition: () => isItTime() and isNear() and not State.flags.hockeyPassed,
+        refresh: (thing) => {
+            let tin = Hockey.tin
+            thing.x = tin.x
+            thing.z = tin.z
+            thing.ry = tin.rolling or 0
+            thing.y = 0.031
+        },
+    })
+}
+
+/// The goalie defends with a carpet beater.
+function giveBeaterToPrzemek(scene, kids, isNear, isItTime) {
+    let carpetBeater = scene.propItem(model("giveBeaterToPrzemek"), {
+        x: -19,
+        y: 0.6,
+        z: 84,
+        castsShadow: 1,
+        condition: () => isItTime() and isNear(),
+        refresh: (thing) => {
+            let person = kids.przemek.person
+            let sine = Math.sin(person.yaw)
+            let cosine = Math.cos(person.yaw)
+            let flap = Math.sin(Game.time * 2.2) * 0.12 + clamp(kids.przemek.vz or 0, -1, 1) * -0.25
+            thing.x = person.x + cosine * (0.27 + flap) + sine * 0.42
+            thing.z = person.z - sine * (0.27 + flap) + cosine * 0.42
+            thing.y = 0.74
+            thing.ry = person.yaw
+            thing.rx = 1.95
+            thing.rz = -0.35 - flap
+        },
+    })
+    kids.przemek.person.grip = { thing: carpetBeater, hands: [[0, -0.24, 0], null] }
+}
+
+/// Marek, who always skates around the rink, gets separate motion for the match, and before it skates beside the „pokój”.
+function takeOverMarekSkating(scene, kids, isItTime, marek) {
+    let hockeyStick = marek.grip.thing
+    let usualStickMotion = hockeyStick.refresh
+    let stickNumber = scene.props.indexOf(hockeyStick)
+    let disc = scene.props[stickNumber + 1]
+    let usualMarekMotion = Person.prototype.update.bind(marek)
+    kids.marek.hockeyStick = hockeyStick
+    let skatingPhase = 0
+    let stopping = 0
+    wrap disc.condition() {
+        return next() and not isItTime()
+    }
+    hockeyStick.refresh = (thing, moment, dt) => {
+        if Hockey.on {
+            Hockey.stickOn(kids.marek, thing)
+        } else {
+            thing.rx = -0.55
+            thing.rz = 0
+            thing.scaling = 1
+            usualStickMotion(thing, moment, dt)
+        }
+    }
+    marek.update = (dt, player) => {
+        if Hockey.on {
+            let rotation = marek.yaw
+            usualMarekMotion(dt, player)
+            marek.yaw = (marek.home = rotation)
+            marek.pose = "standing"
+            marek.armPair = none
+            Hockey.poses(kids.marek, dt)
+            return
+        }
+        usualMarekMotion(dt, player)
+        if distance(player.x - marek.x, player.z - marek.z) < 1.9 or marek.looksAtTomek > 0 {
+            marek.pose = "standing"
+            marek.armPair = (marek.legsPair = (marek.tiltIt = none))
+            stopping = 0.4
+            return
+        }
+        stopping = Math.max(0, stopping - dt)
+        skatingPhase += dt * 0.52 * (1 - stopping)
+        let isThereRoom = isItTime()
+        let x = isThereRoom ? -21.9 + Math.sin(skatingPhase) * 2.1 : -27 + Math.sin(skatingPhase) * 7.4
+        let z =
+            isThereRoom ? 87.3 + Math.sin(skatingPhase * 2) * 1.5 : 86.6 + Math.sin(skatingPhase * 2) * 2.7
+        let dx = x - marek.x
+        let dz = z - marek.z
+        let distanceToLane = distance(dx, dz)
+        let ratio = Math.min(1, dt * 3) * Math.min(1, 2.6 / (distanceToLane + 0.01))
+        marek.x += dx * ratio
+        marek.z += dz * ratio
+        Hockey.turnAround(marek, Math.atan2(dx, dz), dt, 5)
+        marek.pose = "standing"
+        poseWhileSkating(marek)
+    }
+}
+
+// ---------- people and things on the ice ----------
+appendToScene("yard", (scene) => {
+    let kids = (Hockey.kids = {})
+    let isNear = () => distance(Game.player.x + 27, Game.player.z - 84) < 48
+    let isItTime = (kids.exists = () => Hockey.timeOfDay())
+    addChildrenToRink(scene, kids, isNear, isItTime)
+    giveSticksToRafalAndEdyta(scene, kids, isNear, isItTime)
+    giveKarolinaBroom(scene, kids, isNear, isItTime)
+    giveBeaterToPrzemek(scene, kids, isNear, isItTime)
+    // Marek and Kaśka are already here. Marek now skates beside the room, and for the match stands on our side
+    let marek = scene.characters.find((character) => character.id == "marek")
+    let kaska = scene.characters.find((character) => character.id == "kasia")
+    kids.marek = {
+        person: marek,
+        number: 6,
+        vx: 0,
+        vz: 0,
+        intermission: 0,
+        windup: 0,
+        id: "marek",
+        hockeyStick: null,
+    }
+    kids.kaska = { person: kaska, number: 7, fixedOne: 1 }
+    takeOverMarekSkating(scene, kids, isItTime, marek)
+    let interaction = scene.items.find((entry) => entry.character == marek)
+    wrap interaction.action() {
+        return isItTime() ? Hockey.invite() : next()
+    }
+    interaction.priority = () => isItTime() and not State.flags.hockeyPassed ? 1 : 0
+    kids.playing = [kids.rafal, kids.edyta, kids.przemek, kids.karolina, kids.marek]
+    kids.everyone = [..kids.playing, kids.kamil, kids.kaska]
+    putCanOnIce(scene, isNear, isItTime)
+    addCanGlint(scene)
+    scene.spot("ice", null, { condition: () => not not State.flags.hockeyPassed and not Hockey.on })
+})
+
+// ---------- poses ----------
+/// Stick in hands: when hitting it goes sideways along the ice, gives way to someone, when knocking taps with its tip.
+Hockey.stickOn = (child, hockeyStick) => {
+    let person = child.person
+    let stature = PEOPLE[person.id].stature
+    let scaling = stature / 0.8
+    let windup = child.windup
+    let progress = 1 - windup
+    let swingAngle =
+        windup > 0
+            ? progress < 0.3
+                ? (progress / 0.3) * 0.7
+                : lerp(0.7, -0.8, clamp((progress - 0.3) / 0.3, 0, 1)) *
+                    (1 - clamp((progress - 0.65) / 0.35, 0, 1))
+            : 0
+    let sine = Math.sin(person.yaw)
+    let cosine = Math.cos(person.yaw)
+    let liftUp = (child.liftUp or 0) + (child.knockSound or 0) * 0.22
+    hockeyStick.scaling = scaling
+    hockeyStick.x = person.x + (sine * 0.3 - cosine * 0.04) * scaling
+    hockeyStick.z = person.z + (cosine * 0.3 + sine * 0.04) * scaling
+    hockeyStick.y = 0.8 * scaling + liftUp * 0.1
+    hockeyStick.rx = -0.55 - liftUp * 0.25
+    hockeyStick.rz = 0
+    if child.liftUp > 0.02 {
+        hockeyStick.rx = lerp(-0.55, 0.02, child.liftUp / 0.55)
+        hockeyStick.y = lerp(0.8, 1.13, child.liftUp / 0.55) * scaling
+    }
+    hockeyStick.ry = person.yaw + swingAngle + (child.side or 0)
+}
+/// Pose: low and wide on the ice, ordinary in the room.
+Hockey.poses = (child, dt) => {
+    let person = child.person
+    let speed = distance(child.vx, child.vz)
+    let kids = Hockey.kids
+    if child == kids.kamil {
+        let isBusyTalking = person.talk > 0 or person.looksAtTomek > 0
+        person.armPair = isBusyTalking or not Hockey.on ? none : [[-0.05, -0.08, 1.38], [-0.05, -0.08, -1.38]]
+        person.tiltIt = none
+        return
+    }
+    if child == kids.przemek {
+        person.armPair = [none, [-0.35, -0.55, -0.75]]
+        person.tiltIt = Hockey.on ? 0.3 : 0.1
+        person.stance = Hockey.on ? 0.14 : 0.03
+        return
+    }
+    if child == kids.karolina {
+        child.broomMotion(dt, not Hockey.on or person.talk > 0)
+        person.stance = Hockey.on ? 0.1 : 0
+        return
+    }
+    if child.inRoom or speed < 0.25 {
+        person.legsPair =
+            child.wiping == none
+                ? none
+                : [
+                    [-0.12 - Math.max(0, child.wiping) * 0.25, 0.02],
+                    [0.14, 0.08]
+                ]
+        person.tiltIt = child.inRoom ? 0.1 : Hockey.on ? 0.22 : 0.12
+        person.stance = 0
+        return
+    }
+    child.stepPhase = (child.stepPhase or 0) + dt * (2.4 + speed * 1.25)
+    let legsMotion = Math.sin(child.stepPhase)
+    let sweepiness = clamp(speed / 2.4, 0.3, 1)
+    person.legsPair = [
+        [legsMotion * 0.5 * sweepiness - 0.12, -legsMotion * 0.5 * sweepiness - 0.12],
+        [
+            (Math.max(0, -legsMotion) * 0.8 + 0.22) * sweepiness,
+            (Math.max(0, legsMotion) * 0.8 + 0.22) * sweepiness
+        ]
+    ]
+    person.tiltIt = 0.2 + 0.12 * sweepiness
+    person.stance = 0.05
+}
+/// Rustle of the can sliding on ice; in the „pokój” it is hardly heard.
+SOURCES.yard.push({
+    key: "hokP",
+    livePosition: () => [Hockey.tin.x, 0.05, Hockey.tin.z],
+    range: 24,
+    volume: 0.8,
+    constant: 1,
+    condition: () => Hockey.timeOfDay() and not State.flags.hockeyPassed,
+    loops: [
+        [
+            "hok_slizg",
+            () => (
+                Hockey.kids and Hockey.tin.rate > 0.15
+                    ? Math.min(0.55, 0.05 + Hockey.tin.rate * 0.055) *
+                        (Hockey.room(Hockey.tin.x, Hockey.tin.z) ? 0.3 : 1)
+                    : 0
+            )
+        ]
+    ],
+})
+TomekMap.AREAS.yard.places.push([
+    -30,
+    88,
+    "hockey",
+    "s",
+    () => (State.stage >= 2 and State.stage < 4) or not not State.flags.hockeyPassed
+])
+
+// ---------- afterwards ----------
+// at home: the can returns to someone who knows it; mum doesn't say a word
+wrap task Actions.mum(..args) {
+    let flags = State.flags
+    if flags.canAfterMatch == 1 and State.stage >= 2 and State.stage <= 5 {
+        flags.canAfterMatch = 2
+        let episode = Game.playthroughNo
+        let result = flags.matchScore
+        wait for actOut(Talks.hockey.canForMum.showsCan)
+        if episode != Game.playthroughNo { return }
+        if Sound.on {
+            let timeNow = Sound.timeNow
+            play("hok_groch", 0.55, { moment: timeNow + 0.3, tempo: 0.9 })
+            play("hok_groch", 0.55, { moment: timeNow + 1.2, tempo: 0.9 })
+            play("hok_groch", 0.45, { moment: timeNow + 2, tempo: 1.15 })
+        }
+        wait for actOut(Talks.hockey.canForMum.mumKnowsCan, {
+            weWon: result == "w",
+            scoreInWords: flags.matchGoals.replace(":", " do "),
+            weLost: result == "p",
+        })
+        if episode == Game.playthroughNo { save() }
+        return
+    }
+    return next(..args)
+}
+appendToScene("house", (scene) => {
+    scene.propItem(model("rinkHockey"), {
+        x: 0.49,
+        y: 0.851,
+        z: 2.3,
+        ry: 0.7,
+        castsShadow: 1,
+        condition: () => State.flags.canAfterMatch == 2,
+    })
+})
+/// At night the pea in the can rattles in the kitchen: once, quietly.
+Hockey.night = (dt) => {
+    let scene = Game.scene
+    if State.flags.canRattledAtNight or
+        State.flags.canAfterMatch != 2 or
+        State.stage != 6 or
+        not scene or
+        scene.id != "house" or
+        Game.lock or
+        Game.camera or
+        Game.menu or
+        Game.paused or
+        nextLine or
+        Game.brightness < 0.97 or
+        glimpse or
+        Dread.z {
+        Hockey.nightTime = Math.min(Hockey.nightTime, 8)
+        return
+    }
+    Hockey.nightTime += dt
+    if Hockey.nightTime < 14 { return }
+    State.flags.canRattledAtNight = 1
+    if Sound.on {
+        [
+            [0, 0.9],
+            [0.95, 0.9],
+            [1.8, 1.15]
+        ].forEach(
+            (
+                [lag, pitch]
+            ) => Incidents.dz(
+                0.49,
+                0.9,
+                2.3,
+                (moment, exit, sounds) => sounds.playBack("hok_groch", moment +
+                    lag, exit, 0.5, { tempo: pitch }),
+                14
+            )
+        )
+    }
+    subtitle(Texts.hockey.rattlingAtNight.rattle, 5.5)
+}
+{
+    let previousMarek = Morning.dialogueLines.marek
+    /// In the morning after the match Marek asks about the can.
+    Morning.dialogueLines.marek = () => {
+        let talks = typeof(previousMarek) == "function" ? previousMarek() : previousMarek
+        return (
+            State.flags.canAfterMatch
+                ? [
+                    [
+                        Texts.hockey.marekMorning.asksAboutCan,
+                        [
+                            Texts.hockey.marekMorning.tomekName,
+                            State.flags.canAfterMatch == 2
+                                ? Texts.hockey.marekMorning.mumHasCan
+                                : Texts.hockey.marekMorning.canSleeps
+                        ],
+                        [
+                            Texts.hockey.marekMorning.marekName,
+                            State.flags.canAfterMatch == 2
+                                ? Texts.hockey.marekMorning.asksMumsPosition
+                                : Texts.hockey.marekMorning.putsOffTillTomorrow
+                        ]
+                    ],
+                    ..talks
+                ]
+                : talks
+        )
+    }
+}
+Epilogue.PANELS.push(["hockeyPassed", () => Texts.hockey.epilogue.grandpasRattle])
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.hockeyPassed {
+        rows.push([
+            Texts.hockey.tally.title,
+            {
+                w: insert(Texts.hockey.tally.win, { result: flags.matchGoals }),
+                p: insert(Texts.hockey.tally.defeat, { result: flags.matchGoals }),
+                r: insert(Texts.hockey.tally.drawnGame, { result: flags.matchGoals }),
+            }[flags.matchScore] or
+                flags.matchGoals
+        ])
+    }
+    return rows
+}
+
+// ---------- hook-up ----------
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Hockey.step(dt)
+        Hockey.night(dt)
+    }
+    wrap toMenu(..args) {
+        Hockey.gameOver()
+        Hockey.lookingDownward = (Hockey.nightTime = 0)
+        return next(..args)
+    }
+    wrap findOne(..args) {
+        return Hockey.game() ? null : next(..args)
+    }
+    wrap action(..args) {
+        if Hockey.game() {
+            if performance.now() - (Game.afterTalk or 0) > 180 { Hockey.gunShot() }
+            return
+        }
+        return next(..args)
+    }
+    // in the room it isn't slippery and steps are as on a floor; this is heard only once I know it is a room
+    wrap stepWithCollisions(character, scene, ..args) {
+        next(character, scene, ..args)
+        if State.flags and
+            State.flags.knowsRoomRule and
+            scene.id == "yard" and
+            Hockey.timeOfDay() and
+            Game.surface == "ice" and
+            Hockey.room(character.x, character.z) {
+            Game.surface = "wood"
+        }
+    }
+})
+wrap Arms.snowball(..args) {
+    if Hockey.game() { return Hockey.passCan() }
+    return next(..args)
+}
+wrap Arms.paint(scene, surroundTint, lampsTint, ..args) {
+    next(scene, surroundTint, lampsTint, ..args)
+    Hockey.drawStick(scene, surroundTint, lampsTint)
+}
+wrap Tumble.traction(..args) {
+    if not Hockey.on { return next(..args) }
+    if Hockey.room(Game.player.x, Game.player.z) { return 1 }
+    return (
+        Keys.KeyW or
+            Keys.KeyS or
+            Keys.KeyA or
+            Keys.KeyD or
+            Keys.ArrowUp or
+            Keys.ArrowDown or
+            distance(leftThumb.dx, leftThumb.dy) > 0.1
+            ? 0.42
+            : 0.15
+    )
+}
+// with the can at the stick one runs slower than without it
+wrap Breath.stepMultiplier(..args) {
+    return next(..args) * (Hockey.on and Hockey.tin.whoHolds == "me" ? 0.82 : 1)
+}
+wrap Tumble.step(..args) {
+    if Hockey.on and not self.ongoingFall {
+        self.legSplay = 0
+        self.previousTurn = Game.player.yaw
+        return
+    }
+    return next(..args)
+}
+wrap Ruch.setTomekEyes(camera, ..args) {
+    let result = next(camera, ..args)
+    if Hockey.lookingDownward and not Game.camera {
+        camera.pitch = clamp(camera.pitch - 0.27 * Hockey.lookingDownward, -1.4, 1.4)
+        camera.fov += 0.12 * Hockey.lookingDownward
+    }
+    return result
+}
+// during the match there are no shots or jokes
+for pauseSource in [Shots, Humor] {
+    wrap pauseSource.slowly(..args) {
+        return not Hockey.on and next(..args)
+    }
+}

@@ -1,0 +1,221 @@
+// Scene music and dread music, always from recordings. The rules:
+//  – the underscore comes in with the shot or just before it, sits low, gives way to words and fades out already after returning to
+//    the game; the walking music is silent meanwhile;
+//  – not every scene has an underscore: where it is meant to scare, there is silence;
+//  – the dread music gives away nothing that Tomek doesn't see: when someone is behind his back, it goes quiet instead of growing;
+//  – at the peak nothing plays, and relief comes only after a real peak.
+const SceneMusic = {
+    /// The underscore heard now, or null.
+    timeNow: null,
+    VOLUME: 0.5,
+    /// How many seconds the underscore fades out after a scene.
+    TAIL: 3.5,
+    /// From which second tracks with a long, almost inaudible intro play: the shots are too short for it.
+    OFFSETS: {
+        k_view: 8,
+        k_shadows: 4,
+        k_star: 23,
+        k_pane: 22,
+        k_tram: 6.5,
+        k_christmasEve: 9.5,
+        k_prank: 9,
+    },
+    /// Until when, already after the scene, the walking music still waits.
+    tailEnd: 0,
+    function isPlaying() {
+        return not not self.timeNow or (Sound.on and Sound.context.currentTime < self.tailEnd)
+    },
+    /// Starts an underscore and fades the previous one. Options: volume (1 is normal), attack in seconds. Returns a handle:
+    /// voice(volume) and stop(how many seconds it fades out). When the file hasn't arrived yet, it fetches it and comes in a bit later.
+    function startNow(title, options = {}) {
+        let previous = self.timeNow
+        if previous and previous.title == title {
+            if options.volume { previous.voice(options.volume) }
+            return previous
+        }
+        if previous { previous.stop(2) }
+        let context = Sound.context
+        let volume = context.createGain()
+        let ducking = context.createGain()
+        volume.gain.value = 0
+        volume.connect(ducking)
+        ducking.connect(Sound.exit)
+        let backdrop = {
+            title,
+            ducking,
+            strength: options.volume or 1,
+            playthroughNo: Game.playthroughNo,
+            source: null,
+            startPoint: context.currentTime,
+            factor: 0,
+            isAlive: 1,
+            function voice(strength, time = 0.8) {
+                if Math.abs(strength - self.strength) < 0.02 { return }
+                self.strength = strength
+                if self.isAlive and
+                    self.source {
+                    volume.gain.setTargetAtTime(strength * self.factor, context.currentTime, time)
+                }
+            },
+            stop: (tail = self.TAIL) => {
+                if not backdrop.isAlive { return }
+                let moment = context.currentTime
+                backdrop.isAlive = 0
+                if self.timeNow == backdrop {
+                    self.timeNow = null
+                    self.tailEnd = backdrop.source ? moment + tail : 0
+                }
+                volume.gain.cancelScheduledValues(moment)
+                volume.gain.setTargetAtTime(0, moment, tail / 3.5)
+                if backdrop.source {
+                    backdrop.source.stop(moment + tail * 1.6 + 0.1)
+                } else {
+                    unplug()
+                }
+            },
+        }
+        let unplug = () => {
+            volume.disconnect()
+            ducking.disconnect()
+        }
+        let playSound = ({ sampleBuffer, factor }) => {
+            if not backdrop.isAlive { return }
+            let source = (backdrop.source = context.createBufferSource())
+            source.buffer = sampleBuffer
+            source.loop = Recordings.LOOPS.includes(title)
+            source.connect(volume)
+            source.onended = () => {
+                if self.timeNow == backdrop { self.timeNow = null }
+                backdrop.isAlive = 0
+                unplug()
+            }
+            backdrop.factor = factor * self.VOLUME
+            volume.gain.setTargetAtTime(
+                backdrop.strength * backdrop.factor,
+                context.currentTime,
+                (options.fadeInTime == none ? 0.9 : options.fadeInTime) / 3
+            )
+            source.start(0, self.OFFSETS[title] or 0)
+        }
+        Recordings.fetchRest(title).then(() => {
+            if not backdrop.isAlive { return }
+            if not Recordings.doesHave(title, 0) {
+                backdrop.stop(0)
+                return
+            }
+            let isReady = SoundPlayer.use(title + "#0") or SoundPlayer.wants(title, 0, playSound)
+            if isReady { playSound(isReady) }
+        })
+        return (self.timeNow = backdrop)
+    },
+    /// Every frame: the underscore goes down under words and under pause, and falls silent after going out to the menu or a new game.
+    function step() {
+        let backdrop = self.timeNow
+        if not backdrop { return }
+        if backdrop.playthroughNo != Game.playthroughNo or Game.menu {
+            backdrop.stop(0.5)
+            return
+        }
+        let moment = Sound.context.currentTime
+        // the recording hasn't arrived: nothing to wait for, let the walking music come back
+        if not backdrop.source and moment - backdrop.startPoint > 8 {
+            backdrop.stop(0)
+            return
+        }
+        let leftOver = Game.paused ? 0.3 : Sound.speaks > moment ? 0.45 : 1
+        if leftOver == backdrop.leftOver { return }
+        backdrop.ducking.gain.setTargetAtTime(leftOver, moment, leftOver == 1 ? 0.7 : 0.15)
+        backdrop.leftOver = leftOver
+    },
+
+    // ---------- dread ----------
+    /// The underscore of a place: the low rumble of basements and stairwells.
+    SPOTS: {
+        basement: "g_basement",
+        boilerHouse: "g_basement",
+        tunnel: "g_basement",
+        stairwell: "g_blockOfFlats",
+        stairwellK: "g_blockOfFlats",
+        stairwellH: "g_blockOfFlats",
+        stairwellL: "g_blockOfFlats",
+        dryingRoom: "g_blockOfFlats",
+        highRise: "g_blockOfFlats",
+    },
+    /// A layer of dread music: until the file arrives it doesn't play, but asks for it.
+    function layer(title, volume) {
+        if Recordings.doesHave(title, 0) {
+            Sound.layer(title, volume)
+        } else if volume > 0 { Recordings.fetchRest(title) }
+    },
+    /// Sets both layers twice a second.
+    function dread() {
+        let scene = Game.scene
+        let isAllowed = scene and not Game.menu and not self.isPlaying() and Director.phase != "peak"
+        let underWords = Sound.speaks > Sound.context.currentTime ? 0.5 : 1
+        let spot = scene and self.SPOTS[scene.id]
+        let fright = Math.max(Sound.fearForce, (Game.fright or 0) * 0.7)
+        for title in ["g_basement", "g_blockOfFlats"] {
+            if (title == spot or (Sound.layers or {})[title]) {
+                self.layer(
+                    title,
+                    isAllowed and title == spot and fright > 0.12 ? (0.05 + 0.2 * fright) * underWords : 0
+                )
+            }
+        }
+        let rises = isAllowed and Director.phase == "rises" ? clamp((Director.tension - 0.22) / 0.6, 0, 1) : 0
+        let someone = Director.someone
+        let isUnaware = someone and not seesPoint(someone.x, Game.player.y + 1, someone.z, 40, 0.6)
+        if (rises or (Sound.layers or {}).g_rises) {
+            self.layer("g_rises", rises * (isUnaware ? 0.08 : 0.4) * underWords)
+        }
+    },
+    /// After a real peak, a moment after the silence, relief comes; sometimes it doesn't.
+    function relief() {
+        if not Sound.on or Math.random() < 0.3 { return }
+        let playthroughNo = Game.playthroughNo
+        pause(2.6).then(() => {
+            if playthroughNo != Game.playthroughNo or
+                Director.phase != "breath" or
+                Game.lock or
+                Game.menu or
+                self.isPlaying() {
+                return
+            }
+            self.startNow("g_po", { volume: 0.7, fadeInTime: 2.5 })
+        })
+    },
+}
+
+/// The scene's underscore; null stops the one that is playing.
+Sound.backdrop = function (title, options) {
+    if not self.on { return null }
+    if title { return SceneMusic.startNow(title, options) }
+    if SceneMusic.timeNow { SceneMusic.timeNow.stop(options and options.tail) }
+    return null
+}
+{
+    wrap Sound.life(dt) {
+        if self.on { SceneMusic.step() }
+        next(dt)
+    }
+    let previousTension = Sound.tension
+    let toDread = 0
+    Sound.tension = function (dt) {
+        previousTension.call(self, dt)
+        if (toDread -= dt) > 0 { return }
+        toDread = 0.5
+        SceneMusic.dread()
+    }
+    // during a scene no new track starts quietly, half audible
+    wrap Sound.tick() {
+        if self.on and self.next and not self.bar and SceneMusic.isPlaying() {
+            self.next = Math.max(self.next, self.context.currentTime + 6)
+        }
+        return next()
+    }
+    wrap Director.finish(lostTrack, ..args) {
+        let wasThere = self.phase == "peak" and not lostTrack and not self.notes.isEmpty
+        next(lostTrack, ..args)
+        if wasThere { SceneMusic.relief() }
+    }
+}

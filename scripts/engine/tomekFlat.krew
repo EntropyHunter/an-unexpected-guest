@@ -1,0 +1,233 @@
+// Scene "home_": flat no. 11, where Tomek lives with his parents and grandpa. Kitchen, bathroom, hallway,
+// living room with the Christmas Eve table and Tomek and grandpa's room. Moving and vanishing things depend on the chapter.
+
+/// Ceiling lamps, Christmas tree and TV.
+function lightHomeLamps(scene) {
+    scene.addLamp(0.75, 1.0, 6.35, [1, 0.45, 0.3], 2.4, 0.9, { mainsPowered: 1, withShadows: 0 }).addLamp(
+        3.6,
+        0.9,
+        6.1,
+        [0.4, 0.6, 1],
+        2.8,
+        0.9,
+        {
+            mainsPowered: 1,
+            withShadows: 0,
+        }
+    )
+}
+
+/// The carp circles the bathtub, and at night leans on its rim and talks.
+function addCarpInBathtub(scene) {
+    scene.carp = scene.propItem(model("addCarpInBathtub"), {
+        x: 4.15,
+        y: 0.3,
+        z: 0.42,
+        refresh: (carp, moment) => {
+            let liesOnRim = State.stage >= 6
+            if liesOnRim {
+                carp.x = 3.62
+                carp.z = 0.5
+                carp.y = 0.49 + Math.sin(moment * 1.6) * 0.014
+                carp.ry = -0.5
+                carp.rx = -0.65 + (scene.carpSpeaks > 0 ? Math.sin(moment * 14) * 0.09 : 0)
+            } else {
+                let angle = moment * 0.42
+                carp.x = 4.15 + Math.cos(angle) * 0.46
+                carp.y = 0.3
+                carp.z = 0.42 + Math.sin(angle) * 0.13
+                carp.ry = Math.atan2(-Math.sin(angle) * 0.46, Math.cos(angle) * 0.13)
+                carp.rx = 0
+            }
+        },
+    })
+}
+
+/// Two beds, a radio, a desk and a chair that at night is sometimes pulled out.
+function furnishTomekAndGrandpaRoom(scene) {
+    scene.propItem(model("furnishTomekAndGrandpaRoom"), {
+        x: 2.75,
+        z: 5.75,
+        ry: PI,
+        refresh: (chair) => {
+            let movedAway =
+                (State.flags.chairPulledOut or State.stage >= 6) and
+                not (Morning.plates and State.flags.janekArrived)
+            chair.z = movedAway ? 5.98 : 5.75
+            chair.ry = PI + (movedAway ? 0.3 : 0)
+        },
+    })
+}
+
+/// The family and everything Tomek can walk up to in the flat.
+function homePeopleAndSpots(scene) {
+    scene.mum = scene.person("mum", { action: () => Actions.mum(), condition: () => State.stage < 5 })
+    scene.mum2 = scene.person("mum2", {
+        action: () => Actions.mum(),
+        table: 1,
+        condition: () => State.stage == 5,
+    })
+    scene.dad = scene.person("dad", { action: () => Actions.dad(), two: 1, condition: () => scene.showDad })
+    scene.spot(
+        "wyjdzNaKlatke",
+        () => Actions.goOut(),
+        {
+            range: 1.6,
+            priority: () => State.stage >= 1 and State.stuff.basementKey and State.stuff.torch ? 2 : 0,
+        }
+    )
+    scene.spot("basementKey", () => Actions.key(), { condition: () => not State.stuff.basementKey })
+    scene.addInteraction(
+        5.14,
+        0.4,
+        4.33,
+        () => (
+            State.flags.grandpaCupboardOpen and (State.stuff.torch or State.stage < 1)
+                ? Texts.basicScenes.tomekFlat.closeIt
+                : State.flags.grandpaCupboardOpen
+                    ? Texts.basicScenes.tomekFlat.torch
+                    : Texts.basicScenes.tomekFlat.grandpaCupboard
+        ),
+        () => Actions.cupboard(),
+        { priority: () => State.stuff.torch ? 0 : 2 }
+    )
+    scene.spot("phone", () => Actions.phone())
+    scene.spot("grandpaClock", () => Actions.clock())
+    scene.spot(
+        "windowPane",
+        () => Actions.windowPane(),
+        { priority: () => State.stage == 5 and not State.flags.openedWindow ? 3 : 0 }
+    )
+    scene.addInteraction(
+        2.98,
+        0.85,
+        5.4,
+        () => (
+            State.stage == 5
+                ? Texts.basicScenes.tomekFlat.emptyPlaceSetting
+                : Texts.basicScenes.tomekFlat.table
+        ),
+        () => Actions.table(),
+        { range: 2.1 }
+    )
+    scene.spot("carp", () => Actions.carp())
+
+    scene.look(
+        3.72,
+        0.9,
+        6.6,
+        Texts.basicScenes.tomekFlat.television,
+        () => Antenna.description() or Texts.basicScenes.tomekFlat.televisionDescription
+    )
+}
+
+/// Hands and pendulum; the clock stands at 16:20 until Tomek winds it.
+function startGrandpaClock(scene) {
+    /// Once wound it shows the time from the story, with a few minutes of movement.
+    let hourOnClock = () => {
+        if not State.flags.woundClock { return 4 + 1 / 3 }
+        let stage = State.stage
+        let hour =
+            stage >= 7
+                ? scene.dinner ? 14.08 : 11.17
+                : stage >= 6
+                    ? 0.02
+                    : stage >= 5.5
+                        ? State.flags.afterPasterka ? 23.8 : 21.5
+                        : 17.17
+        if hour != hourOnClock.hour {
+            hourOnClock.hour = hour
+            hourOnClock.moment = Game.time
+        }
+        return hour + Math.min(Game.time - hourOnClock.moment, 660) / 3600
+    }
+    scene.propItem(model("startGrandpaClock"), {
+        x: 1.55,
+        y: 1.725,
+        z: 3.18,
+        refresh: (hourHand) => {
+            hourHand.rz = -(hourOnClock() / 12) * FULL_TURN
+        },
+    })
+    scene.propItem(model("startGrandpaClock-2"), {
+        x: 1.55,
+        y: 1.725,
+        z: 3.186,
+        refresh: (minuteHand) => {
+            minuteHand.rz = -(hourOnClock() % 1) * FULL_TURN
+        },
+    })
+    scene.propItem(model("startGrandpaClock-3"), {
+        x: 1.55,
+        y: 1.46,
+        z: 3.19,
+        refresh: (pendulum, moment) => {
+            pendulum.rz = State.flags.woundClock ? Math.sin(moment * PI) * 0.22 : 0
+        },
+    })
+}
+
+/// Until evening a doily and a basin, then a tablecloth, plates, hay and oplatek.
+function setTomekChristmasEveTable(scene, holidays) {
+    scene.propItem(model("setTomekChristmasEveTable"), { x: 2.3, z: 5.05, condition: () => not holidays() })
+    scene.propItem(model("setTomekChristmasEveTable-2"), { x: 2.3, z: 5.05, condition: holidays })
+}
+
+/// Platters with a rim (without it the borscht looked like a stain on the tablecloth), compote at the empty place, cigarettes for
+/// grandpa and flowers on the pane.
+function placeDishesAndCigarettes(scene, holidays) {
+    scene.propItem(model("placeDishesAndCigarettes"), { x: 2.3, y: 0.776, z: 5.05, condition: holidays })
+    scene.propItem(model(
+        "placeDishesAndCigarettes-2"
+    ), { x: 2.98, y: 0.775, z: 5.42, condition: () => holidays() and State.stage < 6 })
+    // For the broth mum has already cleared away the compote.
+    scene.propItem(model(
+        "placeDishesAndCigarettes-3"
+    ), { x: 2.98, y: 0.775, z: 5.42, condition: () => State.stage >= 6 and not Morning.plates })
+    scene.propItem(model("placeDishesAndCigarettes-4"), {
+        x: 2.98,
+        y: 0.778,
+        z: 5.12,
+        ry: 0.3,
+        condition: () => State.flags.cigarettesForGrandpa,
+    })
+    scene.propItem(model(
+        "placeDishesAndCigarettes-5"
+    ), { x: 2.72, y: 1.32, z: 6.92, ry: PI, condition: () => State.stage >= 3 })
+}
+
+/// Flat no. 11.
+scene("house", (scene, geometry) => {
+    geometry.fineness = 0.8
+
+    lightHomeLamps(scene)
+    furnishTomekAndGrandpaRoom(scene, geometry)
+    let holidays = () => State.stage >= 3
+    setTomekChristmasEveTable(scene, holidays)
+    placeDishesAndCigarettes(scene, holidays)
+    addCarpInBathtub(scene)
+    startGrandpaClock(scene)
+    // The window sash that Tomek opens a crack in chapter five.
+    scene.propItem(model("house"), {
+        x: 2.42,
+        y: 0.92,
+        z: 7.12,
+        ry: 0,
+        refresh: (wing) => {
+            wing.ry = lerp(wing.ry, State.flags.openedWindow ? -1.25 : 0, 0.06)
+        },
+        condition: () => State.flags.openedWindow,
+    })
+    scene.halo(0.62, 1.75, 6.72, 0.5, [0.5, 0.35, 0.12], () => 1)
+    scene.halo(2.32, 0.99, 4.85, 0.28, [0.7, 0.45, 0.15], holidays)
+    /// Shimmer of the Christmas tree and TV.
+    scene.shimmer = (moment) => {
+        let glimmer = 0.55 + 0.45 * Math.sin(moment * 2.4) * Math.sin(moment * 1.1)
+        return [glimmer + 0.15, 0.5 + Math.random() * 0.12, 0.7 + (Math.random() < 0.2 ? 0.25 : 0)]
+    }
+
+    homePeopleAndSpots(scene)
+
+    addBottleCap(scene, "d1", 7.3, 0.02, 3.65)
+    addBottleCap(scene, "d2", 2.95, 0, 0.3)
+})

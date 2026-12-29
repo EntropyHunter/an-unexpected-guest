@@ -1,0 +1,373 @@
+// What stands in the scenes permanently after the jokes and for the jokes (flat doors that open, slippers on the stairwell, a hanger
+// on a balcony, floor boards), and the neighbours' extra lines at the second talk.
+
+// ==================== PERMANENT THINGS ====================
+/// Doors that know how to open. hingeSide: -1 on the left, 1 on the right.
+const buildOpeningDoor = (scene, apartment, x, y, z, angle, texture, hingeSide) => {
+    let cosine = Math.cos(angle)
+    let sine = Math.sin(angle)
+    let point = (sideways, forward) => [
+        x + sideways * cosine + forward * sine,
+        z - sideways * sine + forward * cosine
+    ]
+    let door = (Humor.flatDoors[apartment] = { y, direction: angle, x, z, angle: 0, goal: 0, point })
+    let [hingeX, hingeZ] = point(hingeSide * 0.46, 0.036)
+    let [hallwayX, hallwayZ] = point(0, 0.034)
+    let [lightX, lightZ] = point(0, 0.3)
+    let isAjar = () => door.angle > 0.008
+    scene.propItem(model("buildOpeningDoor"), { x: hallwayX, y, z: hallwayZ, ry: angle, condition: isAjar })
+    scene.propItem(
+        (geometry) => {
+            let toHandle = -hingeSide * 0.92
+            geometry.box(
+                Math.min(0, toHandle),
+                0,
+                -0.02,
+                Math.max(0, toHandle),
+                2.04,
+                0.02,
+                { all: "wood", pz: texture, nz: "drzwiW" },
+                { wholeTextureOn: ["pz", "nz"], pieceSide: 9 }
+            )
+        },
+        {
+            x: hingeX,
+            y,
+            z: hingeZ,
+            ry: angle,
+            condition: isAjar,
+            refresh: (wing) => {
+                wing.ry = angle + hingeSide * door.angle
+            },
+        }
+    )
+    scene.halo(lightX, y + 1.2, lightZ, 1.5, [0.42, 0.3, 0.14], () => door.angle > 0.3)
+}
+/// Stairwell: four pairs of doors that open, and slippers in front of number ten.
+appendToScene("stairwell", (scene) => {
+    let floorY2 = (floorNo) => floorNo * 2.8
+    buildOpeningDoor(scene, "n3", 3.44, floorY2(0), 0.9, -PI / 2, "drzwiC", -1)
+    buildOpeningDoor(scene, "n5", 1.3, floorY2(1), 0.06, 0, "drzwiC", -1)
+    buildOpeningDoor(scene, "n7", -0.84, floorY2(2), 0.9, PI / 2, "door3", 1)
+    buildOpeningDoor(scene, "n10", 1.3, floorY2(3), 0.06, 0, "drzwiC", -1)
+    // seven pairs and one that nobody put out
+    let slipperPairs = [
+        [1.28, [0.42, 0.3, 0.2]],
+        [1.18, [0.3, 0.36, 0.55]],
+        [1.12, [0.5, 0.46, 0.4]],
+        [1.0, [0.8, 0.3, 0.4]],
+        [0.94, [0.35, 0.5, 0.35]],
+        [0.76, [0.85, 0.6, 0.25]],
+        [0.62, [0.9, 0.55, 0.65]]
+    ]
+    // a row of slippers; the third pair appears only with the neighbour
+    slipperPairs.forEach(
+        ([scaling, tint], i) => scene.propItem(
+            (geometry) => HumorProps.slipper(geometry, scaling, tint),
+            {
+                x: 1.3 + (i - 3) * 0.33,
+                y: floorY2(3) + 0.003,
+                z: 0.82,
+                ry: i % 2 ? 0.04 : -0.03,
+                condition: () => (
+                    State.flags.slippersOnStairwell and
+                    State.stage < 4 and
+                    (i != 2 or Humor.slippersPutOut or State.flags.slippersReturned)
+                ),
+                refresh: (slipper, time, dt) => {
+                    let targetHeight =
+                        floorY2(3) + (Humor.raisedSlipper == i and Humor.slippersPutOut ? 0.16 : 0.003)
+                    slipper.y += (targetHeight - slipper.y) * Math.min(1, (dt or 0.016) * 12)
+                },
+            }
+        )
+    )
+    scene.propItem(model(
+        "standingJokes"
+    ), {
+        x: -0.05,
+        y: floorY2(3) + 0.003,
+        z: 0.84,
+        ry: 0.02,
+        condition: () => State.flags.slippersReturned and State.stage < 4,
+    })
+})
+/// Yard: a rug on the carpet frame, children nearby, a hanger on a balcony and writing on the block.
+appendToScene("yard", (scene) => {
+    let carpet = scene.props.find(
+        (thing) => Math.abs(thing.x - 7.357) < 0.002 and Math.abs(thing.z - 22.097) < 0.002
+    )
+    if carpet {
+        scene.rugOnFrame = carpet
+        let previousCondition = carpet.condition
+        carpet.condition = () => (
+            (not previousCondition or previousCondition()) and not State.flags.rugGoneFromFrame
+        )
+    }
+    for person in scene.characters {
+        if (person.id == "fatOne" or person.id == "aneta") and
+            Math.abs(person.x - 7) < 1 and
+            Math.abs(person.z - 23) < 1 {
+            let previousCondition = person.condition
+            person.condition = () => (not previousCondition or previousCondition()) and not Humor.hide
+        }
+    }
+    let carpetFrame = scene.items.find((otherOne) => otherOne.label == "Trzepak" and not otherOne.character)
+    if carpetFrame {
+        wrap task carpetFrame.action() {
+            return actOut(Talks.mood.looksAtCarpetFrame, {
+                usualDescription: () => next(),
+            })
+        }
+    }
+    // the hanger stays on the balcony until morning
+    scene.propItem(model("coatRack"), {
+        x: 0,
+        y: -50,
+        z: 0,
+        scaling: 1.12,
+        large: 1,
+        condition: () => not not State.flags.suitOnBalcony and not Humor.coatRackMotion,
+        refresh: (coatRack, time) => {
+            let spot = State.flags.suitOnBalcony
+            if not spot { return }
+            coatRack.x = spot[0]
+            coatRack.y = spot[1]
+            coatRack.z = spot[2]
+            coatRack.ry = spot[3]
+            coatRack.rz = Math.sin(time * 0.8) * 0.02
+        },
+    })
+    // writing on the block. After dusk it is different and nobody talks about it
+    let labelX = 10.85
+    let afterDusk = () => State.stage >= 2 and State.stage < 6
+    for [texture, condition] in [
+        ["hm_mur1", () => not afterDusk()],
+        ["hm_mur2", afterDusk]
+    ] {
+        scene.propItem(
+            (geometry) => wallPicture(geometry, 0, 0, 0, 1.15, 0.85, "pz", texture),
+            {
+                x: labelX,
+                y: 1.02,
+                z: 0.115,
+                condition,
+            }
+        )
+    }
+    scene.spot("subtitle", null, { condition: () => not afterDusk() })
+})
+/// Home: the crystals in the wall unit.
+appendToScene("house", (scene) => {
+    let wallCabinet = scene.items.find((interaction) => interaction.label == "Meblościanka")
+    if wallCabinet {
+        wrap task wallCabinet.action() {
+            return actOut(Talks.mood.looksAtWallUnit, {
+                usualDescription: () => next(),
+            })
+        }
+    }
+})
+/// Tower block: floor boards where you don't get off, needles from a tree and a button that starts the joke in the lift.
+appendToScene("highRise", (scene) => {
+    for floorNo in [4, 6] {
+        scene.propItem(HumorProps.board(floorNo), {
+            x: 41.9,
+            y: 1.62,
+            z: 3.13,
+            scaling: 1.25,
+            condition: () => Humor.floorNo == floorNo,
+            glowing: () => [scene.lampBrightness, scene.lampBrightness, scene.lampBrightness],
+        })
+    }
+    for floorStartX in [0, 40] {
+        scene.propItem(model("needles"), {
+            x: floorStartX + 1.95,
+            y: 0.006,
+            z: 6.72,
+            condition: () => not not State.flags.treeNeedles,
+        })
+    }
+    let buttonKnob = scene.items.find((interaction) => interaction.label == "Guzik: X piętro")
+    wrap task buttonKnob.action() {
+        if not scene.lift.dolly and not Game.lock {
+            if Incidents.allowed("lift") and Incidents.start("lift") { return }
+            if Humor.isReturning("lift") and Incidents.allowed("p_lift") and Incidents.start("p_lift") {
+                Humor.returned("lift")
+                return
+            }
+        }
+        return next()
+    }
+})
+
+// ==================== LINES ====================
+// only at the second talk in a given stage: the first belongs to the story; each line is [flag, when, what they say]
+{
+    let addLines = (
+        whoSpeaks,
+        dialogueLines,
+        fromWhichTalk = 2
+    ) => (previousTalk) => (task function (..args) {
+        let meterBox = whoSpeaks + State.stage
+        Humor.counters[meterBox] = (Humor.counters[meterBox] or 0) + 1
+        if Humor.counters[meterBox] >= fromWhichTalk {
+            for [flag, condition, lines] in dialogueLines {
+                if not State.flags[flag] and condition() {
+                    State.flags[flag] = 1
+                    Humor.counters[meterBox] = 0
+                    wait for dialog(..lines)
+                    save()
+                    return
+                }
+            }
+        }
+        return previousTalk.apply(self, args)
+    })
+    /// Adds lines to a person standing in the scene.
+    let personLines = (sceneId, who, dialogueLines) => appendToScene(sceneId, (scene) => {
+        let interaction = scene.items.find(
+            (interaction) => interaction.character and interaction.character.id == who
+        )
+        if interaction { interaction.action = addLines(who, dialogueLines)(interaction.action) }
+    })
+    /// Adds lines to a talk from the Actions table.
+    let actionLines = (title, dialogueLines, fromWhichTalk) => {
+        if Actions[title] { Actions[title] = addLines(title, dialogueLines, fromWhichTalk)(Actions[title]) }
+    }
+    let isFirstStage = () => State.stage >= 1 and State.stage < 2
+    let isFlag = (title) => not not State.flags[title]
+    actionLines("rysiek", [
+        ["zartRyskaBateria", () => State.stage == 1 and State.stuff.battery, Texts.mood.misc.rysiekOnMatches],
+        ["zartRyskaDolary", () => State.stage == 2.5, Texts.mood.misc.rysiekOnDollars]
+    ])
+    actionLines("mietek", [
+        ["zartMietkaLawka", () => State.stage >= 1 and State.stage < 3, Texts.mood.misc.mietekOnBench]
+    ])
+    actionLines("jadzia", [
+        ["zartJadziOgonek", () => State.stage >= 1 and State.stuff.matchsticks, Texts.mood.misc.jadziaOnQueue]
+    ])
+    actionLines("halina", [
+        [
+            "zartHalinkiKapcie",
+            () => isFirstStage() and not (State.stuff.matchsticks and not State.stuff.poppySeed),
+            Texts.mood.misc.halinkaOnSlippers
+        ]
+    ])
+    actionLines(
+        "mum",
+        [
+            [
+                "zartMamySiatka",
+                () => State.stage == 1 and not (State.stuff.poppySeed and State.stuff.kompot),
+                Texts.mood.misc.mumOnNetBag
+            ]
+        ],
+        3
+    )
+    actionLines(
+        "youngsters",
+        [
+            [
+                "kawalOMilicjancie",
+                () => isFlag("ktoPrzynosiPrezenty") and isFlag("knowsLuckyTheft"),
+                Texts.mood.misc.fattyOnMilitiaman
+            ],
+            ["oWyliczance", () => isFlag("kawalOMilicjancie"), Texts.mood.misc.anetaOnRhyme],
+            ["oPrzezwiskach", () => isFlag("oWyliczance"), Texts.mood.misc.fattyOnNickname]
+        ],
+        3
+    )
+    actionLines(
+        "walczak",
+        [
+            [
+                "zartWalczaka",
+                () => (State.chapter or 0) >= 4 and isFlag("invitedWalczak"),
+                Texts.mood.misc.walczakOnGoodMorning
+            ]
+        ],
+        1
+    )
+    {
+        let previousTalk = Actions.stefania
+        if previousTalk {
+            Actions.stefania = task function (..args) {
+                return actOut(Talks.mood.mrsStefaniaJoke, {
+                    isFirstChapter: () => (State.chapter or 1) == 1,
+                    usualTalk: () => previousTalk.apply(self, args),
+                })
+            }
+        }
+    }
+    /// Swaps a neighbour's method so that they say the new line once.
+    let neighbourLines = (targetObject, methodName, flag, condition, lines) => {
+        let previousMethod = targetObject[methodName]
+        targetObject[methodName] = task function (..args) {
+            if self.speech and not State.flags[flag] and condition() {
+                State.flags[flag] = 1
+                wait for dialog(..lines)
+                save()
+                return
+            }
+            return previousMethod.apply(self, args)
+        }
+    }
+    neighbourLines(Neighbors, "zygmunt", "zartZygmunta", () => true, Texts.mood.misc.wisniewskiOnQuarrels)
+    neighbourLines(Neighbors, "caretaking", "kartkaDozorczyni", () => true, Texts.mood.misc.caretakerOnNote)
+    personLines("yard", "radek", [
+        ["ktoSieSmialRadek", () => isFlag("metRadek"), Texts.mood.misc.radekOnLaughter]
+    ])
+    personLines("highRise", "leon", [["zartLeonaWinda", () => true, Texts.mood.misc.leonOnLift]])
+    appendToScene("stairwell", (scene) => {
+        Customs.swapDoor(scene, 9, task (previousAction) => {
+            return actOut(Talks.mood.behindZdzisDoor, {
+                knowsZdzisDoor: () => isFlag("drzwiZdzisia"),
+                spokeOfMaluch: () => isFlag("zartZdzisia"),
+                usualTalk: () => previousAction(),
+            })
+        })
+        let peepholeOfSix = scene.items.find(
+            (otherOne) => (
+                typeof(otherOne.label) == "function" and
+                Math.abs(otherOne.x - 3.4) < 0.2 and
+                otherOne.y > 3 and
+                otherOne.y < 5
+            )
+        )
+        if peepholeOfSix {
+            wrap task peepholeOfSix.action() {
+                return actOut(Talks.mood.ladyFromSix.addressedWoman, {
+                    doorIsAjar: () => Neighbors.goal > 1,
+                    ladyIsTalking: () => Neighbors.speech,
+                    timeForBoatStory: () => Neighbors.run("boat2"),
+                    spokeOfPeephole: () => isFlag("zartPaniZSzostki"),
+                    usualTalk: () => next(),
+                })
+            }
+        }
+    })
+    // morning: at the end of what they already say
+    let morningTalks = Morning.dialogueLines
+    /// Appends sentences to the end of what someone says on Christmas Day.
+    let append = (who, ..dialogueLines) => {
+        let existing = morningTalks[who]
+        if existing {
+            morningTalks[who] = () => [
+                ..typeof(existing) == "function" ? existing() : existing,
+                ..dialogueLines
+            ]
+        }
+    }
+    append("dad", Texts.mood.misc.dadOnString, Texts.mood.misc.dadOnCrystals)
+    append("aska", Texts.mood.misc.askaOnKey)
+    let morningDescriptions = Morning.morningThings.yard
+    let previousCarpetFrame = morningDescriptions.Trzepak
+    morningDescriptions.Trzepak = () => (
+        State.flags.rugGoneFromFrame
+            ? actOut(Talks.mood.carpetFrameMorning.vacant)
+            : typeof(previousCarpetFrame) == "function"
+                ? previousCarpetFrame()
+                : say("", previousCarpetFrame[0])
+    )
+}

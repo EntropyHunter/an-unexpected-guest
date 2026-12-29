@@ -1,0 +1,498 @@
+// Neighbours: the stairwell isn't empty, only everyone sits at home and listens. Six little scenes in the whole game, one
+// per stage (State.stage), never two on one passage. Whoever you pass without a word will try again
+// next time.
+//   caretaking    stage 0–1     the caretaker washes the landing
+//   boat   stage 1–1.5   door no. 6 on the chain: the lady asks whether someone is standing on the stairs
+//   zygmunt  stage 1.5     Mr Wiśniewski lives on the stairs for now
+//   elections   stage 2       by the arrow to the polling station two floors are quarrelling (estate/electionLeftovers.krew)
+//   canada   stage 2.5     in an empty flat someone answers the phone
+//   boat2  stage 2.5–3   after the talk with Mr Walczak the same door opens all the way
+overcoat("szlafrok6", "#7d5f72", { flowers: "#c9a0a8" })
+personFace("gLodzia", {
+    hairColor: "#d6d2ca",
+    complexion: "#cfa890",
+    isWoman: 1,
+    wrinkles: 1,
+    fringe: 38,
+    mouth: "#9a5048",
+    eyes: 4.2,
+    irisColor: "#5a7a94",
+})
+personFace("gZygmunt", {
+    hairColor: "#4a4038",
+    complexion: "#cf9c7c",
+    moustacheColor: "#4a4038",
+    wrinkles: 1,
+    stubble: 1,
+    eyes: 2.8,
+    bald: 1,
+    blush: 0.3,
+})
+Object.assign(PEOPLE, {
+    boat: {
+        face: "gLodzia",
+        coat: "szlafrok6",
+        legs: "rajstopy",
+        skirt: 0.62,
+        isWoman: 1,
+        hair: ["#d6d2ca", "papiloty"],
+        sleeve: "#7d5f72",
+        shoe: "#a07a5a",
+        stature: 0.91,
+    },
+    zygmunt: {
+        face: "gZygmunt",
+        coat: "sweater1",
+        legs: "trousers",
+        sleeve: "#8a3a44",
+        shoe: "#7a3a2a",
+        stature: 1.0,
+        girth: 1.1,
+    },
+})
+Object.assign(FACES, { "Pani z szóstki": "boat", "Pan Wiśniewski": "zygmunt" })
+Object.assign(VOICE_PITCH, { "Pani z szóstki": 204, "Pan Wiśniewski": 108, "Zza ósemki": 222 })
+/// Little scenes on the stairwell.
+const Neighbors = {
+    /// The name of the scene chosen for this passage, or null.
+    skit: null,
+    scene: null,
+    /// The opening of door no. 6 in radians, now and eventually.
+    angle: 0,
+    goal: 0,
+    /// How many seconds the current part of the scene has lasted.
+    time: 0,
+    /// Whether they have already talked on this passage.
+    speech: 0,
+    caretakerShouted: 0,
+    /// The phone at flat two and the light from under its door.
+    phoneHasRung: 0,
+    ringCount: 0,
+    isShining: 0,
+    SIX_FLOOR: 2.8,
+    WISNIEWSKI_FLOOR: 5.6,
+    /// Whether this scene has already happened in this game.
+    function run(skit) {
+        return not not State.flags["ks_" + skit]
+    },
+    function remember(skit) {
+        State.flags["ks_" + skit] = 1
+        save()
+    },
+    /// Picks a scene for this passage: depends on the stage, the chapter and what has already happened.
+    function pickMore() {
+        let stage = State.stage
+        let notHappenedYet = (skit) => not self.run(skit)
+        let chapter = State.chapter or 1
+        if stage <= 1 and
+            notHappenedYet("caretaking") and
+            not (stage == 1 and State.stuff.poppySeed) { return "caretaking" }
+        if stage >= 1 and stage <= 1.5 and notHappenedYet("boat") { return "boat" }
+        if stage == 1.5 and notHappenedYet("zygmunt") { return "zygmunt" }
+        if stage == 2 and notHappenedYet("choices") { return "choices" }
+        if stage == 2.5 and chapter < 4 and notHappenedYet("canada") { return "canada" }
+        if ((stage == 2.5 and chapter >= 4) or stage == 3) and self.run("boat") and notHappenedYet("boat2") {
+            return "boat2"
+        }
+        return null
+    },
+    /// A sound from the given spot.
+    function game(sound, x, y, z, volume, options) {
+        Incidents.dz(
+            x,
+            y,
+            z,
+            (t, exit, soundPlayer) => soundPlayer.playBack(sound, t, exit, volume, options or {}),
+            9
+        )
+    },
+    /// Opens door no. 6 a crack (0,36 – on the chain, 1,35 – fully) or closes it.
+    function door(targetAngle) {
+        if self.goal == targetAngle { return }
+        let wereClosed = not self.goal
+        self.goal = targetAngle
+        if targetAngle { SceneList.stairwell.sixTenant.visible = 1 }
+        let x = 3.4
+        let y = self.SIX_FLOOR + 1.1
+        let z = 0.6
+        if targetAngle {
+            if wereClosed { self.game("key", x, y, z, 0.7) }
+            Incidents.dz(
+                x,
+                y,
+                z,
+                (t, exit, soundPlayer) => {
+                    soundPlayer.playBack("skrzyp_drewno", t + 0.35, exit, 0.6, { tempo: 0.9 })
+                    if targetAngle <
+                        0.6 { soundPlayer.playBack("klucz_sznurek", t + 0.8, exit, 0.7, { tempo: 0.8 }) }
+                },
+                9
+            )
+        } else {
+            self.game("drzwi_zam", x, y, z, 0.5)
+        }
+    },
+    /// Entering the stairwell: picks a scene and shows only those who play in it.
+    function comeIn(scene) {
+        let skit = (self.skit = self.pickMore())
+        self.time = 0
+        self.angle = (self.goal = 0)
+        self.speech = 0
+        self.caretakerShouted = 0
+        self.phoneHasRung = 0
+        scene.sixTenant.visible = 0
+        scene.mrWisniewski.visible = skit == "zygmunt" ? 1 : 0
+        scene.caretakerOnLanding.visible = skit == "caretaking" ? 1 : 0
+        if scene.neighboursAfterElection {
+            for character in scene.neighboursAfterElection { character.visible = skit == "choices" ? 1 : 0 }
+        }
+        self.isShining = skit == "canada" ? 1 : 0
+    },
+    /// Every frame: opens the door a crack when Tomek is near, and ends the scene when he walks away.
+    function step(dt) {
+        let scene = Game.scene
+        if self.scene != scene {
+            self.scene = scene
+            if scene.id == "stairwell" and State.stage < 6 {
+                self.comeIn(scene)
+            } else {
+                self.skit = null
+            }
+        }
+        if scene.id != "stairwell" { return }
+        let player = Game.player
+        let skit = self.skit
+        self.angle += clamp(self.goal - self.angle, -dt * 1.5, dt * 0.7)
+        if self.angle < 0.01 and not self.goal { scene.sixTenant.visible = 0 }
+        if not skit or Game.paused or Game.menu { return }
+        let landingY = self.SIX_FLOOR
+        if skit == "boat" or skit == "boat2" {
+            let near = Math.abs(player.y - landingY) < 1.0 and player.z < 4
+            if Game.lock { return }
+            if not self.goal and not self.speech and near and player.y < landingY + 0.9 {
+                self.time += dt
+                if self.time > 0.5 {
+                    scene.sixTenant.visible = 1
+                    self.door(0.36)
+                    pause(1).then(() => {
+                        if self.scene != Game.scene or Game.lock { return }
+                        let { psst, psstAgain } = Texts.neighbors.callOuts
+                        let calling = skit == "boat" ? psst : psstAgain
+                        AdultVoices.speak("Pani z szóstki", calling)
+                        subtitle(calling, 4)
+                    })
+                }
+            } else if self.goal and Math.abs(player.y - landingY) > 2.1 {
+                self.door(0)
+                self.skit = null
+            }
+        } else if skit == "zygmunt" {
+            if self.speech and
+                (player.y < self.WISNIEWSKI_FLOOR - 2 or player.y > self.WISNIEWSKI_FLOOR + 2.4) {
+                scene.mrWisniewski.visible = 0
+                self.game("drzwi_zam", 1.3, self.WISNIEWSKI_FLOOR + 1, 0, 0.5)
+                self.skit = null
+            }
+        } else if skit == "caretaking" {
+            let caretaker = scene.caretakerOnLanding
+            if not self.speech and
+                not self.caretakerShouted and
+                not Game.lock and
+                Breath.speed > 3.4 and
+                Math.abs(player.y - caretaker.y) < 0.5 and
+                distance(player.x - caretaker.x, player.z - caretaker.z) < 1.6 {
+                self.caretakerShouted = 1
+                AdultVoices.speak("Dozorczyni", Texts.neighbors.callOuts.youFlyOnWet)
+                subtitle(Texts.neighbors.callOuts.youFlyOnWet, 4)
+            }
+        } else if skit == "canada" { self.canada(dt, scene, player) }
+    },
+    /// Nobody lives at flat two. The phone rings and someone answers halfway through a ring.
+    function canada(dt, scene, player) {
+        let doorX = 1.3
+        let near = player.y < 2.2 and player.y > -0.6
+        if self.phoneHasRung == 0 {
+            if near and not Game.lock and Director.phase != "peak" and not glimpse {
+                self.phoneHasRung = 1
+                self.time = 0
+                self.ringCount = 0
+                Director.abandon(0)
+                Director.changePhase("breath", 70)
+                Director.thought = null
+            }
+            return
+        }
+        if Game.lock { return }
+        self.time += dt
+        if self.ringCount < 3 and self.time > 0.4 + self.ringCount * 3.1 {
+            self.ringCount += 1
+            self.game(
+                "telefon_dzwon",
+                doorX,
+                1,
+                -0.5,
+                1,
+                self.ringCount == 3 ? { length: 0.55, decaying: 0.02, tempo: 0.96 } : { tempo: 0.96 }
+            )
+            if self.ringCount == 3 {
+                self.time = 100
+                self.remember("canada")
+                Breath.fear = 0.75
+                self.game("stuk_tepy", doorX, 1, -0.4, 0.8, { tempo: 1.2 })
+            }
+        }
+        if self.time > 101.6 and self.isShining {
+            self.isShining = 0
+            self.game("click", doorX, 1, -0.3, 0.8)
+        }
+        if self.time > 103.4 {
+            self.skit = null
+            subtitle(Texts.neighbors.phoneAtTwo.someoneAnswered, 5.5)
+        }
+    },
+    // ---------- talks ----------
+    /// A talk with the camera set at the gap in the door.
+    task closeUp(talkScene) {
+        Game.lock += 1
+        let player = Game.player
+        player.x = 2.75
+        player.z = 0.98
+        Game.camera = {
+            x: 2.82,
+            y: self.SIX_FLOOR + 1.24,
+            z: 1.0,
+            yaw: PI / 2 - 0.5,
+            pitch: 0.04,
+            fov: 0.82,
+            handheld: 1,
+        }
+        try {
+            wait 0.35
+            wait for talkScene()
+        } finally {
+            let camera = Game.camera
+            Game.camera = null
+            if camera {
+                player.yaw = camera.yaw
+                player.pitch = 0
+            }
+            Game.lock -= 1
+        }
+    },
+    /// The first talk with the lady from number six, through the chain.
+    task boat() {
+        wait for actOut(Talks.neighbors.ladyFromSix, {
+            talkThroughGap: task () => {
+                self.speech = 1
+                wait for self.closeUp(task () => {
+                    wait for actOut(Talks.neighbors.ladyFromSixAtDoor.throughChain)
+                })
+                self.remember("boat")
+            },
+            closesDoor: () => {
+                self.door(0)
+                pause(1.6).then(() => {
+                    if self.scene == Game.scene { self.skit = null }
+                })
+            },
+        })
+    },
+    /// The second talk: the lady takes off the chain and gives kutia.
+    task boat2() {
+        self.speech = 1
+        wait for self.closeUp(task () => {
+            wait for actOut(Talks.neighbors.ladyFromSixAtDoor.withoutChain, {
+                halfClosesDoor: () => {
+                    self.door(0)
+                },
+                takesOffChain: () => {
+                    self.game("klucz_sznurek", 3.4, self.SIX_FLOOR + 1.2, 0.6, 1, { tempo: 0.75 })
+                },
+                opensDoorFully: () => {
+                    self.door(1.35)
+                },
+            })
+        })
+        self.remember("boat2")
+        wait for actOut(Talks.neighbors.ladyFromSixAtDoor.getsKutia)
+    },
+    /// Mr Wiśniewski on the stairs.
+    task zygmunt() {
+        wait for actOut(Talks.neighbors.mrWisniewskiOnStairs, {
+            threeSecondsPassed: () => Game.scene.time > 3,
+            turnsOnLight: () => Actions.machine(),
+            haveTalked: () => self.speech,
+            rememberTalk: () => {
+                self.speech = 1
+            },
+            tickOffScene: () => {
+                self.remember("zygmunt")
+            },
+        })
+    },
+    /// The caretaker with a mop.
+    task caretaking() {
+        wait for actOut(Talks.neighbors.caretakerWashesStairs, {
+            haveTalked: () => self.speech,
+            tickOffScene: () => {
+                self.speech = 1
+                self.remember("caretaking")
+            },
+        })
+    },
+}
+/// After the phone scene you can once put your ear to door no. 2.
+function listenAtTwo(scene) {
+    let doorOfTwo = scene.items.find((thing) => thing.label == "Drzwi nr 2")
+    wrap doorOfTwo.action() {
+        if not Neighbors.run("canada") or Neighbors.listenedAtTwo { return next() }
+        Neighbors.listenedAtTwo = 1
+        return actOut(Talks.neighbors.underDoor.earAtTwo)
+    }
+}
+
+/// A strip of light under door no. 2.
+function turnOnLightAtTwo(scene) {
+    scene.propItem(model(
+        "turnOnLightAtTwo"
+    ), { x: 1.3, y: 0.018, z: 0, condition: () => Neighbors.isShining and Neighbors.skit == "canada" })
+    scene.halo(
+        1.3,
+        0.06,
+        0.2,
+        0.8,
+        [0.32, 0.2, 0.08],
+        () => not not Neighbors.isShining and Neighbors.skit == "canada"
+    )
+}
+
+/// The lady behind door no. 6, the label and action of this door.
+function letInLadyFromSix(scene, floorY) {
+    let ladyFromSix = (
+        scene.sixTenant = scene.addCharacter("boat", 4.02, floorY, 0.24, -PI / 2 + 0.55, {
+            name: "Pani z szóstki",
+            condition: () => not not ladyFromSix.visible,
+            ownLamp: () => Neighbors.angle > 0.6 ? [0.95, 0.78, 0.58] : [0.62, 0.5, 0.37],
+        })
+    )
+    ladyFromSix.visible = 0
+    ladyFromSix.small = 1
+    scene.halo(4.6, floorY + 1.0, -0.2, 0.8, [0.5, 0.32, 0.14], () => Neighbors.angle > 0.15)
+    let doorOfSix = scene.items.find((thing) => thing.label == "Drzwi nr 6")
+    let usualActivity = doorOfSix.action
+    doorOfSix.label = () => (
+        Neighbors.goal
+            ? Neighbors.goal > 1 ? Texts.neighbors.captions.ladyFromSix : Texts.neighbors.captions.doorOnChain
+            : Texts.neighbors.captions.doorNo6
+    )
+    doorOfSix.action = () => (
+        Neighbors.goal and not Neighbors.speech and (Neighbors.skit == "boat" or Neighbors.skit == "boat2")
+            ? Neighbors[Neighbors.skit]()
+            : Neighbors.goal > 1
+                ? actOut(Talks.neighbors.underDoor.ladyFromSixOnDoorstep)
+                : usualActivity()
+    )
+}
+
+/// Mr Wiśniewski on the third step, with a bowl on his knees.
+function seatMrWisniewski(scene) {
+    let mrWisniewski = (
+        scene.mrWisniewski = scene.addCharacter(
+            "zygmunt",
+            0.46,
+            Neighbors.WISNIEWSKI_FLOOR + 0.03,
+            2.5,
+            PI,
+            {
+                name: "Pan Wiśniewski",
+                pose: "sits",
+                action: () => Neighbors.zygmunt(),
+                condition: () => not not mrWisniewski.visible,
+            }
+        )
+    )
+    mrWisniewski.visible = 0
+    mrWisniewski.small = 1
+    mrWisniewski.armPair = [[-0.7, -1, -0.88], [-0.7, -1, 0.88]]
+    scene.propItem(model(
+        "seatMrWisniewski"
+    ), {
+        x: 0.46,
+        y: Neighbors.WISNIEWSKI_FLOOR + 0.765,
+        z: 1.99,
+        condition: () => not not mrWisniewski.visible,
+    })
+}
+
+/// The caretaker on the first landing: a mop, a bucket and a wet patch.
+function placeCaretakerWithMop(scene) {
+    let caretaker = (
+        scene.caretakerOnLanding = scene.person("caretaker", {
+            action: () => Neighbors.caretaking(),
+            condition: () => not not caretaker.visible,
+        })
+    )
+    caretaker.visible = 0
+    caretaker.small = 1
+    let caretakerMop = scene.propItem(model("placeCaretakerWithMop"), {
+        x: 0.8,
+        y: 1.41,
+        z: 4.86,
+        condition: () => not not caretaker.visible,
+    })
+    let previousUpdate = caretaker.update.bind(caretaker)
+    let sweeps = null // created on the first move
+    caretaker.update = (dt, player) => {
+        previousUpdate(dt, player)
+        if not sweeps {
+            sweeps = Ruch.sweep(caretaker, caretakerMop, {
+                hands: [[0.048, 1.28, -0.151], [0.032, 0.92, -0.103]],
+                angle: 0.133,
+                tempo: 2.1,
+                y: 0.01,
+            })
+        }
+        sweeps(dt, caretaker.talk > 0 or caretaker.looksAtTomek > 0)
+    }
+    scene.propItem(model("placeCaretakerWithMop-2"), {
+        x: 0.28,
+        y: 1.4,
+        z: 5.2,
+        condition: () => not not caretaker.visible,
+    })
+    scene.propItem(model(
+        "placeCaretakerWithMop-3"
+    ), { y: 1.408, transparentOnes: 1, transparency: 0.45, condition: () => not not caretaker.visible })
+}
+
+/// The wing of door no. 6 on its hinge and the chain seen in the gap.
+function hangDoorOfSix(scene, floorY) {
+    scene.propItem(model("hangDoorOfSix"), {
+        x: 3.47,
+        y: floorY,
+        z: 1.36,
+        large: 1,
+        refresh: (wing) => {
+            wing.ry = -Neighbors.angle
+        },
+    })
+    scene.propItem(model(
+        "hangDoorOfSix-2"
+    ), { x: 3.5, y: floorY, z: 0.45, condition: () => Neighbors.angle > 0.2 and Neighbors.angle < 0.45 })
+}
+
+/// The stairwell: door no. 6 with the hallway, Mr Wiśniewski on the stairs, the caretaker on the landing and the light under
+/// flat two.
+appendToScene("stairwell", (scene, geometry) => {
+    let floorY = Neighbors.SIX_FLOOR
+    hangDoorOfSix(scene, floorY)
+    letInLadyFromSix(scene, floorY)
+    seatMrWisniewski(scene)
+    placeCaretakerWithMop(scene)
+    turnOnLightAtTwo(scene)
+    listenAtTwo(scene)
+})
+wrap story(dt) {
+    next(dt)
+    Neighbors.step(dt)
+}

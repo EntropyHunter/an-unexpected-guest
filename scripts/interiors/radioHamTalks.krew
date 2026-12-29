@@ -1,0 +1,718 @@
+// Talks at Mr Augustyn's (scene radioHam): getting to know him, opening the valve, supper and blinking the lamp to Mrs
+// Stefania. Then the entrance to block H in the yard with the man in a blanket, and the sounds of the stairwell and flat.
+// The methods are in the RadioHam object, the sounds in SOURCES.stairwellH and SOURCES.radioHam.
+
+Object.assign(RadioHam, {
+    /// What Mr Augustyn talks about depends on what has already happened: getting acquainted, the valve, supper, Mrs Stefania, and at the
+    /// end short talks in turn.
+    task isChattering(scene) {
+        let flags = State.flags
+        if not flags.metAugustyn { return self.acquaintance() }
+        if not flags.turnedOnHeating {
+            wait for actOut(Talks.radioHam.isChattering.remindsAboutValve)
+            return
+        }
+        if not flags.radioCompleted { return self.sitsDown(scene) }
+        if flags.metStefania and not flags.stefaniaOverRadio {
+            wait for self.stefania(scene)
+            scene.setState("table")
+            return
+        }
+        let dialogueLines = [
+            ..flags.stefaniaOverRadio
+                ? Texts.radioHam.laterTalks.afterTalkWithStefania
+                : Texts.radioHam.laterTalks.letterToGdynia,
+            Texts.radioHam.laterTalks.knockOnStairs,
+            Texts.radioHam.laterTalks.fourPeopleTapped
+        ]
+        wait for say(
+            ..dialogueLines[(
+                scene.whichTalk =
+                    ((scene.whichTalk == none ? -1 : scene.whichTalk) + 1) % dialogueLines.length
+            )]
+        )
+    },
+    /// The first talk: where the tapping comes from, who Mrs Regina was and who is freezing because of the closed valve.
+    task acquaintance() {
+        let flags = State.flags
+        let augustyn = (line) => [Texts.radioHam.acquaintance.mrAugustyn, line]
+        let tomek = (line) => [Texts.radioHam.acquaintance.tomek, line]
+        let episode = Game.playthroughNo
+        Game.lock += 1
+        try {
+            wait for dialog(
+                augustyn(Texts.radioHam.acquaintance.nineYearsTransmitting),
+                tomek(Texts.radioHam.acquaintance.didNotKnowLetters),
+                augustyn(Texts.radioHam.acquaintance.whatDoesCqMean)
+            )
+            let choice = wait for ask(Talks.radioHam.acquaintance.askWhomCalled)
+            wait for dialog(
+                ..choice
+                    ? [augustyn(Texts.radioHam.acquaintance.replyNeighbour)]
+                    : [augustyn(Texts.radioHam.acquaintance.replyEveryone)],
+                augustyn(Texts.radioHam.acquaintance.ladyDownstairs),
+                augustyn(Texts.radioHam.acquaintance.stoppedReplying),
+                tomek(Texts.radioHam.acquaintance.askAboutShoe),
+                augustyn(Texts.radioHam.acquaintance.shoeOnPipe),
+                ..Texts.radioHam.acquaintance.passesTeaspoon,
+                tomek(Texts.radioHam.acquaintance.whereTeaspoonFrom),
+                augustyn(Texts.radioHam.acquaintance.regina),
+                ..Texts.radioHam.acquaintance.saysNameSlowly,
+                tomek(Texts.radioHam.acquaintance.hasAddress),
+                augustyn(Texts.radioHam.acquaintance.toGdynia),
+                augustyn(Texts.radioHam.acquaintance.sheHasTheSea),
+                ..flags.stepEchoInPipe
+                    ? [
+                        tomek(Texts.radioHam.acquaintance.pipeTappedBehindMe),
+                        augustyn(Texts.radioHam.acquaintance.feltYourSteps),
+                        tomek(Texts.radioHam.acquaintance.iWasScared),
+                        augustyn(Texts.radioHam.acquaintance.meTooAnswer)
+                    ]
+                    : [],
+                ..Texts.radioHam.acquaintance.handOnPipe,
+                tomek(Texts.radioHam.acquaintance.whyCold),
+                augustyn(Texts.radioHam.acquaintance.whyTurnedOff),
+                tomek(Texts.radioHam.acquaintance.whenTurnedOff),
+                augustyn(Texts.radioHam.acquaintance.atEight),
+                ..Texts.radioHam.acquaintance.lookAtClock,
+                augustyn(Texts.radioHam.acquaintance.wholeRiser),
+                tomek(Texts.radioHam.acquaintance.whoIsFreezing),
+                augustyn(Texts.radioHam.acquaintance.terror),
+                augustyn(Texts.radioHam.acquaintance.asksToTurnOn)
+            )
+            flags.metAugustyn = 1
+            save()
+        } finally {
+            if episode == Game.playthroughNo { Game.lock -= 1 }
+        }
+    },
+    /// Opening the valve: the turning game, then the warmth descends floor by floor, and the neighbours tap back on the pipe.
+    task valve(scene) {
+        if (self.valveGame == Game.playthroughNo and self.isValveOpening) or
+            State.flags.turnedOnHeating { return }
+        let episode = (self.valveGame = Game.playthroughNo)
+        let player = Game.player
+        let previousTurn = player.yaw
+        let previousLean = player.pitch
+        let augustyn = (line) => [Texts.radioHam.valveOpening.mrAugustyn, line]
+        self.isValveOpening = 1
+        self.angle = 0
+        scene.augustyn.where = "valve"
+        scene.augustyn.armPair = [[-0.8, -0.75, 0.1], [-0.8, -0.75, -0.1]]
+        Game.lock += 1
+        Game.camera = { x: -1.72, y: 1.06, z: -1.98, yaw: 2.3, pitch: -0.52, fov: 0.82 }
+        try {
+            if not wait for self.openValve() { return }
+            scene.setState("pipe")
+            State.flags.turnedOnHeating = 1
+            self.warmth = 0
+            save()
+            // the warmth descends floor by floor: four quieter and quieter gurgles
+            for i in 0..4 {
+                self.pauseFor(i * 900, () => play("rury_bulgot", 0.62 - i * 0.11, { tempo: 1.05 - i * 0.07 }))
+            }
+            play("radiator", 0.6)
+            Game.camera = {
+                x: -2.5,
+                y: 1.3,
+                z: -0.7,
+                yaw: 2.2 - PI / 2 + 0.12,
+                pitch: -0.18,
+                fov: 0.95,
+                handheld: 1,
+            }
+            wait 1.2
+            wait for dialog(
+                ..Texts.radioHam.valveOpening.pipeWarming,
+                augustyn(Texts.radioHam.valveOpening.warmthDescends),
+                ..Texts.radioHam.valveOpening.floorsSpeak
+            )
+            wait 0.5
+            self.knock(".", 0.55, 1.25)
+            wait 0.9
+            self.knock(".", 0.42, 0.8)
+            self.pauseFor(260, () => self.knock(".", 0.42, 0.8))
+            wait 1.1
+            play("stuk_metal", 0.4, { tempo: 0.7 })
+            wait 0.7
+            self.knock("-", 0.4, 1.4)
+            wait 0.9
+            wait for dialog(
+                ..Texts.radioHam.valveOpening.pipeReplies,
+                augustyn(Texts.radioHam.valveOpening.whoIsSending),
+                ..Texts.radioHam.valveOpening.everyoneThanks,
+                augustyn(Texts.radioHam.valveOpening.nobodyKnowsHow),
+                ..Texts.radioHam.valveOpening.wholeHandOnPipe,
+                augustyn(Texts.radioHam.valveOpening.allMistakes),
+                augustyn(Texts.radioHam.valveOpening.invitesToTable)
+            )
+        } finally {
+            self.isValveOpening = 0
+            if episode == Game.playthroughNo {
+                Game.lock -= 1
+                Game.camera = null
+                player.yaw = previousTurn
+                player.pitch = previousLean
+            }
+        }
+    },
+    /// Supper at the table for two: three minutes of silence for listening, and at the end a badge and a lamp from the tree.
+    task sitsDown(scene) {
+        let flags = State.flags
+        if flags.radioCompleted or (self.supperGame == Game.playthroughNo and self.isSupperOn) { return }
+        let episode = (self.supperGame = Game.playthroughNo)
+        let player = Game.player
+        let augustyn = (line) => [Texts.radioHam.supper.mrAugustyn, line]
+        let tomek = (line) => [Texts.radioHam.supper.tomek, line]
+        self.isSupperOn = 1
+        Game.lock += 1
+        try {
+            wait for fadeOut(1, 0.4)
+            scene.setState("table")
+            let [x, z] = scene.table
+            Game.camera = {
+                x: x + 0.12,
+                y: 1.2,
+                z: z + 0.86,
+                yaw: -0.08,
+                pitch: -0.1,
+                fov: 0.98,
+                handheld: 1,
+            }
+            Object.assign(player, { x: x + 0.9, z: z + 0.95 })
+            wait for fadeOut(0, 0.5)
+            wait for dialog(
+                augustyn(Texts.radioHam.supper.secondSetting),
+                ..Texts.radioHam.supper.oplatekWafer,
+                augustyn(Texts.radioHam.supper.redPieces),
+                augustyn(Texts.radioHam.supper.silenceAtSea),
+                tomek(Texts.radioHam.supper.didAnyoneCall),
+                augustyn(Texts.radioHam.supper.fourTimes)
+            )
+            play("zegar_tik", 0.5)
+            wait 1.2
+            play("laughter_wall", 0.3)
+            wait 1.6
+            play("kroki_nad", 0.25, { tempo: 1.3, length: 1.4, decaying: 0.4 })
+            wait 1.6
+            wait for dialog(
+                ..Texts.radioHam.supper.threeMinutesSilence,
+                augustyn(Texts.radioHam.supper.onlyRed)
+            )
+            if flags.metStefania and not flags.stefaniaOverRadio {
+                wait for self.stefania(scene)
+                if episode != Game.playthroughNo { return }
+                scene.setState("table")
+                Game.camera = {
+                    x: x + 0.12,
+                    y: 1.2,
+                    z: z + 0.86,
+                    yaw: -0.08,
+                    pitch: -0.1,
+                    fov: 0.98,
+                    handheld: 1,
+                }
+            }
+            wait for dialog(
+                augustyn(Texts.radioHam.supper.willWriteToGdynia),
+                tomek(Texts.radioHam.supper.isWithDots),
+                augustyn(Texts.radioHam.supper.normally),
+                ..Texts.radioHam.supper.givesBadgeLamp,
+                augustyn(Texts.radioHam.supper.whatDoesGreenMean)
+            )
+            wait for actOut(Talks.radioHam.sitsDown.greenLampBadge)
+            wait for fadeOut(1, 0.4)
+            Game.camera = null
+            Object.assign(player, { x: x + 1.0, z: z + 0.95, yaw: -0.5, pitch: 0 })
+            wait for fadeOut(0, 0.5)
+        } finally {
+            self.isSupperOn = 0
+            if episode == Game.playthroughNo {
+                Game.brightness = 1
+                Game.lock -= 1
+                Game.camera = null
+                Director.changePhase("breath", 60)
+            }
+        }
+    },
+    /// Blinking the lamp in the north window: whichLamp 'sw' is Mr Augustyn's lamp, 'okS' is Mrs Stefania's candle
+    /// on the eighth floor.
+    task blinks(signal, whichLamp, dotLength = 0.15) {
+        let duration = self.debt(signal, dotLength)
+        for let moment = 0; moment < duration; moment += 0.05 {
+            let isOn = self.isSignOngoing(signal, moment, dotLength)
+            if whichLamp == "sw" and isOn and not self.sw { play("click", 0.4, { tempo: 0.8 }) }
+            self[whichLamp] = isOn
+            wait 0.05
+        }
+        self[whichLamp] = 0
+    },
+    /// Mr Augustyn meets Mrs Stefania: he blinks to Colonia B with the lamp in the window, and from the eighth floor someone answers
+    /// with a candle.
+    task stefania(scene) {
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        let augustyn = (line) => [Texts.radioHam.stefania.mrAugustyn, line]
+        let tomek = (line) => [Texts.radioHam.stefania.tomek, line]
+        let previousCamera = Game.camera
+        Game.lock += 1
+        try {
+            wait for dialog(
+                tomek(Texts.radioHam.stefania.iKnowMrsStefania),
+                augustyn(Texts.radioHam.stefania.asksAboutPhone),
+                tomek(Texts.radioHam.stefania.hasPhone),
+                augustyn(Texts.radioHam.stefania.heHasNoPhone),
+                tomek(Texts.radioHam.stefania.hasWindow),
+                ..Texts.radioHam.stefania.getsUpQuickly,
+                augustyn(Texts.radioHam.stefania.whichWay)
+            )
+            wait for fadeOut(1, 0.35)
+            scene.setState("windowPane")
+            wait for actOut(Talks.radioHam.stefania.lampInPane)
+            wait for self.blinks("-.-. --.- -.-", "sw")
+            wait for actOut(Talks.radioHam.stefania.noReply)
+            self.okS = -1
+            wait 0.9
+            self.okS = 0
+            wait for actOut(Talks.radioHam.stefania.candleVanishes)
+            let replied = wait for self.transmit({
+                signal: "...",
+                power: 2,
+                lamp: 1,
+                description: Texts.radioHam.stefania.signalDescription,
+                advice: Texts.radioHam.stefania.adviceNowYou,
+            })
+            if not replied {
+                wait for actOut(Talks.radioHam.stefania.augustynBlinksBackForTomek)
+                wait for self.blinks("...", "sw")
+            }
+            wait 0.6
+            wait for self.blinks("... .-- .-. --.. ---", "okS", 0.13)
+            self.okS = 0
+            wait for dialog(
+                augustyn(Texts.radioHam.stefania.asksWho),
+                augustyn(Texts.radioHam.stefania.writesBriefly)
+            )
+            wait for self.blinks("... .-.. -.-- ... --.. .", "sw", 0.12)
+            wait for dialog(
+                tomek(Texts.radioHam.stefania.whatHeWrote),
+                augustyn(Texts.radioHam.stefania.wroteThatHears),
+                ..Texts.radioHam.stefania.itWasTrue
+            )
+            flags.stefaniaOverRadio = 1
+            save()
+            wait for fadeOut(1, 0.35)
+            scene.setState("table")
+            Game.camera = previousCamera
+            wait for fadeOut(0, 0.45)
+        } finally {
+            self.sw = (self.okS = 0)
+            if episode == Game.playthroughNo {
+                Game.lock -= 1
+                Game.brightness = 1
+                Game.camera = previousCamera
+            }
+        }
+    },
+})
+
+/// The kitchen window at the very top: greenish and still before, afterwards every now and then it blinks “now you, I'm listening”.
+function lightRadioHamPaneFromYard(scene) {
+    let paneBrightness = () => (
+        State.flags.radioCompleted and State.stage < 6
+            ? 0.25 + 0.95 * RadioHam.isSignOngoing("-.-", Game.time % 7, 0.26)
+            : 0.62
+    )
+    scene.propItem(model("kitchenPaneRef"), {
+        large: 1,
+        glowing: () => {
+            let brightness = paneBrightness() * Game.electricity
+            return (
+                State.flags.radioCompleted
+                    ? [brightness * 1.1, brightness, brightness * 0.75]
+                    : [brightness * 0.7, brightness, brightness * 0.72]
+            )
+        },
+        condition: () => not Morning.on,
+    })
+    scene.halo(
+        67.5,
+        14.15,
+        0.3,
+        2.6,
+        [0.4, 0.32, 0.16],
+        () => not not State.flags.radioCompleted and not Morning.on and paneBrightness() > 0.6
+    )
+}
+
+// ---------- yard: the entrance to block H ----------
+
+appendToScene("yard", (scene, geometry) => {
+    let isCold = () => not State.flags.turnedOnHeating
+    let doorX = 70.5
+    scene.spawnPoints.blockH = [doorX, 0.05, 1.75, PI]
+    scene.spot(
+        "klatkaWBlokuH",
+        task () => {
+            wait for actOut(Talks.radioHam.blockHDoor, {
+                isOpenToday: () => RadioHam.today(),
+            })
+        },
+        { range: 2 }
+    )
+    // The man in a blanket: before, he went outside to warm up; after the valve is opened he goes out to cool off.
+    let talkWithManInBlanket = (
+        () => {
+            let whichTalk = 0
+            return task () => {
+                let talks =
+                    isCold()
+                        ? Texts.radioHam.manInBlanket.wentToWarmUp
+                        : Texts.radioHam.manInBlanket.wentToCoolOff
+                wait for dialog(..talks[whichTalk % talks.length])
+                whichTalk += 1
+            }
+        }
+    )()
+    scene.manInBlanket = scene.person("manInBlanket", {
+        action: talkWithManInBlanket,
+        condition: () => RadioHam.today() and isCold(),
+    })
+    scene.manInBlanket.armPair = [[-0.5, -1.75, 0.42], [-0.5, -1.75, -0.42]]
+    scene.person("manInBlanket2", {
+        action: talkWithManInBlanket,
+        condition: () => RadioHam.today() and not isCold(),
+    })
+    lightRadioHamPaneFromYard(scene)
+})
+{
+    let previousStory = story
+    let untilBreath = 0
+    /// Breath vapour comes from the man in a blanket in the yard as long as it's cold in the block.
+    story = (dt) => {
+        previousStory(dt)
+        let scene = Game.scene
+        let player = Game.player
+        if not scene or
+            scene.id != "yard" or
+            Game.menu or
+            not scene.manInBlanket or
+            State.flags.turnedOnHeating or
+            not RadioHam.today() or
+            distance(player.x - scene.manInBlanket.x, player.z - scene.manInBlanket.z) > 16 {
+            return
+        }
+        untilBreath -= dt
+        if untilBreath > 0 { return }
+        untilBreath = Sound.randomly(2, 3)
+        let person = scene.manInBlanket
+        let angle = person.yaw + person.headTurn
+        Incidents.releaseSmoke(
+            person.x + Math.sin(angle) * 0.2,
+            person.y + 1.5,
+            person.z + Math.cos(angle) * 0.2,
+            {
+                sizing: 0.08,
+                increment: 0.4,
+                brightness: 0.07,
+                lifetime: 1.8,
+                motion: [Math.sin(angle) * 0.22, 0.1, Math.cos(angle) * 0.22],
+            }
+        )
+    }
+}
+
+// ---------- sounds of the stairwell and the flat ----------
+
+{
+    let isCold = () => not State.flags.turnedOnHeating
+    let isWarm = () => not not State.flags.turnedOnHeating
+    /// A sound source: someone taps out on the pipe the signal of the current stage of the game, as long as the door of thirteen is
+    /// closed.
+    let tappingFromAbove = (source, volume) => ({
+        condition: () => isCold() and (State.flags.pipeTappingStage or 0) < 4,
+        function what(moment, exit, transmitter) {
+            let signTime = moment
+            for sign in RadioHam.pipeSignals[(State.flags.pipeTappingStage or 0) % 3] {
+                transmitter.playBack("pipe_tapping", signTime, exit.exit, volume, {
+                    variant: 0,
+                    length: 0.3,
+                    decaying: 0.12,
+                    tempo: sign == "." ? 1 : 0.94,
+                })
+                if sign == "-" {
+                    transmitter.playBack("skrobanie", signTime + 0.05, exit.exit, volume * 0.4, {
+                        variant: 1,
+                        length: 0.4,
+                        tempo: 1.5,
+                    })
+                }
+                signTime += sign == "." ? 0.33 : 0.66
+            }
+            return signTime - moment + Sound.randomly(9, 17)
+        },
+        ..source,
+    })
+    SOURCES.yard.push(
+        tappingFromAbove(
+            {
+                position: [70.5, 1.6, 0.3],
+                range: 15,
+                volume: 0.55,
+                freshScale: 1,
+                masonry: 1500,
+                reverbStrength: 0.8,
+                condition: () => RadioHam.today() and isCold() and (State.flags.pipeTappingStage or 0) < 4,
+            },
+            0.8
+        )
+    )
+    SOURCES.stairwellH = [
+        ..[0, 1, 2, 3, 4].map(
+            (floorNo) => tappingFromAbove(
+                {
+                    position: [RadioHam.pipeX, floorNo * 2.8 + 1.2, 0.2],
+                    range: 4.6,
+                    volume: [0.22, 0.34, 0.46, 0.95, 0.62][floorNo],
+                    masonry: 2600,
+                },
+                0.8
+            )
+        ),
+        {
+            livePosition: (player) => [1.3, clamp(Math.round((player.y - 1.4) / 2.8), 0, 3) * 2.8 + 3, 5.7],
+            range: 6,
+            volume: 0.24,
+            reverbStrength: 1.3,
+            condition: isCold,
+            loops: [["wind_gap", 1]],
+        },
+        { position: [1.3, 5.9, 0.6], range: 5, volume: 0.32, condition: isCold, loops: [["fanHeater", 0.8]] },
+        { position: [1.75, 0.7, 0.5], range: 4.4, volume: 0.4, loops: [["pot", 0.8]] },
+        { position: [1.3, 2.5, 0.95], range: 4, volume: 0.1, mainsPowered: 1, loops: [["bulb", 1]] },
+        {
+            livePosition: (player) => [RadioHam.pipeX, player.y + 0.6, 0.2],
+            range: 5,
+            volume: 0.5,
+            condition: isWarm,
+            what: [5, 14],
+            noises: [["rury_bulgot", 0.8, { timesCount: [1, 3] }], ["radiator", 0.5]],
+        },
+        {
+            livePosition: (player) => [
+                RadioHam.pipeX,
+                clamp(Math.round(player.y / 2.8) + (Sound.randomly(0, 1) < 0.5 ? 1 : -1), 0, 4) * 2.8 + 1,
+                0.2
+            ],
+            range: 7,
+            volume: 0.5,
+            condition: isWarm,
+            what: [12, 30],
+            noises: [
+                ["pipe_tapping", 0.5, { tempo: [0.8, 1.3] }],
+                ["stuk_metal", 0.4, { tempo: [0.8, 1.4] }]
+            ],
+        },
+        {
+            position: [2.9, 3.7, 0.7],
+            range: 5,
+            volume: 0.45,
+            condition: () => not Game.lock,
+            what: [9, 22],
+            noises: [
+                ["dzieci_smiech", 0.35],
+                ["step_concrete", 0.4, { timesCount: [3, 6], from: [0.18, 0.26], tempo: [1.2, 1.35] }]
+            ],
+        },
+        {
+            position: [1.3, 6.4, 0.5],
+            range: 5,
+            volume: 0.45,
+            condition: () => not Game.lock,
+            what: [10, 26],
+            noises: [
+                ["kaszel_m", 0.4],
+                ["ubranie", 0.4],
+                (moment, exit, transmitter) => transmitter.isChattering(
+                    moment,
+                    exit.exit,
+                    [194, 112][Sound.rng("rwF", 2)],
+                    5,
+                    0.45
+                ),
+                ["skrzyp_drewno", 0.4]
+            ],
+        },
+        {
+            position: [-1.3, 9.4, 0.9],
+            range: 3,
+            volume: 0.4,
+            condition: () => isCold() and (State.flags.pipeTappingStage or 0) == 2,
+            what: [14, 30],
+            noises: [["skrzyp_drewno", 0.4, { tempo: [0.7, 0.85] }]],
+        },
+        {
+            position: [2.95, 8.9, 1.2],
+            range: 3.4,
+            volume: 0.3,
+            what: [16, 40],
+            noises: [["skrzyp_metal", 0.3]],
+        },
+        { position: [-1.3, 12.3, 0.9], range: 3.4, volume: 0.3, masonry: 1200, loops: [["radio_szum", 0.7]] },
+        {
+            livePosition: (player) => [1.3, player.y + 5.5, 3],
+            range: 9,
+            volume: 0.5,
+            onlyFromAfar: 1,
+            masonry: 1300,
+            what: [20, 50],
+            noises: [["drzwi_zam", 0.7], ["kroki_nad", 0.5], ["kaszel_k", 0.4]],
+        },
+        apartment(1.3, 0, -0.2, ["cookingPots", "porkLoin", "carol", "cookingPots"], { nr: 2, range: 4 }),
+        apartment(3.8, 0, 0.85, ["silence", "television", "talkScene"], { nr: 3, range: 4 }),
+        apartment(1.3, 1, -0.2, ["tap", "silence", "woman"], { nr: 5, range: 4 }),
+        apartment(
+            3.8,
+            1,
+            0.85,
+            ["quarrel", "silence", "cookingPots"],
+            { nr: 6, range: 4.2, intermission: 8 }
+        ),
+        apartment(3.8, 2, 0.85, ["silence", "television", "basin"], { nr: 9, range: 4 }),
+        apartment(1.3, 3, -0.2, ["carol", "carol", "laughter"], { nr: 11, range: 4.4 }),
+        apartment(3.8, 3, 0.85, ["silence", "cough", "silence"], { nr: 12, range: 3.8, intermission: 9 }),
+        apartment(1.3, 4, -0.2, ["cookingPots", "silence", "talkScene"], { nr: 14, range: 4 })
+    ]
+    SOURCES.radioHam = [
+        { position: [-5.8, 1.1, -2.1], range: 6, volume: 0.3, constant: 1, loops: [["radio_szum", 0.7]] },
+        // Morse on the radio, some distant Norwegian
+        {
+            position: [-5.8, 1.1, -2.1],
+            range: 5.4,
+            volume: 0.34,
+            freshScale: 1,
+            condition: () => not Game.lock,
+            function what(moment, exit) {
+                let signTime = moment
+                let signal = ["-.-.", "--.-", "...", "-. ---", ".-."][Sound.rng("rwR", 5)]
+                for sign in signal {
+                    if sign != " " and Sound.on {
+                        let context = Sound.context
+                        let toneColor = context.createOscillator()
+                        let volume = context.createGain()
+                        let length = sign == "." ? 0.07 : 0.21
+                        toneColor.frequency.value = 620
+                        volume.gain.setValueAtTime(0, signTime)
+                        volume.gain.linearRampToValueAtTime(0.05, signTime + 0.008)
+                        volume.gain.setValueAtTime(0.05, signTime + length)
+                        volume.gain.linearRampToValueAtTime(0, signTime + length + 0.012)
+                        toneColor.connect(volume)
+                        volume.connect(exit.exit)
+                        toneColor.start(signTime)
+                        toneColor.stop(signTime + length + 0.03)
+                    }
+                    signTime += sign == "." ? 0.14 : sign == "-" ? 0.28 : 0.2
+                }
+                return signTime - moment + Sound.randomly(5, 14)
+            },
+        },
+        {
+            position: [-1.2, 1.66, -2.2],
+            range: 3.6,
+            volume: 0.32,
+            constant: 1,
+            function what(moment, exit) {
+                exit.isTick = not exit.isTick
+                SoundPlayer.playSound("zegar_tik", {
+                    moment,
+                    exit: exit.exit,
+                    volume: 0.4,
+                    variant: exit.isTick ? 0 : 3,
+                    tempo: 0.82,
+                })
+                return 1
+            },
+        },
+        {
+            position: [-1.2, 0.8, -1.42],
+            range: 4,
+            volume: 0.5,
+            condition: isWarm,
+            what: [4, 12],
+            noises: [
+                ["rury_bulgot", 0.8, { timesCount: [1, 2] }],
+                ["pipe_tapping", 0.4, { tempo: [0.8, 1.3] }],
+                ["stuk_metal", 0.3]
+            ],
+        },
+        {
+            position: [-1.2, 0.9, -1.42],
+            range: 4,
+            volume: 0.5,
+            condition: () => isCold() and not State.flags.metAugustyn and not Game.lock,
+            function what(moment, exit, transmitter) {
+                let signTime = moment
+                for sign in "-.-" {
+                    transmitter.playBack("stuk_metal", signTime, exit.exit, 0.5, {
+                        tempo: 1.2,
+                        length: 0.2,
+                        decaying: 0.1,
+                    })
+                    signTime += sign == "." ? 0.33 : 0.66
+                }
+                return signTime - moment + 6
+            },
+        },
+        { position: [-3.6, 1.5, -5.1], range: 4, volume: 0.16, loops: [["wind_gap", 1, { tempo: 0.8 }]] },
+        { position: [-0.45, 1, 2.3], range: 3.4, volume: 0.3, loops: [["pot", 0.6]] },
+        {
+            position: [-3, 2.8, -3],
+            range: 7,
+            volume: 0.3,
+            onlyFromAfar: 1,
+            masonry: 900,
+            what: [18, 44],
+            noises: [["blacha_dach", 0.4], ["blok_osiada", 0.5]],
+        },
+        {
+            position: [-2, -0.4, -2],
+            range: 7,
+            volume: 0.5,
+            masonry: 420,
+            onlyFromAfar: 1,
+            what: [14, 34],
+            noises: [["laughter_wall", 0.5], ["talkScene", 0.5], ["dzieci_smiech", 0.4]],
+        }
+    ]
+    Object.assign(Sound.PLACE_AMBIENCES, {
+        stairwellH: { stairwell_amb: 0.26, wind: [0.1, 460] },
+        radioHam: { home_amb: 0.15, wind: [0.05, 380] },
+    })
+    Object.assign(Sound.PLACE_REVERBS, { stairwellH: ["stairwell", 0.62], radioHam: ["room", 0.18] })
+    Object.assign(Sound.PLACE_PRELOADS, {
+        stairwellH: [
+            "pipe_tapping",
+            "skrobanie",
+            "step_concrete",
+            "brama_blok",
+            "stuk_metal",
+            "stair_switch"
+        ],
+        radioHam: ["step_wood", "step_carpet", "rury_bulgot", "valve", "pipe_tapping", "steam"],
+    })
+    Object.assign(SoundSources.PAUSE, { stairwellH: [2, 6], radioHam: [4, 10] })
+    Object.assign(SoundSources.power, { stairwellH: 2.4, radioHam: 2.4 })
+    wrap Sound.door(whereFrom, whereTo) {
+        if self.on and
+            (
+                (whereFrom == "yard" and whereTo == "stairwellH") or
+                    (whereFrom == "stairwellH" and whereTo == "yard")
+            ) {
+            let moment = self.timeNow
+            play("doorHandle", 0.4, { moment, tempo: 0.82 })
+            play("brama_blok", 0.8, { moment: moment + 0.12, tempo: self.randomly(0.88, 0.98) })
+            return
+        }
+        return next(whereFrom, whereTo)
+    }
+}

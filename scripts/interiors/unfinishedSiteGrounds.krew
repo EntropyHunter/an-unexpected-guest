@@ -1,0 +1,854 @@
+// The block 17 building site: the gate, piles of slabs, a brazier, a scale model, the stage III field and flat 27 on the third floor.
+// All of it is put up by `Construction.buildSite`; the frame itself and the crane are in interiors/unfinishedSite.krew.
+
+/// Two lamps (one watches the gate, the other the slabs) and pale lamps pretending to be the glow from the snow.
+function lightSite(scene, geometry) {
+    streetLamp(scene, geometry, 252.9, 36.4, 1, "r")
+    streetLamp(scene, geometry, 279.6, 28.8, 1, "r")
+}
+
+/// The watchman by the brazier and the brazier itself, from which Tomek lights a candle.
+function placeWatchmanByBrazier(scene, structure) {
+    let watchmanDownstairs = scene.addCharacter("sj_watchman", 265.1, 0, 30.5, PI / 2 - 0.2, {
+        name: "Stróż budowy",
+        condition: () => not not State.flags.metSiteWatchman and not structure.watchmanUpstairs,
+        action: () => structure.talkToWatchman(),
+    })
+    watchmanDownstairs.armPair = [[-0.95, -0.5], [-0.95, -0.5]]
+    scene.addInteraction(
+        266,
+        0.95,
+        31,
+        Texts.unfinishedSite.flat27.brazier,
+        () => (
+            State.flags.buildStage == 1 and not structure.flame
+                ? structure.lightAtWatchman()
+                : actOut(Talks.unfinishedSite.flat27.byBrazier)
+        ),
+        { range: 1.7 }
+    )
+}
+
+/// The jar with a candle that stands at the Sikoras', and its flame.
+function placeJarWithCandle(scene, structure) {
+    scene.propItem(model("buildJar"), {
+        large: 1,
+        refresh: (thing) => Object.assign(thing, structure.jar),
+        condition: () => (
+            (structure.areResidents() and not (State.flags.buildStage == 1) and not structure.flame) or
+            (State.flags.siteCompleted and State.stage < 9)
+        ),
+    })
+    scene.propItem(model("placeJarWithCandle"), {
+        large: 1,
+        condition: () => structure.candleBrightness > 0.1,
+        refresh: (thing, moment) => {
+            Object.assign(thing, structure.jar)
+            thing.y += 0.06
+            thing.sx = 1.35
+            thing.hissSy = 1.2 + 0.4 * Math.sin(moment * 9) * Math.sin(moment * 5.1)
+            thing.ry = moment
+        },
+    })
+}
+
+/// A table of three pallets and three seats of hollow blocks with a board.
+function setPalletTable(scene, geometry, onMap, tableX, tableZ) {
+    scene.propItem(model("setPalletTable"), { x: tableX, y: 9, z: tableZ, ry: 0.05 })
+}
+
+/// A bulb on a cable, which the watchman hangs at the end.
+function hangBulbAtSikoras(scene, structure, tableX, tableZ) {
+    scene.propItem(model("hangBulbAtSikoras"), {
+        x: tableX + 0.3,
+        y: 11.76,
+        z: tableZ,
+        large: 1,
+        condition: () => structure.bulbHangs or State.flags.siteCompleted,
+        glowing: () => [
+            1.4 * structure.bulb + 0.06,
+            1.15 * structure.bulb + 0.06,
+            0.7 * structure.bulb + 0.05
+        ],
+    })
+    scene.halos.push({
+        x: tableX + 0.3,
+        y: 11.07,
+        z: tableZ,
+        sizing: 1.5,
+        w: 1,
+        color: [0.62, 0.45, 0.22],
+        condition: () => structure.bulb > 0.5,
+    })
+}
+
+/// Two sheets of foil on the facade, each of three strips that the wind bends more and more.
+function hangSiteFoil(scene) {
+    for [x, y, z, width, height, phaseShift] in [
+        [300, 5.9, 24.7, 2.6, 2.7, 0],
+        [258.6, 5.8, 24.75, 3.2, 2.5, 2]
+    ] {
+        for stripNumber in [0, 1, 2] {
+            scene.propItem(
+                (geometry) => {
+                    for fromBack in [0, 1] {
+                        let stripCorners = [
+                            [0, (-height * (stripNumber + 1)) / 3, 0],
+                            [width, (-height * (stripNumber + 1)) / 3, 0],
+                            [width, (-height * stripNumber) / 3, 0],
+                            [0, (-height * stripNumber) / 3, 0]
+                        ]
+                        if fromBack {
+                            geometry.quad(
+                                stripCorners[1],
+                                stripCorners[0],
+                                stripCorners[3],
+                                stripCorners[2],
+                                "szybak",
+                                {
+                                    color: [0.7, 0.74, 0.8],
+                                }
+                            )
+                        } else {
+                            geometry.quad(..stripCorners, "szybak", { color: [0.8, 0.84, 0.9] })
+                        }
+                    }
+                },
+                {
+                    x,
+                    y,
+                    z,
+                    large: 1,
+                    refresh: (thing, moment) => {
+                        thing.rx =
+                            (
+                                Math.sin(moment * 2.1 + phaseShift) * 0.5 +
+                                    Math.sin(moment * 5.3 + phaseShift * 2) * 0.28
+                            ) *
+                                (0.1 + stripNumber * 0.1) +
+                            0.12 * stripNumber
+                    },
+                }
+            )
+        }
+    }
+}
+
+/// The fire and light of the brazier and the glow of the neighbouring estate.
+function lightSiteBrazier(scene) {
+    scene.halos.push({
+        x: 276,
+        y: 6,
+        z: 3,
+        w: 1,
+        momentState: 1,
+        sizing: 46,
+        prop color {
+            let k = 0.16 * clamp((Game.night - 0.3) * 1.8, 0.2, 1) * clamp((Game.player.z - 30) / 8, 0, 1)
+            return [k * 0.95, k * 0.72, k * 0.6]
+        },
+    })
+    scene.halo(266, 0.92, 31, 2.1, [0.6, 0.24, 0.07], () => 1, 1)
+    scene.propItem(model("placeBrazierUnderHill"), {
+        x: 266,
+        y: 0.74,
+        z: 31,
+        refresh: (smallFlame, moment) => {
+            smallFlame.sx = 0.85 + Math.sin(moment * 11) * 0.12
+            smallFlame.hissSy = 0.8 + Math.sin(moment * 7.3) * 0.16 + Math.sin(moment * 17) * 0.08
+            smallFlame.ry = Math.sin(moment * 2.3) * 0.5
+        },
+    })
+}
+
+/// The wall with the window has hung on the crane for nine years and slowly turns.
+function hangWallOnCraneHook(scene) {
+    scene.propItem(model("hangWallOnCraneHook"), {
+        x: 283.2,
+        y: 25.3,
+        z: 26,
+        large: 1,
+        refresh: (thing, moment) => {
+            thing.ry = Math.sin(moment * 0.13) * 0.7
+            thing.rx = Math.sin(moment * 0.47) * 0.022
+            thing.rz = Math.sin(moment * 0.39 + 2) * 0.02
+        },
+    })
+}
+
+/// The estate plan by the gate and descriptions of what can be seen from the site.
+function describeSiteBoard(scene, geometry, describePlace, onMap, structure) {
+    describePlace(
+        247.2,
+        1.6,
+        38,
+        Texts.unfinishedSite.buildingSite.estatePlan,
+        Texts.unfinishedSite.buildingSite.estatePlanDesc,
+        2.2
+    )
+    describePlace(
+        262,
+        2.2,
+        38,
+        Texts.unfinishedSite.buildingSite.siteBoard,
+        Texts.unfinishedSite.buildingSite.siteBoardDesc,
+        2.6
+    )
+    describePlace(
+        284,
+        1.6,
+        38,
+        Texts.unfinishedSite.buildingSite.wallOnHook,
+        Texts.unfinishedSite.buildingSite.wallOnHookDesc,
+        3
+    )
+    describePlace(
+        276.6,
+        1.6,
+        38,
+        Texts.unfinishedSite.buildingSite.placard,
+        Texts.unfinishedSite.buildingSite.bannerDesc,
+        3
+    )
+    scene.addInteraction(
+        256.1,
+        1.3,
+        37.6,
+        Texts.unfinishedSite.buildingSite.gateway,
+        task () => {
+            wait for actOut(Talks.unfinishedSite.closedGate, {
+                siteIsOpen: () => structure.isShopOpen(),
+            })
+        },
+        { range: 1.8, condition: () => not structure.isShopOpen() }
+    )
+    describePlace(
+        264.3,
+        0.8,
+        31.6,
+        Texts.unfinishedSite.buildingSite.dutyNotebook,
+        () => (
+            State.flags.siteCompleted
+                ? Texts.unfinishedSite.buildingSite.notebookAfterVisit
+                : Texts.unfinishedSite.buildingSite.notebookBeforeVisit
+        ),
+        1.6
+    )
+    describePlace(
+        ..((point) => [point[0], 1.4, point[1]])(onMap(23.7, 16.6)),
+        Texts.unfinishedSite.buildingSite.chalkPlan,
+        Texts.unfinishedSite.buildingSite.chalkPlanDesc,
+        2
+    )
+    describePlace(
+        255.9,
+        0.8,
+        34.2,
+        Texts.unfinishedSite.buildingSite.tracks,
+        Texts.unfinishedSite.buildingSite.tracksDesc,
+        1.7
+    )
+}
+
+/// The estate that worked out, at a scale of one to five hundred; of block 17 only posts are left.
+function placeEstateModel(putOn, describePlace, pickRandom, onMap) {
+    let [scaleModelX, scaleModelZ] = onMap(18.6, 13)
+    describePlace(
+        scaleModelX,
+        0.9,
+        scaleModelZ,
+        Texts.unfinishedSite.buildingSite.scaleModel,
+        Texts.unfinishedSite.buildingSite.scaleModelDesc,
+        2.2
+    )
+}
+
+// =================== BUILDING SITE, STAGE III FIELD AND FLAT 27 ===================
+Object.assign(Construction, {
+    /// Metres of the frame → scene coordinates.
+    onMap: (x, z) => [Construction.originX + x, Construction.originZ + z],
+    /// Descriptions of the writings and drawings on the floors and cement bags under the stairs.
+    function describeFloorCaptions(putOn, describePlace, onMap) {
+        let describeOnFloor = (
+            x,
+            y,
+            z,
+            title,
+            text,
+            radius = 1.8
+        ) => describePlace(..((point) => [point[0], y, point[1]])(onMap(x, z)), title, text, radius)
+        describeOnFloor(
+            20.6,
+            3.3,
+            13.2,
+            Texts.unfinishedSite.buildingSite.writingOnFloor,
+            Texts.unfinishedSite.buildingSite.rogalaFlat
+        )
+        describeOnFloor(
+            16.2,
+            3.3,
+            12.6,
+            Texts.unfinishedSite.buildingSite.classrooms,
+            Texts.unfinishedSite.buildingSite.classesDesc
+        )
+        describeOnFloor(
+            20.8,
+            6.3,
+            13.2,
+            Texts.unfinishedSite.buildingSite.writingOnFloor,
+            Texts.unfinishedSite.buildingSite.marczakFlat
+        )
+        describeOnFloor(
+            19.9,
+            6.3,
+            6.6,
+            Texts.unfinishedSite.buildingSite.writingOnFloor,
+            Texts.unfinishedSite.buildingSite.kopecFlat
+        )
+        describeOnFloor(
+            14.6,
+            6.3,
+            10.9,
+            Texts.unfinishedSite.buildingSite.writingOnFloor,
+            Texts.unfinishedSite.buildingSite.olejnikFlat
+        )
+        describeOnFloor(
+            25.3,
+            7.2,
+            10.9,
+            Texts.unfinishedSite.buildingSite.stairsInDelivery,
+            Texts.unfinishedSite.buildingSite.missingStairsDesc
+        )
+        describeOnFloor(
+            23.3,
+            7.2,
+            15.1,
+            Texts.unfinishedSite.buildingSite.plaque,
+            Texts.unfinishedSite.buildingSite.plateDesc
+        )
+        describeOnFloor(
+            9.2,
+            7.2,
+            10.9,
+            Texts.unfinishedSite.buildingSite.stairwellTwo,
+            Texts.unfinishedSite.buildingSite.secondStairwellDesc,
+            1.7
+        )
+        describePlace(
+            27.6 + self.originX,
+            2,
+            8.4 + self.originZ,
+            Texts.unfinishedSite.buildingSite.underStairs,
+            Texts.unfinishedSite.buildingSite.cementBags,
+            1.8
+        )
+    },
+    /// The torn-off end of the slogan flaps in the wind.
+    function hangTornBanner(scene) {
+        scene.propItem(model("hangTornBanner"), {
+            x: self.originX + 38.35,
+            y: 6.1,
+            z: self.originZ + 16.74,
+            large: 1,
+            refresh: (thing, moment) => {
+                thing.ry = -0.22 + Math.sin(moment * 1.3) * 0.16 + Math.sin(moment * 4.1) * 0.07
+                thing.rz = -0.05 + Math.sin(moment * 2.3) * 0.03
+            },
+        })
+    },
+    /// The gate wings on hinges and a chain with a padlock. The wings open by themselves when the site is open; then
+    /// the obstacle that keeps you out vanishes too.
+    function erectSiteGate(scene, geometry, structure) {
+        let countBefore = geometry.obstacles.length
+        geometry.solid(254, 37.2, 258.2, 37.5, 0, 2)
+        let gateObstacles = geometry.obstacles.slice(countBefore)
+        for [x, whichSide] in [[254.05, 1], [258.15, -1]] {
+            scene.propItem(
+                (geometry) => geometry.box(
+                    whichSide > 0 ? 0 : -2.03,
+                    0.1,
+                    -0.03,
+                    whichSide > 0 ? 2.03 : 0,
+                    1.9,
+                    0.0,
+                    "szczeble",
+                    {
+                        meters: 1.3,
+                        color: [0.8, 0.7, 0.6],
+                    }
+                ),
+                {
+                    x,
+                    y: 0,
+                    z: 37.4,
+                    large: 1,
+                    refresh: (wing) => {
+                        let targetAngle =
+                            structure.isShopOpen()
+                                ? whichSide * (1.35 + Math.sin(Game.time * 0.7 + whichSide) * 0.05)
+                                : 0
+                        wing.ajar =
+                            wing.ajar == none ? targetAngle : wing.ajar + (targetAngle - wing.ajar) * 0.04
+                        wing.ry = wing.ajar
+                    },
+                }
+            )
+        }
+        scene.propItem(model(
+            "erectSiteGate"
+        ), { x: 256.1, y: 1.08, z: 37.44, condition: () => not structure.isShopOpen() })
+        self.setGate = () => {
+            let isShopOpen = structure.isShopOpen()
+            for obstacle in gateObstacles {
+                obstacle.y0 = isShopOpen ? -9 : 0
+                obstacle.y1 = isShopOpen ? -8 : 2
+            }
+        }
+        self.setGate()
+    },
+    /// Builds everything that belongs to block 17: the frame, crane, site, gate, stage III field and flat 27. It is called by
+    /// the Colonia C scene.
+    function buildSite(scene, geometry, { place, onGround: putOn, look: describePlace }) {
+        let pickRandom = randomDraw(27)
+        let onMap = self.onMap
+        let structure = Construction
+        self.coloniaScene = scene
+
+        hangWallOnCraneHook(scene)
+        hangSiteFoil(scene)
+        self.hangTornBanner(scene)
+
+        self.erectSiteGate(scene, geometry, structure)
+        lightSite(scene, geometry, onMap)
+
+        lightSiteBrazier(scene)
+
+        placeEstateModel(putOn, describePlace, pickRandom, onMap)
+        describeSiteBoard(scene, geometry, describePlace, onMap, structure)
+
+        self.describeFloorCaptions(putOn, describePlace, onMap)
+
+        self.placeStageThreeField(geometry, putOn, describePlace)
+        self.furnishFlat27(scene, geometry)
+    },
+    /// Stage III: the surveyor's stakes, a road of nine slabs, lamp posts without lamps and the foundation of the culture centre.
+    function placeStageThreeField(geometry, putOn, describePlace) {
+        describePlace(
+            303,
+            0.6,
+            119.4,
+            Texts.unfinishedSite.stageThreeField.path,
+            Texts.unfinishedSite.stageThreeField.pathDesc,
+            2.4
+        )
+        describePlace(
+            299.8,
+            1,
+            113,
+            Texts.unfinishedSite.stageThreeField.stakes,
+            Texts.unfinishedSite.stageThreeField.stakesDesc,
+            2
+        )
+        describePlace(
+            309.4,
+            0.8,
+            114.6,
+            Texts.unfinishedSite.stageThreeField.foundation,
+            Texts.unfinishedSite.stageThreeField.foundationDesc,
+            2.4
+        )
+        describePlace(
+            300.6,
+            1.6,
+            119.8,
+            Texts.unfinishedSite.stageThreeField.streetlamps,
+            Texts.unfinishedSite.stageThreeField.lampPostDesc,
+            2
+        )
+    },
+    /// A wooden board on which stays what Tomek added to the drawing: a tree, a dog or a window onto the sea.
+    function hangDrawingPlank(scene, geometry, structure) {
+        let plankX = self.originX + 19.9
+        let plankZ = self.originZ + 15.95
+        for drawingNumber in [1, 2, 3] {
+            scene.propItem(
+                (geometry) => geometry.quad(
+                    [0.72, 0.1, 0],
+                    [-0.72, 0.1, 0],
+                    [-0.72, 1.6, 0],
+                    [0.72, 1.6, 0],
+                    "bd_rys",
+                    {
+                        uv: structure.textureQuadrant(drawingNumber - 1),
+                        pieceSide: 9,
+                        color: [1.3, 1.3, 1.25],
+                    }
+                ),
+                {
+                    x: plankX,
+                    y: 9,
+                    z: plankZ - 0.03,
+                    condition: () => State.flags.drawingAtSikoras == drawingNumber,
+                }
+            )
+        }
+        return { plankX, plankZ }
+    },
+    /// Two glows: by the candle itself and in the third-floor window, so that it can be seen from the yard.
+    function spreadCandleGlow(scene, structure, CANDLE_TINT) {
+        scene.halos.push(
+            {
+                prop x {
+                    return structure.jar.x
+                },
+                prop y {
+                    return structure.jar.y + 0.12
+                },
+                prop z {
+                    return structure.jar.z
+                },
+                sizing: 1.3,
+                w: 1,
+                prop color {
+                    return CANDLE_TINT.map((component) => component * 0.75 * structure.candleBrightness)
+                },
+                condition: () => structure.candleBrightness > 0.05,
+            },
+            {
+                x: self.originX + 15,
+                y: 10.75,
+                z: self.originZ + 16.35,
+                w: 1,
+                momentState: 1,
+                prop sizing {
+                    return 2.2 + clamp((distance(Game.player.x - 261, Game.player.z - 24) - 12) * 0.06, 0, 3)
+                },
+                prop color {
+                    let brightness = Math.max(structure.candleBrightness, structure.bulb * 1.1)
+                    return CANDLE_TINT.map((component) => component * 0.95 * brightness)
+                },
+                condition: () => (
+                    Math.max(structure.candleBrightness, structure.bulb) > 0.05 and Game.player.y < 8
+                ),
+            }
+        )
+    },
+    /// Mum sits, dad walks with the jar, Ola stands by the wall; plus the watchman, who comes in only at the end.
+    function seatSikorasAtTable(scene, structure, onMap, areThereResidents) {
+        let addTenant = (character, firstName, x, z, rotation, talkScene, options = {}) => {
+            let point = onMap(x, z)
+            let tenant = scene.addCharacter(character, point[0], 9, point[1], rotation, {
+                name: firstName,
+                condition: areThereResidents,
+                brightness: 0.5,
+                action: task () => {
+                    if not State.flags.buildStage {
+                        return say(firstName, Texts.unfinishedSite.flat27.useTheDoorPlease)
+                    }
+                    wait for talkScene()
+                },
+                ..options,
+            })
+            tenant.small = 1
+            return tenant
+        }
+        self.mum = addTenant(
+            "bd_mum",
+            Texts.unfinishedSite.flat27.mrsSikora,
+            15.9,
+            11.45,
+            0,
+            inTurn(Talks.unfinishedSite.flat27.mumWaitsForFire),
+            { pose: "sits" }
+        )
+        self.dad = addTenant(
+            "bd_dad",
+            Texts.unfinishedSite.flat27.mrSikora,
+            16.8,
+            13.7,
+            PI,
+            inTurn(Talks.unfinishedSite.flat27.dadShowsWay)
+        )
+        addTenant(
+            "bd_ola",
+            Texts.unfinishedSite.flat27.olaSikora,
+            18.3,
+            12.3,
+            -PI / 2,
+            inTurn(Talks.unfinishedSite.flat27.olaGivesTour)
+        )
+        self.watchmanOnFloor = scene.addCharacter(
+            "sj_watchman",
+            ..((point) => [point[0], 9, point[1]])(onMap(8, 13.2)),
+            PI / 2,
+            {
+                name: "Stróż budowy",
+                condition: () => not not structure.watchmanUpstairs,
+            }
+        )
+        self.watchmanOnFloor.small = 1
+    },
+    /// A hard hat in one hand, a bulb on a cable in the other: the things hang in front of the watchman, and the hands follow the hat.
+    function giveWatchmanHelmetAndBulb(scene, structure) {
+        let watchman = self.watchmanOnFloor
+        let armPose = [[0.2, 0.02, -0.02], [-0.2, 0.02, -0.02]]
+        let thingInHand = (withHelmet, withBulb) => scene.propItem(
+            (geometry) => {
+                if withHelmet {
+                    geometry.at(0.2, 0, 0.02, 0, (geometry) => {
+                        geometry.lathe(
+                            [
+                                { y: -0.1, radius: 0.02 },
+                                { y: -0.085, radius: 0.08 },
+                                { y: -0.03, radius: 0.118 },
+                                { y: 0.03, radius: 0.125 },
+                                { y: 0.034, radius: 0.15 },
+                                { y: 0.042, radius: 0.15 }
+                            ],
+                            10,
+                            "whiteness",
+                            { color: [0.95, 0.78, 0.2] }
+                        )
+                    })
+                }
+                if withBulb {
+                    geometry.tube(
+                        [-0.2, 0.06, 0],
+                        [-0.2, -0.02, 0],
+                        0.02,
+                        "whiteness",
+                        { color: [0.16, 0.15, 0.15], sides: 6 }
+                    )
+                    geometry.at(
+                        -0.2,
+                        -0.14,
+                        0,
+                        0,
+                        (geometry) => geometry.lathe(
+                            [
+                                { y: 0, radius: 0.012 },
+                                { y: 0.03, radius: 0.036 },
+                                { y: 0.07, radius: 0.036 },
+                                { y: 0.12, radius: 0.018 }
+                            ],
+                            8,
+                            "whiteness",
+                            { color: [1.1, 1.05, 0.9] }
+                        )
+                    )
+                    geometry.tube(
+                        [-0.2, 0.06, 0],
+                        [-0.24, 0.12, -0.1],
+                        0.007,
+                        "whiteness",
+                        { color: [0.14, 0.13, 0.13], sides: 4 }
+                    )
+                    geometry.tube(
+                        [-0.24, 0.12, -0.1],
+                        [-0.28, -0.5, -0.16],
+                        0.007,
+                        "whiteness",
+                        {
+                            color: [0.14, 0.13, 0.13],
+                            sides: 4,
+                        }
+                    )
+                }
+            },
+            {
+                x: watchman.x,
+                y: watchman.y + 0.86,
+                z: watchman.z,
+                condition: () => (
+                    not not structure.watchmanUpstairs and (withBulb ? not structure.bulbHangs : 1)
+                ),
+                refresh: (thing) => {
+                    Object.assign(thing, {
+                        x: watchman.x + Math.sin(watchman.yaw) * 0.36,
+                        y: watchman.y + 0.88,
+                        z: watchman.z + Math.cos(watchman.yaw) * 0.36,
+                        ry: watchman.yaw,
+                    })
+                },
+            }
+        )
+        watchman.grip = { thing: thingInHand(1, 0), hands: armPose }
+        thingInHand(0, 1)
+    },
+    /// The jar, flame and glow in front of Tomek when he carries fire from the brazier.
+    function putCandleInHands(scene, structure, buildJar, CANDLE_TINT) {
+        let pointBeforeTomek = (forward, sideways, height) => {
+            let player = Game.player
+            let direction = [Math.sin(player.yaw), -Math.cos(player.yaw)]
+            return [
+                player.x + direction[0] * forward - direction[1] * sideways,
+                player.y + height,
+                player.z + direction[1] * forward + direction[0] * sideways
+            ]
+        }
+        self.pointBeforeTomek = pointBeforeTomek
+        let holdInFront = (thing) => {
+            let point = pointBeforeTomek(
+                0.44,
+                0.09,
+                0.9 + Math.sin(Game.swaying) * 0.012 + (Game.camera ? 0.1 : 0)
+            )
+            if Game.camera {
+                point[0] = Game.camera.x + Math.sin(Game.camera.yaw) * 0.5
+                point[2] = Game.camera.z - Math.cos(Game.camera.yaw) * 0.5
+                point[1] = Game.camera.y - 0.27
+            }
+            thing.x = point[0]
+            thing.y = point[1]
+            thing.z = point[2]
+        }
+        scene.propItem(model(
+            "buildJar"
+        ), { large: 1, condition: () => not not structure.flame, refresh: holdInFront })
+        scene.propItem(model("placeJarWithCandle"), {
+            large: 1,
+            condition: () => structure.flame and structure.flame.power > 0.03,
+            refresh: (thing, moment) => {
+                holdInFront(thing)
+                thing.y += 0.065
+                let isWindy = structure.wind.situation == 2 ? 1 : 0
+                thing.hissSy =
+                    (0.35 + structure.flame.power * 0.75) *
+                    (1 + (isWindy ? 0.4 : 0.15) * Math.sin(moment * (isWindy ? 27 : 9)))
+                thing.ry = moment
+                thing.rx = isWindy ? 0.5 * Math.sin(moment * 13) : 0
+            },
+        })
+        scene.halos.push({
+            prop x {
+                return pointBeforeTomek(0.44, 0.09, 0)[0]
+            },
+            prop y {
+                return Game.player.y + 1.02
+            },
+            prop z {
+                return pointBeforeTomek(0.44, 0.09, 0)[2]
+            },
+            prop sizing {
+                return 0.3 + 0.4 * structure.flame.power
+            },
+            w: 1,
+            prop color {
+                let brightness =
+                    structure.flame.power > 0.03
+                        ? 0.3 + 0.45 * structure.flame.power
+                        : 0.12 * (Math.sin(Game.time * 12) > 0 ? 1 : 0.5)
+                return (
+                    structure.flame.power > 0.03
+                        ? CANDLE_TINT.map((component) => component * brightness)
+                        : [brightness, brightness * 0.2, 0]
+                )
+            },
+            condition: () => not not structure.flame,
+        })
+    },
+    /// A tablecloth, three mugs of borscht and four plates drawn in chalk. The fifth, for the watchman, appears after the visit.
+    function laySikoraTable(scene, structure, tableX, tableZ, areThereResidents) {
+        scene.propItem(model(
+            "laySikoraTable"
+        ), { x: tableX, y: 9, z: tableZ, ry: 0.05, condition: areThereResidents })
+        scene.propItem(model("laySikoraTable-2"), { x: tableX, y: 9.434, z: tableZ, ry: 0.05 })
+        scene.propItem(model("laySikoraTable-3"), {
+            x: tableX + 0.44,
+            y: 9.438,
+            z: tableZ + 0.34,
+            condition: () => State.flags.siteCompleted,
+        })
+    },
+    /// Flat 27: M-4, third floor, window on the street side, chalk walls.
+    function furnishFlat27(scene, geometry) {
+        let structure = Construction
+        let onMap = self.onMap
+        let [tableX, tableZ] = onMap(16.2, 12.4)
+        let areThereResidents = () => structure.areResidents()
+        self.onTable = [tableX, 9.46, tableZ]
+        setPalletTable(scene, geometry, onMap, tableX, tableZ)
+        self.laySikoraTable(scene, structure, tableX, tableZ, areThereResidents)
+        let { plankX, plankZ } = self.hangDrawingPlank(scene, geometry, structure)
+        // The candle is the only light in this home; the bulb will come up the stairs.
+        let shimmer = BLINK_PERIOD.flame(3, 0.16)
+        self.candleBrightness = 1
+        scene.addFlickeringLamp(
+            tableX,
+            10.2,
+            tableZ,
+            [1.25, 0.74, 0.32],
+            8.5,
+            3.6,
+            (moment) => structure.candleBrightness * shimmer(moment),
+            {}
+        )
+        scene.addFlickeringLamp(
+            tableX + 0.3,
+            11.1,
+            tableZ,
+            [1.2, 0.95, 0.6],
+            9.5,
+            3.2,
+            () => structure.bulb,
+            {}
+        )
+        self.jar = { x: tableX, y: 9.45, z: tableZ }
+        let buildJar = (geometry) => {
+            geometry.lathe(
+                [{ y: 0, radius: 0.045 }, { y: 0.1, radius: 0.047 }, { y: 0.12, radius: 0.038 }],
+                9,
+                "szybak",
+                { color: [1.1, 1.15, 1.2] }
+            )
+            geometry.lathe(
+                [{ y: 0.005, radius: 0.024 }, { y: 0.06, radius: 0.023 }],
+                7,
+                "whiteness",
+                { lid: true, color: [1, 0.97, 0.85] }
+            )
+        }
+        placeJarWithCandle(scene, structure, buildJar)
+        let CANDLE_TINT = [1, 0.58, 0.22]
+        self.spreadCandleGlow(scene, structure, CANDLE_TINT)
+        hangBulbAtSikoras(scene, structure, tableX, tableZ)
+        self.putCandleInHands(scene, structure, buildJar, CANDLE_TINT)
+
+        self.seatSikorasAtTable(scene, structure, onMap, areThereResidents)
+        self.giveWatchmanHelmetAndBulb(scene, structure)
+        placeWatchmanByBrazier(scene, structure)
+        let atDoor = onMap(12.2, 13.25)
+        scene.addInteraction(
+            atDoor[0],
+            10.1,
+            atDoor[1],
+            () => (
+                State.flags.siteCompleted
+                    ? Texts.unfinishedSite.flat27.flat27
+                    : Texts.unfinishedSite.flat27.chalkBell
+            ),
+            () => structure.ringFlat27(),
+            {
+                range: 1.7,
+                priority: 1,
+                condition: () => (
+                    not structure.isVisitOn and Game.player.x < atDoor[0] + 0.1 and Game.player.y > 8
+                ),
+            }
+        )
+        scene.look(
+            plankX,
+            10,
+            plankZ - 0.1,
+            Texts.unfinishedSite.flat27.drawing,
+            () => (
+                not State.flags.drawingAtSikoras
+                    ? Texts.unfinishedSite.flat27.emptyArray
+                    : Texts.unfinishedSite.flat27.myDrawing[State.flags.drawingAtSikoras - 1]
+            ),
+            { range: 1.7 }
+        )
+        scene.spot("table", null, { x: tableX, z: tableZ, condition: () => not structure.isVisitOn })
+        scene.spawnPoints.structure = [256.1, 0, 34.5, PI * 0.8]
+    },
+})

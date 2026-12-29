@@ -1,0 +1,304 @@
+// Incident conditions: what, where and how often can happen (INCIDENT_CONDITIONS, INCIDENT_LIMITS), the shelf of gherkins in
+// the basement, visions (icicle, lift, window) and the cans on the ping-pong table.
+
+/// For each scene: co – how many seconds pass between skits [from, to], vignettes, mishaps (on a separate, rare timer).
+const INCIDENT_CONDITIONS = {
+    yard: {
+        what: [13, 30],
+        vignettes: [
+            "car",
+            "patrol",
+            "pushed",
+            "bus",
+            "train",
+            "plane",
+            "carolers",
+            "christmasTree",
+            "carpLady",
+            "santa",
+            "chimneySweep",
+            "sled",
+            "litter",
+            "oranges",
+            "crows",
+            "bag",
+            "taunt",
+            "firecracker",
+            "balcony",
+            "calling",
+            "stairs",
+            "catDog",
+            "dimming"
+        ],
+        mishaps: ["skid", "icicle", "roofSnow", "looseSled"],
+    },
+    stairwell: { what: [26, 60], vignettes: ["neighborK", "tangerine", "lightK", "peephole", "intercom"] },
+    basement: {
+        what: [38, 85],
+        vignettes: ["bulb", "jarT", "coal", "thud", "stepsG", "flush", "doorP"],
+        mishaps: ["shelf"],
+    },
+}
+/// How many times in the whole game. These are things that the second time would be just a trick.
+const INCIDENT_LIMITS = {
+    jarT: 1,
+    coal: 2,
+    bulb: 3,
+    thud: 3,
+    doorP: 2,
+    stepsG: 4,
+    flush: 4,
+    tangerine: 1,
+    peephole: 3,
+    intercom: 4,
+    oranges: 1,
+    santa: 2,
+    carpLady: 2,
+    christmasTree: 2,
+    balcony: 3,
+    skid: 3,
+    looseSled: 2,
+    roofSnow: 4,
+    icicle: 4,
+}
+// in the basement there is one accident and it doesn't wait for the timer
+wrap Incidents.step(dt) {
+    next(dt)
+    let scene = Game.scene
+    if scene and scene.id == "basement" and not Game.lock and not State.flags.shelfFell and scene.shelf {
+        self.toShelf = (self.toShelf or 0) - dt
+        if self.toShelf < 0 {
+            self.toShelf = 0.5
+            if self.allowed("shelf") and
+                Math.random() < (State.flags.wentOutInBasement ? 0.4 : 0.1) { self.start("shelf") }
+        }
+    }
+}
+
+/// Builds the shelf of gherkins of the lady from number eight in the basement and sets it according to whether it has already fallen.
+appendToScene("basement", (scene, geometry) => {
+    let shelfX = 9.665
+    let shelfZ = 9.05
+    let plank = scene.propItem(model("incidentConditions"), { x: shelfX, y: 1.46, z: shelfZ })
+    let jars = [0, 1, 2, 3, 4, 5].map(
+        (i) => scene.propItem(
+            (geometry) => Props.jar(geometry, i % 3 == 1 ? "jar2" : "jar"),
+            {
+                x: shelfX + 0.11 + (i % 2) * 0.03,
+                y: 1.472,
+                z: shelfZ + 0.12 + i * 0.18,
+                ry: i * 1.7,
+                standing: i == 3,
+                number: i,
+            }
+        )
+    )
+    let blot = scene.propItem(model("incidentConditions-2"), { x: shelfX, y: 0, z: shelfZ })
+    jars.forEach((jar) => {
+        jar.condition = () => jar.visible
+    })
+    blot.condition = () => blot.visible
+    scene.shelf = {
+        plank: plank,
+        jars: jars,
+        blot,
+        function arrange() {
+            let hasFallen = State.flags.shelfFell
+            Object.assign(plank, {
+                rx: hasFallen ? 1.05 : 0,
+                y: hasFallen ? 0.35 : 1.46,
+                rememberedLight: null,
+            })
+            jars.forEach(
+                (jar, i) => Object.assign(jar, {
+                    visible: hasFallen and not jar.standing ? 0 : 1,
+                    x: shelfX + 0.11 + (i % 2) * 0.03 + (hasFallen ? 0.3 : 0),
+                    y: hasFallen ? 0 : 1.472,
+                    z: shelfZ + 0.12 + i * 0.18 + (hasFallen ? 0.3 : 0),
+                    rz: 0,
+                    rememberedLight: null,
+                })
+            )
+            blot.visible = hasFallen ? 1 : 0
+        },
+    }
+})
+
+// ---------- what may only seem so ----------
+wrap glimpseSomewhere(kind) {
+    if not ["icicle", "lift", "windowPane"].includes(kind) { return next(kind) }
+    if not mayShow(kind) { return }
+    let scene = Game.scene
+    let player = Game.player
+    // the icicle falls when Tomek walks under the block; "story" below does that
+    if kind == "icicle" { return }
+    if kind == "lift" {
+        let lift = scene.lift
+        let floorNo = player.x > 20 ? 1 : 0
+        if not lift or
+            lift.dolly or
+            lift.goal or
+            lift.opening > 0.05 or
+            distance(player.x - (floorNo * 40 + 1.9), player.z - 6) > 9 {
+            return
+        }
+        lift.dolly = 1
+        SoundSources.hit("lift", "drives", 3.4)
+        pause(3.4).then(() => {
+            lift.dolly = 0
+            lift.where = floorNo
+            SoundSources.hit("lift", "door")
+            lift.goal = 1
+            lift.untilClose = 5
+        })
+        glimpse = { id: kind, time: 0, isEnd: (t) => t > 6 }
+        useUp(kind)
+    }
+    if kind == "windowPane" {
+        let windowPane = FlatWindows.pickWindow(scene, { min: 12, max: 30, angle: 0.55, always: 1 })
+        if not windowPane { return }
+        FlatWindows.whoDoesWhat.spirit = ["grandpa"]
+        let inWindow = FlatWindows.startSkit(scene, windowPane, "spirit", {
+            darkAround: 1,
+            count: 5,
+            ending: "odchodzi",
+        })
+        if not inWindow { return }
+        glimpse = { id: kind, time: 0, isEnd: (t) => t > 6 }
+        useUp(kind)
+    }
+}
+// Every frame: people in the windows, incidents, fading fear, the icicle and the caption at the end of the estate.
+{
+    let previousStory = story
+    let untilLabel = 0
+    story = (dt) => {
+        previousStory(dt)
+        FlatWindows.step(dt)
+        Incidents.step(dt)
+        let scene = Game.scene
+        let player = Game.player
+        Game.fright = Math.max(0, (Game.fright or 0) - dt * 0.09)
+        if scene and
+            scene.id == "yard" and
+            not Game.lock and
+            mayShow("icicle") and
+            SCENES.icicle.condition() and
+            Arms.speed > 1.5 and
+            Math.random() < dt * 0.05 {
+            useUp("icicle")
+            glimpse = { id: "icicle", time: 0, isEnd: (t) => t > 3 }
+            Sound.cough(0.055)
+            pause(1.05).then(() => {
+                if Game.scene == scene and not Game.lock { Incidents.start("icicle", 1) }
+            })
+        }
+        if scene and
+            scene.isOutdoors and
+            not Game.lock and
+            (untilLabel -= dt) < 0 and
+            scene.id == "yard" and
+            player.x < -104 {
+            untilLabel = 40
+            subtitle(Texts.incidents.estateEnd.thoughts[Sound.rng("kraj", 3)], 4)
+        }
+    }
+}
+
+/// Puts five cans on the ping-pong table; the second time only picks up the knocked-over ones.
+Incidents.stackCans = function (scene) {
+    if not scene.cans {
+        scene.cans = [0, 1, 2, 3, 4].map(
+            (i) => scene.propItem(
+                (geometry) => {
+                    geometry.lathe(
+                        [{ y: 0, radius: 0.055 }, { y: 0.16, radius: 0.055 }],
+                        8,
+                        "enamel",
+                        {
+                            color: [
+                                [0.8, 0.25, 0.2],
+                                [0.25, 0.45, 0.7],
+                                [0.85, 0.7, 0.3],
+                                [0.3, 0.55, 0.35],
+                                [0.8, 0.8, 0.8]
+                            ][i],
+                            lid: "metal",
+                        }
+                    )
+                },
+                { condition: () => State.flags.cansStacked }
+            )
+        )
+    }
+    scene.cans.forEach(
+        (tin, i) => Object.assign(tin, {
+            x: -7.4 + i * 0.45,
+            y: 0.79,
+            z: 36.45,
+            scaling: 1.5,
+            ry: i,
+            rx: 0,
+            rz: 0,
+            momentum: null,
+            isLying: 0,
+            rememberedLight: null,
+        })
+    )
+    State.flags.cansStacked = 1
+}
+/// Whether the snowball hit a can. A hit can falls off the table.
+Incidents.hitCan = function (snowball) {
+    let scene = Game.scene
+    if not scene.cans or not State.flags.cansStacked { return 0 }
+    for tin in scene.cans {
+        if tin.momentum or tin.isLying { continue }
+        if distance(snowball.x - tin.x, snowball.z - tin.z) < 0.2 and
+            snowball.y > tin.y - 0.06 and
+            snowball.y < tin.y + 0.32 {
+            tin.momentum = [snowball.momentum[0] * 0.28, 1.7, snowball.momentum[2] * 0.28]
+            self.dz(
+                tin.x,
+                tin.y,
+                tin.z,
+                (moment, exit, sources) => sources.playBack("stuk_metal", moment, exit, 0.9, { tempo: 1.35 }),
+                34
+            )
+            return 1
+        }
+    }
+    return 0
+}
+wrap Incidents.step(dt) {
+    next(dt)
+    let scene = Game.scene
+    if not scene or not scene.cans or not State.flags.cansStacked { return }
+    for tin in scene.cans {
+        if tin.momentum {
+            tin.momentum[1] -= 9 * dt
+            tin.x += tin.momentum[0] * dt
+            tin.y += tin.momentum[1] * dt
+            tin.z += tin.momentum[2] * dt
+            tin.rx += dt * 11
+            tin.rz += dt * 5
+            if tin.y < 0.06 {
+                tin.y = 0.06
+                tin.rx = PI / 2
+                tin.momentum = null
+                tin.isLying = 1
+                self.dz(
+                    tin.x,
+                    0.1,
+                    tin.z,
+                    (moment, exit, sources) => sources.playBack("stuk_metal", moment, exit, 0.5, {
+                        tempo: 1.1,
+                    }),
+                    30
+                )
+                if scene.cans.every((otherOne) => otherOne.isLying) {
+                    State.flags.knockedCans = Math.max(State.flags.knockedCans or 0, 1)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,356 @@
+// The riser: the radiator pipe goes through all floors, from the empty flat two up to fourteen. Whoever puts an ear to it has
+// the whole block in their head. Someone knocks from above. Tomek knocks back as he likes, and that rhythm (the real one, to the millisecond)
+// stays in the flag rhythmOnPipe. Later it is heard in places to which no pipe from them leads, at night it
+// sounds by itself, and in the morning Aśka says there is no such pipe at her place.
+
+/// The riser, eavesdropping and Tomek's rhythm: a list of moments in milliseconds from the first knock.
+const Pipe = {
+    /// The riser's spot in the room.
+    X: 4.86,
+    Z: 7.06,
+    /// Which overheard piece will be next.
+    eavesdropNo: 0,
+    /// Time in the scenes with pipes and the moment at which the rhythm is to return (0 = not drawn yet).
+    timeInScene: 0,
+    returnAt: 0,
+    whereAlreadyKnocked: {},
+    /// Time at home at night; every so often the pipe plays by itself.
+    nightClock: 0,
+    /// Overheard pieces of the block: [from stage, to stage, sound, lines].
+    OVERHEARD: [
+        [1, 3, "rury_bulgot", Texts.pipe.overheard.manMovesBed],
+        [1, 3, "pipes_knock", Texts.pipe.overheard.eightSaysNothing],
+        [1, 5, "rury_bulgot", Texts.pipe.overheard.voiceFromVeryBottom],
+        [1, 3, "pipes_knock", Texts.pipe.overheard.someoneOpenedTap],
+        [3, 5, "pipes_knock", Texts.pipe.overheard.forks],
+        [3, 5, "rury_bulgot", Texts.pipe.overheard.flatFiveToast],
+        [5, 6, "pipes_knock", Texts.pipe.overheard.afterChristmasEve],
+        [7, 9, "rury_bulgot", Texts.pipe.overheard.broth],
+        [7, 9, "pipes_knock", Texts.pipe.overheard.eightApologizes]
+    ],
+    /// Three short, even knocks, that is grandpa's sign.
+    isThreeShort: (rhythm) => (
+        rhythm.length == 3 and
+        rhythm[1] < 480 and
+        rhythm[2] - rhythm[1] < 480 and
+        Math.max(rhythm[1], rhythm[2] - rhythm[1]) < 1.4 * Math.min(rhythm[1], rhythm[2] - rhythm[1])
+    ),
+    /// The rhythm as dots and gaps, for the summary.
+    rhythmAsDots: (rhythm) => rhythm.map(
+        (moment, i) => (i and moment - rhythm[i - 1] > 420 ? " " : "") + "•"
+    ).join(""),
+    /// One knock on the pipe, straight into the ear.
+    function tapOnce(volume = 0.6, tempo = 1) {
+        if Sound.on { play("stuk_metal", volume, { tempo: tempo * (0.98 + Math.random() * 0.04) }) }
+    },
+    /// Plays the recorded rhythm, from the point where = [x, y, z] or, without it, straight into the ear.
+    function playRhythm(rhythm, volume = 0.6, tempo = 1, where) {
+        let episode = Game.playthroughNo
+        for moment in rhythm {
+            setTimeout(
+                () => {
+                    if episode != Game.playthroughNo or Game.menu { return }
+                    if where {
+                        Director.game("stuk_metal", ..where, volume, { tempo }, 20)
+                    } else {
+                        self.tapOnce(volume, tempo)
+                    }
+                },
+                moment
+            )
+        }
+        return pause((rhythm[rhythm.length - 1] or 0) / 1000 + 0.5)
+    },
+    /// The caption and a row of dots while the rhythm is being tapped.
+    function overlay() {
+        let overlay = element("vertical")
+        if not overlay {
+            overlay = document.createElement("div")
+            overlay.id = "vertical"
+            overlay.innerHTML = "<b></b><span></span>"
+            element("hud").after(overlay)
+        }
+        return overlay
+    },
+    /// The player knocks as much as and how they like; it ends after a second and a half of silence. Returns the rhythm (empty when nothing
+    /// was knocked) or null when a new game started in the meantime.
+    task recordRhythm() {
+        let overlay = self.overlay()
+        let rhythm = []
+        let episode = Game.playthroughNo
+        let firstKnock = 0
+        let waitStart = 0
+        let lastKnock = 0
+        overlay.firstChild.textContent =
+            matchMedia("(pointer:coarse)").matches
+                ? Texts.pipe.recordRhythm.touchHint
+                : Texts.pipe.recordRhythm.keysHint
+        overlay.lastChild.textContent = ""
+        overlay.className = "on"
+        wait 0.25
+        let knocking = () => {
+            let timeNow = performance.now()
+            if rhythm.length and timeNow - lastKnock < 85 { return }
+            if not rhythm.length { firstKnock = timeNow }
+            lastKnock = timeNow
+            rhythm.push(Math.round(timeNow - firstKnock))
+            Pipe.tapOnce(0.75, 1.05)
+            let dot = document.createElement("i")
+            let tapCount = rhythm.length
+            if tapCount > 1 {
+                dot.style.marginLeft =
+                    clamp((rhythm[tapCount - 1] - rhythm[tapCount - 2]) / 420, 0.25, 2.6) + "em"
+            }
+            overlay.lastChild.append(dot)
+        }
+        // the key that advances lines in a talk knocks during this time
+        nextLine = knocking
+        waitStart = performance.now()
+        while episode == Game.playthroughNo and
+            rhythm.length < 12 and
+            (rhythm.length ? performance.now() - lastKnock < 1500 : performance.now() - waitStart < 9000) {
+            if nextLine != knocking and not Game.paused { nextLine = knocking }
+            let beforeWaiting = performance.now()
+            wait 0.05
+            let intermission = performance.now() - beforeWaiting
+            // the game was stopped (pause, another tab): this time does not count
+            if intermission > 400 {
+                waitStart += intermission
+                lastKnock += intermission
+                firstKnock += intermission
+            }
+        }
+        if nextLine == knocking { nextLine = null }
+        overlay.className = ""
+        return episode == Game.playthroughNo ? rhythm : null
+    },
+    /// Ear to the pipe: an overheard piece of the block, and then knocking from above or playing with one's own rhythm.
+    task putEar() {
+        let flags = State.flags
+        let pipeX = self.X
+        let pipeZ = self.Z
+        wait for ((shotOver, available, eavesdropping, choice) => Sequences.shot("pipe-putEar", {
+            points: {
+                pipe: () => [pipeX, 0, pipeZ],
+            },
+            calls: {
+                step1: task () => {
+                    if State.stage >= 6 and State.stage < 7 and flags.rhythmOnPipe { wait for self.nightKnocking()
+                    shotOver = true
+                    return }
+                },
+                step2: task () => {
+                    if not shotOver {
+                    available = self.OVERHEARD.filter(
+                                        (eavesdropping) => State.stage >= eavesdropping[0] and State.stage < eavesdropping[1]
+                                    )
+                    eavesdropping = available[self.eavesdropNo++ % Math.max(1, available.length)]
+                    if eavesdropping {
+                                        play(eavesdropping[2], 0.8)
+                                        wait 0.7
+                                        wait for dialog(..eavesdropping[3].map((sentence) => ["", sentence]))
+                                    }
+                    if State.stage >= 7 and flags.askaMentionedPipe {
+                                        wait for actOut(Talks.pipe.putEar.morningIKnockMine)
+                                        wait for self.playRhythm(flags.rhythmOnPipe, 0.7, 1.05)
+                                        wait 2.4
+                                        self.tapOnce(0.16, 0.8)
+                                        wait for actOut(Talks.pipe.putEar.morningOneKnock)
+                                        shotOver = true
+                    return
+                                    }
+                    if not flags.rhythmOnPipe {
+                                        let episode = Game.playthroughNo
+                                        for moment in [0, 210, 760] {
+                                            setTimeout(
+                                                () => {
+                                                    if episode == Game.playthroughNo { self.tapOnce(0.42, 1.12) }
+                                                },
+                                                moment
+                                            )
+                                        }
+                                        wait 1.5
+                                        let choice = wait for ask(Talks.pipe.putEar.shouldKnockBack)
+                                        if choice {
+                                            wait for actOut(Talks.pipe.putEar.notAnswering)
+                                            shotOver = true
+                    return
+                                        }
+                                        wait for self.knockBack(1)
+                                        shotOver = true
+                    return
+                                    }
+                    choice = wait for ask(Talks.pipe.putEar.whatToKnock)
+                    if choice == 0 {
+                                        flags.pipeRepeatedRhythm = 1
+                                        wait for self.playRhythm(flags.rhythmOnPipe, 0.7, 1.05)
+                                        wait 0.9
+                                        wait for self.playRhythm(flags.rhythmOnPipe, 0.36, 1.12)
+                                        wait for dialog(["", Texts.pipe.putEar.answersAtOnce[self.eavesdropNo % 2]])
+                                    } else if choice == 1 { wait for self.knockBack(0) }
+                    }
+                },
+                over: () => shotOver,
+            },
+        }))()
+    },
+    /// Tomek taps a rhythm and gets an answer; three short ones bring one unlike all the rest.
+    task knockBack(first) {
+        let flags = State.flags
+        let rhythm = wait for self.recordRhythm()
+        if not rhythm { return }
+        if not rhythm.length {
+            wait for actOut(Talks.pipe.knockBack.knockedNothing)
+            return
+        }
+        flags.rhythmOnPipe = rhythm
+        flags.knockedRhythm = 1
+        self.whereAlreadyKnocked = {}
+        save()
+        wait 1.2
+        if self.isThreeShort(rhythm) {
+            flags.threeShortOnPipe = 1
+            wait 1.6
+            self.tapOnce(0.14, 0.78)
+            wait for actOut(Talks.pipe.knockBack.afterThreeShort)
+            return
+        }
+        flags.pipeRepeatedRhythm = 1
+        wait for self.playRhythm(rhythm, 0.4, 1.12)
+        wait for actOut(Talks.pipe.knockBack.rhythmRepeated, {
+            isSingleKnock: rhythm.length == 1,
+            isFirstTime: not not first,
+        })
+        wait for actOut(Talks.pipe.knockBack.haveOwnRhythm)
+    },
+    /// The night of 24 December: the pipe plays Tomek's rhythm by itself.
+    task nightKnocking() {
+        let flags = State.flags
+        wait for actOut(Talks.pipe.nightKnocking, {
+            playsTomekRhythm: () => self.playRhythm(flags.rhythmOnPipe, 0.42, 0.94),
+            playsThreeShort: () => self.playRhythm([0, 260, 520], 0.5, 0.8),
+            breathingHeard: () => {
+                Director.changePhase("breath", 60)
+            },
+        })
+    },
+    /// Scenes that also have pipes.
+    PIPE_SCENES: {
+        basement: 1,
+        boilerHouse: 1,
+        stairwellK: 1,
+        stairwellL: 1,
+        school: 1,
+        hotel: 1,
+        stairwellH: 1,
+        stairwellG: 1,
+    },
+    RETURN_COMMENTS: Texts.pipe.rhythmReturns.subsequentTimes,
+    /// Watches when the rhythm is to return: at night at home and at most three times in other places with pipes.
+    function gameFrame(dt) {
+        let scene = Game.scene
+        let flags = State.flags
+        let player = Game.player
+        if not scene or
+            not flags.rhythmOnPipe or
+            Game.menu or
+            Game.lock or
+            Game.camera or
+            Game.brightness < 0.9 { return }
+        if scene.id == "house" and State.stage == 6 and not flags.nightKnockInPipe {
+            self.nightClock += dt
+            if self.nightClock > 9 {
+                self.nightClock = -22
+                self.playRhythm(flags.rhythmOnPipe, 0.55, 0.94, [self.X, 1.1, self.Z])
+            }
+            return
+        }
+        if not self.PIPE_SCENES[scene.id] or
+            (flags.rhythmReturnCount or 0) >= 3 or
+            self.whereAlreadyKnocked[scene.id] or
+            State.stage >= 6 or
+            State.stage == 4 {
+            return
+        }
+        self.timeInScene += dt
+        if self.timeInScene < self.returnAt or not Director.freeOnes() { return }
+        if not self.returnAt {
+            self.returnAt = self.timeInScene + Sound.randomly(25, 55)
+            return
+        }
+        self.whereAlreadyKnocked[scene.id] = 1
+        self.timeInScene = (self.returnAt = 0)
+        let [x, z] = pointAroundTomek(6.5)
+        let returnNo = flags.rhythmReturnCount or 0
+        let episode = Game.playthroughNo
+        flags.rhythmReturnCount = returnNo + 1
+        save()
+        self.playRhythm(flags.rhythmOnPipe, 0.6, 0.9, [x, player.y + 1.6, z]).then(() => {
+            if episode == Game.playthroughNo and not Game.lock { subtitle(self.RETURN_COMMENTS[returnNo], 5) }
+        })
+        Director.changePhase("breath", 25)
+    },
+}
+/// The riser in the room: two pipes, branches to the radiator and the spot where one puts an ear.
+appendToScene("house", (scene, geometry) => {
+    let pipeX = Pipe.X
+    let pipeZ = Pipe.Z + 0.04
+    scene.addInteraction(
+        pipeX + 0.04,
+        1.2,
+        pipeZ - 0.06,
+        () => (
+            State.stage == 6 and State.flags.rhythmOnPipe and not State.flags.nightKnockInPipe
+                ? Texts.pipe.captions.pipeKnocks
+                : Texts.pipe.captions.radiatorPipe
+        ),
+        () => Pipe.putEar(),
+        { range: 1.8, condition: () => State.stage >= 1 and State.stage != 4 }
+    )
+})
+// ---------- what comes of it later ----------
+
+Effects.newsItems.mum.push(["knockedRhythm", () => Texts.pipe.misc.mumGossip])
+{
+    let previousAska = Morning.dialogueLines.aska
+    /// In the morning Aśka says there is no such pipe at her place.
+    Morning.dialogueLines.aska = () => {
+        let talkScene = typeof(previousAska) == "function" ? previousAska() : previousAska
+        if not State.flags.rhythmOnPipe { return talkScene }
+        State.flags.askaMentionedPipe = 1
+        return [
+            [
+                Texts.pipe.morningWithAska.nicelyKnockedBack,
+                Texts.pipe.morningWithAska.whatIKnockedBack,
+                [
+                    Texts.pipe.morningWithAska.whoTomek,
+                    State.flags.threeShortOnPipe and not State.flags.pipeRepeatedRhythm
+                        ? Texts.pipe.morningWithAska.threeAndOneOnPipe
+                        : Texts.pipe.morningWithAska.myRhythmOnPipe
+                ],
+                Texts.pipe.morningWithAska.noSuchPipe,
+                Texts.pipe.morningWithAska.tapsOnWalkman,
+                Texts.pipe.morningWithAska.heardAllNight
+            ],
+            ..talkScene
+        ]
+    }
+}
+/// A row in the summary at the end of the game: Tomek's rhythm in dots.
+wrap Effects.tally() {
+    let rows = next()
+    let rhythm = State.flags.rhythmOnPipe
+    if rhythm {
+        rows.push([
+            Texts.pipe.tally.myRhythm,
+            Pipe.rhythmAsDots(rhythm) + (State.flags.nightKnockInPipe ? ", a potem •••" : "")
+        ])
+    }
+    return rows
+}
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Pipe.gameFrame(dt)
+    }
+})

@@ -1,0 +1,695 @@
+// Humor: when you may laugh and when not. Every incident has a tone (INCIDENT_TONE). The peak of dread is sacred,
+// nobody jokes while it rises, and after the peak the director himself calls one joke, between the tenth and twenty-fifth
+// second of the breather.
+//
+// A false alarm is a scene with a “threads” field (matching director threads). It replaces the peak: starts with the same sign
+// as the thread, and a person comes in only with the explanation. At most once per three peaks and never two in a row. What's funny
+// comes back once and without a punchline (“p_…” scenes), at most two returns in the whole game. Nobody explains them.
+//
+// In the game save: State.director = { sz: how many peaks there were, fa: how many false alarms, fo: whether the last peak was
+// false }, State.incidents = { sm: time of the last joke, pow: until when seriousness lasts, po: returns that have happened,
+// mo: drawn coins }, State.flags.wr_<name> is the stage, and State.flags.wt_<name> the time at which the joke happened.
+
+/// The tone of each incident: laughter, false alarm or dread. What isn't here is calm.
+const INCIDENT_TONE = {}
+for [toneColor, listing] in (Object.entries({
+    laughter:
+        "santa litter carpLady christmasTree carolers pushed catDog taunt oranges skid looseSled calling balcony " +
+        "skier battle chimneySweep adamName slippers lift oldWoman",
+    offKey:
+        "firecracker bag intercom jarT coal shelf roofSnow beating blackBlock englishLanguage washingMachine blazer bags",
+    dread:
+        "dimming lightK peephole bulb stepsG doorP thud icicle p_beating p_blackBlock p_englishLanguage p_blazer " +
+        "p_bags p_lift p_oldWoman",
+})) {
+    for title in listing.split(" ") { INCIDENT_TONE[title] = toneColor }
+}
+
+personFace("hm_gAdam", { hairColor: "#5a4632", moustacheColor: "#5a4632", blush: 0.5, fringe: 32, eyes: 4 })
+personFace("hm_gPral", { hairColor: "#3a2c22", stubble: 1, blush: 0.6, fringe: 44, eyes: 4.4 })
+overcoat("hm_kosz", "#e4e2da", { collarColor: "#8a2f34", buttonColor: "#b8b4a8", grain: 8 })
+overcoat("hm_fart", "#4a4a5a", { apron: "#c9b48a", collarColor: "#6a3a44", grain: 20 })
+overcoat("hm_krata", "#7a2f2a", { grate: "#c9a86a", grain: 14 })
+/// The hallway seen through the open flat door.
+texture("hm_przed")
+texture("hm_torba")
+texture("hm_pralka")
+texture("hm_mur1")
+texture("hm_mur2")
+for floorNo in [4, 6] {
+    texture("hm_p" + floorNo)
+}
+Object.assign(PEOPLE, {
+    hm_adam: {
+        face: "hm_gAdam",
+        coat: "hm_kosz",
+        legs: "trousers",
+        sleeve: "#e4e2da",
+        shoe: "#5a3a2a",
+        stature: 1.0,
+        girth: 1.08,
+    },
+    hm_washer: {
+        face: "hm_gPral",
+        coat: "podkosz",
+        legs: "pizama",
+        sleeve: "#dcb090",
+        shoe: "#7a2f2a",
+        stature: 0.98,
+        girth: 1.12,
+    },
+    hm_rug: {
+        face: "gPapil",
+        coat: "hm_fart",
+        legs: "rajstopy",
+        skirt: 0.52,
+        isWoman: 1,
+        hat: "moher",
+        sleeve: "#4a4a5a",
+        stature: 0.95,
+        girth: 1.12,
+    },
+    hm_slipper: {
+        face: "gBeata",
+        coat: "sukmama",
+        legs: "rajstopy",
+        skirt: 0.5,
+        isWoman: 1,
+        hair: ["#5a3a28", "papiloty"],
+        sleeve: "#5f6f8a",
+        shoe: "#a84a5a",
+        stature: 0.94,
+        girth: 1.06,
+    },
+})
+Object.assign(FACES, {
+    "Pan Adam": "hm_adam",
+    "Pan spod piątki": "hm_washer",
+    "Pani z trzepaczką": "hm_rug",
+    "Sąsiadka z dziesiątki": "hm_slipper",
+    "Sąsiad z siódemki": "winMan",
+    "Pani z balkonu": "winPapil",
+})
+Object.assign(VOICE_PITCH, {
+    "Pan Adam": 124,
+    "Pan spod piątki": 122,
+    "Pani z trzepaczką": 208,
+    "Sąsiadka z dziesiątki": 224,
+    "Sąsiad z siódemki": 130,
+    "Pani z balkonu": 216,
+    "Pan Zdzisio": 114,
+})
+
+const Humor = {
+    playthroughNo: 0,
+    lastScene: null,
+    timeInScene: 0,
+    untilCheck: 0,
+    slippersFate: 0,
+    alarmFate: 0,
+    timeNow: null,
+    jokeMoment: -99,
+    calls: 0,
+    breath: null,
+    activeAlarm: null,
+    hide: 0,
+    flatDoors: {},
+    counters: {},
+    // joke props: the floor number on the board by the lift, slippers on the stairwell, a coat hanger on the balcony
+    floorNo: 0,
+    slippersPutOut: 0,
+    raisedSlipper: -1,
+    coatRackMotion: 0,
+    saved: () => State.incidents or (State.incidents = {}),
+    // ---------- the gate ----------
+    /// Whether an incident of this tone may start now. Nothing during the peak of dread, no jokes while it rises, over a minute's
+    /// break between jokes.
+    function gateway(title) {
+        if self.activeAlarm { return false }
+        let toneColor = INCIDENT_TONE[title] or "spokoj"
+        let phase = Director.phase
+        let saved = self.saved()
+        let timeNow = State.time or 0
+        if phase == "peak" or glimpse or Dread.z { return false }
+        if phase == "rises" and
+            (toneColor == "laughter" or (Director.tension > 0.5 and toneColor == "spokoj")) { return false }
+        // after the peak there should be a real breather
+        if phase == "breath" and
+            Director.phaseTime < 30 and
+            (toneColor == "dread" or toneColor == "offKey") { return false }
+        if toneColor == "laughter" {
+            if State.stage == 4 or
+                State.stage == 5 or
+                State.stage == 5.5 or
+                timeNow < (saved.pow or 0) or
+                (phase == "breath" and not self.calls) {
+                return false
+            }
+            if timeNow - (saved.sm == none ? -999 : saved.sm) <
+                (phase == "spokoj" and Game.night < 0.5 ? 75 : 100) {
+                return false
+            }
+        }
+        return true
+    },
+    /// Whether the game is in ordinary walking: no talk, menu, camera or ongoing dread.
+    function slowly() {
+        return (
+            not Game.lock and
+            not Game.camera and
+            not Game.menu and
+            not Game.paused and
+            not Morning.on and
+            not Shots.z and
+            not glimpse and
+            not Dread.z and
+            not Game.descent and
+            not Game.race
+        )
+    },
+    // whether something funny is going on nearby: the peak waits then
+    function funnily() {
+        let player = Game.player
+        return Incidents.ongoingOnes.some(
+            (ongoing) => (
+                INCIDENT_TONE[ongoing.id] == "laughter" and
+                (
+                    ongoing.context.participants or []
+                ).some(
+                    (person) => (
+                        person.visible != 0 and distance(person.x - player.x, person.z - player.z) < 18
+                    )
+                )
+            )
+        )
+    },
+    /// After the game starts anew, erases everything left from the previous one.
+    function era() {
+        if self.playthroughNo == Game.playthroughNo { return }
+        self.playthroughNo = Game.playthroughNo
+        Incidents.clearAll()
+        Object.assign(self, {
+            activeAlarm: null,
+            breath: null,
+            calls: 0,
+            hide: 0,
+            jokeMoment: -99,
+            lastScene: null,
+            counters: {},
+            timeNow: null,
+        })
+        for door in Object.keys(self.flatDoors ?? {}) {
+            self.flatDoors[door].angle = (self.flatDoors[door].goal = 0)
+        }
+    },
+    // ---------- false alarm ----------
+    /// A false alarm may be given at most once per three peaks and never right after the previous one.
+    function maybeAlarm() {
+        let memory = Director.habits()
+        let peakCount = memory.sz or 0
+        return (
+            not self.activeAlarm and
+            not memory.fo and
+            peakCount >= 2 and
+            (memory.fa or 0) < Math.floor((peakCount + 1) / 3) and
+            Director.ceiling() > 0.3
+        )
+    },
+    function alarm(title) {
+        let ongoing = Incidents.start(title)
+        if not ongoing { return 0 }
+        Director.abandon(0)
+        Director.thought = null
+        self.activeAlarm = { id: title, skit: ongoing, scene: Game.scene, time: 0 }
+        if Director.phase != "rises" { Director.changePhase("rises", 60) }
+        return 1
+    },
+    // here a person comes in and everything is explained
+    function brightOnes(title) {
+        let memory = Director.habits()
+        let hadAlarm = self.activeAlarm and self.activeAlarm.id == title
+        self.activeAlarm = null
+        Director.abandon(0)
+        Director.changePhase("breath", 45)
+        Director.thought = null
+        if hadAlarm {
+            memory.fa = (memory.fa or 0) + 1
+            memory.fo = 1
+        }
+        self.breath = { usedUp: 1 }
+        self.trace(title)
+    },
+    /// Remembers when the joke happened, so that it can come back some day.
+    function trace(title) {
+        State.flags["wr_" + title] = State.stage
+        State.flags["wt_" + title] = Math.round(State.time or 0)
+        save()
+    },
+    /// Leads the tension instead of the director while the false alarm lasts.
+    function keepHold(dt) {
+        let director = Director
+        let ceiling = director.ceiling()
+        director.volume(dt)
+        if Game.lock or Game.paused or Game.menu or Game.camera { return }
+        director.learnHabits(dt)
+        director.hasPeople = false
+        director.phaseTime += dt
+        director.tension = clamp(Math.max(director.tension, ceiling * 0.55) + dt * 0.012, 0, ceiling)
+        Breath.fear = Math.max(Breath.fear, (director.tension - 0.25) * 0.85)
+        self.activeAlarm.time += dt
+    },
+    // ---------- returns ----------
+    /// Draws once per game whether a given joke will come back at all.
+    function coin(title) {
+        let saved = self.saved()
+        let coins = saved.mo or (saved.mo = {})
+        if coins[title] == none { coins[title] = Math.random() < 0.55 ? 1 : 0 }
+        return coins[title]
+    },
+    /// Whether a joke may come back: in a later stage, after at least six minutes, at most two returns per game.
+    function isReturning(title) {
+        let saved = self.saved()
+        let returns = saved.po or []
+        let jokeStage = State.flags["wr_" + title]
+        return (
+            jokeStage != none and
+            State.stage > jokeStage and
+            State.stage <= 3 and
+            (State.time or 0) - (State.flags["wt_" + title] or 0) >= 360 and
+            returns.length < 2 and
+            not returns.includes(title) and
+            self.coin(title)
+        )
+    },
+    function returned(title) {
+        let saved = self.saved()
+        (saved.po = saved.po or []).push(title)
+        save()
+    },
+    // ---------- little things for scenes ----------
+    /// Stops Tomek for the time of the scene. Returns a function that lets him go; the scene calls it at the end anyway.
+    function blockOfFlats(skit) {
+        let episode = Game.playthroughNo
+        let isHolding = 1
+        Game.lock += 1
+        let slowDown = () => {
+            if not isHolding { return }
+            isHolding = 0
+            if episode == Game.playthroughNo {
+                Game.lock = Math.max(0, Game.lock - 1)
+                Game.afterTalk = performance.now()
+            }
+        }
+        skit.afterScene.push(slowDown)
+        return slowDown
+    },
+    game: Director.game,
+    function isChattering(x, y, z, voicePitch, syllableCount, volume = 0.8, range = 14) {
+        Incidents.dz(
+            x,
+            y,
+            z,
+            (moment, exit, sources) => sources.isChattering(
+                moment,
+                exit,
+                voicePitch,
+                syllableCount,
+                volume / (sources.power[Game.scene.id] or 2)
+            ),
+            range
+        )
+    },
+    // A talk on the way: waits until Tomek comes up or starts talking himself, and plays it once. Returns 1 when it took place.
+    // Options: fromHowClose – how many metres, od – after how many seconds, count – how long it waits, co – called every frame (true ends
+    // the waiting).
+    generator talkRec(person, talkScene, options = {}) {
+        let talkStage = 0
+        let time = 0
+        let engrossed = task () => {
+            if talkStage { return }
+            talkStage = 1
+            try {
+                wait for talkScene()
+            } finally {
+                talkStage = 2
+            }
+        }
+        person.chatter = engrossed
+        let player = Game.player
+        while talkStage < 2 {
+            let dt = yield
+            if talkStage { continue }
+            time += dt
+            let distanceTo = distance(person.x - player.x, person.z - player.z)
+            let dy = Math.abs(person.y - player.y)
+            if (options.what and options.what(distanceTo, dy, dt, time)) or time > (options.count or 25) {
+                person.chatter = null
+                return 0
+            }
+            if time > (options.from or 0.4) and
+                distanceTo < (options.fromHowClose ?? 3) and
+                dy < 1.2 and
+                not Game.lock and
+                Game.brightness > 0.9 and
+                not Shots.z {
+                engrossed().catch(console.error)
+            }
+        }
+        return 1
+    },
+    // Opens (angle) or closes (0) the flat door: behind it a painted hallway, a wing on a hinge and someone in the
+    // doorway. The function door.point(sideways, forward) gives a point on the floor.
+    function door(apartment, upToCount, volume = 0.7) {
+        let door = self.flatDoors[apartment]
+        if not door or door.goal == upToCount { return }
+        let areClosed = not door.goal
+        door.goal = upToCount
+        let [x, z] = door.point(0, -0.1)
+        if upToCount {
+            if areClosed { self.game("drzwi_otw", x, door.y + 1.1, z, volume, {}, 12) }
+            self.game("skrzyp_drewno", x, door.y + 1.1, z, volume * 0.6, { tempo: 0.95, moment: 0 }, 9)
+        }
+    },
+    /// Every frame moves the door wings and hides those who stand behind them.
+    function doorStep(dt) {
+        for apartment in Object.keys(self.flatDoors ?? {}) {
+            let door = self.flatDoors[apartment]
+            if door.what {
+                for inDoorway in door.what {
+                    if not door.goal or
+                        door.angle < 0.7 { inDoorway.visible = door.angle > (door.goal ? 0.5 : 1.1) ? 1 : 0 }
+                    if not door.goal and door.what.length < 3 {
+                        let [x, z] = door.point(0, 0.08)
+                        let smoothing = Math.min(1, dt * 7)
+                        inDoorway.x += (x - inDoorway.x) * smoothing
+                        inDoorway.z += (z - inDoorway.z) * smoothing
+                    }
+                }
+            }
+            if door.angle == door.goal { continue }
+            let previousAngle = door.angle
+            door.angle += clamp(door.goal - door.angle, -dt * 2.6, dt * 2.2)
+            if not door.goal and door.angle < 0.02 and previousAngle >= 0.02 {
+                door.angle = 0
+                let [x, z] = door.point(0, 0)
+                if Game.scene and
+                    Game.scene.id == "stairwell" { self.game("drzwi_zam", x, door.y + 1.1, z, 0.6, {}, 14) }
+            }
+        }
+    },
+    /// Puts someone in the doorway of a flat, in the warm light from the hallway.
+    function onDoorstep(skit, who, door, options = {}) {
+        let [x, z] = door.point(options.sideways or 0, options.beforeDoor == none ? 0.3 : options.beforeDoor)
+        let person = skit.person(who, {
+            x,
+            y: door.y,
+            z,
+            yaw: door.direction,
+            home: door.direction,
+            small: 1,
+            ..options.personOptions,
+        })
+        person.options.ownLamp = () => {
+            let brightness = clamp(door.angle, 0.25, 1)
+            return [0.98 * brightness, 0.82 * brightness, 0.62 * brightness]
+        }
+        door.what = [person]
+        skit.afterScene.push(() => {
+            person.options.ownLamp = none
+            door.what = null
+            door.goal = 0
+            if skit.isPlaceChange { door.angle = 0 }
+        })
+        return person
+    },
+    // ---------- every frame ----------
+    /// Every frame: watches the false alarm, picks a joke for the breather after the peak and the returns of old jokes.
+    function step(dt) {
+        self.era()
+        let scene = Game.scene
+        if not scene { return }
+        if self.lastScene != scene { self.entrance(scene) }
+        self.doorStep(dt)
+        let alarm = self.activeAlarm
+        if alarm and
+            (alarm.scene != scene or not Incidents.ongoingOnes.includes(alarm.skit) or alarm.time > 75) {
+            self.activeAlarm = null
+            if alarm.scene == scene {
+                if alarm.time > 75 { Incidents.takeOut(alarm.skit) }
+                Director.abandon(0)
+                Director.changePhase("spokoj", 30)
+            }
+        }
+        if State.flags.wallUnitSeen and scene.id == "house" { self.crystal() }
+        if self.hide and
+            not Incidents.ongoingOnes.some(
+                (ongoing) => ongoing.id == "beating" or ongoing.id == "oldWoman"
+            ) and
+            distance(Game.player.x - 7, Game.player.z - 23) > 9 and
+            angleTo(7, 23) > 1 {
+            self.hide = 0
+        }
+        if State.stage < 1 or
+            State.stage >= 4 or
+            not self.slowly() or
+            not INCIDENT_CONDITIONS[scene.id] { return }
+        self.timeInScene += dt
+        self.untilCheck -= dt
+        if self.untilCheck > 0 { return }
+        self.untilCheck = 0.5
+        let phase = Director.phase
+        if phase == "breath" {
+            self.breatherJoke(scene)
+            return
+        }
+        // an alarm in place of the peak
+        if phase == "rises" and
+            Director.thread and
+            Director.tension >= Math.min(0.45, Director.ceiling() * 0.7) and
+            self.maybeAlarm() {
+            let alarms = FALSE_ALARMS.filter(
+                (title) => (
+                    SCENES[title].sceneId == scene.id and
+                    SCENES[title].threads.includes(Director.thread) and
+                    Incidents.allowed(title)
+                )
+            )
+            if alarms.length and self.alarm(alarms[(Math.random() * alarms.length) | 0]) { return }
+        }
+        if scene.id == "stairwell" { self.stairwell(scene, phase) }
+        if phase != "spokoj" and not (phase == "rises" and Director.tension < 0.5) { return }
+        if Math.random() < 0.12 {
+            for title in FALSE_ALARMS.concat("oldWoman") {
+                if SCENES["p_" + title] and
+                    self.isReturning(title) and
+                    Incidents.allowed("p_" + title) and
+                    Incidents.start("p_" + title) {
+                    self.returned(title)
+                    return
+                }
+            }
+        }
+    },
+    /// After the peak of dread: one joke for the breather, and then only the breather.
+    function breatherJoke(scene) {
+        let breath = self.breath
+        if not breath or breath.usedUp or Director.phaseTime <= breath.when { return }
+        if Director.phaseTime > 25 {
+            breath.usedUp = 1
+            return
+        }
+        self.calls = 1
+        let jokes = [
+            ..INCIDENT_CONDITIONS[scene.id].vignettes,
+            ..INCIDENT_CONDITIONS[scene.id].mishaps or []
+        ].filter(
+            (title) => INCIDENT_TONE[title] == "laughter" and Incidents.allowed(title)
+        ).sort(() => Math.random() - 0.5)
+        let ongoing = null
+        for title in jokes {
+            ongoing = Incidents.start(title)
+            if ongoing { break }
+        }
+        self.calls = 0
+        if ongoing {
+            breath.usedUp = 1
+            Incidents.toSkit = Math.max(Incidents.toSkit, 25)
+        }
+    },
+    /// A new place: draws the chances and, on the stairwell, sets out the neighbour's slippers at once.
+    function entrance(scene) {
+        self.lastScene = scene
+        self.timeInScene = 0
+        self.breath = null
+        self.calls = 0
+        self.hide = 0
+        self.slippersFate = Math.random()
+        self.alarmFate = Math.random()
+        if scene.id != "stairwell" { return }
+        for apartment in Object.keys(self.flatDoors ?? {}) {
+            self.flatDoors[apartment].angle = (self.flatDoors[apartment].goal = 0)
+        }
+        // the slippers must be there before the door from the flat opens
+        let isRepeat = State.flags.wasOnStairwell
+        if not Game.menu { State.flags.wasOnStairwell = 1 }
+        if isRepeat and
+            Game.player.y > 7 and
+            State.stage >= 1 and
+            self.slippersFate < 0.7 and
+            not Game.menu and
+            Incidents.allowed("slippers") {
+            Incidents.clearAll()
+            Game.incidentScene = scene
+            Incidents.toSkit = Sound.randomly(18, 40)
+            Incidents.start("slippers")
+        }
+        if State.stage >= 2.5 and not State.flags.slippersReturned and self.isReturning("slippers") {
+            State.flags.slippersReturned = 1
+            self.returned("slippers")
+        }
+    },
+    // you only pass through the stairwell, so there's nothing to wait for here
+    function stairwell(scene, phase) {
+        if phase != "spokoj" or self.timeInScene < 2 { return }
+        if self.alarmFate < 0.7 and self.timeInScene > 3 and self.maybeAlarm() {
+            let alarms = FALSE_ALARMS.filter(
+                (title) => SCENES[title].sceneId == "stairwell" and Incidents.allowed(title)
+            )
+            if alarms.length {
+                let recipe = SCENES[alarms[(Math.random() * alarms.length) | 0]]
+                let threads = recipe.threads.filter((thread) => THREADS[thread].where(scene))
+                self.alarmFate = 1
+                Director.startNow(threads[(Math.random() * threads.length) | 0])
+                Director.tension = Math.max(Director.tension, Director.ceiling() * 0.6)
+            }
+            return
+        }
+        if self.slippersFate < 0.6 and
+            Incidents.allowed("adamName") and
+            Incidents.start("adamName") { self.slippersFate = 1 }
+    },
+    /// On Christmas Day the crystals in the wall unit clink by themselves when Tomek comes up.
+    function crystal() {
+        if State.stage < 5.5 or
+            State.stage >= 7 or
+            State.flags.crystalsClinked or
+            Game.lock or
+            Morning.on { return }
+        if distance(Game.player.x - 0.5, Game.player.z - 5.9) > 2.6 { return }
+        State.flags.crystalsClinked = 1
+        self.game("brzek_szklo", 0.4, 1.4, 5.9, 0.35, { tempo: 1.5, length: 0.8 }, 8)
+        setTimeout(
+            () => {
+                if Game.scene and
+                    Game.scene.id == "house" { self.game("glassCup", 0.4, 1.4, 5.9, 0.3, { tempo: 1.7 }, 8) }
+            },
+            500
+        )
+    },
+}
+/// Incidents that scare like a director's thread and end with an ordinary explanation.
+const FALSE_ALARMS = ["beating", "blackBlock", "englishLanguage", "washingMachine", "blazer", "bags"]
+
+// ---------- hooking into the dispatcher and the director ----------
+{
+    let previousStart = Incidents.start
+    wrap Incidents.allowed(title) {
+        return Humor.gateway(title) and next(title)
+    }
+    wrap Incidents.sceneContext(scene) {
+        let skit = next(scene)
+        let previousEnd = skit.end
+        skit.afterScene = []
+        skit.end = () => {
+            skit.isPlaceChange = Game.scene != scene
+            for cleanup in skit.afterScene.splice(0) {
+                try {
+                    cleanup()
+                } catch failure {
+                    console.error(failure)
+                }
+            }
+            previousEnd.call(skit)
+        }
+        return skit
+    }
+    Incidents.start = function (title, ..args) {
+        let toneColor = INCIDENT_TONE[title]
+        if toneColor == "laughter" and
+            (Humor.activeAlarm or Director.phase == "peak" or glimpse or Dread.z) { return null }
+        let previousOne = Humor.timeNow
+        Humor.timeNow = title
+        let ongoing
+        try {
+            ongoing = previousStart.call(self, title, ..args)
+        } finally {
+            Humor.timeNow = previousOne
+        }
+        if ongoing {
+            let course = ongoing.course
+            ongoing.course = {
+                next: (dt) => {
+                    let previousOne = Humor.timeNow
+                    Humor.timeNow = title
+                    try {
+                        return course.next(dt)
+                    } finally {
+                        Humor.timeNow = previousOne
+                    }
+                },
+            }
+            if toneColor == "laughter" {
+                Humor.saved().sm = State.time or 0
+                if Director.phase == "breath" and Humor.breath { Humor.breath.usedUp = 1 }
+            }
+        }
+        return ongoing
+    }
+    wrap Incidents.step(dt) {
+        Humor.era()
+        return next(dt)
+    }
+    wrap Director.changePhase(phase, count) {
+        next(phase, count)
+        if phase == "peak" {
+            let memory = self.habits()
+            memory.sz = (memory.sz or 0) + 1
+            memory.fo = 0
+        }
+        if phase == "breath" { Humor.breath = { when: Sound.randomly(10, 20), usedUp: 0 } }
+    }
+    wrap Director.step(dt) {
+        if Humor.activeAlarm and self.lastScene == Game.scene { return Humor.keepHold(dt) }
+        // a phase without a thread remains after a cut-off alarm
+        if not self.thread and
+            (self.phase == "rises" or self.phase == "peak") { self.changePhase("spokoj", 30) }
+        if self.thought and (State.time or 0) - Humor.jokeMoment < 15 { self.thought = null }
+        if Humor.funnily() {
+            if self.phase == "spokoj" { self.phaseTime = Math.min(self.phaseTime, self.count - 4) }
+            if self.phase == "rises" {
+                self.tension = Math.min(self.tension, self.ceiling() * 0.6)
+                self.phaseTime = Math.min(self.phaseTime, self.count * 0.9)
+            }
+        }
+        return next(dt)
+    }
+    wrap story(dt) {
+        next(dt)
+        Humor.step(dt)
+    }
+}
+// whoever has just talked about important things won't meet Santa for a minute
+const SERIOUS_TALKERS = ["Pani Stefania", "Pan Walczak", "Kasjerka", "Zawiadowca"]
+afterLoad(() => {
+    wrap subtitle(text, seconds) {
+        if Humor.timeNow and
+            regex(r"laughter|offKey").test(
+                INCIDENT_TONE[Humor.timeNow] or ""
+            ) { Humor.jokeMoment = State.time or 0 }
+        return next(text, seconds)
+    }
+    wrap say(who, text, options) {
+        if SERIOUS_TALKERS.includes(who) { Humor.saved().pow = (State.time or 0) + 60 }
+        return next(who, text, options)
+    }
+})

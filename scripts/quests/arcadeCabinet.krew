@@ -1,0 +1,802 @@
+// Cabinet with a machine: attract mode, game, signature under the score and the top table.
+// Then the camera that moves up to the screen, and the keys, mouse and touch buttons at the cabinet.
+
+/// Saving the tables; on first use fills them with starting scores.
+const arcadeSave = () => {
+    if not State.arcadeMachines or
+        not Array.isArray(State.arcadeMachines.t) or
+        State.arcadeMachines.t.length != 4 {
+        State.arcadeMachines = {
+            t: ARCADE_GAMES.map((gameRun) => gameRun.lookupTable.map((result) => result.slice())),
+            under: Texts.arcadeMachines.defaultSignature.tomek,
+            beatSinceTalk: 0,
+            sta: 0,
+        }
+    }
+    return State.arcadeMachines
+}
+/// Letters to choose in the signature, in the order the stick scrolls them.
+const TABLE_LETTERS = Texts.arcadeMachines.tableLetters.toChoose
+
+Object.assign(Machines, {
+    /// Cabinet with the given number; creates it on first use.
+    function getCabinet(number) {
+        let wardrobe = self.cabinets[number]
+        if not wardrobe {
+            let image = document.createElement("canvas")
+            image.width = (image.height = TEXTURE_SIDE)
+            let canvasSurface = image.getContext("2d", { willReadFrequently: true })
+            rectangle(canvasSurface, "#050508")
+            wardrobe = (
+                self.cabinets[number] = {
+                    number,
+                    game: ARCADE_GAMES[number],
+                    image,
+                    canvasSurface,
+                    stage: "heading",
+                    time: number * 1.7,
+                    untilRefresh: number * 0.028,
+                    gameRun: ARCADE_GAMES[number].freshOne(),
+                }
+            )
+        }
+        return wardrobe
+    },
+    /// Draws the image from the machine screen on the graphics card.
+    function uploadScreen(wardrobe) {
+        if not Graphics.hasTextures { return }
+        let textureNo = TEXTURE_INDEX["autE" + wardrobe.number]
+        Graphics.replacePicture(textureNo, wardrobe.image, TEXTURE_SIDE)
+    },
+    /// Which place in the table that many points will give; -1 when none.
+    function tableRank(number, points) {
+        let lookupTable = arcadeSave().t[number]
+        let i = 0
+        while i < 5 and lookupTable[i][1] >= points { i += 1 }
+        return points > 0 and i < 5 ? i : -1
+    },
+    /// Enters the score in the table and remembers the record (2 = on the last cabinet).
+    function enterScore(number, caption, points) {
+        let notation = arcadeSave()
+        let i = self.tableRank(number, points)
+        if i < 0 { return -1 }
+        notation.t[number].splice(i, 0, [caption, points])
+        notation.t[number].length = 5
+        if i == 0 {
+            State.flags.arcadeRecord = Math.max(State.flags.arcadeRecord or 0, number == 3 ? 2 : 1)
+            if number == 3 and caption != "STA" {
+                notation.beatSinceTalk = 1
+                notation.from = State.time or 0
+            }
+        }
+        save()
+        return i
+    },
+    /// Demo when nobody plays: title, a bit of the game played by the machine, table.
+    function showAttract(wardrobe, dt) {
+        wardrobe.time += dt
+        let gameRun = wardrobe.gameRun
+        if wardrobe.stage == "heading" {
+            wardrobe.game.step(gameRun, dt, wardrobe.game.arcadeTick(gameRun))
+            if wardrobe.time > 4.5 {
+                wardrobe.stage = "show"
+                wardrobe.time = 0
+                wardrobe.gameRun = wardrobe.game.freshOne()
+                if wardrobe.number == 1 { wardrobe.gameRun.travelled = 200 }
+            }
+        } else if wardrobe.stage == "show" {
+            for i in 0..3 { wardrobe.game.step(gameRun, dt / 3, wardrobe.game.arcadeTick(gameRun)) }
+            if wardrobe.time > (wardrobe.number == 3 ? 24 : 15) or gameRun.ending {
+                wardrobe.stage = "listing"
+                wardrobe.time = 0
+            }
+        } else if wardrobe.time > 6 {
+            wardrobe.stage = "heading"
+            wardrobe.time = 0
+            wardrobe.gameRun = wardrobe.game.freshOne()
+        }
+        let canvasSurface = wardrobe.canvasSurface
+        if wardrobe.stage == "listing" {
+            self.drawTable(wardrobe, -1)
+        } else {
+            if wardrobe.stage == "heading" { wardrobe.gameRun.announcement = null }
+            wardrobe.game.paint(canvasSurface, wardrobe.gameRun)
+            if wardrobe.stage == "heading" { self.drawTitle(wardrobe) }
+        }
+        if Math.sin(wardrobe.time * 5) > -0.2 {
+            self.writeWithShadow(
+                canvasSurface,
+                Texts.arcadeMachines.showAttract.insertToken,
+                64,
+                103,
+                "#f4f0e0"
+            )
+        }
+    },
+    /// Big game title on a dimmed band.
+    function drawTitle(wardrobe) {
+        let canvasSurface = wardrobe.canvasSurface
+        let heading = wardrobe.game.heading
+        let y0 = heading.length > 1 ? 30 : 38
+        rectangle(canvasSurface, "rgba(8,8,16,.62)", 0, y0 - 10, 128, heading.length * 16 + 26)
+        rectangle(canvasSurface, wardrobe.game.colors[1], 0, y0 - 11, 128, 1)
+        rectangle(canvasSurface, wardrobe.game.colors[1], 0, y0 + heading.length * 16 + 16, 128, 1)
+        heading.forEach((row, i) => {
+            let scaling = self.labelWidth(row) * 3 < 120 ? 3 : 2
+            self.write(canvasSurface, row, 65, y0 + i * 17 + 1, wardrobe.game.colors[1], scaling, "c")
+            self.write(canvasSurface, row, 64, y0 + i * 17, wardrobe.game.colors[0], scaling, "c")
+        })
+        self.writeWithShadow(
+            canvasSurface,
+            wardrobe.game.tagline,
+            64,
+            y0 + heading.length * 16 + 6,
+            "#f4f0e0"
+        )
+    },
+    /// Top table; the player's fresh score blinks (`playerSpot` is -1 when he isn't in it).
+    function drawTable(wardrobe, playerSpot) {
+        let canvasSurface = wardrobe.canvasSurface
+        let results = arcadeSave().t[wardrobe.number]
+        rectangle(canvasSurface, "#0a0a1c")
+        for let i = 0; i < 128; i += 8 {
+            rectangle(canvasSurface, i & 8 ? wardrobe.game.colors[0] : wardrobe.game.colors[1], i, 6, 8, 2)
+            rectangle(canvasSurface, i & 8 ? wardrobe.game.colors[1] : wardrobe.game.colors[0], i, 90, 8, 2)
+        }
+        self.write(canvasSurface, Texts.arcadeMachines.lookupTable.topPlayers, 64, 13, "#f0c83c", 2, "c")
+        results.forEach(([caption, points], i) => {
+            let y = 31 + i * 11
+            let color =
+                i == playerSpot
+                    ? Math.sin(wardrobe.time * 9) > 0 ? "#6ad06a" : "#f4f0e0"
+                    : i
+                        ? "#a0a6b0"
+                        : "#f4f0e0"
+            self.write(canvasSurface, i + 1 + ".", 16, y, wardrobe.game.colors[0])
+            self.write(canvasSurface, caption, 34, y, color, 1)
+            for let x = 54; x < 112 - self.labelWidth(String(points)) - 3; x += 4 {
+                rectangle(canvasSurface, "#444a58", x, y + 4, 1, 1)
+            }
+            self.write(canvasSurface, points, 112, y, color, 1, "p")
+        })
+    },
+    /// Title with a note about the inserted token; after a moment the game starts.
+    function showCredit(wardrobe, canvasSurface, gameRun) {
+        let announcement = gameRun.announcement
+        gameRun.announcement = null
+        wardrobe.game.paint(canvasSurface, gameRun)
+        gameRun.announcement = announcement
+        self.drawTitle(wardrobe)
+        self.writeWithShadow(canvasSurface, Texts.arcadeMachines.duringGame.credit, 64, 103, "#6ad06a")
+        if wardrobe.time > 1.15 {
+            wardrobe.stage = "playSound"
+            wardrobe.time = 0
+        }
+    },
+    /// The game proper; after losing the picture stays for another 1.7 seconds.
+    function matchRunning(wardrobe, dt, entrance, canvasSurface, gameRun) {
+        wardrobe.game.step(gameRun, dt, entrance)
+        wardrobe.game.paint(canvasSurface, gameRun)
+        if gameRun.ending {
+            gameRun.ending += dt
+            if gameRun.ending > 1.7 {
+                wardrobe.stage = "end"
+                wardrobe.time = 0
+                self.playMelody([60, 55, 52, 48], 0.16)
+            }
+        }
+    },
+    /// Table after the game: the button inserts the next token, and without tokens Tomek walks away.
+    function showTableAfterGame(wardrobe, canvasSurface, entrance) {
+        self.drawTable(wardrobe, wardrobe.playerSpot)
+        let tokens = State.flags.tokens or 0
+        if Math.sin(wardrobe.time * 5) > -0.3 {
+            self.writeWithShadow(
+                canvasSurface,
+                tokens
+                    ? Texts.arcadeMachines.duringGame.againButton
+                    : Texts.arcadeMachines.duringGame.insertToken,
+                64,
+                103,
+                "#f4f0e0"
+            )
+        }
+        if entrance.aN and wardrobe.time > 0.5 {
+            if tokens {
+                self.insertToken(wardrobe)
+            } else {
+                self.showComment(Texts.arcadeMachines.duringGame.outOfTokens)
+                self.startLeaving()
+            }
+        }
+    },
+    /// Score; if it fits in the table, goes on to the signature.
+    function showGameOver(wardrobe, entrance, canvasSurface, gameRun) {
+        wardrobe.game.paint(canvasSurface, gameRun)
+        rectangle(canvasSurface, "rgba(8,8,16,.72)", 0, 34, 128, 44)
+        self.write(canvasSurface, Texts.arcadeMachines.duringGame.gameOver, 64, 40, "#e0483a", 2, "c")
+        self.writeWithShadow(
+            canvasSurface,
+            insert(Texts.arcadeMachines.duringGame.pointCount, { points: gameRun.points }),
+            64,
+            58,
+            "#f4f0e0"
+        )
+        let spot = self.tableRank(wardrobe.number, gameRun.points)
+        if spot == 0 {
+            self.writeWithShadow(
+                canvasSurface,
+                Texts.arcadeMachines.duringGame.newRecord,
+                64,
+                68,
+                Math.sin(wardrobe.time * 9) > 0 ? "#f0c83c" : "#6ad06a"
+            )
+        }
+        if (wardrobe.time > 0.7 and entrance.aN) or wardrobe.time > 3.4 {
+            wardrobe.time = 0
+            if spot < 0 {
+                wardrobe.stage = "lookupTable"
+                wardrobe.playerSpot = -1
+            } else {
+                wardrobe.stage = "caption"
+                wardrobe.caption = {
+                    letters: [
+                        ..arcadeSave().under
+                    ].map((letter) => Math.max(0, TABLE_LETTERS.indexOf(letter))),
+                    whichLetter: 0,
+                    time: 22,
+                }
+                if spot == 0 {
+                    self.playMelody([72, 76, 79, 84, 79, 84], 0.1)
+                    self.untilComment = 0
+                    self.remarkOn("rek")
+                }
+            }
+        }
+    },
+    /// Three letters chosen with the stick; after 22 seconds without moving the machine signs.
+    function typeSignature(wardrobe, dt, canvasSurface, gameRun, entrance) {
+        let caption = wardrobe.caption
+        caption.time -= dt
+        rectangle(canvasSurface, "#0a0a1c")
+        self.write(canvasSurface, Texts.arcadeMachines.duringGame.signName, 64, 14, "#f0c83c", 2, "c")
+        self.writeWithShadow(
+            canvasSurface,
+            insert(Texts.arcadeMachines.duringGame.pointCount, { points: gameRun.points }),
+            64,
+            32,
+            "#f4f0e0"
+        )
+        let letterCount = TABLE_LETTERS.length
+        if entrance.gN {
+            caption.letters[caption.whichLetter] = (caption.letters[caption.whichLetter] + 1) % letterCount
+            caption.time = 22
+            self.playTone(500, 0.04)
+        }
+        if entrance.dN {
+            caption.letters[caption.whichLetter] =
+                (caption.letters[caption.whichLetter] + letterCount - 1) % letterCount
+            caption.time = 22
+            self.playTone(440, 0.04)
+        }
+        if entrance.lN and caption.whichLetter {
+            caption.whichLetter -= 1
+            caption.time = 22
+            self.playTone(380, 0.04)
+        }
+        if entrance.pN and caption.whichLetter < 2 {
+            caption.whichLetter += 1
+            caption.time = 22
+            self.playTone(560, 0.04)
+        }
+        for i in 0..3 {
+            let x = 40 + i * 24
+            let isSelected = i == caption.whichLetter
+            rectangle(canvasSurface, isSelected ? "#1c2244" : "#12142a", x - 9, 45, 18, 26)
+            if isSelected {
+                let twitch = Math.sin(wardrobe.time * 6) > 0 ? 0 : 1
+                rectangle(canvasSurface, "#f0c83c", x - 1, 42 - twitch, 3, 1)
+                rectangle(canvasSurface, "#f0c83c", x, 41 - twitch, 1, 1)
+                rectangle(canvasSurface, "#f0c83c", x - 1, 73 + twitch, 3, 1)
+                rectangle(canvasSurface, "#f0c83c", x, 74 + twitch, 1, 1)
+            }
+            self.write(
+                canvasSurface,
+                TABLE_LETTERS[caption.letters[i]],
+                x,
+                52,
+                isSelected ? "#f4f0e0" : "#a0a6b0",
+                3,
+                "c"
+            )
+        }
+        self.writeWithShadow(
+            canvasSurface,
+            caption.whichLetter < 2
+                ? Texts.arcadeMachines.duringGame.nextButton
+                : Texts.arcadeMachines.duringGame.doneButton,
+            64,
+            82,
+            "#a0a6b0"
+        )
+        self.writeWithShadow(
+            canvasSurface,
+            String(Math.max(0, Math.ceil(caption.time))),
+            64,
+            98,
+            caption.time < 6 ? "#e0483a" : "#444a58"
+        )
+        if entrance.aN {
+            caption.time = 22
+            self.playTone(660, 0.06)
+            if caption.whichLetter < 2 {
+                caption.whichLetter += 1
+            } else {
+                self.signScore(wardrobe)
+            }
+        }
+        if caption.time <= 0 {
+            caption.letters = null
+            self.signScore(wardrobe)
+        }
+    },
+    /// Game frame at the cabinet where the player stands; stages: moneta, graj, koniec, podpis, tabela.
+    function playerGameStep(wardrobe, dt, entrance) {
+        wardrobe.time += dt
+        let canvasSurface = wardrobe.canvasSurface
+        let gameRun = wardrobe.gameRun
+
+        if wardrobe.stage == "coin" {
+            self.showCredit(wardrobe, canvasSurface, gameRun)
+        } else if wardrobe.stage == "playSound" {
+            self.matchRunning(wardrobe, dt, entrance, canvasSurface, gameRun)
+        } else if wardrobe.stage == "end" {
+            self.showGameOver(wardrobe, entrance, canvasSurface, gameRun)
+        } else if wardrobe.stage == "caption" {
+            self.typeSignature(wardrobe, dt, canvasSurface, gameRun, entrance)
+        } else if wardrobe.stage == "lookupTable" {
+            self.showTableAfterGame(wardrobe, canvasSurface, entrance)
+        }
+    },
+    /// Enters the score in the table; whoever doesn't sign gets signed by the machine.
+    function signScore(wardrobe) {
+        let caption =
+            wardrobe.caption and wardrobe.caption.letters
+                ? wardrobe.caption.letters.map((i) => TABLE_LETTERS[i]).join("")
+                : Texts.arcadeMachines.arcadeSignature.sta
+        if wardrobe.caption and wardrobe.caption.letters { arcadeSave().under = caption }
+        wardrobe.playerSpot = self.enterScore(wardrobe.number, caption, wardrobe.gameRun.points)
+        wardrobe.caption = null
+        wardrobe.stage = "lookupTable"
+        wardrobe.time = 0
+        self.playMelody([67, 72], 0.08)
+    },
+    /// Uses up a token and starts a new game.
+    function insertToken(wardrobe) {
+        State.flags.tokens -= 1
+        State.flags.arcadeGameCount = (State.flags.arcadeGameCount or 0) + 1
+        save()
+        refreshSheet()
+        wardrobe.gameRun = wardrobe.game.freshOne()
+        wardrobe.stage = "coin"
+        wardrobe.time = 0
+        wardrobe.caption = null
+        play("coin", 0.5)
+        self.playMelody([0, 0, 76, 83, 88], 0.1)
+    },
+    // ---- approaching and leaving ----
+
+    /// Where to stand so the screen fills the view; in portrait the screen goes higher, so the buttons fit.
+    function cameraSetup(number) {
+        let screenView = SceneList.arcadeMachines.cabinetScreens[number]
+        let aspect = innerWidth / innerHeight
+        let fieldOfView = 0.62
+        let verticalAngle = fieldOfView * (aspect < 1 ? 1.25 : 1)
+        let screenHeight = (screenView.width * 112) / 128
+        let visibleHeight = Math.max((screenHeight * 252) / 224, (screenView.width * 1.05) / aspect)
+        let cameraDistance = visibleHeight / 2 / Math.tan(verticalAngle / 2)
+        let normal = [
+            Math.sin(screenView.ry) * Math.cos(screenView.tilting),
+            Math.sin(screenView.tilting),
+            Math.cos(screenView.ry) * Math.cos(screenView.tilting)
+        ]
+        let lowering =
+            aspect < 1
+                ? Math.min(0.2, Math.max(0, (visibleHeight - screenHeight) / 2 / visibleHeight - 0.09)) *
+                    visibleHeight
+                : 0
+        return {
+            x:
+                screenView.x +
+                normal[0] * cameraDistance +
+                Math.sin(screenView.ry) * Math.sin(screenView.tilting) * lowering,
+            y: screenView.y + normal[1] * cameraDistance - Math.cos(screenView.tilting) * lowering,
+            z:
+                screenView.z +
+                normal[2] * cameraDistance +
+                Math.cos(screenView.ry) * Math.sin(screenView.tilting) * lowering,
+            yaw: -screenView.ry,
+            pitch: -screenView.tilting,
+            fov: fieldOfView,
+        }
+    },
+    /// Moves the camera up to the cabinet and gives it the keys; the promise resolves after leaving.
+    function startGame(number) {
+        let wardrobe = self.getCabinet(number)
+        let player = Game.player
+        self.buildButtons()
+        self.playerCabinet = wardrobe
+        self.pressed = { l: 0, p: 0, g: 0, d: 0, a: 0 }
+        self.heldDuration = {}
+        self.pressedButton = 0
+        self.untilComment = 2.5
+        Game.lock += 1
+        let whereFrom = {
+            x: player.x,
+            y: player.y + 1.22,
+            z: player.z,
+            yaw: player.yaw,
+            pitch: player.pitch,
+            fov: 1.1,
+        }
+        let whereTo = self.cameraSetup(number)
+        whereFrom.yaw =
+            whereTo.yaw +
+            ((((whereFrom.yaw - whereTo.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) -
+            PI
+        self.cameraTransition = { whereFrom, progress: 0, direction: 1 }
+        Game.camera = { ..whereFrom }
+        document.body.classList.add("machine")
+        element(
+            "arcadePrompt"
+        ).innerHTML =
+            wardrobe.game.pianoKeys.map(
+                ([pianoKey, description]) => "<div><b>${pianoKey}</b> ${description}</div>"
+            ).join("") +
+            "<div><b>Q</b> odejdź</div>"
+        element("arcadeFire").textContent = wardrobe.game.buttonLabel
+        element("arcadeCaption").className = ""
+        self.insertToken(wardrobe)
+        return new Promise((readyOnes) => {
+            self.afterLeaving = readyOnes
+        })
+    },
+    /// The camera starts backing off; an unfinished signature stays as the machine's signature.
+    function startLeaving() {
+        let wardrobe = self.playerCabinet
+        if not wardrobe or self.cameraTransition.direction < 0 { return }
+        let isBeforeSigning =
+            wardrobe.stage == "end" and self.tableRank(wardrobe.number, wardrobe.gameRun.points) >= 0
+        if wardrobe.stage == "caption" or isBeforeSigning {
+            if wardrobe.caption { wardrobe.caption.letters = null }
+            self.signScore(wardrobe)
+        }
+        self.cameraTransition.direction = -1
+        self.cameraTransition.progress = Math.min(1, self.cameraTransition.progress)
+        document.body.classList.remove("machine")
+    },
+    /// After the camera backs off, returns control to the game.
+    function finishLeaving() {
+        let wardrobe = self.playerCabinet
+        self.playerCabinet = null
+        self.cameraTransition = null
+        Game.camera = null
+        Game.lock -= 1
+        Game.afterTalk = performance.now()
+        wardrobe.stage = wardrobe.stage == "lookupTable" ? "listing" : "heading"
+        wardrobe.time = 0
+        if wardrobe.stage == "heading" { wardrobe.gameRun = wardrobe.game.freshOne() }
+        self.alignMouse()
+        // resolves the promise from startGame
+        let afterLeaving = self.afterLeaving
+        self.afterLeaving = null
+        if afterLeaving { afterLeaving(wardrobe) }
+    },
+    /// Exit to the menu in the middle of a game.
+    function abort() {
+        self.afterLeaving = null
+        if not self.playerCabinet {
+            self.cameraTransition = null
+            return
+        }
+        let wardrobe = self.playerCabinet
+        self.playerCabinet = null
+        self.cameraTransition = null
+        wardrobe.stage = "heading"
+        wardrobe.time = 0
+        wardrobe.gameRun = wardrobe.game.freshOne()
+        document.body.classList.remove("machine")
+        self.alignMouse()
+    },
+    /// Esc released the mouse lock behind engine/gameLoop.krew's back: evens it out quietly, without pause.
+    function alignMouse() {
+        if not self.mouseReleased { return }
+        self.mouseReleased = 0
+        if document.pointerLockElement { return }
+        let paused = Game.paused
+        Game.paused = true
+        document.dispatchEvent(new Event("pointerlockchange"))
+        Game.paused = paused
+    },
+    /// Every frame: the game at the player's cabinet, and without a player four demos refreshed in turn.
+    function step(dt) {
+        let scene = Game.scene
+        if not scene or scene.id != "arcadeMachines" {
+            self.lastScene = null
+            return
+        }
+        if self.lastScene != scene {
+            self.lastScene = scene
+            self.afterEnteringArcade(scene)
+        }
+        self.untilComment = (self.untilComment or 0) - dt
+        let wardrobe = self.playerCabinet
+        if wardrobe {
+            let passage = self.cameraTransition
+            passage.progress += (dt / 0.75) * passage.direction
+            if passage.direction < 0 and passage.progress <= 0 {
+                self.finishLeaving()
+                return
+            }
+            let progress = clamp(passage.progress, 0, 1)
+            let smoothly = progress * progress * (3 - 2 * progress)
+            let atCabinet = self.cameraSetup(wardrobe.number)
+            let camera = Game.camera
+            for cellArea in ["x", "y", "z", "yaw", "pitch", "fov"] {
+                camera[cellArea] = lerp(passage.whereFrom[cellArea], atCabinet[cellArea], smoothly)
+            }
+            let pressed = self.pressed
+            let entrance = { ..pressed, aN: self.pressedButton }
+            for direction in ["l", "p", "g", "d"] {
+                let howLong = (
+                    self.heldDuration[direction] =
+                        pressed[direction] ? (self.heldDuration[direction] or 0) + dt : 0
+                )
+                entrance[direction + "N"] =
+                    pressed[direction] and (howLong <= dt + 1e-6 or (howLong > 0.38 and howLong % 0.11 < dt))
+                        ? 1
+                        : 0
+            }
+            self.pressedButton = 0
+            if passage.direction > 0 {
+                self.isSoundOn = 1
+                self.playerGameStep(wardrobe, dt, entrance)
+                self.isSoundOn = 0
+            }
+            self.uploadScreen(wardrobe)
+            return
+        }
+        for number in 0..4 {
+            let wardrobe = self.getCabinet(number)
+            wardrobe.untilRefresh -= dt
+            if wardrobe.untilRefresh > 0 { continue }
+            wardrobe.untilRefresh = 0.112
+            self.showAttract(wardrobe, 0.112)
+            self.uploadScreen(wardrobe)
+        }
+    },
+    /// After entering: if STA lost first place more than 40 seconds ago, they've already had time to improve their record.
+    function afterEnteringArcade(scene) {
+        let notation = arcadeSave()
+        let results = notation.t[3]
+        if notation.beatSinceTalk and (State.time or 0) - (notation.from or 0) > 40 {
+            notation.beatSinceTalk = 0
+            if results[0][0] != "STA" {
+                notation.sta = (notation.sta or 0) + 1
+                let i = results.findIndex((result) => result[0] == "STA")
+                if i >= 0 { results.splice(i, 1) }
+                if notation.sta < 3 {
+                    results.unshift([Texts.arcadeMachines.returnSTA.sta, results[0][1] + 10])
+                } else {
+                    results.splice(1, 0, [Texts.arcadeMachines.returnSTA.sta, results[0][1]])
+                }
+                while results.length < 5 { results.push([Texts.arcadeMachines.returnSTA.aaa, 40]) }
+                results.length = 5
+                notation.now = 1
+            }
+            save()
+        }
+        for wardrobe in self.cabinets {
+            if wardrobe {
+                wardrobe.stage = "heading"
+                wardrobe.time = wardrobe.number * 1.7
+                wardrobe.gameRun = wardrobe.game.freshOne()
+            }
+        }
+        if scene.arrange { scene.arrange() }
+    },
+    // ---- keys and fingers, only at the cabinet ----
+
+    /// Key hints, comment and touch buttons; builds them once, at the first game.
+    function buildButtons() {
+        if element("arcadeInside") { return }
+        let newElement = (tagName, identifier, text) => {
+            let knot = document.createElement(tagName)
+            knot.id = identifier
+            if text { knot.textContent = text }
+            return knot
+        }
+        let layer = newElement("div", "arcadeInside")
+        let dpad = newElement("div", "arcadeScreen")
+        let fireButton = newElement("button", "arcadeFire", Texts.arcadeMachines.buttons.fire)
+        let exitButton = newElement("button", "arcadeExit", Texts.arcadeMachines.buttons.enough)
+        for direction in ["g", "d", "l", "p"] {
+            let arrow = document.createElement("i")
+            arrow.className = direction
+            dpad.append(arrow)
+        }
+        layer.append(dpad, fireButton, exitButton)
+        let screenLabels = element("touch")
+        screenLabels.before(newElement("div", "arcadePrompt"))
+        let remark = newElement("div", "arcadeCaption")
+        remark.setAttribute("role", "status")
+        screenLabels.before(remark)
+        screenLabels.before(layer)
+        if forTouch { document.body.classList.add("fingersOn") }
+        let setDirection = (touch) => {
+            let frameBorder = dpad.getBoundingClientRect()
+            let x = touch ? touch.clientX - frameBorder.left - frameBorder.width / 2 : 0
+            let y = touch ? touch.clientY - frameBorder.top - frameBorder.height / 2 : 0
+            let prg = Math.max(12, distance(x, y) * 0.42)
+            Object.assign(self.pressed, {
+                l: x < -prg ? 1 : 0,
+                p: x > prg ? 1 : 0,
+                g: y < -prg ? 1 : 0,
+                d: y > prg ? 1 : 0,
+            })
+            for arrow in dpad.children {
+                arrow.classList.toggle("on", not not self.pressed[arrow.className[0]])
+            }
+        }
+        /// Touch works only at the cabinet and outside pause.
+        let handle = (incident, activity) => {
+            incident.preventDefault()
+            incident.stopPropagation()
+            // releasing a button counts during pause too, otherwise it would stay pressed
+            let isRelease = regex(r"end|cancel").test(incident.type)
+            if self.playerCabinet and (isRelease or not Game.paused) { activity(incident) }
+        }
+        for kind in ["touchstart", "touchmove", "touchend", "touchcancel"] {
+            dpad.addEventListener(
+                kind,
+                (incident) => handle(incident, () => setDirection(incident.targetTouches[0])),
+                { passive: false }
+            )
+        }
+        fireButton.addEventListener(
+            "touchstart",
+            (incident) => handle(incident, () => {
+                Sound.init()
+                self.pressed.a = 1
+                self.pressedButton = 1
+                fireButton.className = "on"
+            }),
+            { passive: false }
+        )
+        for kind in ["touchend", "touchcancel"] {
+            fireButton.addEventListener(
+                kind,
+                (incident) => handle(incident, () => {
+                    self.pressed.a = 0
+                    fireButton.className = ""
+                }),
+                { passive: false }
+            )
+        }
+        exitButton.addEventListener("click", (incident) => {
+            incident.stopPropagation()
+            if not Game.paused { self.startLeaving() }
+        })
+    },
+})
+// Keys and mouse: at the cabinet they belong to the machine and don't reach the rest of the game.
+{
+    let KEYS = {
+        KeyA: "l",
+        ArrowLeft: "l",
+        KeyD: "p",
+        ArrowRight: "p",
+        KeyW: "g",
+        ArrowUp: "g",
+        KeyS: "d",
+        ArrowDown: "d",
+        Space: "a",
+        KeyE: "a",
+        Enter: "a",
+    }
+    /// Whether the keys currently belong to the machine.
+    let isAlive = () => Machines.playerCabinet and not Game.paused and not Game.menu
+    addEventListener(
+        "keydown",
+        (incident) => {
+            if not isAlive() or incident.metaKey or incident.ctrlKey or incident.altKey { return }
+            let keyCodeValue = incident.code
+            if keyCodeValue == "KeyP" or regex(r"^F\d").test(keyCodeValue) { return }
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+            if keyCodeValue == "Escape" or keyCodeValue == "KeyQ" {
+                if not incident.repeat { Machines.startLeaving() }
+                return
+            }
+            let pressButton = KEYS[keyCodeValue]
+            if not pressButton { return }
+            if pressButton == "a" and not incident.repeat { Machines.pressedButton = 1 }
+            Machines.pressed[pressButton] = 1
+        },
+        true
+    )
+    addEventListener(
+        "keyup",
+        (incident) => {
+            let pressButton = KEYS[incident.code]
+            if pressButton { Machines.pressed[pressButton] = 0 }
+        },
+        true
+    )
+    addEventListener("blur", () => {
+        for pressButton in Object.keys(Machines.pressed ?? {}) { Machines.pressed[pressButton] = 0 }
+    })
+    addEventListener(
+        "mousedown",
+        (incident) => {
+            if isAlive() and incident.target == gameCanvas and incident.button == 0 {
+                Machines.pressedButton = 1
+                Machines.pressed.a = 1
+            }
+        },
+        true
+    )
+    addEventListener(
+        "mouseup",
+        () => {
+            Machines.pressed.a = 0
+        },
+        true
+    )
+    addEventListener(
+        "pointerlockchange",
+        (incident) => {
+            if not isAlive() or document.pointerLockElement or not incident.isTrusted { return }
+            if not document.hasFocus() { return }
+            incident.stopPropagation()
+            Machines.mouseReleased = 1
+            Machines.startLeaving()
+        },
+        true
+    )
+}
+// Machines.step every frame, right after the story steps.
+wrap story(dt) {
+    next(dt)
+    Machines.step(dt)
+}
+// Exit to the menu also interrupts the game on the machine.
+wrap Race.abort() {
+    Machines.abort()
+    return next()
+}
+// In the arcade the game's music doesn't play, only mr Waldek's tape.
+wrap Sound.playSound(music) {
+    return next(Game.scene and Game.scene.id == "arcadeMachines" and not Game.menu ? "" : music
+    )
+}
+// The notebook adds the tokens and the keyring to the pocket.
+wrap Notebook.show(..args) {
+    let result = next(..args)
+    let pockets = element("inventory")
+    let annotations = [
+        State.flags.tokens and
+            (
+                State.flags.tokens == 1
+                    ? Texts.arcadeMachines.pockets.token
+                    : Texts.arcadeMachines.pockets.tokens + State.flags.tokens
+            ),
+        State.stuff.keyring and Texts.arcadeMachines.pockets.keyringWithT
+    ].filter((postscript) => postscript and not pockets.textContent.includes(postscript))
+    if annotations.length {
+        pockets.textContent =
+            (pockets.textContent == "puste kieszenie" ? "" : pockets.textContent + ", ") +
+            annotations.join(", ")
+    }
+    return result
+}

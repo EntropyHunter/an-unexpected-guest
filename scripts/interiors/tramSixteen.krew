@@ -1,0 +1,1608 @@
+// Number sixteen (the szesnastka scene, the Sixteen object): the last run on Christmas Eve, to the loop and back. At dusk the glass in a lit car is a mirror,
+// so everyone who is riding can be seen in it. Also those who are not in the car. The car stands still, and it is the world
+// that moves. The route is a straight, a loop to the left and the same straight from the other side. Flags: tramCompleted (run
+// ridden), manInTramGlass (Tomek saw someone in the glass), oldTicketFromSeat (took the ticket from
+// the seat).
+/// The stop board by the works.
+texture("sz_tab")
+/// An old ticket with punched holes.
+texture("sz_bil")
+/// The tram run: track, speed, halts and events on the way. hasHappened remembers what has already been in this run:
+/// zaklady, petla and odjezdzanie (halts), the rest are names passed to firstTime.
+const Sixteen = {
+    /// Radius of the loop arcs in metres.
+    loopRadius: 14,
+    /// The angle by which the track veers right before the loop and after it.
+    loopEntryAngle: Math.acos((3.4 / 14 + 2) / 4),
+    /// Length of the straight from Colonia B to the loop.
+    straightLength: 420,
+    /// The route metre with the stop by the works.
+    worksMetre: 214,
+    /// The route metre with the gap in the wire.
+    wireGapMetre: 318,
+    /// Whether a run is on. Then: metres travelled, speed, power in the wire (0–1) and lamp brightness.
+    isRunOn: 0,
+    travelled: 0,
+    speed: 0,
+    wirePower: 1,
+    lampBrightness: 1,
+    /// Track segments: length and turn per metre. The loop is pear-shaped: right, long left, right again.
+    function track() {
+        let { loopRadius: radius, loopEntryAngle: entryAngle, straightLength } = self
+        return (
+            self.trackSegments =
+                self.trackSegments or
+                [
+                    [straightLength, 0],
+                    [radius * entryAngle, -1 / radius],
+                    [radius * (PI + 2 * entryAngle), 1 / radius],
+                    [radius * entryAngle, -1 / radius],
+                    [straightLength + 60, 0]
+                ]
+        )
+    },
+    /// Position and angle of the car on the map after travelling that many metres of track.
+    function positionOnTrack(meterUnit) {
+        let x = 0
+        let z = 0
+        let angle = 0
+        if meterUnit < 0 { return { x: 0, z: meterUnit, angle: 0 } }
+        for [length, steer] in self.track() {
+            let segment = Math.min(meterUnit, length)
+            if steer {
+                let newAngle = angle + steer * segment
+                x += (Math.cos(angle) - Math.cos(newAngle)) / steer
+                z += (Math.sin(newAngle) - Math.sin(angle)) / steer
+                angle = newAngle
+            } else {
+                x += Math.sin(angle) * segment
+                z += Math.cos(angle) * segment
+            }
+            meterUnit -= segment
+            if meterUnit <= 0 { break }
+        }
+        return { x, z, angle }
+    },
+    /// Length of the whole loop in metres of track.
+    function loopLength() {
+        let { loopRadius: radius, loopEntryAngle: entryAngle } = self
+        return radius * (PI + 4 * entryAngle)
+    },
+    /// The metre at which the run ends.
+    prop endMetre {
+        return self.straightLength * 2 + self.loopLength() - 4
+    },
+    /// The metre at which the car stops at the loop.
+    prop loopMetre {
+        return self.straightLength + self.loopLength() / 2
+    },
+    /// From a position on the map to a position relative to the car.
+    function fromMapToCar(x, z, wagon = self.position) {
+        let dx = x - wagon.x
+        let dz = z - wagon.z
+        let cosine = Math.cos(wagon.angle)
+        let sine = Math.sin(wagon.angle)
+        return [cosine * dx - sine * dz, sine * dx + cosine * dz]
+    },
+    /// Resets the run; called at every entry into the car.
+    function start() {
+        Object.assign(self, {
+            isRunOn: 1,
+            travelled: 0,
+            speed: 0,
+            wirePower: 1,
+            lampBrightness: 1,
+            hold: 0,
+            crowdInGlass: 0,
+            manBehindTomek: 0,
+            manLookTime: 0,
+            behindManLookTime: 0,
+            untilBrakingEnds: 0,
+            happened: {},
+            time: 0,
+            acceleration: 0,
+            passingTram: null,
+            isRouteEnd: 0,
+            ticketState: 0,
+        })
+        self.position = self.positionOnTrack(0)
+    },
+    /// True only on the first call with this name during one run.
+    function firstTime(title) {
+        if self.happened[title] { return false }
+        return (self.happened[title] = 1)
+    },
+    /// How bright it is in the car, 0–1.
+    function light() {
+        return self.wirePower * self.lampBrightness
+    },
+    /// Whether the tram has passed the loop and is coming back.
+    function isReturn() {
+        return self.travelled > self.loopMetre + 1
+    },
+    /// What speed the tram is heading to: slower on the loop and ever slower before a halt.
+    function targetSpeed() {
+        let { straightLength, travelled: meterUnit } = self
+        let nextHalt =
+            not self.happened.works
+                ? self.worksMetre
+                : not self.happened.looping
+                    ? self.loopMetre
+                    : self.endMetre
+        let topSpeed =
+            meterUnit < straightLength - 4 ? 10 : meterUnit < straightLength + self.loopLength() ? 4.6 : 11
+        if self.untilBrakingEnds > 0 { return 0 }
+        return Math.min(topSpeed, Math.sqrt(2 * 1.5 * Math.max(0, nextHalt - meterUnit)))
+    },
+    /// One frame of the ride: speed, halts and events pinned to route metres.
+    function step(dt) {
+        if not self.isRunOn or Game.scene.id != "sixteen" { return }
+        dt = Math.min(dt, 0.05)
+        self.time += dt
+        let previousSpeed = self.speed
+        let targetSpeed = self.targetSpeed()
+        self.untilBrakingEnds = Math.max(0, self.untilBrakingEnds - dt)
+        if self.hold > 0 {
+            if not Game.lock { self.hold -= dt }
+            self.speed = 0
+            if self.hold <= 0 { self.departure() }
+        } else {
+            self.speed += clamp(targetSpeed - self.speed, -(self.brakingHard ? 6.5 : 2.4) * dt, 1.15 * dt)
+            if self.speed < 0.12 and targetSpeed < 0.12 { self.speed = self.untilBrakingEnds > 0 ? 0 : 0.12 }
+        }
+        self.acceleration +=
+            ((self.speed - previousSpeed) / (dt or 0.016) - self.acceleration) * Math.min(1, dt * 5)
+        self.travelled += self.speed * dt
+        self.position = self.positionOnTrack(self.travelled)
+        if self.brakingHard and self.untilBrakingEnds <= 0 { self.brakingHard = 0 }
+        if self.hold <= 0 and not self.isRouteEnd {
+            if not self.happened.works and self.travelled > self.worksMetre - 0.25 {
+                self.happened.works = 1
+                self.worksStop()
+            }
+            if self.happened.works and not self.happened.looping and self.travelled > self.loopMetre - 0.25 {
+                self.happened.looping = 1
+                self.haltAtLoop()
+            }
+            if self.travelled > self.endMetre - 0.25 {
+                self.isRouteEnd = 1
+                self.runEnd()
+            }
+        }
+        if self.travelled > self.wireGapMetre and self.firstTime("wireGap") { self.wireGap() }
+        if self.travelled > self.straightLength - 40 and self.firstTime("zapowiedzPetli") {
+            subtitle(Texts.tramSixteen.hints.nextLoop, 4)
+        }
+        if self.travelled > self.straightLength + self.loopLength() + 70 and self.firstTime("passingPoint") {
+            self.passingPoint()
+        }
+        if self.travelled > self.straightLength * 2 + self.loopLength() - 175 and
+            self.firstTime("emergencyBrake") {
+            self.emergencyBrake()
+        }
+        if self.passingTram {
+            self.passingTram.z += 9.5 * dt
+            if self.passingTram.z > self.position.z + 160 { self.passingTram = null }
+        }
+        self.checkLooking(dt)
+        // on the loop half the car goes dark
+        let brightness = self.happened.looping and not self.happened.drivingAway ? 0.55 : 1
+        self.lampBrightness += (brightness - self.lampBrightness) * Math.min(1, dt * 3)
+    },
+    /// Where the man in the flat cap stands: first by the disabled seat, then behind Tomek. The third number is the angle.
+    function manSpot() {
+        let player = Game.player
+        return (
+            self.manBehindTomek
+                ? [clamp(player.x * 0.7 + 0.1, -0.4, 0.5), clamp(player.z - 0.5, -5.4, 4), 0]
+                : [0.34, -3.42, 0.25]
+        )
+    },
+    /// Whether the man in the flat cap is in the glass now: there must be light, and between the wire gap and the move behind Tomek he is not there.
+    function isManVisible() {
+        return (
+            self.isRunOn and
+            self.light() > 0.3 and
+            not self.isRouteEnd and
+            (self.manBehindTomek or not self.happened.wireGap)
+        )
+    },
+    /// Checks whether Tomek is looking through the glass exactly at the reflection of the man in the flat cap; after a moment of looking a
+    /// little scene starts.
+    function checkLooking(dt) {
+        if Game.lock or not self.isManVisible() { return }
+        let player = Game.player
+        let [x, z] = self.manSpot()
+        let forward = [Math.sin(player.yaw), -Math.cos(player.yaw)]
+        let canBeSeen = 0
+        for whichSide in [1, -1] {
+            let toReflectionX = whichSide * 2.3 - x - player.x
+            let toReflectionZ = z - player.z
+            let reflectionDistance = distance(toReflectionX, toReflectionZ)
+            let fractionToGlass = (whichSide * 1.15 - player.x) / (toReflectionX or 1e-6)
+            let zOnGlass = player.z + toReflectionZ * fractionToGlass
+            if (toReflectionX * forward[0] + toReflectionZ * forward[1]) / reflectionDistance > 0.93 and
+                Math.abs(player.pitch) < 0.45 and
+                self.isThereGlass(whichSide, zOnGlass) {
+                canBeSeen = 1
+            }
+        }
+        let meterBox = self.manBehindTomek ? "behindManLookTime" : "manLookTime"
+        if not canBeSeen {
+            self[meterBox] = Math.max(0, self[meterBox] - dt)
+            return
+        }
+        self[meterBox] += dt
+        if self[meterBox] > (self.manBehindTomek ? 1.1 : 1.5) and self.firstTime(meterBox) {
+            if self.manBehindTomek {
+                self.manStopsBehindTomek()
+            } else {
+                self.manFirstTimeInGlass()
+            }
+        }
+    },
+    /// Whether there is glass at this spot of the car wall.
+    function isThereGlass(whichSide, z) {
+        return (
+            whichSide > 0
+                ? [
+                    -5.3, -3.55, -1.8, -0.05, 1.7, 3.45, 5.2
+                ].some((paneCenter) => Math.abs(paneCenter - z) < 0.7)
+                : [
+                    [-4.55, -2.65],
+                    [-0.95, 0.95],
+                    [2.65, 4.55]
+                ].some(([from, whereTo]) => z > from and z < whereTo)
+        )
+    },
+    /// The man in the flat cap for the first time in the glass.
+    task manFirstTimeInGlass() {
+        wait for actOut(Talks.tramSixteen.manInGlass)
+    },
+    /// After the wire gap the man stands right behind Tomek.
+    task manStopsBehindTomek() {
+        wait for actOut(Talks.tramSixteen.manStopsBehindTomek, {
+            calmsMusic: () => {
+                Director.changePhase("breath", 40)
+            },
+        })
+    },
+    /// Lines from the timetable wait until the talk ends; false means there is nothing to wait for any more.
+    task waitForTalkEnd() {
+        while Game.lock and Game.scene.id == "sixteen" and self.isRunOn { wait 0.15 }
+        return Game.scene.id == "sixteen" and not not self.isRunOn
+    },
+    /// The tram sound with the given volume and tempo.
+    function playSoundEffect(title, volume, tempo = 1) {
+        play(title, volume, { tempo })
+    },
+    /// The stop by the closed works: the door opens, a crowd visible only in the glass gets on.
+    task worksStop() {
+        self.hold = 11
+        self.playSoundEffect("tramwaj_pisk", 0.35)
+        wait 0.8
+        if Game.scene.id != "sixteen" { return }
+        self.playSoundEffect("tramwaj_drzwi", 0.7)
+        self.crowdInGlass = 1
+        wait 1.4
+        if not wait for self.waitForTalkEnd() { return }
+        wait for actOut(Talks.tramSixteen.worksStop.nobodyBoards)
+    },
+    /// End of the halt: door, bell and the caption with the direction.
+    function departure() {
+        self.happened.drivingAway = self.happened.looping
+        if self.isRouteEnd { return }
+        self.playSoundEffect("tramwaj_drzwi", 0.7, 0.95)
+        self.playSoundEffect("tramwaj_dzwonek", 0.5)
+        if not self.wasBackingOn { Sound.backdrop("k_tram", { volume: 0.8, fadeInTime: 5 }) }
+        self.wasBackingOn = 1
+        if self.happened.looping { subtitle(Texts.tramSixteen.departure.returnDirection, 4) }
+    },
+    /// The light flickers and goes out; in the dark the crowd vanishes, and the man in the flat cap stands behind Tomek.
+    task wireGap() {
+        self.playSoundEffect("trafo", 0.4, 0.8)
+        for [
+            electricity,
+            forHowLong
+        ] in [[0.1, 0.09], [0.8, 0.07], [0, 1.5], [0.5, 0.06], [0, 0.12], [1, 0]] {
+            self.wirePower = electricity
+            if electricity == 0 and forHowLong > 1 {
+                self.crowdInGlass = 0
+                self.manBehindTomek = 1
+            }
+            wait forHowLong
+        }
+        if wait for self.waitForTalkEnd() {
+            wait for actOut(Talks.tramSixteen.wireGap.lightReturned)
+        }
+    },
+    /// Halt at the loop; after it an old ticket lies on the seat.
+    task haltAtLoop() {
+        self.hold = 40
+        self.playSoundEffect("tramwaj_pisk", 0.3, 0.8)
+        wait 0.9
+        self.playSoundEffect("tramwaj_drzwi", 0.6)
+        if not wait for self.waitForTalkEnd() { return }
+        wait for actOut(Talks.tramSixteen.haltAtLoop.layover)
+        self.ticketState = 1
+    },
+    /// Tomek picks up the old ticket from the seat. ticketState: 0 not there yet, 1 lying, 2 taken.
+    task pickUpTicket() {
+        wait for actOut(Talks.tramSixteen.pickUpTicket, {
+            ticketOnSeat: () => self.ticketState,
+            takesTicket: () => {
+                self.ticketState = 2
+            },
+            endsHalt: () => {
+                self.hold = Math.min(self.hold, 3)
+            },
+        })
+    },
+    /// A sixteen comes from the opposite direction, although this one is the last. Tomek turns his head to the window himself.
+    task passingPoint() {
+        if not wait for self.waitForTalkEnd() { return }
+        self.passingTram = { z: self.position.z - 74 }
+        self.playSoundEffect("tramwaj_dzwonek", 0.45, 0.85)
+        Game.lock += 1
+        try {
+            let player = Game.player
+            let targetAngle = PI / 2
+            let startAngle = player.yaw
+            let initialLean = player.pitch
+            let rotation = ((targetAngle - startAngle + PI * 5) % FULL_TURN) - PI
+            wait 1.1
+            for let i = 1; i <= 16; i += 1 {
+                let progress = i / 16
+                let smoothedProgress = progress * progress * (3 - 2 * progress)
+                player.yaw = startAngle + rotation * smoothedProgress
+                player.pitch = initialLean * (1 - smoothedProgress)
+                wait 0.035
+            }
+            self.playSoundEffect("tramwaj_jazda", 0.5, 1.1)
+            wait 3.4
+        } finally {
+            Game.lock -= 1
+        }
+        wait for actOut(Talks.tramSixteen.passingPoint.sixteenPassedUs)
+    },
+    /// A dog on the tracks: everyone flies forward, only Tomek stays up, if someone holds him.
+    task emergencyBrake() {
+        self.untilBrakingEnds = 2.6
+        self.brakingHard = 1
+        self.playSoundEffect("tramwaj_pisk", 0.8, 1.15)
+        self.playSoundEffect("tramwaj_dzwonek", 0.8)
+        wait 1.5
+        if Game.scene.id != "sixteen" { return }
+        play("stuk_tepy", 0.5)
+        wait 0.7
+        if not wait for self.waitForTalkEnd() { return }
+        wait for actOut(Talks.tramSixteen.emergencyBrake.dogOnTracks, {
+            manHoldsTomek: not not self.manBehindTomek,
+        })
+        if not State.flags.tramEmergencyBrake {
+            State.flags.tramEmergencyBrake = 1
+            save()
+        }
+        if self.manBehindTomek { wait for actOut(Talks.tramSixteen.emergencyBrake.inspectorPraises) }
+    },
+    /// End of the run in Colonia B.
+    task runEnd() {
+        self.speed = 0
+        self.hold = 99
+        self.playSoundEffect("tramwaj_pisk", 0.3)
+        wait 0.8
+        self.playSoundEffect("tramwaj_drzwi", 0.7)
+        if not wait for self.waitForTalkEnd() { return }
+        wait for actOut(Talks.tramSixteen.runEnd.farewell)
+        State.flags.tramCompleted = 1
+        self.isRunOn = 0
+        self.hold = 0
+        wait for actOut(Talks.tramSixteen.runEnd.getsOut)
+    },
+    /// The tram driver in Colonia B, by the standing tram, asks whether Tomek is coming.
+    task getOn() {
+        wait for actOut(Talks.tramSixteen.getOn, {
+            prepareRun: () => {
+                self.isRunOn = 0
+            },
+        })
+    },
+}
+
+// ---------- the world outside the windows ----------
+
+/// Concrete street lamps along the tracks, with an arm towards the track.
+function placeTrackLamps(streetlamps, withLight, geometry) {
+    for [x, z] in streetlamps {
+        let whichSide = x < 0 ? 1 : -1
+        geometry.box(
+            x - 0.08,
+            0,
+            z - 0.08,
+            x + 0.08,
+            7,
+            z + 0.08,
+            "concrete",
+            withLight([0.34, 0.3, 0.27], { meters: 3 })
+        )
+        geometry.box(
+            x - 0.06,
+            6.9,
+            z - 0.05,
+            x + whichSide * 1.5,
+            7,
+            z + 0.05,
+            "concrete",
+            withLight([0.3, 0.27, 0.25])
+        )
+        geometry.box(
+            x + whichSide * 1.1 - 0.2,
+            6.78,
+            z - 0.12,
+            x + whichSide * 1.1 + 0.25,
+            6.9,
+            z + 0.12,
+            "lamp",
+            withLight([1.6, 1.15, 0.6])
+        )
+    }
+}
+
+/// An old ticket that appears on the seat during the halt at the loop.
+function layOldTicketOnSeat(scene, fromSeat) {
+    let isTicketLying = () => Sixteen.ticketState == 1 and not State.flags.oldTicketFromSeat
+    scene.propItem(model("layOldTicketOnSeat"), {
+        x: 0.9,
+        y: 1.347,
+        z: fromSeat(1) + 0.04,
+        ry: 0.5,
+        glowing: () => [1, 1, 1],
+        condition: isTicketLying,
+    })
+    scene.spot(
+        "biletNaSiedzeniu",
+        () => Sixteen.pickUpTicket(),
+        {
+            range: 1.6,
+            condition: isTicketLying,
+            priority: 1,
+        }
+    )
+}
+
+/// Snow and asphalt along the route; lighter under the lamps.
+function laySnowAlongTracks(straightLength, withLight, snowTint, geometry) {
+    let sheetPatch = (
+        x0,
+        z0,
+        x1,
+        z1,
+        y,
+        picture,
+        tint,
+        metresPerImage = 5
+    ) => geometry.quad(
+        [x0, y, z1],
+        [x1, y, z1],
+        [x1, y, z0],
+        [x0, y, z0],
+        picture,
+        withLight(tint, { meters: metresPerImage })
+    )
+    for let z = -60; z < straightLength + 100; z += 4 {
+        for let x = -22; x < 30; x += 4 {
+            let isAsphalt = x == -6 and z < straightLength - 8
+            sheetPatch(
+                x,
+                z,
+                x + 4,
+                z + 4,
+                isAsphalt ? -0.03 : -0.04,
+                isAsphalt ? "asfalt" : "snow",
+                snowTint(x + 2, z + 2, isAsphalt ? 0.8 : 1)
+            )
+        }
+    }
+    sheetPatch(-160, -60, -22, straightLength + 160, -0.06, "snow", [0.12, 0.14, 0.215], 14)
+    sheetPatch(30, -60, 170, straightLength + 160, -0.06, "snow", [0.12, 0.14, 0.215], 14)
+    sheetPatch(-22, straightLength + 100, 30, straightLength + 160, -0.06, "snow", [0.12, 0.14, 0.215], 14)
+}
+
+/// The dispatch office at the loop, next to the track.
+function buildDispatchAtLoop(straightLength, withLight, geometry) {
+    geometry.box(
+        -1.5,
+        0,
+        straightLength + 42,
+        3.5,
+        3,
+        straightLength + 45.5,
+        "syl_m",
+        withLight([0.55, 0.55, 0.6], { meters: 24 })
+    )
+    geometry.box(
+        0.2,
+        1.1,
+        straightLength + 41.93,
+        1.7,
+        2.2,
+        straightLength + 41.98,
+        "lamp",
+        withLight([1.05, 0.7, 0.34])
+    )
+    geometry.box(
+        -1.7,
+        3,
+        straightLength + 41.8,
+        3.7,
+        3.2,
+        straightLength + 45.7,
+        "snow",
+        withLight([0.3, 0.3, 0.36])
+    )
+}
+
+/// Walls, seats and spots by the door through which the player cannot pass; returns the door positions.
+function placeTramObstacles() {
+    return [5.35, 1.8, -1.8, -5.35]
+}
+
+/// The platform and stop board by the works.
+function buildWorksStop(withLight, geometry) {
+    geometry.box(-3.1, 0, 196, -1.55, 0.16, 226, "concrete", withLight([0.36, 0.34, 0.36], { meters: 2 }))
+    geometry.tube([-2.7, 0.1, 219], [-2.7, 2.9, 219], 0.035, "metal", withLight([0.4, 0.4, 0.4], { sides: 5 }))
+    geometry.at(-2.62, 2.5, 219, PI / 2, (builder) => {
+        for angle in [0, PI] {
+            builder.at(
+                0,
+                0,
+                0,
+                angle,
+                (geometry) => geometry.quad(
+                    [-0.35, -0.35, 0.02],
+                    [0.35, -0.35, 0.02],
+                    [0.35, 0.35, 0.02],
+                    [-0.35, 0.35, 0.02],
+                    "sz_tab",
+                    withLight([0.8, 0.75, 0.66])
+                )
+            )
+        }
+    })
+}
+
+/// Spots by the windows where Tomek says what can be seen in the glass.
+function addGlassLooking(scene) {
+    /// Description of what is seen in the glass, depending on the light and the place on the route.
+    let whatIsInGlass = () => (
+        Sixteen.wirePower < 0.3
+            ? Texts.tramSixteen.passengers.glassInDark
+            : Sixteen.hold > 0 and Sixteen.crowdInGlass
+                ? Texts.tramSixteen.passengers.glassAtStop
+                : Sixteen.crowdInGlass
+                    ? Texts.tramSixteen.passengers.glassWithCrowd
+                    : Sixteen.happened and Sixteen.happened.looping and not Sixteen.happened.drivingAway
+                        ? Texts.tramSixteen.passengers.glassAtLoop
+                        : Sixteen.manBehindTomek and State.flags.manInTramGlass
+                            ? Texts.tramSixteen.passengers.glassWithMan
+                            : Texts.tramSixteen.passengers.ordinaryGlass
+    )
+    for [x, z] in [[1.1, -1.8], [1.1, 1.7], [1.1, -0.05], [1.1, -3.55], [-1.1, 0], [-1.1, 3.5]] {
+        scene.look(x, 2.05, z, Texts.tramSixteen.passengers.glassPane, whatIsInGlass, { range: 1.25 })
+    }
+}
+
+/// Tomek puts his eye to the wiped circle and looks at the second car.
+function addWipedCircle(scene) {
+    scene.spot(
+        "wipedCircle",
+        task () => {
+            Game.lock += 1
+            let isReturn = Sixteen.isReturn()
+            try {
+                Game.camera = { x: -0.2, y: 2.0, z: -5.35, yaw: 0, pitch: -0.02, fov: 0.62, handheld: 1 }
+                Sound.backdrop("k_tajemnica", { volume: 0.8, fadeInTime: 2 })
+                wait 1.3
+                if not isReturn {
+                    wait for actOut(Talks.tramSixteen.wipedCircle.secondCarDark)
+                } else {
+                    wait for actOut(Talks.tramSixteen.wipedCircle.secondCarLit)
+                    State.flags.boyInSecondCar = 1
+                    save()
+                }
+            } finally {
+                Sound.backdrop(null)
+                Game.camera = null
+                Game.lock -= 1
+            }
+        },
+        { range: 1.7 }
+    )
+}
+
+/// Allotments beyond the wire gap: fence and bushes; further on only trees.
+function placeAllotmentsByTracks(pickRandom, straightLength, geometry) {
+    for let z = 306; z < straightLength - 10; z += 6 {
+        for x in [-12.5, 17] {
+            geometry.quad(
+                [x, 0, z],
+                [x, 0, z + 6],
+                [x, 1.7, z + 6],
+                [x, 1.7, z],
+                "meshObj",
+                {
+                    glowing: 1,
+                    color: [0.5, 0.5, 0.56],
+                    repeats: [4, 1.2],
+                    pieceSide: 99,
+                    flipNormal: 1,
+                }
+            )
+            geometry.quad(
+                [x, 0, z + 6],
+                [x, 0, z],
+                [x, 1.7, z],
+                [x, 1.7, z + 6],
+                "meshObj",
+                {
+                    glowing: 1,
+                    color: [0.5, 0.5, 0.56],
+                    repeats: [4, 1.2],
+                    pieceSide: 99,
+                }
+            )
+        }
+    }
+    let bushes = [
+        [-2, straightLength + 16],
+        [4.5, straightLength + 19],
+        [2, straightLength + 26],
+        [-4, straightLength + 27],
+        [8, straightLength + 26],
+        [4, straightLength + 30]
+    ]
+    for i in 0..90 {
+        let z = 300 + pickRandom() * 175
+        let x = (pickRandom() < 0.5 ? -1 : 1) * (15 + pickRandom() * 22) + 1.7
+        if not (z < straightLength - 6 or Math.abs(x - 1.7) > 20 or z > straightLength + 48) { continue }
+        bushes.push([x, z])
+    }
+    for [x, z] in bushes {
+        let height = 3 + pickRandom() * 5
+        geometry.cross(x, 0, z, height *
+            0.8, height, "krzak", { sides: 2, glowing: 1, color: [0.55, 0.55, 0.62] })
+    }
+}
+
+/// Rails on the straight and on the loop, catenary poles and the wire.
+function layRailsAndPoles(straightLength, withLight, geometry) {
+    for x in [-0.72, 0.72, 2.68, 4.12] {
+        for let z = -40; z < straightLength; z += 30 {
+            geometry.quad(
+                [x - 0.05, 0.0, z + 30],
+                [x + 0.05, 0.0, z + 30],
+                [x + 0.05, 0.0, z],
+                [x - 0.05, 0.0, z],
+                "metal",
+                withLight([0.4, 0.4, 0.44])
+            )
+        }
+    }
+    {
+        let previousPoint = null
+        for let meterUnit = straightLength; meterUnit <=
+            straightLength + Sixteen.loopLength() + 0.5; meterUnit += 2 {
+            let point = Sixteen.positionOnTrack(meterUnit)
+
+            if previousPoint {
+                for busLine in [-0.72, 0.72] {
+                    let railEdge = (spot, offset) => [
+                        spot.x + (busLine + offset) * Math.cos(spot.angle),
+                        0.0,
+                        spot.z - (busLine + offset) * Math.sin(spot.angle)
+                    ]
+                    geometry.quad(
+                        railEdge(previousPoint, -0.05),
+                        railEdge(previousPoint, 0.05),
+                        railEdge(point, 0.05),
+                        railEdge(point, -0.05),
+                        "metal",
+                        withLight([0.4, 0.4, 0.44], { flipNormal: 0 })
+                    )
+                    geometry.quad(
+                        railEdge(point, -0.05),
+                        railEdge(point, 0.05),
+                        railEdge(previousPoint, 0.05),
+                        railEdge(previousPoint, -0.05),
+                        "metal",
+                        withLight([0.4, 0.4, 0.44])
+                    )
+                }
+            }
+            previousPoint = point
+        }
+    }
+    // catenary poles with a crossbar for the wire
+    for let z = -12; z < straightLength - 4; z += 34 {
+        geometry.box(
+            1.62,
+            0,
+            z - 0.08,
+            1.78,
+            6.6,
+            z + 0.08,
+            "concrete",
+            withLight([0.3, 0.29, 0.3], { meters: 3 })
+        )
+        geometry.box(-0.1, 5.9, z - 0.03, 3.5, 5.97, z + 0.03, "rdza", withLight([0.2, 0.18, 0.18]))
+    }
+    for x in [0, 3.4] {
+        geometry.box(
+            x - 0.012,
+            5.4,
+            -50,
+            x + 0.012,
+            5.424,
+            straightLength,
+            "shoes",
+            withLight([0.1, 0.1, 0.13], { meters: 40 })
+        )
+    }
+}
+
+/// All the straps sway except the one someone is holding.
+function hangTramStraps(scene) {
+    for x in [-0.42, 0.42] {
+        for i in 0..7 {
+            let z = -4.4 + i * 1.3 + (x > 0 ? 0.3 : 0)
+            scene.propItem(model("hangTramStraps"), {
+                x,
+                y: 2.61,
+                z,
+                large: 1,
+                glowing: () => {
+                    let brightness = 0.06 + 0.94 * Sixteen.light()
+                    return [brightness, brightness, brightness]
+                },
+                refresh: (holder) => {
+                    let [dx, dz] = Sixteen.isRunOn ? Sixteen.manSpot() : [9, 9]
+                    let isHeld =
+                        Sixteen.isRunOn and Sixteen.isManVisible() and distance(dx - x, dz - z) < 0.62
+                    let forwardSway =
+                        isHeld
+                            ? 0.02
+                            : clamp(-Sixteen.acceleration * 0.1, -0.6, 0.6) +
+                                Math.sin(Game.time * 2.6 + z) * 0.05 * Math.min(1, Sixteen.speed / 5)
+                    let sideSway =
+                        isHeld
+                            ? 0.16
+                            : Math.sin(Game.time * 1.9 + z * 2) * 0.07 * Math.min(1, Sixteen.speed / 5) +
+                                (
+                                    Sixteen.travelled > Sixteen.straightLength and
+                                        Sixteen.travelled < Sixteen.straightLength + Sixteen.loopLength()
+                                        ? 0.1
+                                        : 0
+                                )
+                    holder.rx += (forwardSway - (holder.rx or 0)) * 0.2
+                    holder.rz = (holder.rz or 0) + (sideSway - (holder.rz or 0)) * 0.2
+                },
+            })
+        }
+    }
+}
+
+/// Blocks on both sides of the tracks, with randomly lit windows.
+function buildBlocksByTracks(pickRandom, straightLength, withLight, geometry) {
+    let windows = (corners, width, floorLevels) => {
+        let uAtStart = Math.floor(pickRandom() * 8) / 8
+        let vAtStart = Math.floor(pickRandom() * 8) / 8
+        let windowCount = Math.max(1, Math.round(width / 3))
+        geometry.quad(..corners, "syl_o" + Math.floor(pickRandom() * 3), {
+            uv: [uAtStart, vAtStart, uAtStart + windowCount / 8, vAtStart + floorLevels / 8],
+            glowing: 1,
+            pieceSide: 99,
+        })
+    }
+    let blockOfFlats = (x0, z0, x1, z1, floorLevels) => {
+        let height = floorLevels * 2.8 + 1.4
+        geometry.box(x0, 0, z0, x1, height, z1, "syl_m", withLight([0.42, 0.46, 0.6], { meters: 24 }))
+        geometry.quad(
+            [x0, height + 0.02, z1],
+            [x1, height + 0.02, z1],
+            [x1, height + 0.02, z0],
+            [x0, height + 0.02, z0],
+            "snow",
+            withLight([0.12, 0.14, 0.2], { meters: 9 })
+        )
+        let windowsX = x0 > 0 ? x0 - 0.06 : x1 + 0.06
+        let windowCorners =
+            x0 > 0
+                ? [
+                    [windowsX, 1.4, z0],
+                    [windowsX, 1.4, z1],
+                    [windowsX, height - 0.3, z1],
+                    [windowsX, height - 0.3, z0]
+                ]
+                : [
+                    [windowsX, 1.4, z1],
+                    [windowsX, 1.4, z0],
+                    [windowsX, height - 0.3, z0],
+                    [windowsX, height - 0.3, z1]
+                ]
+        windows(windowCorners, z1 - z0, floorLevels)
+        windows(
+            [
+                [x1, 1.4, z0 - 0.06],
+                [x0, 1.4, z0 - 0.06],
+                [x0, height - 0.3, z0 - 0.06],
+                [x1, height - 0.3, z0 - 0.06]
+            ],
+            x1 - x0,
+            floorLevels
+        )
+        windows(
+            [
+                [x0, 1.4, z1 + 0.06],
+                [x1, 1.4, z1 + 0.06],
+                [x1, height - 0.3, z1 + 0.06],
+                [x0, height - 0.3, z1 + 0.06]
+            ],
+            x1 - x0,
+            floorLevels
+        )
+    }
+    for [x0, z0, x1, z1, floorLevels] in [
+        [-36, -40, -24, 24, 5],
+        [-60, 34, -26, 45, 11],
+        [-38, 58, -26, 118, 5],
+        [-62, 128, -28, 139, 5],
+        [-40, 150, -27, 196, 11],
+        [26, -30, 38, 38, 5],
+        [24, 52, 62, 64, 11],
+        [30, 78, 42, 132, 5],
+        [28, 142, 74, 153, 5],
+        [-70, 226, -58, 300, 11],
+        [-96, 320, -84, 396, 11],
+        [-64, straightLength + 62, -10, straightLength + 74, 11],
+        [8, straightLength + 76, 52, straightLength + 88, 11],
+        [48, straightLength - 26, 60, straightLength + 44, 5],
+        [-52, straightLength - 30, -40, straightLength + 34, 5]
+    ] {
+        blockOfFlats(x0, z0, x1, z1, floorLevels)
+    }
+}
+
+/// The tram driver and four passengers; what they say depends on the place on the route.
+function seatTramPassengers(fromSeat, seat, isAtLoop) {
+    seat(
+        "pn_motor",
+        0,
+        5.42,
+        "Motorniczy",
+        () => (
+            isAtLoop()
+                ? Texts.tramSixteen.passengers.tramDriverAtLoop
+                : Sixteen.isReturn()
+                    ? Texts.tramSixteen.passengers.tramDriverReturning
+                    : Texts.tramSixteen.passengers.tramDriverEnRoute
+        ),
+        { y: 0.8 }
+    ).home = 0
+    seat(
+        "pn_inspector",
+        0.9,
+        0.16,
+        "Kontroler",
+        () => (
+            isAtLoop()
+                ? Texts.tramSixteen.passengers.inspectorAtLoop
+                : Sixteen.isReturn()
+                    ? Texts.tramSixteen.passengers.inspectorReturning
+                    : Texts.tramSixteen.passengers.inspectorEnRoute
+        )
+    )
+    seat(
+        "pn_poppycake",
+        -0.9,
+        -0.96,
+        "Pani z makowcem",
+        () => (
+            Sixteen.isReturn()
+                ? Texts.tramSixteen.passengers.poppyCakeLadyReturning
+                : [
+                    Texts.tramSixteen.passengers.poppyCakeSleeps,
+                    Sixteen.happened and Sixteen.happened.wireGap
+                        ? Texts.tramSixteen.passengers.afterWireGap
+                        : Texts.tramSixteen.passengers.beforeWireGap
+                ]
+        )
+    )
+    seat(
+        "pn_jobless",
+        0.9,
+        fromSeat(6),
+        "Pan bez zakładu",
+        () => (
+            Sixteen.isReturn()
+                ? Texts.tramSixteen.passengers.manWithoutWorksReturning
+                : Sixteen.happened and Sixteen.happened.works
+                    ? Texts.tramSixteen.passengers.manWithoutWorksPastWorks
+                    : Texts.tramSixteen.passengers.manWithoutWorksBeforeWorks
+        )
+    )
+    seat(
+        "pn_granny",
+        -0.9,
+        fromSeat(1),
+        "Babcia z przystanku",
+        () => (
+            Sixteen.isReturn()
+                ? Texts.tramSixteen.passengers.grandmaReturning
+                : Texts.tramSixteen.passengers.grandmaEnRoute
+        )
+    )
+}
+
+/// A wall, a gate with a board, a sawtooth-roofed hall, a chimney without smoke and a porter's lodge with one little lamp.
+function buildWorksByTracks(withLight, geometry) {
+    let brickTint = [0.36, 0.27, 0.24]
+    geometry.box(17, 0, 168, 17.4, 2.6, 206, "brick", withLight(brickTint, { meters: 2.4 }))
+    geometry.box(17, 0, 222, 17.4, 2.6, 292, "brick", withLight(brickTint, { meters: 2.4 }))
+    for z in [206, 221.4] {
+        geometry.box(16.7, 0, z, 17.7, 4.2, z + 0.8, "brick", withLight([0.44, 0.32, 0.28], { meters: 2 }))
+    }
+    for let z = 207; z < 221.4; z += 0.42 {
+        geometry.box(17.16, 0.1, z, 17.22, 2.5, z + 0.05, "rdza", withLight([0.3, 0.26, 0.25]))
+    }
+    for y in [
+        0.5,
+        2.3
+    ] { geometry.box(17.15, y, 206.8, 17.23, y + 0.08, 221.4, "rdza", withLight([0.3, 0.26, 0.25])) }
+    geometry.box(17.1, 4.2, 206, 17.4, 5.6, 222.2, "metal", withLight([0.26, 0.28, 0.34], { meters: 3 }))
+    geometry.at(
+        17.04,
+        4.9,
+        214.1,
+        -PI / 2,
+        (geometry) => geometry.quad(
+            [-1.2, -1.2, 0],
+            [1.2, -1.2, 0],
+            [1.2, 1.2, 0],
+            [-1.2, 1.2, 0],
+            "sz_tab",
+            withLight([0.55, 0.5, 0.46])
+        )
+    )
+    for i in 0..9 {
+        let z = 172 + i * 13
+        geometry.box(34, 0, z, 66, 7, z + 13, "syl_m", withLight([0.34, 0.34, 0.42], { meters: 24 }))
+        geometry.quad(
+            [34, 7, z],
+            [34, 7, z + 13],
+            [34, 11, z + 13],
+            [34, 11, z + 12.9],
+            "syl_m",
+            withLight([0.3, 0.32, 0.4], { meters: 24 })
+        )
+        geometry.quad(
+            [34, 7, z + 13],
+            [66, 7, z + 13],
+            [66, 11, z + 13],
+            [34, 11, z + 13],
+            "paneC",
+            withLight([0.3, 0.34, 0.42], { repeats: [14, 1] })
+        )
+        geometry.quad(
+            [66, 7, z],
+            [34, 7, z],
+            [34, 11, z + 13],
+            [66, 11, z + 13],
+            "snow",
+            withLight([0.12, 0.14, 0.2], { meters: 6 })
+        )
+    }
+    geometry.at(
+        74,
+        0,
+        232,
+        0,
+        (geometry) => geometry.lathe(
+            [{ y: 0, radius: 2.6 }, { y: 44, radius: 1.5 }],
+            10,
+            "brick",
+            { glowing: 1, color: [0.24, 0.19, 0.19], repeatsU: 6, repeatsV: 18 }
+        )
+    )
+    for [y, chimneyRadius] in [[30, 1.36], [43, 1.12]] {
+        geometry.box(
+            73.86 - chimneyRadius,
+            y,
+            231.86 - chimneyRadius,
+            74.16 - chimneyRadius,
+            y + 0.5,
+            232.16 - chimneyRadius,
+            "lamp",
+            withLight([1.6, 0.15, 0.1])
+        )
+    }
+    // porter's lodge: one little lamp
+    geometry.box(18, 0, 223, 21, 3, 227, "syl_m", withLight([0.42, 0.42, 0.5], { meters: 24 }))
+    geometry.at(
+        17.42,
+        2.86,
+        225,
+        0,
+        (geometry) => geometry.box(-0.6, 0, -1, -0.45, 0.8, 0.6, "lamp", withLight([1.1, 0.72, 0.32]))
+    )
+}
+
+/// The second car, the boy in Tomek's jacket standing in it, and the oncoming sixteen.
+function buildSecondCarAndPassing(scene) {
+    let secondCar = (geometry) => ColoniaB.wagon(geometry, { tail: 1, withoutLights: 1 })
+    scene.propItem(model("secondCar"), {
+        large: 1,
+        glowing: () => Sixteen.isReturn() ? [0.75, 0.75, 0.75] : [0.16, 0.17, 0.22],
+        refresh: (thing) => {
+            let otherSpot = Sixteen.positionOnTrack(Sixteen.travelled - 13.9)
+            let [x, z] = Sixteen.fromMapToCar(otherSpot.x, otherSpot.z)
+            thing.x = x
+            thing.z = z
+            thing.ry = otherSpot.angle - Sixteen.position.angle
+        },
+    })
+    scene.ladInJacket = scene.propItem(model("ladInJacket"), {
+        large: 1,
+        condition: () => Sixteen.isRunOn and Sixteen.isReturn() and Sixteen.light() > 0.3,
+        glowing: () => [1, 1, 1],
+        refresh: (thing) => {
+            thing.x = -0.2 + Math.sin(Game.time * 0.7) * 0.02
+            thing.z = -7.75
+            thing.y = -0.3
+        },
+    })
+    /// A thing riding along with the oncoming tram.
+    let oncomingTram = (buildIt, offsetZ = 0) => scene.propItem(buildIt, {
+        large: 1,
+        condition: () => not not Sixteen.passingTram,
+        glowing: () => [1, 1, 1],
+        refresh: (thing) => {
+            let [x, z] = Sixteen.fromMapToCar(0, Sixteen.passingTram ? Sixteen.passingTram.z + offsetZ : -999)
+            thing.x = x
+            thing.z = z
+            thing.ry = -Sixteen.position.angle
+        },
+    })
+    oncomingTram(
+        (geometry) => ColoniaB.wagon(geometry, {
+            pantograph: 1,
+            strip: [
+                {
+                    x: 0.9,
+                    z: -3.2,
+                    facePortrait: "gBabcia",
+                    overcoat: "paltob",
+                    hat: "m",
+                    capTint: [0.5, 0.24, 0.4],
+                    stature: 0.92,
+                }
+            ],
+        })
+    )
+    oncomingTram(secondCar, -13.9)
+    scene.propItem(model("ladInJacket"), {
+        large: 1,
+        condition: () => not not Sixteen.passingTram,
+        glowing: () => [1, 1, 1],
+        refresh: (thing) => {
+            let [x, z] = Sixteen.fromMapToCar(0.62, Sixteen.passingTram ? Sixteen.passingTram.z + 0.5 : -999)
+            thing.x = x
+            thing.z = z
+            thing.ry = Math.atan2(Game.player.x - x, Game.player.z - z)
+        },
+    })
+}
+
+/// The car's reflection in the panes: the same car once more, semi-transparent, on the other side of the window.
+function reflectCarInGlass(scene, carDoor, reflectionBrightness) {
+    for whichSide in [1, -1] {
+        scene.propItem(
+            (geometry) => {
+                let reflectionOptions = (brightness) => ({
+                    glowing: 1,
+                    pieceSide: 99,
+                    color: [brightness, brightness * 0.84, brightness * 0.56],
+                })
+                let carInGlassX = whichSide * 2.3
+                let farWallX = whichSide * 3.45
+                let wallStrip = (y0, y1, brightness) => (
+                    whichSide > 0
+                        ? geometry.quad(
+                            [farWallX, y0, 6],
+                            [farWallX, y0, -6],
+                            [farWallX, y1, -6],
+                            [farWallX, y1, 6],
+                            "paintwork",
+                            reflectionOptions(brightness)
+                        )
+                        : geometry.quad(
+                            [farWallX, y0, -6],
+                            [farWallX, y0, 6],
+                            [farWallX, y1, 6],
+                            [farWallX, y1, -6],
+                            "paintwork",
+                            reflectionOptions(brightness)
+                        )
+                )
+                wallStrip(0.9, 1.55, 0.34)
+                wallStrip(2.48, 2.72, 0.42)
+                for let z = -5.3 + 0.87; z < 5; z += 1.75 {
+                    if whichSide > 0 {
+                        geometry.quad(
+                            [farWallX, 1.55, z + 0.15],
+                            [farWallX, 1.55, z - 0.15],
+                            [farWallX, 2.48, z - 0.15],
+                            [farWallX, 2.48, z + 0.15],
+                            "paintwork",
+                            reflectionOptions(0.3)
+                        )
+                    } else {
+                        geometry.quad(
+                            [farWallX, 1.55, z - 0.15],
+                            [farWallX, 1.55, z + 0.15],
+                            [farWallX, 2.48, z + 0.15],
+                            [farWallX, 2.48, z - 0.15],
+                            "paintwork",
+                            reflectionOptions(0.3)
+                        )
+                    }
+                }
+                for let z = -5; z <= 5.1; z += 2 {
+                    geometry.box(
+                        carInGlassX - 0.09,
+                        2.66,
+                        z - 0.5,
+                        carInGlassX + 0.09,
+                        2.72,
+                        z + 0.5,
+                        "lamp",
+                        reflectionOptions(1.5)
+                    )
+                }
+                for z in [-4.5, -0.9, 2.7] {
+                    for x in [-0.68, 0.68] {
+                        geometry.tube(
+                            [carInGlassX + x, 0.9, z],
+                            [carInGlassX + x, 2.73, z],
+                            0.016,
+                            "metal",
+                            {
+                                sides: 4,
+                                glowing: 1,
+                                color: [0.8, 0.66, 0.3],
+                            }
+                        )
+                    }
+                }
+                for x in [-0.42, 0.42] {
+                    geometry.tube(
+                        [carInGlassX + x, 2.62, -5],
+                        [carInGlassX + x, 2.62, 4.6],
+                        0.014,
+                        "metal",
+                        {
+                            sides: 4,
+                            glowing: 1,
+                            color: [0.8, 0.66, 0.3],
+                            pieceSide: 99,
+                        }
+                    )
+                }
+                for i in 0..8 {
+                    for seatSide in [1, -1] {
+                        let z = -4.3 + i * 1.12
+                        if seatSide < 0 and carDoor.some((doorZ) => Math.abs(doorZ - z) < 0.85) { continue }
+                        geometry.box(
+                            carInGlassX - seatSide * 0.92 - 0.2,
+                            1.34,
+                            z - 0.24,
+                            carInGlassX - seatSide * 0.92 + 0.2,
+                            1.78,
+                            z - 0.19,
+                            "paintwork",
+                            {
+                                glowing: 1,
+                                pieceSide: 99,
+                                color: [0.5, 0.18, 0.1],
+                            }
+                        )
+                    }
+                }
+            },
+            {
+                large: 1,
+                add: 1,
+                motion: 1,
+                condition: () => Sixteen.isRunOn and Sixteen.light() > 0.04,
+                glowing: reflectionBrightness(0.32),
+            }
+        )
+    }
+}
+
+/// Reflections of Tomek and the passengers, and of those who are not in the car: the man in the flat cap and the first shift.
+function reflectPassengers(reflectInGlass, fromSeat) {
+    reflectInGlass(
+        ColoniaB.ladInJacket,
+        () => {
+            let player = Game.player
+            return [player.x, player.z, PI - player.yaw, -0.12]
+        },
+        null,
+        0.3
+    )
+    reflectInGlass(
+        (geometry) => ColoniaB.passenger(geometry, {
+            facePortrait: "gWaldek",
+            overcoat: "jesionka",
+            hat: "k",
+            brightness: 0.9,
+            sleeveTint: [0.29, 0.26, 0.22],
+        }),
+        () => [0.9, 0.16, 0]
+    )
+    reflectInGlass(
+        (geometry) => ColoniaB.passenger(geometry, {
+            facePortrait: "gMagiel",
+            overcoat: "plaszczr",
+            hat: "m",
+            capTint: [0.5, 0.4, 0.36],
+            bag: 1,
+            stature: 0.93,
+        }),
+        () => [-0.9, -0.96, 0]
+    )
+    reflectInGlass(
+        (geometry) => ColoniaB.passenger(geometry, {
+            facePortrait: "gStroz",
+            overcoat: "kufajka",
+            hat: "k",
+            sleeveTint: [0.3, 0.34, 0.28],
+        }),
+        () => [0.9, fromSeat(6), 0]
+    )
+    reflectInGlass(
+        (geometry) => ColoniaB.passenger(geometry, {
+            facePortrait: "gBabcia",
+            overcoat: "paltob",
+            hat: "m",
+            capTint: [0.5, 0.24, 0.4],
+            stature: 0.92,
+            bag: 1,
+        }),
+        () => [-0.9, fromSeat(1), 0]
+    )
+    reflectInGlass(
+        (geometry) => ColoniaB.passenger(geometry, {
+            isStanding: 1,
+            isHoldingStrap: 1,
+            facePortrait: "gDziadek",
+            overcoat: "jesionka",
+            hat: "k",
+            capTint: [1.5, 1.3, 1.05],
+            sleeveTint: [0.62, 0.55, 0.46],
+            brightness: 0.8,
+        }),
+        () => Sixteen.manSpot(),
+        () => Sixteen.isManVisible(),
+        0.3
+    )
+    // the first shift gets on, but only in the glass
+    [
+        [-0.25, 1.5, 2.4, "gRoman"],
+        [0.2, 0.7, -0.4, "gZbych"],
+        [-0.3, -0.1, 1.2, "gStroz"],
+        [0.25, -1.6, 0.3, "gZygmunt"],
+        [-0.2, -2.5, 2.9, "gRoman"],
+        [0.1, 2.6, -2.2, "gZbych"],
+        [-0.3, -4.6, 0.8, "gStroz"]
+    ].forEach(([x, z, angle, facePortrait], i) => {
+        reflectInGlass(
+            (geometry) => ColoniaB.passenger(geometry, {
+                isStanding: 1,
+                isHoldingStrap: i % 2,
+                x: 0,
+                z: 0,
+                facePortrait,
+                overcoat: i % 3 ? "kufajka" : "jesionka",
+                hat: i % 2 ? "u" : "k",
+                sleeveTint: [0.3, 0.32, 0.28],
+                brightness: 0.8,
+                stature: 0.96 + (i % 3) * 0.03,
+            }),
+            () => [x, z, angle],
+            () => (
+                Sixteen.crowdInGlass > 0 and
+                Sixteen.time > 0 and
+                (Sixteen.hold < 9.2 - i * 0.4 or Sixteen.hold <= 0)
+            ),
+            0.24
+        )
+    })
+}
+
+/// The route from Colonia B to the loop in Colonia D: snow, tracks, lamps, blocks, works and allotments.
+function buildWorldOutsideTram(scene, movingWorldPiece) {
+    let streetlamps = []
+    for let z = -30; z < Sixteen.straightLength + 10; z += 32 { streetlamps.push([-8.6, z], [12.4, z + 16]) }
+    for [x, z] in [
+        [-14, Sixteen.straightLength + 36],
+        [20, Sixteen.straightLength + 40],
+        [3, Sixteen.straightLength + 20]
+    ] {
+        streetlamps.push([x, z])
+    }
+    let pickRandom = randomDraw(1609)
+    let straightLength = Sixteen.straightLength
+    let withLight = (tint, options) => ({ glowing: 1, color: tint, pieceSide: 99, ..options })
+    /// How much street lamp light falls on this piece of snow.
+    let streetlampLight = (x, z) => {
+        let sum = 0
+        for [lampPostX, lampPostZ] in streetlamps {
+            let distanceToLamp = distance(lampPostX - x, lampPostZ - z)
+            if distanceToLamp < 13 { sum += (1 - distanceToLamp / 13) ** 2 }
+        }
+        return sum
+    }
+    let snowTint = (x, z, factor = 1) => {
+        let brightness = streetlampLight(x, z) * 0.75
+        return [
+            (0.13 + brightness) * factor,
+            (0.15 + brightness * 0.66) * factor,
+            (0.23 + brightness * 0.3) * factor
+        ]
+    }
+    movingWorldPiece((geometry) => {
+        laySnowAlongTracks(straightLength, withLight, snowTint, geometry)
+        layRailsAndPoles(straightLength, withLight, geometry)
+        placeTrackLamps(streetlamps, withLight, geometry)
+        buildBlocksByTracks(pickRandom, straightLength, withLight, geometry)
+        buildWorksByTracks(withLight, geometry)
+        buildWorksStop(withLight, geometry)
+        placeAllotmentsByTracks(pickRandom, straightLength, geometry)
+        buildDispatchAtLoop(straightLength, withLight, geometry)
+    })
+    for [x, z] in streetlamps {
+        scene.halo(0, 6.8, 0, 2.6, [0.62, 0.4, 0.16], () => 1, 1)
+        let afterglow = scene.halos[scene.halos.length - 1]
+        let jib = x < 0 ? 1.1 : -1.1
+        scene.propItem(
+            () => {},
+            {
+                large: 1,
+                refresh: () => {
+                    let [carX, carZ] = Sixteen.fromMapToCar(x + jib, z)
+                    afterglow.x = carX
+                    afterglow.z = carZ
+                },
+            }
+        )
+    }
+}
+
+// ---------- the car from inside and the world around ----------
+
+/// The car stands still, and the world outside the windows moves; plus reflections in the panes made as a second car on their
+/// other side.
+scene("sixteen", (scene, geometry) => {
+    geometry.fineness = 1.2
+    let carDoor = placeTramObstacles(geometry)
+    /// A thing placed on the route map; every frame it recomputes its place relative to the car.
+    let movingWorldPiece = (buildIt) => scene.propItem(buildIt, {
+        large: 1,
+        glowing: () => {
+            let brightness = 1 + (1 - Sixteen.wirePower) * 0.8
+            return [brightness, brightness, brightness]
+        },
+        refresh: (thing) => {
+            let [x, z] = Sixteen.fromMapToCar(0, 0)
+            thing.x = x
+            thing.z = z
+            thing.ry = -Sixteen.position.angle
+        },
+    })
+    buildWorldOutsideTram(scene, movingWorldPiece)
+
+    buildSecondCarAndPassing(scene)
+    // reflections: the same car on the other side of the glass
+    let reflectionBrightness = (factor) => () => {
+        let brightness = Sixteen.light() * factor
+        return [brightness, brightness * 0.97, brightness * 0.9]
+    }
+    /// Puts a semi-transparent reflection of a character in both panes; givePlace says where the character stands in the car.
+    let reflectInGlass = (buildIt, givePlace, isVisible, brightness = 0.27) => {
+        for whichSide in [1, -1] {
+            scene.propItem(buildIt, {
+                large: 1,
+                add: 1,
+                motion: 1,
+                condition: () => (
+                    Sixteen.isRunOn and Sixteen.light() > 0.04 and (not isVisible or isVisible())
+                ),
+                glowing: reflectionBrightness(brightness),
+                refresh: (thing) => {
+                    let [x, z, angle, y] = givePlace()
+                    thing.x = whichSide * 2.3 - x
+                    thing.y = y or 0
+                    thing.z = z
+                    thing.ry = -angle
+                },
+            })
+        }
+    }
+    reflectCarInGlass(scene, carDoor, reflectionBrightness)
+    let fromSeat = (rowNo) => -4.3 + rowNo * 1.12 - 0.02
+    reflectPassengers(reflectInGlass, fromSeat)
+
+    hangTramStraps(scene)
+    /// The passenger leans forward when the tram brakes and sways while riding.
+    let swayWithCar = (person) => {
+        person.small = 1
+        let previousUpdate = person.update.bind(person)
+        person.update = (dt, player) => {
+            previousUpdate(dt, player)
+            person.tiltIt =
+                clamp(-Sixteen.acceleration * 0.12, -0.12, 0.5) +
+                Math.sin(Game.time * 2.2 + person.z) * 0.012 * Math.min(1, Sixteen.speed / 5)
+        }
+        return person
+    }
+    let seat = (id, x, z, firstName, dialogueLines, options = {}) => swayWithCar(
+        scene.addCharacter(id, x, 0.93, z, 0, {
+            name: firstName,
+            pose: "sits",
+            brightness: 0.8,
+            action: successiveLines(firstName, dialogueLines),
+            ..options,
+        })
+    )
+    let isAtLoop = () => Sixteen.happened and Sixteen.happened.looping and not Sixteen.happened.drivingAway
+    seatTramPassengers(fromSeat, seat, isAtLoop)
+
+    addGlassLooking(scene)
+    scene.spot("miejsceDlaInwalidy", null, {
+        values: () => ({ isSzBehind: not not (Sixteen.isManVisible() and not Sixteen.manBehindTomek) }),
+    })
+    scene.spot("door", null, {
+        values: () => ({ czySzV: Sixteen.speed > 0.4, isCigaretteButt: not not isAtLoop() }),
+    })
+    addWipedCircle(scene)
+    layOldTicketOnSeat(scene, fromSeat)
+})
+
+// ---------- hook-ups into the rest of the game ----------
+
+FilmCamera.WHERE.sixteen = Texts.tramSixteen.photoCaption.sixteen
+SOURCES.sixteen = [
+    {
+        key: "szJazda",
+        livePosition: () => [0, 0.3, Game.player.z * 0.5],
+        range: 30,
+        volume: 1,
+        constant: 1,
+        loops: [
+            ["tramwaj_jazda", () => clamp(Sixteen.speed / 9, 0, 1) * 0.85],
+            ["tramwaj_stoi", () => Sixteen.wirePower < 0.3 ? 0 : 0.3]
+        ],
+    },
+    {
+        position: [0.42, 2.5, -1],
+        range: 9,
+        volume: 0.4,
+        condition: () => Sixteen.speed > 2,
+        what: [3, 8],
+        noises: [["stuk_metal", 0.25, { tempo: [1.2, 1.7] }], ["skrzyp_drewno", 0.35, { tempo: [1.1, 1.5] }]],
+    },
+    {
+        position: [0.9, 1.7, 0.2],
+        range: 5,
+        volume: 0.4,
+        condition: () => not Game.lock,
+        what: [12, 30],
+        noises: [["kaszel_k", 0.35], ["paper", 0.4], ["ubranie", 0.5]],
+    }
+]
+SoundSources.PAUSE.sixteen = [6, 15]
+SoundSources.power.sixteen = 2.4
+Sound.PLACE_AMBIENCES.sixteen = { wind: [0.1, 420] }
+Sound.PLACE_REVERBS.sixteen = ["hallName", 0.2]
+Sound.PLACE_PRELOADS.sixteen = [
+    "step_lino",
+    "tramwaj_jazda",
+    "tramwaj_stoi",
+    "tramwaj_pisk",
+    "tramwaj_drzwi",
+    "tramwaj_dzwonek",
+    "trafo",
+    "paper"
+]
+appendToScene("north", (scene) => {
+    scene.spawnPoints.tram = [33.4, 0.18, -73.4, 2.7]
+    let tramDriverSpot = scene.items.find((spot) => spot.character and spot.character.id == "pn_motor")
+    if not tramDriverSpot { return }
+    let previousTalk = tramDriverSpot.action
+    let talkCount = 0
+    tramDriverSpot.action = task () => {
+        let flags = State.flags
+        if flags.tramCompleted { return afterRun() }
+        if (flags.tramTicket | 0) >= 2 { return Sixteen.getOn() }
+        wait for previousTalk()
+        if ++talkCount == 2 { wait for actOut(Talks.tramSixteen.tramDriverInColoniaB.announcesRun) }
+    }
+    let afterRun = inTurn(Talks.tramSixteen.tramDriverInColoniaB.afterRun)
+})
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Sixteen.step(dt)
+    }
+    wrap entrance(scene) {
+        if scene.id == "sixteen" {
+            Sixteen.start()
+        } else {
+            Sixteen.isRunOn = 0
+        }
+        next(scene)
+        if scene.id == "sixteen" {
+            setTimeout(
+                () => Game.scene == scene and subtitle(Texts.tramSixteen.misc.afterEntering, 4),
+                900
+            )
+        }
+    }
+    wrap ambience(scene) {
+        let surroundings = next(scene)
+        if scene.id != "sixteen" { return surroundings }
+        let brightness = 0.06 + 0.94 * Sixteen.light()
+        surroundings.surroundTint = [brightness, brightness, brightness * (0.9 + 0.1 * brightness)]
+        surroundings.snow = 0
+        return surroundings
+    }
+    wrap Ruch.setTomekEyes(camera, player, swaying) {
+        next(camera, player, swaying)
+        if Game.scene.id != "sixteen" { return }
+        let speedFraction = Math.min(1, Sixteen.speed / 9)
+        let moment = Game.time
+        camera.roll += (Math.sin(moment * 2.1) * 0.006 + Math.sin(moment * 5.3) * 0.003) * speedFraction
+        camera.position[1] +=
+            (
+                Math.sin(moment * 17) * 0.003 +
+                    Math.max(0, Math.sin((Sixteen.travelled * FULL_TURN) / 12.5) - 0.93) * 0.12
+            ) *
+            speedFraction
+        camera.pitch +=
+            clamp(Sixteen.acceleration * 0.012, -0.07, 0.03) *
+            (Sixteen.manBehindTomek and Sixteen.brakingHard ? 0.15 : 1)
+    }
+})
+Effects.newsItems.mum.push(["tramCompleted", () => Texts.tramSixteen.misc.mumGossip])
+wrap Effects.tally() {
+    let recordsList = next()
+    if State.flags.tramCompleted {
+        recordsList.push([
+            Texts.tramSixteen.tally.sixteen,
+            State.flags.oldTicketFromSeat
+                ? Texts.tramSixteen.tally.twoTickets
+                : Texts.tramSixteen.tally.toLoopAndBack
+        ])
+    }
+    return recordsList
+}
+Epilogue.PANELS.splice(2, 0, [
+    "tramCompleted",
+    () => [
+        Texts.tramSixteen.misc.epilogueShortenedLine,
+        State.flags.tramEmergencyBrake and State.flags.manInTramGlass
+            ? Texts.tramSixteen.misc.epilogueNotHoldingOn
+            : Texts.tramSixteen.misc.epilogueIRideToLoop
+    ]
+])

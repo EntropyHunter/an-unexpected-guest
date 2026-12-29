@@ -1,0 +1,799 @@
+// A rotary phone: at home and in the booth in Colonia B. Anything can be dialled, and the numbers that hang around the estate answer
+// (poles, boards, notes; after seeing them Tomek writes them on his hand, State.flags.knownNumbers). Four digits, emergency services three.
+//    The exchange has been automatic for years, but the seven alone still connects someone: house no. 7 had phone number 7
+// (State.flags.calledGrandpa). Everything is in the Dial object; payphone.phase is 0 at rest, 1 the finger turns the disc,
+// 2 the disc returns and clicks.
+
+/// A digit from the keyboard: the disc starts at once or the digit waits in the queue.
+function dialDigitFromKeyboard(photoCamera, dialTurn, incident, digit) {
+    let i = (+digit[1] + 9) % 10
+    if not photoCamera.phase {
+        dialTurn(i)
+    } else if not incident.repeat and
+        photoCamera.queue.length + photoCamera.number.length < 3 { photoCamera.queue.push(i) }
+}
+
+/// A touched hole spins at once.
+function dialWithFinger(dialTurn, near, onClockFace, incident) {
+    incident.preventDefault()
+    let finger = incident.changedTouches[0]
+    let i = near(..onClockFace(finger.clientX, finger.clientY))
+    if i >= 0 { dialTurn(i) }
+}
+
+/// Hooks up keyboard, mouse and touch.
+function listenToDial(windowPane, onKey, onMouseMove, onFinger, onClick) {
+    addEventListener("keydown", onKey, true)
+    document.addEventListener("mousemove", onMouseMove)
+    windowPane.addEventListener("touchstart", onFinger, { passive: false })
+    windowPane.addEventListener("mousedown", onClick)
+}
+
+/// Unhooks keyboard, mouse and touch.
+function stopListeningToDial(windowPane, onKey, onMouseMove, onFinger, onClick) {
+    removeEventListener("keydown", onKey, true)
+    document.removeEventListener("mousemove", onMouseMove)
+    windowPane.removeEventListener("touchstart", onFinger)
+    windowPane.removeEventListener("mousedown", onClick)
+}
+
+/// The disc follows the finger to the stop.
+function dialToStop(photoCamera, dt, angleToStop) {
+    photoCamera.rotation = Math.min(angleToStop, photoCamera.rotation + dt * 9)
+    if photoCamera.rotation >= angleToStop {
+        photoCamera.phase = 2
+        photoCamera.pulseCount = 0
+        if Sound.on { play("stuk_metal", 0.12, { tempo: 1.8 }) }
+    }
+}
+
+/// The mouse points at a hole, also with a locked cursor.
+function pointHoleWithMouse(photoCamera, near, onClockFace, incident) {
+    if document.pointerLockElement {
+        photoCamera.mouseX = clamp(photoCamera.mouseX + incident.movementX * 0.5, -100, 100)
+        photoCamera.mouseY = clamp(photoCamera.mouseY + incident.movementY * 0.5, -100, 100)
+    } else {
+        [photoCamera.mouseX, photoCamera.mouseY] = onClockFace(incident.clientX, incident.clientY)
+    }
+    let i = near(photoCamera.mouseX, photoCamera.mouseY)
+    if i >= 0 { photoCamera.pointedHole = i }
+}
+
+/// The stop at which the finger halts.
+function drawDialStop(canvasSurface, center, radius, colors) {
+    let stopAngle = (5 * PI) / 180
+    canvasSurface.strokeStyle = colors[3]
+    canvasSurface.lineWidth = 9
+    canvasSurface.lineCap = "round"
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(center + Math.cos(stopAngle) * 62, center + Math.sin(stopAngle) * 62)
+    canvasSurface.lineTo(
+        center + Math.cos(stopAngle) * (radius + 1),
+        center + Math.sin(stopAngle) * (radius + 1)
+    )
+    canvasSurface.stroke()
+    canvasSurface.strokeStyle = "#e8e8e2"
+    canvasSurface.lineWidth = 5
+    canvasSurface.stroke()
+}
+
+/// Handling of the open dial: what keys, mouse motion, touch and click do. dial(i) dials the i-th hole,
+/// end(num) closes the dial, near and onDial find the hole under the pointer.
+function dialHandling({ photoCamera, dialTurn, dialPointed, end, near, onClockFace }) {
+    let onKey = (incident) => {
+        if Game.paused { return }
+        let digit = regex(r"^(?:Digit|Numpad)(\d)$").exec(incident.code)
+        if digit {
+            dialDigitFromKeyboard(photoCamera, dialTurn, incident, digit)
+        } else if ["ArrowLeft", "KeyA", "ArrowUp", "KeyW"].includes(incident.code) {
+            if not photoCamera.phase { photoCamera.pointedHole = (photoCamera.pointedHole + 1) % 10 }
+        } else if ["ArrowRight", "KeyD", "ArrowDown", "KeyS"].includes(incident.code) {
+            if not photoCamera.phase { photoCamera.pointedHole = (photoCamera.pointedHole + 9) % 10 }
+        } else if ["Backspace", "KeyX", "KeyQ", "Delete"].includes(incident.code) {
+            end(null)
+        } else {
+            return
+        }
+        incident.preventDefault()
+        incident.stopImmediatePropagation()
+    }
+    let onMouseMove = (incident) => {
+        if Game.paused or photoCamera.phase { return }
+        pointHoleWithMouse(photoCamera, near, onClockFace, incident)
+    }
+    let onFinger = (incident) => {
+        if incident.target.tagName == "BUTTON" {
+            incident.preventDefault()
+            end(null)
+            return
+        }
+        dialWithFinger(dialTurn, near, onClockFace, incident)
+    }
+    let onClick = (incident) => {
+        if incident.target.tagName == "BUTTON" {
+            incident.stopPropagation()
+            end(null)
+            return
+        }
+        incident.stopPropagation()
+        if not document.pointerLockElement {
+            let i = near(..onClockFace(incident.clientX, incident.clientY))
+            if i >= 0 { dialTurn(i) }
+        } else {
+            dialPointed()
+        }
+    }
+    return { onKey, onMouseMove, onFinger, onClick }
+}
+
+/// The rotary phone: a window on the screen, dialling and all the talks.
+const Dial = {
+    photoCamera: null,
+    SIZE: 220,
+    RADIUS: 100,
+    /// Known numbers: key (also in game saves), and in it the number and the writing on the hand.
+    NUMBERS: {
+        pol: Texts.rotaryPhone.numberList.police,
+        fireBrigade: Texts.rotaryPhone.numberList.fireBrigade,
+        amb: Texts.rotaryPhone.numberList.ambulanceService,
+        clk: Texts.rotaryPhone.numberList.speakingClock,
+        adm: Texts.rotaryPhone.numberList.adminOffice,
+        house: Texts.rotaryPhone.numberList.ourHouse,
+        fear: Texts.rotaryPhone.numberList.clinic,
+        startPos: Texts.rotaryPhone.numberList.mail,
+        hela0: Texts.rotaryPhone.numberList.helaCrossedOut,
+        hela: Texts.rotaryPhone.numberList.hela,
+        dog: Texts.rotaryPhone.numberList.dogAtos,
+        cat: Texts.rotaryPhone.numberList.catOffended,
+        ang: Texts.rotaryPhone.numberList.englishCourse,
+        closing: Texts.rotaryPhone.numberList.swapM3,
+        sevenCount: Texts.rotaryPhone.numberList.grandpaHome,
+    },
+    withDash: (number) => number.length == 4 ? number.slice(0, 2) + "-" + number.slice(2) : number,
+    /// Whether Tomek knows this number: some he has always known, the rest he has to see on the estate.
+    function isKnown(key) {
+        return (
+            ["pol", "fireBrigade", "amb", "clk", "adm", "house"].includes(key) or
+            (
+                key == "sevenCount"
+                    ? not not (State.flags.sawGrandpaPlan or (State.flags.dugUpGlassViews or 0) > 2)
+                    : not not (State.flags.learnedNumbers and State.flags.learnedNumbers[key])
+            )
+        )
+    },
+    /// Writes on the hand the numbers that are not there yet.
+    function saveNumbers(..keyRing) {
+        let known = State.flags.learnedNumbers or (State.flags.learnedNumbers = {})
+        let unknown = keyRing.filter((k) => not known[k])
+        if not unknown.length { return }
+        unknown.forEach((k) => {
+            known[k] = 1
+        })
+        save()
+        subtitle("Zapisuję na dłoni: ${unknown.map((k) => self.withDash(self.NUMBERS[k][0])).join(", ")}.", 4)
+    },
+    /// The window with the dial and the list of numbers on the hand; created at the first phone.
+    function windowPane() {
+        let windowPane = element("dial")
+        if windowPane { return windowPane }
+        windowPane = document.createElement("div")
+        windowPane.id = "dial"
+        windowPane.innerHTML =
+            "<div class=\"dialDevice\"><output></output><canvas width=\"${self.SIZE}\" height=\"${self.SIZE}\"></canvas><button type=\"button\">Odwieś</button><p class=\"dialReading\"></p></div><div class=\"dialHandle\"></div>"
+        element("hud").after(windowPane)
+        return windowPane
+    },
+    /// Digits from 1 to 0 around the dial.
+    function drawDialDigits(canvasSurface, center) {
+        for i in 0..10 {
+            let openingAngle = self.openingAngle(i)
+            let x = center + Math.cos(openingAngle) * 73
+            let y = center + Math.sin(openingAngle) * 73
+            canvasSurface.fillStyle = "#2a2620"
+            canvasSurface.fillText(String((i + 1) % 10), x, y + 1)
+        }
+    },
+    /// The disc with holes, rotated as it has just been turned. The pointed hole has a red rim.
+    function drawDialDisc(canvasSurface, photoCamera, strongerMark, center, radius, colors) {
+        canvasSurface.save()
+        canvasSurface.translate(center, center)
+        canvasSurface.rotate(photoCamera.rotation)
+        canvasSurface.globalAlpha = 0.93
+        canvasSurface.fillStyle = colors[2]
+        canvasSurface.beginPath()
+        canvasSurface.arc(0, 0, radius - 6, 0, FULL_TURN)
+        for i in 0..10 {
+            let openingAngle = self.openingAngle(i)
+            let x = Math.cos(openingAngle) * 73
+            let y = Math.sin(openingAngle) * 73
+            canvasSurface.moveTo(x + 15, y)
+            canvasSurface.arc(x, y, 15, 0, FULL_TURN, true)
+        }
+        canvasSurface.fill("evenodd")
+        canvasSurface.globalAlpha = 1
+        canvasSurface.lineWidth = 1.6
+        for i in 0..10 {
+            let openingAngle = self.openingAngle(i)
+            let x = Math.cos(openingAngle) * 73
+            let y = Math.sin(openingAngle) * 73
+            canvasSurface.strokeStyle = colors[3]
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y, 15, PI * 0.8, PI * 1.9)
+            canvasSurface.stroke()
+            canvasSurface.strokeStyle = "#fffbe8"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y, 15, -PI * 0.1, PI * 0.7)
+            canvasSurface.stroke()
+        }
+        if not photoCamera.phase {
+            let openingAngle = self.openingAngle(photoCamera.pointedHole)
+            canvasSurface.strokeStyle = "#d0281e"
+            canvasSurface.lineWidth = strongerMark ? 4 : 3
+            canvasSurface.beginPath()
+            canvasSurface.arc(Math.cos(openingAngle) * 73, Math.sin(openingAngle) * 73, 17, 0, FULL_TURN)
+            canvasSurface.stroke()
+        }
+        canvasSurface.restore()
+    },
+    /// Draws the whole dial in its current position.
+    function paint(canvasSurface, photoCamera, strongerMark) {
+        let sizing = self.SIZE
+        let center = sizing / 2
+        let radius = self.RADIUS
+        let isHomePhone = photoCamera.isHomePhone
+        canvasSurface.clearRect(0, 0, sizing, sizing)
+        let colors =
+            isHomePhone
+                ? ["#cfc3a0", "#a99c78", "#ece4cb", "#7d7258"]
+                : ["#4c6b8a", "#33485e", "#b9bdc0", "#22303e"]
+        let circleBuffer = (x, y, wheelRadius, tint) => {
+            canvasSurface.fillStyle = tint
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y, wheelRadius, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+        circleBuffer(center + 3, center + 4, radius + 5, "rgba(0,0,0,.45)")
+        circleBuffer(center, center, radius + 5, colors[1])
+        circleBuffer(center, center, radius + 2, colors[0])
+        circleBuffer(center, center, radius - 4, isHomePhone ? "#efe7cf" : "#d9dbd8")
+        canvasSurface.font = "700 20px Arial,sans-serif"
+        canvasSurface.textAlign = "center"
+        canvasSurface.textBaseline = "middle"
+        self.drawDialDigits(canvasSurface, center)
+        self.drawDialDisc(canvasSurface, photoCamera, strongerMark, center, radius, colors)
+        circleBuffer(center, center, 44, colors[1])
+        circleBuffer(center, center, 42, "#e9e2cb")
+        canvasSurface.fillStyle = "#2f3b60"
+        canvasSurface.font = "600 19px Caveat,cursive"
+        canvasSurface.fillText(isHomePhone ? "36-11" : "58-03", center, center + 1)
+        drawDialStop(canvasSurface, center, radius, colors)
+        if photoCamera.phase {
+            let fingerAngle = self.openingAngle(photoCamera.dialledDigit) + photoCamera.rotation
+            circleBuffer(
+                center + Math.cos(fingerAngle) * 73,
+                center + Math.sin(fingerAngle) * 73,
+                12,
+                "#c98f72"
+            )
+            circleBuffer(
+                center + Math.cos(fingerAngle) * 73 - 2,
+                center + Math.sin(fingerAngle) * 73 - 3,
+                6,
+                "#e8c0ae"
+            )
+        }
+    },
+    /// The angle of hole number i; zero is digit 1.
+    openingAngle: (i) => ((-58 - i * 30) * PI) / 180,
+    /// Returns a function that converts a screen point to a dial point, counting from the center.
+    function spotOnDial(dial) {
+        return (screenPosX, screenPosY) => {
+            let frameBorder = dial.getBoundingClientRect()
+            return [
+                ((screenPosX - frameBorder.left) / frameBorder.width) * self.SIZE - self.SIZE / 2,
+                ((screenPosY - frameBorder.top) / frameBorder.height) * self.SIZE - self.SIZE / 2
+            ]
+        }
+    },
+    /// Numbers written on the hand; those already dialled are faded.
+    function writeNumbersOnHand(isHomePhone, palm) {
+        palm.innerHTML = ""
+        for key in Object.keys(self.NUMBERS ?? {}) {
+            if not self.isKnown(key) or (key == "house" and isHomePhone) { continue }
+            let row = document.createElement("p")
+            let number = document.createElement("b")
+            let whose = document.createElement("span")
+            whose.textContent = self.NUMBERS[key][1]
+            number.textContent = self.withDash(self.NUMBERS[key][0])
+            if State.flags.dialledNumbers and
+                State.flags.dialledNumbers[key] { row.className = "wasHereBefore" }
+            row.append(whose, number)
+            palm.append(row)
+        }
+    },
+    /// Returns a function that finds the hole nearest to the given spot, or -1.
+    function findDialHole() {
+        return (x, y) => {
+            let nearest = -1
+            let smallest = 26
+            for i in 0..10 {
+                let openingAngle = self.openingAngle(i)
+                let distanceTo = distance(Math.cos(openingAngle) * 73 - x, Math.sin(openingAngle) * 73 - y)
+                if distanceTo < smallest {
+                    smallest = distanceTo
+                    nearest = i
+                }
+            }
+            return nearest
+        }
+    },
+    /// The disc returns and clicks as many times as the digit says; at the end the digit is dialled.
+    function releaseDialDisc(photoCamera, dialTurn, dt, angleToStop) {
+        let pulseCount = photoCamera.dialledDigit + 1
+        photoCamera.rotation = Math.max(
+            0,
+            photoCamera.rotation - (dt * angleToStop) / (pulseCount * 0.085 + 0.16)
+        )
+        let pulseNo = Math.min(
+            pulseCount,
+            Math.floor((1 - photoCamera.rotation / angleToStop) * (pulseCount + 1))
+        )
+        if pulseNo > photoCamera.pulseCount {
+            photoCamera.pulseCount = pulseNo
+            if Sound.on { play("zegar_tik", 0.3, { tempo: 1.7 }) }
+        }
+        if not photoCamera.rotation {
+            photoCamera.phase = 0
+            photoCamera.number += (photoCamera.dialledDigit + 1) % 10
+            photoCamera.time = 0
+            if self.isFullNumber(photoCamera.number) {
+                photoCamera.time = 9
+            } else if photoCamera.queue.length { dialTurn(photoCamera.queue.shift()) }
+        }
+    },
+    /// Opens the dial and waits for a number. Returns null when the receiver is hung up.
+    function choose(isHomePhone) {
+        return new Promise((returnNumber) => {
+            let windowPane = self.windowPane()
+            let dial = windowPane.querySelector("canvas")
+            let canvasSurface = dial.getContext("2d")
+            let display = windowPane.querySelector("output")
+            let episode = Game.playthroughNo
+            let photoCamera = (
+                self.photoCamera = {
+                    number: "",
+                    pointedHole: 0,
+                    phase: 0,
+                    rotation: 0,
+                    dialledDigit: 0,
+                    isHomePhone,
+                    time: 0,
+                    pulseCount: 0,
+                    queue: [],
+                    mouseX: 0,
+                    mouseY: -60,
+                }
+            )
+            let finished = 0
+            let previousMoment = performance.now()
+            let palm = windowPane.querySelector(".dialHandle")
+            self.writeNumbersOnHand(isHomePhone, palm)
+            /// Closes the dial and returns the number.
+            let end = (number) => {
+                if finished { return }
+                finished = 1
+                stopListeningToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
+                if nextLine == dialPointed { nextLine = null }
+                windowPane.className = ""
+                self.photoCamera = null
+                if Sound.on and number == null { play("click", 0.5) }
+                returnNumber(number)
+            }
+            /// Finger in the hole: the disc moves to the stop.
+            let dialTurn = (i) => {
+                if photoCamera.phase or Game.paused or photoCamera.number.length >= 4 { return }
+                photoCamera.dialledDigit = i
+                photoCamera.pointedHole = i
+                photoCamera.phase = 1
+                photoCamera.pulseCount = 0
+                if Sound.on { play("skrobanie", 0.16, { tempo: 1.7 }) }
+            }
+            let dialPointed = () => dialTurn(photoCamera.pointedHole)
+            let near = self.findDialHole()
+            let onClockFace = self.spotOnDial(dial)
+            let { onKey, onMouseMove, onFinger, onClick } = dialHandling({
+                photoCamera,
+                dialTurn,
+                dialPointed,
+                end,
+                near,
+                onClockFace,
+            })
+            listenToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
+            nextLine = dialPointed
+            windowPane.className = "on"
+            if Sound.on { play("telefon_sygnal", 0.14, { length: 1.6 }) }
+            /// One frame: the disc turns to the stop, returns with clicking and appends the digit.
+            let dialFrame = (timeNow) => {
+                if finished { return }
+                if episode != Game.playthroughNo {
+                    finished = 1
+                    stopListeningToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
+                    windowPane.className = ""
+                    self.photoCamera = null
+                    return
+                }
+                requestAnimationFrame(dialFrame)
+                let dt = Math.min(0.05, (timeNow - previousMoment) / 1000)
+                previousMoment = timeNow
+                if Game.paused { return }
+                if nextLine != dialPointed and not element("dialog").className { nextLine = dialPointed }
+                let angleToStop = ((50 + photoCamera.dialledDigit * 30) * PI) / 180
+                if photoCamera.phase == 1 {
+                    dialToStop(photoCamera, dt, angleToStop)
+                } else if photoCamera.phase == 2 {
+                    self.releaseDialDisc(photoCamera, dialTurn, dt, angleToStop)
+                } else if photoCamera.number {
+                    photoCamera.time += dt
+                    if photoCamera.time > (photoCamera.number == "7" ? 2.6 : 3.2) {
+                        self.paint(canvasSurface, photoCamera)
+                        end(photoCamera.number)
+                        return
+                    }
+                }
+                display.textContent = self.withDash(photoCamera.number) or "· ·"
+                self.paint(canvasSurface, photoCamera, Game.time % 0.8 < 0.4)
+            }
+            requestAnimationFrame(dialFrame)
+            windowPane.querySelector(
+                ".dialReading"
+            ).textContent =
+                forTouch ? Texts.rotaryPhone.dialWindow.touchHint : Texts.rotaryPhone.dialWindow.hintKeyboard
+        })
+    },
+    /// Whether the number already has all digits: an ordinary one four, emergency services and the speaking clock three.
+    isFullNumber: (number) => number.length == 4 or regex(r"^99[789]$|^926$").test(number),
+    /// A key from the number list, or an empty string when the number is unknown.
+    function whoseNumber(number) {
+        for key in Object.keys(self.NUMBERS ?? {}) {
+            if self.NUMBERS[key][0] == number { return key }
+        }
+        return ""
+    },
+    /// Long tones in the receiver.
+    task dialTones(timesCount = 2) {
+        for i in 0..timesCount {
+            play("telefon_sygnal", 0.32, { length: 0.9 })
+            wait 1.7
+        }
+    },
+    /// The whole phone call: picking up the receiver, dialling the number and the talk.
+    task startNow(isHomePhone) {
+        if self.lasts == Game.playthroughNo { return }
+        let episode = (self.lasts = Game.playthroughNo)
+        let flags = State.flags
+        Game.lock += 1
+        try {
+            wait for actOut(Talks.rotaryPhone.handsetLift.phoneNoPower)
+            let number = wait for self.choose(isHomePhone)
+            if episode != Game.playthroughNo or number == null { return }
+            let key = self.whoseNumber(number)
+            if key == "sevenCount" and not self.isKnown(key) { key = "" }
+            wait 0.5
+            if State.stage == 6 and ["hela", "dog", "cat", "ang", "closing"].includes(key) {
+                wait for self.dialTones(4)
+                wait for say(
+                    "",
+                    Texts.rotaryPhone.afterDialling.everyoneAsleep[(self.whoSleeps = (self.whoSleeps | 0) ^ 1)]
+                )
+            } else if key {
+                let dialled = flags.dialledNumbers or (flags.dialledNumbers = {})
+                let whichTime = (dialled[key] = (dialled[key] or 0) + 1)
+                save()
+                wait for self.TALKS[key].call(self, whichTime, isHomePhone)
+            } else {
+                wait for self.strangerNumber(number)
+            }
+            if episode != Game.playthroughNo { return }
+            if isHomePhone {
+                let whichTalk = (self.homeCallCount = (self.homeCallCount or 0) + 1)
+                if whichTalk % 4 == 3 and State.stage > 0.5 and State.stage < 6 {
+                    wait for say(
+                        "Mama",
+                        Texts.rotaryPhone.afterDialling.mumCountsPulses[(whichTalk >> 2) & 1]
+                    )
+                }
+            } else if not flags.tokenDropped {
+                wait for actOut(Talks.rotaryPhone.handsetLift.tokenReturns)
+            }
+            save()
+        } finally {
+            self.lasts = -1
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// A number outside the list: too short, busy, nobody answers or a stranger.
+    task strangerNumber(number) {
+        if number.length < 4 {
+            play("telefon_sygnal", 0.3, { length: 2.2 })
+            wait 1.6
+            wait for say("", Texts.rotaryPhone.strangerNumbers.tooFewDigits[number.length % 2])
+            return
+        }
+        let numberFate = [..number].reduce((sum, digit) => sum * 7 + +digit, 3) % 8
+        if number == "2412" {
+            wait for self.dialTones(1)
+            wait for actOut(Talks.rotaryPhone.strangerNumbers.wishesFromStranger)
+            return
+        }
+        if numberFate < 3 {
+            wait 0.4
+            for i in 0..4 {
+                play("telefon_sygnal", 0.3, { length: 0.25, tempo: 1.1 })
+                wait 0.5
+            }
+            wait for actOut(Talks.rotaryPhone.strangerNumbers.occupied)
+            return
+        }
+        wait for self.dialTones(numberFate < 5 ? 4 : 2)
+        if numberFate < 5 {
+            wait for actOut(Talks.rotaryPhone.strangerNumbers.noAnswer)
+            return
+        }
+        wait for dialog(..Texts.rotaryPhone.strangerNumbers.slips[numberFate - 5])
+    },
+    /// What the speaking clock says at this stage of the story.
+    function speakingClockHour() {
+        let stage = State.stage
+        return (
+            stage < 5.5 and stage >= 5
+                ? Texts.rotaryPhone.speakingClock.beforeEveSupper
+                : stage < 6
+                    ? State.flags.afterPasterka
+                        ? Texts.rotaryPhone.speakingClock.afterPasterka
+                        : Texts.rotaryPhone.speakingClock.inEvening
+                    : stage < 7
+                        ? Texts.rotaryPhone.speakingClock.afterMidnight
+                        : Texts.rotaryPhone.speakingClock.christmasDay
+        )
+    },
+    /// Who answers at which number; “this” is Dial (see begin_).
+    TALKS: {
+        task pol(whichTime) {
+            wait for actOut(Talks.rotaryPhone.police, {
+                toneInReceiver: () => self.dialTones(1),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task fireBrigade(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.fireStation, {
+                toneInReceiver: () => self.dialTones(1),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task amb(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.ambulanceService, {
+                toneInReceiver: () => self.dialTones(1),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task clk(whichTime, isHomePhone) {
+            return actOut(Talks.rotaryPhone.knownNumbers.speakingClock, {
+                toneInReceiver: () => self.dialTones(1),
+                hour: () => self.speakingClockHour(),
+                fromHome: () => isHomePhone,
+                canScare: () => Fears.isUnchecked("clk"),
+                speakingClockScares: () => Fears.speakingClock(),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task adm() {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.adminOffice, {
+                unansweredRings: () => self.dialTones(4),
+            })
+        },
+        task house(whichTime, isHomePhone) {
+            return actOut(Talks.rotaryPhone.knownNumbers.ownNumber, {
+                fromHome: () => isHomePhone,
+                busyTone: task () => {
+                    for i in 0..4 {
+                        play("telefon_sygnal", 0.3, { length: 0.25, tempo: 1.1 })
+                        wait 0.5
+                    }
+                },
+                deadBoothPhone: () => Actions.deadLine(),
+                toneInReceiver: () => self.dialTones(1),
+            })
+        },
+        task fear() {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.clinic, {
+                beforeDoctorTalk: () => (State.flags.clinicStage | 0) < 3,
+                toneInReceiver: () => self.dialTones(2),
+            })
+        },
+        task startPos(whichTime, isHomePhone) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.mail, {
+                unansweredRings: () => self.dialTones(4),
+                fromHome: () => isHomePhone,
+                toneInReceiver: () => self.dialTones(2),
+            })
+        },
+        task hela0() {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.helaStruckNumber)
+        },
+        task hela(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.mrsHela, {
+                toneInReceiver: () => self.dialTones(2),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task dog(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.atosOwner, {
+                toneInReceiver: () => self.dialTones(3),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task cat(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.offendedCat, {
+                toneInReceiver: () => self.dialTones(3),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task ang(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.englishCourse, {
+                toneInReceiver: () => self.dialTones(2),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        task closing(whichTime) {
+            wait for actOut(Talks.rotaryPhone.knownNumbers.flatSwap, {
+                toneInReceiver: () => self.dialTones(2),
+                anotherTime: () => whichTime > 1,
+            })
+        },
+        /// Seven: grandpa's house, which is gone, and the exchange connects anyway.
+        task sevenCount(whichTime, isHomePhone) {
+            let flags = State.flags
+            let exchange = (text) => [Texts.rotaryPhone.seven.exchange, text]
+            let tomek = (text) => [Texts.rotaryPhone.seven.tomek, text]
+            let grandpa = (text) => [Texts.rotaryPhone.seven.voiceInReceiver, text]
+            if flags.calledGrandpa {
+                wait 1.6
+                return actOut(Talks.rotaryPhone.knownNumbers.sevenSilent)
+            }
+            wait 1.4
+            Sound.click()
+            Breath.fear = Math.max(Breath.fear, 0.4)
+            wait 1.1
+            wait for dialog(
+                ..Texts.rotaryPhone.seven.silenceAfterSeven,
+                exchange(Texts.rotaryPhone.seven.whomToConnect),
+                ..Texts.rotaryPhone.seven.operatorPlugsCord,
+                tomek(Texts.rotaryPhone.seven.withSeven),
+                exchange(Texts.rotaryPhone.seven.exchangeRings)
+            )
+            play("telefon_dzwon", 0.1, { tempo: 0.8 })
+            wait 1.5
+            play("telefon_dzwon", 0.1, { tempo: 0.8 })
+            wait 1.6
+            play("dog_d", 0.1, { tempo: 1 })
+            wait 0.5
+            wait for dialog(
+                grandpa(Texts.rotaryPhone.seven.grandpaAnswers),
+                ..Texts.rotaryPhone.seven.youngVoice,
+                tomek(Texts.rotaryPhone.seven.isThisHouseSeven),
+                grandpa(Texts.rotaryPhone.seven.sinceFridayWithRoof),
+                tomek(Texts.rotaryPhone.seven.introducesSelf),
+                grandpa(Texts.rotaryPhone.seven.doesNotKnowTomek),
+                ..Texts.rotaryPhone.seven.speaksCheerfully,
+                grandpa(Texts.rotaryPhone.seven.isItForHania)
+            )
+            let reply = wait for ask(Talks.rotaryPhone.knownNumbers.whatToTellGrandpa)
+            if reply == 1 {
+                wait for dialog(
+                    tomek(Texts.rotaryPhone.seven.pleaseDontSmoke),
+                    ..Texts.rotaryPhone.seven.laughAndCough,
+                    grandpa(Texts.rotaryPhone.seven.wifeSaysSoToo)
+                )
+            } else if reply == 2 {
+                wait for dialog(
+                    ..Texts.rotaryPhone.seven.silenceHeard,
+                    grandpa(Texts.rotaryPhone.seven.willSayYouCalled)
+                )
+            } else {
+                wait for dialog(
+                    tomek(Texts.rotaryPhone.seven.thatTomekCalled),
+                    grandpa(Texts.rotaryPhone.seven.willRemember)
+                )
+            }
+            wait for dialog(grandpa(Texts.rotaryPhone.seven.farewell))
+            play("puk_drewno", 0.3)
+            wait 0.4
+            Sound.click()
+            wait 0.7
+            wait for dialog(exchange(Texts.rotaryPhone.seven.exchangeDisconnects), [
+                "",
+                isHomePhone
+                    ? insert(Texts.rotaryPhone.seven.homeAgain, {
+                        whatIsHeard:
+                            State.stage >= 6 and State.stage < 7
+                                ? Texts.rotaryPhone.seven.mumSleeps
+                                : flags.woundClock
+                                    ? Texts.rotaryPhone.seven.clockTicks
+                                    : Texts.rotaryPhone.seven.clockStopped,
+                    })
+                    : Texts.rotaryPhone.seven.boothAgain
+            ])
+            flags.calledGrandpa = 1
+            flags.whatYouToldGrandpa = reply
+            save()
+            Director.changePhase("breath", 90)
+            wait for actOut(Talks.rotaryPhone.knownNumbers.afterGrandpaTalk)
+        },
+    },
+}
+// ---------- where the numbers come from ----------
+
+{
+    /// After looking at this thing (searched by label and spot) Tomek writes down the numbers from it.
+    let numberFromSlip = (sceneId, x, z, label, ..keyRing) => appendToScene(sceneId, (scene) => {
+        let paperNote = scene.items.find(
+            (thing) => thing.label == label and distance(thing.x - x, thing.z - z) < 1.2
+        )
+        if not paperNote {
+            console.warn("telefonZTarcza: nie ma kartki z numerem", sceneId, label)
+            return
+        }
+        wrap task paperNote.action() {
+            wait for next()
+            Dial.saveNumbers(..keyRing)
+        }
+    })
+    numberFromSlip("yard", -85, 27.2, Texts.rotaryPhone.estateNumbers.advertColumn, "dog")
+    numberFromSlip("waitingRoom", 0.6, 5.8, Texts.rotaryPhone.estateNumbers.notice, "cat")
+    numberFromSlip("stairwell", 0, 0, Texts.rotaryPhone.estateNumbers.courseNotice, "ang")
+    numberFromSlip("north", 15.6, -94.2, Texts.rotaryPhone.estateNumbers.board, "closing")
+    numberFromSlip(
+        "stefania",
+        2.5,
+        0.1,
+        Texts.rotaryPhone.estateNumbers.phoneNumbers,
+        "hela",
+        "hela0",
+        "startPos",
+        "fear"
+    )
+    numberFromSlip("clinic", 0.7, 0.15, Texts.rotaryPhone.estateNumbers.noteAboutNumbers, "fear")
+}
+afterLoad(() => {
+    wrap task Actions.phone() {
+        if State.stage == 2 and not State.flags.answeredDadPhone { return next() }
+        if not State.flags.checkedHomePhone {
+            State.flags.checkedHomePhone = 1
+            wait for next()
+        }
+        return Dial.startNow(1)
+    }
+    Actions.deadLine = Actions.northBooth
+    Actions.northBooth = task () => {
+        return actOut(Talks.rotaryPhone.boothInColoniaB, {
+            dialNumber: () => Dial.startNow(0),
+        })
+    }
+})
+Effects.newsItems.mum.push(["calledGrandpa", () => Texts.rotaryPhone.estateNumbers.askGrandpaPhone])
+wrap Effects.tally() {
+    let rows = next()
+    let numberCount = Object.keys(State.flags.dialledNumbers or {}).length
+    if numberCount {
+        rows.push([
+            Texts.rotaryPhone.tally.phone,
+            State.flags.calledGrandpa
+                ? insert(Texts.rotaryPhone.tally.numbersWithNonexistent, { numberCount })
+                : Texts.rotaryPhone.tally.numberCount + numberCount
+        ])
+    }
+    return rows
+}
+Epilogue.PANELS.splice(3, 0, ["calledGrandpa", () => Texts.rotaryPhone.estateNumbers.epilogueSeven])
+Epilogue.PANELS.splice(6, 0, ["telefonOAtosie", () => Texts.rotaryPhone.estateNumbers.epilogueAtos])

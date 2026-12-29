@@ -1,0 +1,271 @@
+// Beliefs and customs of the block, December 1990. The don'ts are said in the daytime, in passing and funnily. In the evening nobody
+// repeats them: the player remembers on their own. Some live in engine/gameState.krew (borrowing, getting up from the table, in pairs, laundry,
+// the little soul), here are the door, the chimney sweep, the kids, the peg and the rest of the world.
+Object.assign(VOICE_PITCH, { "Zza piątki": 122, "Zza szóstki": 214, "Zza siódemki": 224, Kominiarz: 104 })
+overcoat("kominiar", "#1b1a1d", { grain: 26 })
+Object.assign(PEOPLE, {
+    zw_chimney: {
+        face: "gMietek",
+        coat: "kominiar",
+        legs: "trousers2",
+        hat: "cylinder",
+        sleeve: "#1b1a1d",
+        shoe: "#1c1a1a",
+        stature: 1,
+    },
+})
+Object.assign(FACES, { Kominiarz: "zw_chimney" })
+
+/// Adding talks to doors and people who already say something.
+const Customs = {
+    /// Swaps the knocking on the door with this number; the old action goes to the new one as an argument.
+    function swapDoor(scene, doorNo, activity) {
+        let door = scene.items.find((door) => door.label == insert(Texts.customs.door.doorNo, { nr: doorNo }))
+        let ordinaryKnock = door.action
+        door.action = () => activity(ordinaryKnock)
+    },
+}
+/// On the stairwell: flats five and six argue about luck, seven counts the dishes, and on twelve hangs a red
+/// bow.
+appendToScene("stairwell", (scene, builder) => {
+    let byDaytime = () => State.stage >= 1 and State.stage < 5
+    Customs.swapDoor(
+        scene,
+        5,
+        (ordinaryKnock) => actOut(Talks.customs.doorOfFive, {
+            byDaytime,
+            ordinaryKnock: () => ordinaryKnock(),
+        })
+    )
+    Customs.swapDoor(
+        scene,
+        7,
+        talkOnlyOnce("nieparzystyWigilijny", byDaytime, () => Texts.customs.stairwellDoor.sevenCountsDishes)
+    )
+    Customs.swapDoor(
+        scene,
+        12,
+        talkOnlyOnce("bowOnTwelve", byDaytime, () => Texts.customs.stairwellDoor.bowOnTwelve)
+    )
+})
+// the kids: who brings the presents, what doesn't count today and what you ride in after the Volga
+{
+    let usualTalk = Actions.youngsters
+    Actions.youngsters = (whichChild) => actOut(Talks.customs.youngsters, {
+        usualTalk: () => usualTalk(whichChild),
+    })
+}
+// a lucky peg. In the morning there's something else in the pocket
+appendToScene("dryingRoom", (scene) => {
+    let pegX = 4.86
+    let pegZ = 3.0
+    let canPinch = () => State.flags.knowsLuckyTheft and not State.flags.pinchedPeg
+    scene.propItem(model("customs"), { x: pegX, y: 2.2, z: pegZ, highlight: 0.25, condition: canPinch })
+    scene.spot(
+        "klamerka",
+        () => actOut(Talks.customs.luckyPeg),
+        {
+            range: 1.9,
+            condition: canPinch,
+        }
+    )
+})
+/// In the morning, in the overcoat pocket, instead of the peg there's a stranger's button.
+{
+    let thingsAtHome = Morning.morningThings.house
+    let usualCoatRack = thingsAtHome.Wieszak
+    thingsAtHome.Wieszak = () => {
+        if State.flags.pinchedPeg {
+            State.flags.pegInPocketMorning = 1
+            return actOut(Talks.customs.coatRackMorning.buttonInsteadOfPeg)
+        }
+        if not usualCoatRack { return actOut(Talks.customs.coatRackMorning.grandpaOvercoat) }
+        if typeof(usualCoatRack) == "function" { return usualCoatRack() }
+        return actOut(Talks.customs.coatRackMorning.usualCoatRack, {
+            severalTexts: Array.isArray(usualCoatRack),
+            firstText: usualCoatRack[0],
+            onlyText: usualCoatRack,
+        })
+    }
+}
+
+/// The chimney sweep's brush: a coiled line, wire bristles and a ball at the end.
+function makeSweepBrush(skit) {
+    return skit.thing("szczotkaK", (geometry) => {
+        for hoop in 0..2 {
+            for i in 0..12 {
+                let hoopPoint = (i) => [
+                    Math.cos((i / 12) * FULL_TURN) * (0.24 + hoop * 0.025),
+                    Math.sin((i / 12) * FULL_TURN) * (0.24 + hoop * 0.025),
+                    hoop * 0.02
+                ]
+                geometry.tube(hoopPoint(i), hoopPoint(i + 1), 0.009, "rod", { sides: 4 })
+            }
+        }
+        geometry.at(0, -0.3, 0, 0, (geometry) => {
+            for i in 0..10 {
+                let bristleAngle = (i / 10) * FULL_TURN
+                geometry.quad(
+                    [0, 0, 0],
+                    [Math.cos(bristleAngle) * 0.13, Math.sin(bristleAngle) * 0.13, 0.02],
+                    [Math.cos(bristleAngle + 0.3) * 0.13, Math.sin(bristleAngle + 0.3) * 0.13, 0],
+                    [0, 0.01, 0],
+                    "shoes",
+                    { pieceSide: 9 }
+                )
+            }
+            geometry.lathe(
+                [{ y: -0.06, radius: 0.02 }, { y: 0, radius: 0.05 }, { y: 0.05, radius: 0.01 }],
+                7,
+                "rdza"
+            )
+        })
+    })
+}
+
+// the chimney sweep goes from stairwell to stairwell, though the blocks haven't got a single chimney
+SCENES.chimneySweep = {
+    group: "lud",
+    stages: [1, 2.6],
+    generator course(skit) {
+        let route = self.stroll()
+        if not route { return }
+        let chimneySweep = skit.person("zw_chimney", {
+            x: route[0][0],
+            z: route[0][1],
+            y: 0,
+            title: Texts.customs.chimneySweep.chimneySweep,
+        })
+        let brush = makeSweepBrush(skit)
+        let buttonHintGiven = 0
+        chimneySweep.chatter = task () => {
+            let whoSpeaks = Texts.customs.chimneySweep.chimneySweep
+            if not State.flags.metChimneySweep {
+                wait for actOut(Talks.customs.chimneySweep.grabbingButton)
+                // spare money: there has to be enough left for a battery and matches
+                let canAffordIt = Machines.spareMoney() >= 500
+                let answers = [
+                    ..canAffordIt ? [Texts.customs.chimneySweep.giveFiveHundred] : [],
+                    Texts.customs.chimneySweep.noSmallChange
+                ]
+                let reply = wait for inquire(whoSpeaks, Texts.customs.chimneySweep.offersCalendar, answers)
+                if canAffordIt and reply == 0 {
+                    wait for actOut(Talks.customs.chimneySweep.buysCalendar)
+                } else {
+                    wait for actOut(Talks.customs.chimneySweep.hasNoSmallChange)
+                }
+                save()
+                return
+            }
+            wait for say(whoSpeaks, takeText(Texts.customs.chimneySweep.nextTalks, "chimney"))
+        }
+        yield ..self.lead(skit, chimneySweep, route.slice(1), 1.15, {
+            what: (person) => {
+                person.armPair = [
+                    [-0.35, -1.5, -0.05],
+                    [
+                        person.pose == "isWalking"
+                            ? Math.sin((person.motionState and person.motionState.phase) or 0) * 0.35
+                            : -0.05,
+                        -0.25
+                    ]
+                ]
+                carries(person, brush, 0.24, 1.12, 0.06, PI / 2, [[-0.25, -0.02, 0.01], null])
+                if not buttonHintGiven and
+                    not State.flags.metChimneySweep and
+                    not Game.lock and
+                    distance(person.x - Game.player.x, person.z - Game.player.z) < 9 {
+                    buttonHintGiven = 1
+                    subtitle(Texts.customs.chimneySweep.buttonHint, 4.5)
+                }
+            },
+        })
+        self.hatchLid(chimneySweep.x, chimneySweep.z)
+    },
+}
+INCIDENT_LIMITS.chimneySweep = 2
+
+// the rest of the world, one talk each
+takeOverItem(
+    "yard",
+    "waferSeller",
+    task (usualTalk) => talkOnlyOnce(
+        "warnedAboutAnimals",
+        () => not not State.flags.visitedWaferSeller,
+        () => Texts.customs.estateCustoms.animalWarning
+    )(task () => {
+        State.flags.visitedWaferSeller = 1
+        wait for usualTalk()
+    })
+)
+takeOverItem(
+    "yard",
+    "janitor",
+    talkOnlyOnce("mleczarzOSzkole", () => State.stage >= 1, () => Texts.customs.estateCustoms.crossAtSchool)
+)
+takeOverItem(
+    "yard",
+    "stopHere",
+    talkOnlyOnce("ladyAtStop", () => State.stage >= 1, () => Texts.customs.estateCustoms.letStrangerIn)
+)
+takeOverItem(
+    "highRise",
+    "winStudent",
+    talkOnlyOnce("grubyOUfo", () => State.stage >= 1, () => Texts.customs.estateCustoms.ufoInEmilcin)
+)
+
+// ==================== EVERYDAY LIFE, December 1990 ====================
+// Pairs: a thing that is funny first, and in the evening the same thing no longer is (flat two: the narrator; phone: the notebook; radio: numbers).
+// Nobody explains it.
+Object.assign(VOICE_PITCH, { "Zza dwójki": 86, "Głos w radiu": 96 })
+/// Mum and the pay slip for a million złoty.
+{
+    let usualTalk = Actions.mum
+    Actions.mum = () => actOut(Talks.customs.millionOnTicker, { usualTalk: () => usualTalk() })
+}
+/// The notebook by the phone that the whole stairwell writes in.
+{
+    let usualPhone = Actions.phone
+    Actions.phone = () => actOut(Talks.customs.notebookByPhone, { usualPhone: () => usualPhone() })
+}
+/// The notebook and money mug by the phone, and grandpa's radio.
+appendToScene("house", (scene, builder) => {
+    let radio = scene.items.find((i) => i.label == "Radio dziadka")
+    let usualRadio = radio and radio.action
+    if radio {
+        radio.action = () => actOut(Talks.customs.grandpaRadio, {
+            soundOn: () => Sound.on,
+            usualRadio: () => usualRadio(),
+        })
+    }
+})
+appendToScene("stairwell", (stairwell) => {
+    // flat two has stood empty for three years, so Mr Ryszard records films in it
+    Customs.swapDoor(
+        stairwell,
+        2,
+        (ordinaryKnock) => actOut(Talks.customs.narratorBehindTwo.knockOnTwo, {
+            /// A voice behind the door reads out what Tomek is doing right now.
+            narratorReadsOfTomek: task () => {
+                try {
+                    Breath.fear = Math.max(Breath.fear, 0.5)
+                    wait for actOut(Talks.customs.narratorBehindTwo.readsAboutBoy)
+                    stairwell.time = Math.min(stairwell.time, 1.3)
+                    wait for actOut(Talks.customs.narratorBehindTwo.noteOnHandle)
+                } finally {
+                    Game.lock -= 1
+                }
+            },
+            ordinaryKnock: () => ordinaryKnock(),
+        })
+    )
+    Customs.swapDoor(
+        stairwell,
+        9,
+        talkOnlyOnce(
+            "drzwiZdzisia",
+            () => State.stage >= 1 and State.stage < 5,
+            () => Texts.customs.stairwellDoor.mrZdzisBattery
+        )
+    )
+})

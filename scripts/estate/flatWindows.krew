@@ -1,0 +1,933 @@
+// Windows of other flats: someone comes up, looks, notices they are being looked at, draws the curtain and disappears.
+//   In the background ordinary windows go dark and light up, and somewhere a television flickers.
+// Main object: FlatWindows (vignettes = what is now happening in the windows, whoDoesWhat = who can do a given thing).
+
+/// Drawing from a bag: nothing repeats until all have come out. When none of the remaining ones fits, an older one
+/// may return, as long as it isn't one of the last three.
+function drawFromBag(key, listing, fits = () => true) {
+    let notation = State.incidents or (State.incidents = {})
+    let tale = notation[key + "_"] or (notation[key + "_"] = [])
+    let sack = (notation[key] or []).filter((thing) => listing.includes(thing))
+    if not sack.length {
+        sack = listing
+            .slice()
+            .sort(() => Math.random() - 0.5)
+            .sort((a, b) => tale.includes(a) - tale.includes(b))
+    }
+    let chosen = sack.find(fits)
+    if chosen == none {
+        let possibleOnes = listing.filter((thing) => not tale.slice(-3).includes(thing) and fits(thing))
+        if not possibleOnes.length {
+            notation[key] = sack
+            return null
+        }
+        chosen = possibleOnes[(Math.random() * possibleOnes.length) | 0]
+    }
+    notation[key] = sack.filter((thing) => thing != chosen)
+    tale.push(chosen)
+    if tale.length > 6 { tale.shift() }
+    return chosen
+}
+
+/// Transition from a to b with a gentle start and end.
+const smoothly = (a, b, t) => lerp(a, b, t * t * (3 - 2 * t))
+/// What part of the time interval from a to b is already behind us (0–1).
+const segment = (t, a, b) => clamp((t - a) / (b - a), 0, 1)
+
+/// Entering the frame: a step from the side of the room to the pane.
+function approachWindow(skit, person, windowPane, phaseTime, goTo) {
+    let progress = segment(phaseTime, 0, 1.5)
+    skit.sideways = smoothly(skit.whichSide * 1.25, skit.whichSide * 0.12, progress)
+    skit.inward = smoothly(-0.8, -0.44, progress)
+    person.pose = progress < 1 ? "isWalking" : "standing"
+    person.yaw = windowPane.rotation - skit.whichSide * (1 - progress) * 1.2
+    if progress >= 1 { goTo("looks") }
+}
+
+/// The person freezes for a moment, drawn once per skit, and then disappears in their own way.
+function noticePlayer(skit, person, phaseTime, goTo) {
+    if not skit.surpriseTime { skit.surpriseTime = skit.type == "waves" ? 0.2 : Sound.randomly(0.45, 0.8) }
+    person.armPair = [[-0.2, -0.3], [-0.2, -0.3]]
+    person.tiltIt = -0.08
+    if phaseTime > skit.surpriseTime {
+        person.tiltIt = none
+        goTo(skit.ending == "odchodzi" ? "occludes" : skit.ending)
+    }
+}
+
+/// Each curtain is nine folded strips.
+function sewWindowCurtains() {
+    return CURTAINS.map(
+        (tint) => meshFrom((geometry) => {
+            for i in 0..9 {
+                let foldOffset = (foldNo) => foldNo % 2 ? -0.035 : 0.025
+                geometry.quad(
+                    [i / 9, -0.72, foldOffset(i)],
+                    [(i + 1) / 9, -0.72, foldOffset(i + 1)],
+                    [(i + 1) / 9, 1.5, foldOffset(i + 1)],
+                    [i / 9, 1.5, foldOffset(i)],
+                    "occluder",
+                    {
+                        uv: [i / 9, 0, (i + 1) / 9, 1],
+                        pieceSide: 9,
+                        glowing: 2,
+                        color: tint.map((v) => v * (i % 2 ? 0.52 : 0.74)),
+                    }
+                )
+            }
+        }).geometry
+    )
+}
+
+/// Turns the person's head, counts how long the player has been looking at them and returns the angle between the window and the centre of the player's view.
+function steerPersonGaze(skit, dt, player, person, windowPane) {
+    let dx = player.x - windowPane.x
+    let dz = player.z - windowPane.z
+    let distanceFromWindow = distance(dx, dz)
+    let viewingAngle = angleTo(windowPane.x, windowPane.z)
+    let tiltDifference = Math.abs(
+        Math.atan2(windowPane.y + 0.6 - player.y - 1.22, distanceFromWindow) - player.pitch
+    )
+    skit.timeWatched =
+        viewingAngle < 0.16 and tiltDifference < 0.2 and distanceFromWindow < 32
+            ? skit.timeWatched + dt
+            : Math.max(0, skit.timeWatched - dt * 0.5)
+    if person {
+        // Head: sometimes looks at the yard, sometimes at the player.
+        skit.untilGazeShift -= dt
+        if skit.untilGazeShift < 0 {
+            skit.untilGazeShift = Sound.randomly(1.1, 3.2)
+            skit.whereLooking =
+                Math.random() < (skit.phaseTime > 3 ? 0.6 : 0.25) ? 1 : Sound.randomly(-0.8, 0.8)
+        }
+        let turnToPlayer = ((Math.atan2(dx, dz) - windowPane.rotation + PI * 5) % FULL_TURN) - PI
+        let raiseToPlayer = Math.atan2(windowPane.y + 0.7 - player.y - 1.1, Math.max(distanceFromWindow, 1))
+        let looksAtPlayer = skit.whereLooking == 1 or skit.phase == "zauwazyl"
+        person.targetHeadTurn = looksAtPlayer ? clamp(turnToPlayer, -1.05, 1.05) : skit.whereLooking * 0.8
+        person.targetHeadTilt =
+            looksAtPlayer ? clamp(raiseToPlayer, -0.1, 0.75) : 0.25 + Math.sin(skit.phaseTime * 0.7) * 0.1
+        person.light =
+            skit.candle
+                ? [
+                    1.05,
+                    0.62,
+                    0.27
+                ].map(
+                    (v) => (
+                        v *
+                        (
+                            0.72 +
+                                0.12 * Math.sin(Game.time * 11 + windowPane.x) +
+                                0.08 * Math.sin(Game.time * 23.7)
+                        )
+                    )
+                )
+                : [
+                    1.02,
+                    0.8,
+                    0.55
+                ].map(
+                    (v, i) => (
+                        v * Math.max(0.02, Game.electricity) * (1 - skit.darkAround * 0.86) +
+                        [0.02, 0.024, 0.04][i]
+                    )
+                )
+    }
+    return viewingAngle
+}
+
+/// Carries the skit state over to the curtains, person, prop and glow.
+function setWindowSolids(skit, person, windowPane, phaseTime) {
+    let bundle = skit.bundle
+    bundle.leftCurtain.sx = lerp(0.15, 0.97, skit.leftDrawn)
+    bundle.rightCurtain.sx = -lerp(0.15, 0.97, skit.rightDrawn)
+    bundle.darkness.transparency = skit.darkAround * 0.9
+    if person {
+        let [x, z] = skit.toWorld(skit.sideways, skit.inward)
+        person.x = x
+        person.z = z
+    }
+    skit.visible = person ? person.visible : 0
+    if skit.visible and (skit.keepsake or skit.isGlowing) {
+        let stature = PEOPLE[person.id].stature or 1
+        let y = windowPane.y - 0.8
+        let propSpot =
+            skit.candle
+                ? [0.2, 1.12 * stature, 0.36]
+                : {
+                    tea: [
+                        0.16,
+                        1.1 * stature + (skit.armRaise or 0) * 0.3 * stature,
+                        0.27 - (skit.armRaise or 0) * 0.1
+                    ],
+                    binoculars: [0, 1.52 * stature, 0.14],
+                    flowers: [0.26, 1.06 * stature, 0.5],
+                    phone: [0.13, 1.46 * stature, 0.05],
+                    cigarette: [
+                        0.17,
+                        1.1 * stature + (skit.armRaise or 0) * 0.33 * stature,
+                        0.27 - (skit.armRaise or 0) * 0.09
+                    ],
+                    dresses: [0.24, 1.3 * stature + Math.sin(phaseTime * 2.1) * 0.12, 0.42],
+                }[skit.type]
+        if propSpot {
+            let [x, z] = skit.toWorld(skit.sideways + propSpot[0], Math.min(-0.16, skit.inward + propSpot[2]))
+            Object.assign(bundle.keepsake, {
+                x,
+                y: y + propSpot[1],
+                z,
+                ry: windowPane.rotation,
+                rx: skit.type == "flowers" ? 0.45 : 0,
+                rememberedLight: null,
+            })
+            let shine =
+                skit.candle
+                    ? 0.75 + 0.15 * Math.sin(Game.time * 13 + windowPane.x)
+                    : 0.5 + (skit.armRaise or 0) * 0.5
+            Object.assign(
+                bundle.afterglow,
+                skit.candle
+                    ? {
+                        x,
+                        y: y + propSpot[1] + 0.16,
+                        z,
+                        sizing: 0.75 * shine,
+                        color: [0.8 * shine, 0.46 * shine, 0.16 * shine],
+                    }
+                    : {
+                        x,
+                        y: y + propSpot[1] + 0.02,
+                        z,
+                        sizing: 0.1,
+                        color: [0.9 * shine, 0.3 * shine, 0.08 * shine],
+                    }
+            )
+        }
+    }
+}
+
+/// Little things held in the hand: glass, binoculars, watering can and the rest.
+function makeWindowProps() {
+    let requisites = {
+        glassCup: (geometry) => {
+            geometry.lathe(
+                [{ y: 0, radius: 0.032 }, { y: 0.1, radius: 0.036 }],
+                7,
+                "whiteness",
+                { color: [1, 0.5, 0.2], lid: true, glowing: 2 }
+            )
+            hoop(geometry, 0.045, 0.05, 0, 0.025, 0.006, "metal", { os: "z", glowing: 2 })
+        },
+        binoculars: (geometry) => {
+            for x in [-0.045, 0.045] {
+                geometry.tube(
+                    [x, 0, 0],
+                    [x, 0, 0.15],
+                    0.036,
+                    "shoes",
+                    { sides: 6, glowing: 2, color: [0.7, 0.7, 0.7] }
+                )
+            }
+            geometry.box(-0.03, -0.015, 0.04, 0.03, 0.015, 0.09, "shoes", { glowing: 2 })
+        },
+        wateringCan: (geometry) => {
+            geometry.lathe(
+                [{ y: 0, radius: 0.07 }, { y: 0.13, radius: 0.055 }],
+                7,
+                "enamel",
+                { color: [0.4, 0.6, 0.95], lid: true, glowing: 2 }
+            )
+            geometry.tube(
+                [0, 0.04, 0.05],
+                [0, 0.15, 0.22],
+                0.012,
+                "enamel",
+                { color: [0.4, 0.6, 0.95], glowing: 2 }
+            )
+        },
+        handset: (geometry) => {
+            geometry.box(-0.02, -0.1, -0.02, 0.02, 0.1, 0.02, "shoes", { glowing: 2, color: [2, 1.9, 1.7] })
+            geometry.box(-0.025, 0.07, 0, 0.025, 0.12, 0.05, "shoes", { glowing: 2, color: [2, 1.9, 1.7] })
+            geometry.box(-0.025, -0.12, 0, 0.025, -0.07, 0.05, "shoes", { glowing: 2, color: [2, 1.9, 1.7] })
+        },
+        candle: (geometry) => {
+            geometry.lathe(
+                [{ y: 0, radius: 0.055 }, { y: 0.015, radius: 0.055 }],
+                8,
+                "enamel",
+                { lid: true, glowing: 1, color: [0.5, 0.35, 0.2] }
+            )
+            geometry.lathe(
+                [{ y: 0, radius: 0.017 }, { y: 0.13, radius: 0.016 }],
+                6,
+                "whiteness",
+                { lid: true, glowing: 1, color: [1, 0.75, 0.4] }
+            )
+        },
+        bauble: (geometry) => geometry.lathe(
+            [
+                { y: -0.05, radius: 0.01 },
+                { y: -0.025, radius: 0.045 },
+                { y: 0.02, radius: 0.045 },
+                { y: 0.05, radius: 0.012 }
+            ],
+            8,
+            "lamp",
+            { glowing: 2, color: [1.3, 0.3, 0.25] }
+        ),
+    }
+    let propMeshes = {}
+    for title in Object.keys(requisites ?? {}) { propMeshes[title] = meshFrom(requisites[title]) }
+    return propMeshes
+}
+
+const FlatWindows = {
+    vignettes: [],
+    untilNextSkit: 5,
+    recentWindows: [],
+    kits: null,
+    untilLightChange: 2,
+    overlays: [],
+    /// Who can do a given thing at the window.
+    whoDoesWhat: {
+        tea: ["winMan", "winGranny", "winMother", "winPapil"],
+        cigarette: ["winPodk", "winStudent", "winMan"],
+        waves: ["winChild"],
+        binoculars: ["winMan", "winGranny"],
+        flowers: ["winGranny", "winMother"],
+        phone: ["winPapil", "winStudent", "winMother"],
+        breathesOn: ["winChild", "winStudent"],
+        looks: ["winPodk", "winPapil", "winGranny", "winMan", "winMother", "winStudent"],
+        gap: ["winGranny", "winPapil", "winMan", "winChild"],
+        curtainRail: ["winMan", "winPodk"],
+        dresses: ["winMother", "winStudent"],
+    },
+    /// Four sets of solids for skits: two halves of the curtain, darkness after the light goes out and the thing in the hand.
+    function prepare(scene) {
+        if self.kits { return }
+        let windowGlow = () => {
+            let shine = Math.max(0.05, Game.electricity)
+            return [shine, shine, shine]
+        }
+        self.curtainMeshes = sewWindowCurtains()
+        self.propMeshes = makeWindowProps()
+        self.kits = [0, 1, 2, 3].map(() => {
+            let bundle = { occupation: 0 }
+            let addSolid = (whenVisible) => scene.propItem(
+                () => {},
+                {
+                    condition: () => bundle.occupation and bundle.skit and whenVisible(bundle.skit),
+                    glowing: windowGlow,
+                }
+            )
+            bundle.leftCurtain = addSolid(() => true)
+            bundle.rightCurtain = addSolid(() => true)
+            bundle.darkness = scene.propItem(
+                (geometry) => geometry.quad(
+                    [-0.86, -0.06, 0],
+                    [0.86, -0.06, 0],
+                    [0.86, 1.44, 0],
+                    [-0.86, 1.44, 0],
+                    "shoes",
+                    {
+                        color: [0.25, 0.28, 0.4],
+                    }
+                ),
+                {
+                    transparentOnes: 1,
+                    transparency: 0.9,
+                    condition: () => bundle.occupation and bundle.skit and bundle.skit.darkAround > 0.02,
+                }
+            )
+            bundle.keepsake = addSolid((skit) => skit.keepsake and skit.person and skit.visible > 0)
+            bundle.afterglow = {
+                x: 0,
+                y: 0,
+                z: 0,
+                sizing: 0.5,
+                w: 1,
+                color: [0, 0, 0],
+                condition: () => (
+                    bundle.occupation and bundle.skit and bundle.skit.isGlowing and bundle.skit.visible > 0
+                ),
+            }
+            scene.halos.push(bundle.afterglow)
+            return bundle
+        })
+    },
+    /// A character only for windows: doesn't look around by itself, and gets its light from the flat, not from the yard.
+    function newPerson(scene, characterId) {
+        let person = new Person(characterId, 0, -50, 0, 0, { look: false })
+        person.small = 1
+        person.visible = 0
+        person.condition = () => person.visible > 0
+        person.options.ownLamp = () => person.light
+        person.light = [1, 0.8, 0.55]
+        person.targetHeadTurn = (person.targetHeadTilt = 0)
+        person.update = (dt) => {
+            person.time += dt
+            person.talk = Math.max(0, person.talk - dt)
+            person.headTurn += (person.targetHeadTurn - person.headTurn) * Math.min(1, dt * 5)
+            person.headTilt += (person.targetHeadTilt - person.headTilt) * Math.min(1, dt * 5)
+        }
+        scene.characters.push(person)
+        return person
+    },
+    /// The first of the given characters who isn't standing in another window right now.
+    function freePerson(scene, characters) {
+        self.persons = self.persons or {}
+        for characterId in characters.slice().sort(() => Math.random() - 0.5) {
+            let person =
+                self.persons[characterId] or (self.persons[characterId] = self.newPerson(scene, characterId))
+            if not person.visible { return person }
+        }
+        return null
+    },
+    /// Picks a window for a skit: close, facing the player and preferably where they are looking.
+    function pickWindow(scene, options = {}) {
+        let player = Game.player
+        let timeNow = State.time or Game.time
+        let bestOne = null
+        let bestScore = -9
+        for windowPane in scene.builder.windows or [] {
+            if self.vignettes.some((skit) => skit.windowPane == windowPane) or
+                (
+                    not options.always and
+                        self.recentWindows.some(
+                            (entry) => entry[0] == windowPane and timeNow - entry[1] < 150
+                        )
+                ) {
+                continue
+            }
+            let dx = player.x - windowPane.x
+            let dz = player.z - windowPane.z
+            let dy = windowPane.y - player.y
+            let horizontalDistance = distance(dx, dz)
+            let straightDistance = distance(horizontalDistance, dy)
+            if straightDistance < (options.min or 6.5) or straightDistance > (options.max or 25) { continue }
+            let howFrontal =
+                (dx * Math.sin(windowPane.rotation) + dz * Math.cos(windowPane.rotation)) /
+                (horizontalDistance or 1)
+            if howFrontal < 0.3 or Math.atan2(dy, horizontalDistance) > 0.85 { continue }
+            let viewingAngle = angleTo(windowPane.x, windowPane.z)
+            if viewingAngle > (options.angle or 1.15) { continue }
+            let score =
+                Math.random() * 0.7 -
+                straightDistance * 0.035 +
+                howFrontal * 0.4 -
+                Math.abs(viewingAngle - 0.35) * 0.5
+            if score > bestScore {
+                bestScore = score
+                bestOne = windowPane
+            }
+        }
+        return bestOne
+    },
+    /// Sets the curtains and the person in the window and draws how the skit will end.
+    function startSkit(scene, windowPane, kind, options = {}) {
+        self.prepare(scene)
+        let bundle = self.kits.find((candidate) => not candidate.occupation)
+        if not bundle or not windowPane { return null }
+        let person =
+            kind == "nobody" ? null : self.freePerson(scene, self.whoDoesWhat[kind] or self.whoDoesWhat.looks)
+        if not person and kind != "nobody" { return null }
+        let skit = {
+            windowPane: windowPane,
+            type: kind,
+            person: person,
+            bundle: bundle,
+            phase: "entersNow",
+            phaseTime: 0,
+            leftDrawn: 0,
+            rightDrawn: 0,
+            visible: 0,
+            darkAround: 0,
+            sideways: 0,
+            inward: -0.42,
+            whichSide: Math.random() < 0.5 ? -1 : 1,
+            count: Sound.randomly(8, 19),
+            timeWatched: 0,
+            whereLooking: 0,
+            untilGazeShift: 0,
+            scene: scene,
+            ending:
+                Math.random() < 0.13
+                    ? "odchodzi"
+                    : Math.random() < 0.16
+                        ? "gasi"
+                        : Math.random() < 0.4
+                            ? "fast"
+                            : "occludes",
+            ..options,
+        }
+        if kind == "gap" {
+            skit.leftDrawn = (skit.rightDrawn = 1)
+            skit.phase = "gap"
+            skit.ending = "fast"
+        }
+        if kind == "nobody" {
+            skit.phase = "nobody"
+            skit.count = Sound.randomly(3, 7)
+        }
+        bundle.occupation = 1
+        bundle.skit = skit
+        let sine = Math.sin(windowPane.rotation)
+        let cosine = Math.cos(windowPane.rotation)
+        skit.toWorld = (x, z) => [windowPane.x + x * cosine + z * sine, windowPane.z - x * sine + z * cosine]
+        for [halfCurtain, x] in [[bundle.leftCurtain, -0.93], [bundle.rightCurtain, 0.93]] {
+            let [worldX, worldZ] = skit.toWorld(x, -0.1)
+            Object.assign(halfCurtain, {
+                geometry: self.curtainMeshes[windowPane.curtainNo],
+                x: worldX,
+                y: windowPane.y,
+                z: worldZ,
+                ry: windowPane.rotation,
+                rememberedLight: null,
+            })
+        }
+        {
+            let [worldX, worldZ] = skit.toWorld(0, -0.07)
+            Object.assign(bundle.darkness, { x: worldX, y: windowPane.y, z: worldZ, ry: windowPane.rotation })
+        }
+        skit.keepsake =
+            options.candle
+                ? "candle"
+                : {
+                    tea: "glassCup",
+                    binoculars: "binoculars",
+                    flowers: "wateringCan",
+                    phone: "handset",
+                    dresses: "bauble",
+                }[kind]
+        skit.isGlowing = options.candle or kind == "cigarette"
+        if skit.keepsake { bundle.keepsake.geometry = self.propMeshes[skit.keepsake].geometry }
+        if person {
+            person.visible = 1
+            person.y = windowPane.y - 0.8
+            person.yaw = (person.home = windowPane.rotation)
+            person.pose = "standing"
+            person.armPair = (person.tiltIt = none)
+            skit.sideways = skit.phase == "gap" ? 0 : skit.whichSide * 1.25
+            skit.inward = -0.8
+        }
+        self.vignettes.push(skit)
+        self.recentWindows.push([windowPane, State.time or Game.time])
+        if self.recentWindows.length > 24 { self.recentWindows.shift() }
+        return skit
+    },
+    /// Hides the person and hands the set of solids to the next skit.
+    function endScene(skit) {
+        skit.bundle.occupation = 0
+        skit.bundle.skit = null
+        if skit.person {
+            skit.person.visible = 0
+            skit.person.y = -50
+            skit.person.armPair = (skit.person.tiltIt = none)
+        }
+        self.vignettes = self.vignettes.filter((otherOne) => otherOne != skit)
+    },
+    function endAll() {
+        for skit in self.vignettes.slice() { self.endScene(skit) }
+    },
+    function playWindowSound(skit, soundKind) {
+        self.paneWithSound = skit
+        SoundSources.hit("windowPane", soundKind)
+    },
+    function peekThroughGap(skit, person, phaseTime, goTo) {
+        let progress = segment(phaseTime, 0.2, 1.1)
+        skit.rightDrawn = 1 - smoothly(0, 0.34, progress)
+        skit.sideways = 0.24
+        skit.inward = -0.36
+        person.armPair = [[-0.1, -0.2], [-1.7, -0.9, 0.5]]
+        if phaseTime > skit.count * 0.6 or (skit.timeWatched > 0.9 and phaseTime > 1.2) {
+            if skit.timeWatched > 0.9 { self.rememberFirstLook() }
+            goTo("fast")
+        }
+    },
+    function turnOffWindowLight(skit, dt, person, phaseTime) {
+        if phaseTime < 0.4 and person {
+            person.armPair = [[-0.2, -0.3], [-1.6, -0.4, 0.8]]
+        }
+        if phaseTime > 0.45 and not skit.hasClicked {
+            skit.hasClicked = 1
+            self.playWindowSound(skit, "click")
+        }
+        skit.darkAround = phaseTime > 0.45 ? 1 : 0
+        if phaseTime > 0.6 and person {
+            person.armPair = none
+            skit.whereLooking = 1
+        }
+        if phaseTime > 5.5 and person {
+            skit.inward -= dt * 0.5
+            if skit.inward < -1.2 { person.visible = 0 }
+        }
+    },
+    function closeCurtainFast(skit, dt, person, phaseTime, goTo) {
+        skit.inward += (-0.82 - skit.inward) * Math.min(1, dt * 9)
+        if not skit.isYanked {
+            skit.isYanked = 1
+            skit.drawnBefore = [skit.leftDrawn, skit.rightDrawn]
+            self.playWindowSound(skit, "yank")
+        }
+        let progress = smoothly(0, 1, segment(phaseTime, 0.05, 0.42))
+        skit.leftDrawn = lerp(skit.drawnBefore[0], 1, progress)
+        skit.rightDrawn = lerp(skit.drawnBefore[1], 1, progress)
+        if person {
+            person.armPair = [[-1.9, -0.4, 0.5 - progress], [-1.9, -0.4, -0.5 + progress]]
+        }
+        if phaseTime > 0.7 {
+            if person { person.visible = 0 }
+            skit.rightDrawn = 1 - Math.sin(Math.min(1, (phaseTime - 0.7) * 2) * PI) * 0.05
+            if phaseTime > 1.2 {
+                goTo("zaslon")
+                skit.count = Sound.randomly(24, 70)
+            }
+        }
+    },
+    /// Draws the curtain in two goes on each side, because the curtain clip gets stuck.
+    function closeCurtainSlowly(skit, dt, person, phaseTime, goTo) {
+        skit.whereLooking = 0
+        skit.inward += (-0.7 - skit.inward) * Math.min(1, dt * 5)
+        let jerks = [
+            [0.15, 0.5, 0, 0.5],
+            [0.75, 1.05, 0.5, 0.97],
+            [1.35, 1.75, 0, 0.62],
+            [2.05, 2.35, 0.62, 1]
+        ]
+        let curtainPosition = (i) => {
+            let [startPoint, end, whereFrom, whereTo] = jerks[i]
+            return (
+                phaseTime < startPoint
+                    ? null
+                    : smoothly(whereFrom, whereTo, segment(phaseTime, startPoint, end))
+            )
+        }
+        let leftHand = curtainPosition(1) != null ? curtainPosition(1) : curtainPosition(0)
+        let rightSide = curtainPosition(3) != null ? curtainPosition(3) : curtainPosition(2)
+        if leftHand != null { skit.leftDrawn = leftHand }
+        if rightSide != null { skit.rightDrawn = rightSide }
+        for i in 0..4 {
+            // each yank is heard once: audibleOne is the bits of those already played
+            if phaseTime >= jerks[i][0] and not (skit.audibleOne & (1 << i)) {
+                skit.audibleOne |= 1 << i
+                self.playWindowSound(skit, "occluder")
+            }
+        }
+        if person {
+            let pullsLeft = phaseTime < 1.2
+            skit.sideways +=
+                ((pullsLeft ? -0.55 + skit.leftDrawn * 0.5 : 0.55 - skit.rightDrawn * 0.5) - skit.sideways) *
+                Math.min(1, dt * 6)
+            let armRaise = -2.1 + Math.sin(phaseTime * 5) * 0.1
+            person.armPair =
+                pullsLeft
+                    ? [[armRaise, -0.35, -0.5 + skit.leftDrawn * 0.8], [-0.2, -0.4]]
+                    : [[-0.2, -0.4], [armRaise, -0.35, 0.5 - skit.rightDrawn * 0.8]]
+        }
+        if phaseTime > 2.6 {
+            if person { person.visible = 0 }
+            goTo("zaslon")
+            skit.count = Sound.randomly(24, 70)
+        }
+    },
+    /// What the person in the window does until they feel eyes on them or their time runs out.
+    function lookThroughWindow(skit, dt, person, windowPane, phaseTime, goTo) {
+        let swaying = Math.sin(phaseTime * 2.1)
+        let activity = skit.type
+        if skit.candle {
+            person.armPair = [[-0.05, -0.15], [-1.05, -0.75]]
+        } else if activity == "tea" {
+            let liftUp = Math.max(0, Math.sin(phaseTime * 0.9))
+            person.armPair = [[-0.1, -0.2], [-0.55 - liftUp * 0.75, -1.35 - liftUp * 0.35]]
+            skit.armRaise = liftUp
+        } else if activity == "cigarette" {
+            let liftUp = Math.max(0, Math.sin(phaseTime * 0.8))
+            person.armPair = [[-0.2, -0.5], [-0.5 - liftUp * 0.85, -1.2 - liftUp * 0.5]]
+            skit.armRaise = liftUp
+        } else if activity == "waves" {
+            let isWavingNow = phaseTime > 1.2 and phaseTime % 5 < 3
+            person.armPair = [
+                [-0.1, -0.2],
+                isWavingNow ? [-2.7, -0.3, 0.25 + Math.sin(phaseTime * 9) * 0.35] : [-0.7, -1.2]
+            ]
+        } else if activity == "binoculars" {
+            person.armPair = [[-1.35, -1.35], [-1.35, -1.35]]
+            person.targetHeadTurn = clamp(person.targetHeadTurn, -0.6, 0.6)
+        } else if activity == "flowers" {
+            person.armPair = [[-0.1, -0.2], [-1.2 + swaying * 0.08, -0.5]]
+        } else if activity == "phone" {
+            person.armPair = [
+                [-0.4 - Math.abs(swaying) * 0.4, -0.8, -0.3 * Math.max(0, swaying)],
+                [-1.2, -2.1]
+            ]
+            if phaseTime % 4 < 2.6 { person.talk = 0.02 }
+        } else if activity == "breathesOn" {
+            person.armPair =
+                phaseTime % 5 > 1.8 and phaseTime % 5 < 4
+                    ? [
+                        [-0.1, -0.2],
+                        [-1.75, -0.6, Math.sin(phaseTime * 7) * 0.3]
+                    ]
+                    : [[-0.1, -0.2], [-0.1, -0.2]]
+        } else if activity == "curtainRail" {
+            person.armPair = [[-2.5, -0.5 + swaying * 0.2], [-2.5, -0.5 - swaying * 0.2]]
+        } else if activity == "dresses" {
+            person.armPair = [[-0.3, -0.6], [-1.5 + swaying * 0.5, -0.6]]
+        } else {
+            person.armPair = phaseTime % 9 < 5 ? [[-0.7, -1.0, 0.2], [-0.7, -1.0, -0.2]] : none
+        }
+        skit.sideways += (Math.sin(phaseTime * 0.35 + windowPane.x) * 0.14 - skit.sideways) * dt * 0.8
+        let noticed = skit.timeWatched > (activity == "waves" ? 4 : 1.1) and phaseTime > 1.4
+        if noticed or phaseTime > skit.count {
+            if activity == "spirit" {
+                goTo("odchodzi")
+            } else if noticed {
+                self.rememberFirstLook()
+                goTo("zauwazyl")
+            } else {
+                goTo(skit.ending)
+            }
+        }
+    },
+    /// One frame of the skit. Phases: comes in, looks, has noticed, the way of disappearing, covered, uncovers.
+    function runScene(skit, dt) {
+        let player = Game.player
+        let person = skit.person
+        let windowPane = skit.windowPane
+        skit.phaseTime += dt
+        let viewingAngle = steerPersonGaze(skit, dt, player, person, windowPane)
+        let phase = skit.phase
+        let phaseTime = skit.phaseTime
+        let goTo = (newPhase) => {
+            skit.phase = newPhase
+            skit.phaseTime = 0
+        }
+        if phase == "entersNow" {
+            approachWindow(skit, person, windowPane, phaseTime, goTo)
+        } else if phase == "gap" {
+            self.peekThroughGap(skit, person, phaseTime, goTo)
+        } else if phase == "looks" {
+            self.lookThroughWindow(skit, dt, person, windowPane, phaseTime, goTo)
+        } else if phase == "zauwazyl" {
+            noticePlayer(skit, person, phaseTime, goTo)
+        } else if phase == "occludes" {
+            self.closeCurtainSlowly(skit, dt, person, phaseTime, goTo)
+        } else if phase == "fast" {
+            self.closeCurtainFast(skit, dt, person, phaseTime, goTo)
+        } else if phase == "gasi" {
+            self.turnOffWindowLight(skit, dt, person, phaseTime)
+            if phaseTime > skit.count + 16 {
+                skit.darkAround = 0
+                self.endScene(skit)
+                return
+            }
+        } else if phase == "odchodzi" {
+            let progress = segment(phaseTime, 0, 1.4)
+            skit.sideways = smoothly(skit.sideways, -skit.whichSide * 1.3, progress * 0.2)
+            skit.inward = lerp(-0.44, -0.9, progress)
+            person.pose = "isWalking"
+            person.armPair = none
+            person.yaw = windowPane.rotation + skit.whichSide * progress * 1.4
+            if phaseTime > 1.7 {
+                self.endScene(skit)
+                return
+            }
+        } else if phase == "nobody" {
+            if (phaseTime > skit.count and viewingAngle < 0.8) or phaseTime > 20 {
+                let progress = segment(phaseTime, skit.count, skit.count + 4.2)
+                if phaseTime > 20 and not progress {
+                    self.endScene(skit)
+                    return
+                }
+                skit.leftDrawn = smoothly(0, 1, progress)
+                skit.rightDrawn = smoothly(0, 1, segment(progress, 0.25, 1))
+                if progress >= 1 {
+                    goTo("zaslon")
+                    skit.count = 60
+                }
+            }
+        } else if phase == "zaslon" {
+            if phaseTime > skit.count { goTo("odslania") }
+        } else if phase == "odslania" {
+            let progress = segment(phaseTime, 0, 0.9)
+            if phaseTime < 0.1 and not skit.isBeingUncovered {
+                skit.isBeingUncovered = 1
+                self.playWindowSound(skit, "occluder")
+            }
+            skit.leftDrawn = 1 - progress
+            skit.rightDrawn = 1 - smoothly(0, 1, progress)
+            if progress >= 1 {
+                self.endScene(skit)
+                return
+            }
+        }
+        setWindowSolids(skit, person, windowPane, phaseTime)
+    },
+    /// Only the first time: the player learns that they can be seen.
+    function rememberFirstLook() {
+        if not State.flags.netCurtainTwitched {
+            State.flags.netCurtainTwitched = 1
+            subtitle(Texts.flatWindows.firstLook.netCurtainTwitched, 5)
+        }
+    },
+    /// Every frame: runs the skits and every so often starts a new one. Without power the windows are more frequent and with candles.
+    function step(dt) {
+        let scene = Game.scene
+        if not scene or scene.id != "yard" {
+            if self.vignettes.length { self.endAll() }
+            return
+        }
+        if not scene.builder.windows { return }
+        for skit in self.vignettes.slice() { self.runScene(skit, dt) }
+        self.changeLights(scene, dt)
+        if Game.lock { return }
+        self.untilNextSkit -= dt
+        if self.untilNextSkit > 0 { return }
+        let noPower = State.stage == 4
+        if self.vignettes.filter((skit) => skit.phase != "zaslon").length >= (noPower ? 4 : 2) {
+            self.untilNextSkit = 3
+            return
+        }
+        let windowPane = self.pickWindow(scene, noPower ? { max: 34, angle: 1.5 } : {})
+        if not windowPane {
+            self.untilNextSkit = 1.5
+            return
+        }
+        let skit =
+            noPower
+                ? self.startSkit(scene, windowPane, "looks", {
+                    candle: 1,
+                    count: Sound.randomly(25, 60),
+                    ending: "odchodzi",
+                })
+                : self.startSkit(scene, windowPane, drawFromBag("windows", Object.keys(self.whoDoesWhat)))
+        self.untilNextSkit = not skit ? 4 : noPower ? Sound.randomly(1.5, 5) : Sound.randomly(16, 38)
+    },
+    /// Overlays of lit windows that change the look of the block's ordinary windows.
+    function prepareWindowOverlays(scene) {
+        let overlayGlow = (overlay) => () => {
+            let shine =
+                overlay.isTelevision
+                    ? Game.electricity *
+                        (
+                            0.62 +
+                                0.3 *
+                                    Math.sin(Game.time * 7.3 + overlay.x) *
+                                    Math.sin(Game.time * 3.1 + overlay.z) +
+                                (Math.sin(Game.time * 1.7 + overlay.x * 3) > 0.8 ? 0.25 : 0)
+                        )
+                    : Game.electricity
+            return [shine, shine, shine * (overlay.isTelevision ? 1.1 : 1)]
+        }
+        self.overlayMeshes = ["paneC", "oknoS1", "oknoS2", "oknoS3", "oknoTV"].map(
+            (textureName) => meshFrom(
+                (geometry) => geometry.quad(
+                    [-0.5, -0.5, 0],
+                    [0.5, -0.5, 0],
+                    [0.5, 0.5, 0],
+                    [-0.5, 0.5, 0],
+                    textureName,
+                    {
+                        pieceSide: 9,
+                        glowing: textureName == "paneC" ? 0 : 2,
+                        color: [0.95, 0.95, 0.95],
+                    }
+                )
+            ).geometry
+        )
+        for i in 0..22 {
+            let overlay = scene.propItem(() => {}, { visible: 0 })
+            overlay.condition = () => overlay.visible
+            overlay.glowing = overlayGlow(overlay)
+            self.overlays.push(overlay)
+        }
+    },
+    /// Ordinary windows in the background: every few seconds one goes dark, lights up or a television flickers in it.
+    function changeLights(scene, dt) {
+        self.untilLightChange -= dt
+        if not self.overlayMeshes {
+            self.prepareWindowOverlays(scene)
+        }
+        if self.untilLightChange > 0 or State.stage == 4 { return }
+        self.untilLightChange = Sound.randomly(1.6, 6)
+        let player = Game.player
+        let windows = scene.builder.widePanes or []
+        for i in 0..14 {
+            let windowPane = windows[(Math.random() * windows.length) | 0]
+            let distanceFromWindow = distance(
+                windowPane.position[0] - player.x,
+                windowPane.position[2] - player.z
+            )
+            if distanceFromWindow < 9 or distanceFromWindow > 75 { continue }
+            let overlay = self.overlays.find(
+                (otherOne) => otherOne.windowPane == windowPane and otherOne.visible
+            )
+            if overlay {
+                overlay.visible = 0
+                overlay.windowPane = null
+                windowPane.isShining = not windowPane.isShining
+                return
+            }
+            overlay = self.overlays.find((otherOne) => not otherOne.visible)
+            if not overlay {
+                overlay = self.overlays[(Math.random() * self.overlays.length) | 0]
+                if angleTo(overlay.x, overlay.z) < 1 { return }
+                overlay.windowPane.isShining = not overlay.windowPane.isShining
+            }
+            let windowKind = windowPane.isShining ? 0 : 1 + ((Math.random() * 4) | 0)
+            Object.assign(overlay, {
+                windowPane: windowPane,
+                visible: 1,
+                geometry: self.overlayMeshes[windowKind],
+                isTelevision: windowKind == 4,
+                x: windowPane.position[0],
+                y: windowPane.position[1],
+                z: windowPane.position[2],
+                ry: windowPane.rotation,
+                sx: windowPane.width,
+                hissSy: windowPane.height,
+                rememberedLight: null,
+            })
+            windowPane.isShining = not windowPane.isShining
+            return
+        }
+    },
+}
+
+// Rustle of a curtain and click of a switch, heard from the window of the last skit.
+SOURCES.yard.push({
+    key: "windowPane",
+    livePosition: (player) => {
+        let skit = FlatWindows.paneWithSound
+        return (
+            skit ? [skit.windowPane.x, skit.windowPane.y + 0.5, skit.windowPane.z] : [player.x, 40, player.z]
+        )
+    },
+    range: 34,
+    freshScale: 1,
+    volume: 0.9,
+    masonry: 2600,
+    reverbStrength: 0.6,
+    function whenHit(moment, source, sounds, soundKind) {
+        if soundKind == "click" {
+            return SoundPlayer.playSound("click", { moment: moment, exit: source.exit, volume: 0.7 })
+        }
+        let hardYank = soundKind == "yank"
+        SoundPlayer.playSound("ubranie", {
+            moment: moment,
+            exit: source.exit,
+            volume: hardYank ? 1 : 0.7,
+            tempo: hardYank ? Sound.randomly(1.1, 1.25) : Sound.randomly(0.85, 1),
+        })
+        // at the end of the yank the curtain clips jingle
+        if hardYank {
+            SoundPlayer.playSound("sztucce", {
+                moment: moment + 0.3,
+                exit: source.exit,
+                volume: 0.2,
+                tempo: 1.4,
+                length: 0.25,
+            })
+        }
+    },
+})

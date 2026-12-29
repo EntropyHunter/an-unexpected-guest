@@ -1,0 +1,341 @@
+// Zatorze from outside: the culvert under the tracks from the yard side and everything heard in Zatorze, in the tunnel and in the summerhouse.
+
+// ---------- the culvert from the estate side ----------
+appendToScene("yard", (scene, geometry) => {
+    scene.halo(-5.8, 2.92, 133.5, 1.4, [0.45, 0.3, 0.14], () => 1)
+    scene.spot("underpass", () => Actions.toTunnel(), { range: 2.6, nearPlayer: 1 })
+    scene.spawnPoints.tunnel = [-4, 0, 132.8, 0]
+})
+addHandwritingTexture("gr_tunS", 128, (canvasSurface) => {
+    rectangle(canvasSurface, "#e8e4d6")
+    handwrite(
+        canvasSurface,
+        Texts.beyondTracks.inscriptions.beyondTracks,
+        64,
+        44,
+        30,
+        "#23365a",
+        "brush",
+        {
+            maxWidth: 112,
+            sloppiness: 0.5,
+        }
+    )
+    penStroke(canvasSurface, [[24, 92], [100, 92]], "brush", "#23365a", 7, 30)
+    penStroke(canvasSurface, [[84, 76], [102, 92], [84, 108]], "brush", "#23365a", 7, 30)
+    drips(canvasSurface, 5, "#7a4a30", 0.5, 0, 50)
+    grain(canvasSurface, 12, 2)
+})
+
+// ---------- what is heard here ----------
+Object.assign(SoundSources.PAUSE, { beyondTracks: [6, 14], tunnel: [4, 9], gazebo: [5, 11] })
+Object.assign(SOURCES, {
+    beyondTracks: [
+        {
+            key: "sledsSelf",
+            livePosition: (position) => [position.x, position.y - 0.7, position.z],
+            range: 6,
+            volume: 1,
+            reverbStrength: 0.3,
+            constant: 1,
+            condition: () => not not SledRun.lasts,
+            loops: [["sled", () => SledRun.runnerVolume or 0]],
+
+            function what(time, knot) {
+                if knot.playingLoops { knot.playingLoops[0].tempo(SledRun.runnerTempo or 1) }
+                return 0.12
+            },
+        },
+        {
+            position: [-6.4, 0.8, 17.4],
+            range: 10,
+            volume: 0.9,
+            loops: [
+                [
+                    "fire",
+                    0.7 // The brazier.
+                ]
+            ],
+        },
+        {
+            position: [40, 7, 40],
+            range: 46,
+            volume: 0.55,
+            reverbStrength: 1.4,
+            onlyFromAfar: 1,
+            what: [16, 38],
+            noises: [
+                ["sheetMetal", 0.5, { timesCount: [1, 2], from: [0.3, 0.8], tempo: [0.6, 0.8] }],
+                ["skrzyp_metal", 0.6, { tempo: [0.55, 0.75] }],
+                ["stuk_metal", 0.4, { tempo: [0.55, 0.7] }],
+                ["metal_smyk", 0.25]
+            ],
+        },
+        // The ice on the pond.
+        {
+            key: "ice",
+            position: [-37, 0, 48],
+            range: 34,
+            volume: 0.95,
+            reverbStrength: 1.5,
+            freshScale: 1,
+            function what(time, knot) {
+                let whichSound = Sound.rng("iceG", 3)
+                if whichSound == 0 {
+                    SoundPlayer.playSound("icicle", {
+                        moment: time,
+                        exit: knot.exit,
+                        volume: 0.7,
+                        tempo: Sound.randomly(0.4, 0.55),
+                    })
+                    SoundPlayer.playSound("stuk_tepy", {
+                        moment: time + 0.12,
+                        exit: knot.exit,
+                        volume: 0.6,
+                        tempo: 0.45,
+                    })
+                } else if whichSound == 1 {
+                    SoundPlayer.playSound("skrzyp_drewno", {
+                        moment: time,
+                        exit: knot.exit,
+                        volume: 0.8,
+                        tempo: Sound.randomly(0.4, 0.55),
+                    })
+                } else {
+                    SoundPlayer.playSound("sub", { moment: time, exit: knot.exit, volume: 0.4 })
+                }
+                return Sound.randomly(9, 24)
+            },
+            function whenHit(time, knot) {
+                for i in 0..3 {
+                    SoundPlayer.playSound("stuk_tepy", {
+                        moment: time + i * 0.52,
+                        exit: knot.exit,
+                        volume: 1,
+                        tempo: 0.6,
+                        variant: 2,
+                    })
+                }
+            },
+        },
+        {
+            position: [45, 11, 66],
+            range: 26,
+            volume: 0.8,
+            mainsPowered: 1,
+            loops: [
+                [
+                    "druty",
+                    0.45 // The pylon with wires.
+                ]
+            ],
+        },
+        {
+            key: "gorkaD",
+            livePosition: () => [4, 5, 44],
+            range: 60,
+            volume: 0.55,
+            reverbStrength: 1.2,
+            onlyFromAfar: 1,
+            condition: () => State.stage < 2,
+            what: [7, 18],
+            noises: [["dzieci_krzyk", 0.6], ["dzieci_smiech", 0.6], ["dzieci_smiech", 0.5]],
+        },
+        {
+            position: [-14, 5, 104],
+            range: 40,
+            volume: 0.7,
+            onlyFromAfar: 1,
+            condition: () => State.stage < 4,
+            what: [20, 45],
+            noises: [["crow", 0.7, { timesCount: [2, 3], from: [0.6, 1.1] }]],
+        },
+        // A distant farm.
+        {
+            position: [-42, 1.6, 88],
+            range: 24,
+            volume: 1,
+            what: [16, 34],
+            noises: [
+                ["krowa_oddech", 0.7, { timesCount: [2, 3], from: [1.8, 2.4] }],
+                ["krowa_muu", 0.7],
+                ["dog_d", 0.8],
+                ["pies_wycie", 0.35],
+                ["hen", 0.5, { timesCount: [1, 3], from: [0.7, 1.4] }]
+            ],
+        },
+        // Someone is playing a waltz.
+        {
+            position: [17, 1.2, 117],
+            range: 11,
+            volume: 0.6,
+            masonry: 900,
+            freshScale: 1,
+            function what(time, knot, instruments) {
+                return (
+                    instruments.playMelody(
+                        time,
+                        knot.exit,
+                        instruments.WALTZ.slice(0, 5 + Sound.randomly(0, 8)),
+                        0.5,
+                        62,
+                        0.35,
+                        "fort",
+                        [0]
+                    ) +
+                    Sound.randomly(20, 45)
+                )
+            },
+        },
+        // The tracks behind your back.
+        {
+            livePosition: (position) => [clamp(position.x, -50, 50), 3, -5],
+            range: 30,
+            volume: 0.5,
+            reverbStrength: 1,
+            onlyFromAfar: 1,
+            what: [18, 40],
+            noises: [
+                ["stuk_metal", 0.35, { timesCount: [2, 2], from: [0.28, 0.34], tempo: [0.55, 0.65] }],
+                ["metal_smyk", 0.22],
+                ["pociag_gwizd", 0.2]
+            ],
+        }
+    ],
+    tunnel: [
+        {
+            position: [0, 1.2, 0.3],
+            range: 12,
+            volume: 0.8,
+            reverbStrength: 1.4,
+            loops: [["wind_gap", 0.35, { lowPass: 1800 }]],
+        },
+        {
+            key: "kapT",
+            position: [-0.2, 0.1, 6.3],
+            range: 9,
+            volume: 1,
+            reverbStrength: 2,
+            freshScale: 1,
+            constant: 1,
+            function what(time, knot) {
+                SoundPlayer.playSound("droplet", {
+                    moment: time,
+                    exit: knot.exit,
+                    volume: 0.75,
+                    variant: (Math.random() * 3) | 0,
+                    tempo: Sound.randomly(0.85, 1.1),
+                })
+                if Sound.rng("kapT", 4) == 3 {
+                    SoundPlayer.playSound("droplet", {
+                        moment: time + 0.24,
+                        exit: knot.exit,
+                        volume: 0.35,
+                        variant: 1,
+                        tempo: 1.2,
+                    })
+                }
+                return Sound.randomly(1.4, 4.6)
+            },
+        },
+        // A train overhead.
+        {
+            key: "nadG",
+            position: [0, 2.2, 8.5],
+            range: 20,
+            volume: 1.2,
+            reverbStrength: 1.6,
+            freshScale: 1,
+            function whenHit(time, knot) {
+                SoundPlayer.playSound("train", { moment: time, exit: knot.exit, volume: 1, variant: 0 })
+                SoundPlayer.playSound("sub", { moment: time + 3.4, exit: knot.exit, volume: 0.5 })
+                for i in 0..15 {
+                    for secondWheel in [0, 0.13] {
+                        SoundPlayer.playSound("stuk_tepy", {
+                            moment: time + 0.7 + i * 0.52 + secondWheel,
+                            exit: knot.exit,
+                            volume: 0.55 * Math.sin(((i + 1) / 16) * PI),
+                            tempo: 0.55,
+                        })
+                    }
+                }
+            },
+        }
+    ],
+    gazebo: [
+        {
+            position: [0.55, 0.6, 0.6],
+            range: 5,
+            volume: 0.8,
+            loops: [
+                [
+                    "fire",
+                    0.65 // Fire in the stove.
+                ]
+            ],
+        },
+        {
+            position: [0.55, 1, 0.6],
+            range: 4,
+            volume: 0.7,
+            loops: [
+                [
+                    "pot",
+                    0.18 // The kettle simmers.
+                ]
+            ],
+        },
+        {
+            position: [2, 1.8, -0.2],
+            range: 7,
+            volume: 0.6,
+            loops: [
+                [
+                    "wind_whistle",
+                    0.2,
+                    {
+                        lowPass: 1600, // Wind in a crack by the window.
+                    }
+                ]
+            ],
+        },
+        {
+            key: "key47",
+            position: [2.35, 0.8, 1.3],
+            range: 5,
+            volume: 1,
+            function whenHit(time, knot, instruments, morseCode) {
+                let offset = 0
+                for sign in morseCode {
+                    if sign == " " {
+                        offset += 0.22
+                        continue
+                    }
+                    let length = sign == "-" ? 0.24 : 0.08
+                    Sound.tone(time + offset, length, 690, 0.16, "sine", knot.exit, 690, 0.003)
+                    Sound.noise(time + offset, 0.012, 2400, 3, 0.3, "bandpass", knot.exit)
+                    Sound.noise(time + offset + length, 0.01, 1700, 3, 0.2, "bandpass", knot.exit)
+                    offset += length + 0.09
+                }
+            },
+        },
+        {
+            position: [3.4, 1.6, 1.6],
+            range: 4.5,
+            volume: 0.7,
+            freshScale: 1,
+            constant: 1,
+            function what(time, knot) {
+                knot.isTick = not knot.isTick
+                SoundPlayer.playSound("zegar_tik", {
+                    moment: time,
+                    exit: knot.exit,
+                    volume: 0.5,
+                    variant: knot.isTick ? 0 : 1,
+                })
+                return 0.5
+            },
+        }
+    ],
+})
+Object.assign(SoundSources.power, { beyondTracks: 3.6, tunnel: 3, gazebo: 2.4 })

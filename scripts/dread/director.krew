@@ -1,0 +1,1337 @@
+// The director: decides when it should be scary and when it shouldn't. Knows Tomek inside out: where he stands, what he fears,
+// how much he has already taken. Leads the tension through four phases (calm, rising, peak, breather) and each time picks
+// a different thread from the THREADS list: someone, power, block, door, things, space, mouths, animals, time, voices. It doesn't repeat
+// the last three, and at high tension can weave two together. The “someone” thread has a mind of its own: the director only hints
+// at the vicinity, and it knows only what it hears and sees itself (running from afar, steps up close, a torch straight in the eyes).
+// Whoever stands still and doesn't breathe, isn't there. It can't be seen and never does anything. The director learns habits
+// (State.director): whoever looks back often will hear something in front; whoever holds their breath, someone will wait
+// for them longer.
+// The peak starts with silence: the estate, the music and the rumble go quiet, only Tomek's breath and heart are heard. First comes
+// a strange sound, and fear follows a moment later. Every fifth peak is empty: silence and nothing, so that you can't learn
+// when something will happen.
+// In the file: Director (phases, habits and Someone) and THREADS (what happens in each thread).
+
+/// Moves Someone closer, but out of earshot.
+function catchUpBehind(someone, player) {
+    let direction = player.yaw + PI + Sound.randomly(-0.7, 0.7)
+    someone.x = player.x + Math.sin(direction) * 23.5
+    someone.z = player.z - Math.cos(direction) * 23.5
+    someone.goal = [player.x, player.z]
+}
+
+/// How far is left to the goal and how fast it is going now.
+function stepsToGoal(someone, habits, distanceTo, goal) {
+    let dx = goal[0] - someone.x
+    let dz = goal[1] - someone.z
+    let toGoal = distance(dx, dz)
+    let speed =
+        someone.situation == "odch"
+            ? 2.4
+            : someone.situation == "mija"
+                ? 2
+                : someone.doesKnow
+                    ? Math.max(2.4, Math.min(4.9, Breath.speed * lerp(1.04, 1.12, habits.runs)))
+                    : Math.max(1.5, distanceTo > 9 ? Breath.speed * 1.12 : 0)
+    return { dx, dz, toGoal, speed }
+}
+
+/// Someone approaches up the stairs and stops half a floor from Tomek.
+function movesAcrossFloors(dt, someone, player, step, levelDifference) {
+    if levelDifference > 1.6 {
+        someone.y += Math.sign(player.y - someone.y) * dt * 0.52
+        someone.distanceSinceStep += dt * 0.52
+        if someone.distanceSinceStep > 0.27 {
+            someone.distanceSinceStep = 0
+            step(0.62)
+        }
+    } else {
+        someone.situation = "standing"
+        someone.haltTime = 0
+        step(0.8, 0.72)
+    }
+}
+
+/// Fields: tension 0..1, phase and phaseTime (how many seconds it has lasted), count (how many seconds it should last), someone (Someone or null),
+/// workerThread and notes (the main thread and its state), electricity (how much power the lamps have, 0..1), quietly (estate volume, 0..1),
+/// tomekTurn (how much he has turned lately, in radians), hasPeople (whether someone is nearby), thought (a sentence for later).
+const Director = {
+    tension: 0,
+    phase: "spokoj",
+    phaseTime: 0,
+    count: 45,
+    someone: null,
+    quiet: 1,
+    electricity: 1,
+    lastScene: null,
+    tomekTurn: 0,
+    yaw: 0,
+    thread: null,
+    secondThread: null,
+    notes: {},
+    secondNotes: {},
+    // Where scaring is allowed and what you walk on there. isCramped – Someone starts closer and is heard from closer,
+    // vertical – a stairwell, so Someone moves by floors.
+    WHERE: {
+        yard: { stepNoise: "step_snow" },
+        north: { stepNoise: "step_snow" },
+        railStation: { stepNoise: "step_snow" },
+        beyondTracks: { stepNoise: "step_snow" },
+        basement: { stepNoise: "step_earth", isCramped: 1 },
+        boilerHouse: { stepNoise: "step_concrete", isCramped: 1 },
+        stairwell: { stepNoise: "step_concrete", vertical: 1 },
+        stairwellK: { stepNoise: "step_concrete", vertical: 1 },
+        stairwellL: { stepNoise: "step_concrete", vertical: 1 },
+        stairwellH: { stepNoise: "step_concrete", vertical: 1 },
+        dryingRoom: { stepNoise: "step_concrete", isCramped: 1 },
+        highRise: { stepNoise: "step_concrete", isCramped: 1 },
+    },
+    /// Tomek's habits, 0..1: og – looks back, bie – runs, dech – holds breath, sw – shines the torch. Besides that
+    /// w – the last three threads, ile – how many times each thread has happened. The short names stay because they are in game saves.
+    habits: () => State.director or (State.director = { cons: 0, runs: 0, breathGasp: 0, sw: 0, n: 0 }),
+    // how much dread this moment of the story can bear
+    function ceiling() {
+        let stage = State.stage
+        let chosenDread = Settings.dread == none ? 2 : +Settings.dread
+        if not chosenDread or stage < 1 or stage >= 6 or stage == 4 { return 0 }
+        let byStage =
+            stage < 1.5 ? 0.6 : stage < 2 ? 0.75 : stage < 3 ? 1 : stage == 3 ? 0.45 : stage == 5 ? 0.55 : 0.3
+        return byStage * (chosenDread == 1 ? 0.55 : 1)
+    },
+    // a living person close and in plain sight; behind a wall or inside the pavilion doesn't count. Counted four times a second
+    function people() {
+        let scene = Game.scene
+        let remembered = self.rememberedPeople or (self.rememberedPeople = {})
+        if remembered.scene == scene and
+            Math.abs(Game.time - remembered.time) < 0.25 { return remembered.areThere }
+        let player = Game.player
+        let y = player.y + 1.2
+        remembered.scene = scene
+        remembered.time = Game.time
+        return (
+            remembered.areThere = scene.characters.some(
+                (person) => (
+                    person is Person and
+                    not person.ghost and
+                    person.visible != 0 and
+                    Math.abs(person.y - player.y) < 2 and
+                    distance(person.x - player.x, person.z - player.z) < 6.5 and
+                    (not person.condition or person.condition()) and
+                    not isOccluded(
+                        player.x,
+                        y,
+                        player.z,
+                        person.x,
+                        person.y + 1.2,
+                        person.z,
+                        scene.builder.occluders
+                    )
+                )
+            )
+        )
+    },
+    function darkAround() {
+        let scene = Game.scene
+        return (
+            scene.isOutdoors
+                ? clamp((Game.night - 0.4) * 2, 0, 1)
+                : scene.lampBrightness != none
+                    ? 1 - scene.lampBrightness * 0.45
+                    : 0.6
+        )
+    },
+    /// Plays a noise in place: volume, options and range in metres.
+    function game(title, x, y, z, volume, options = {}, range = 24) {
+        Incidents.dz(
+            x,
+            y,
+            z,
+            (moment, exit, sources) => sources.playBack(title, moment, exit, volume, options),
+            range
+        )
+    },
+    // adults standing too far away to be talked to; nearest first
+    function audience(scene) {
+        let player = Game.player
+        let chosenOnes = []
+        for person in scene.characters {
+            if not (person is Person) or
+                person.ghost or
+                person.visible == 0 or
+                person.small or
+                not person.look or
+                person.pose != "standing" or
+                (PEOPLE[person.id].stature or 1) < 0.86 or
+                Math.abs(person.y - player.y) > 1.5 {
+                continue
+            }
+            let distanceTo = distance(person.x - player.x, person.z - player.z)
+            if distanceTo > 7.5 and
+                distanceTo < 21 and
+                (not person.condition or person.condition()) and
+                person.talk <= 0 {
+                chosenOnes.push([distanceTo, person])
+            }
+        }
+        return chosenOnes.sort((firstOne, secondOne) => firstOne[0] - secondOne[0]).map((steam) => steam[1])
+    },
+    // illusions from the ordinary pool ask here whether it's a good moment
+    function weight() {
+        return not self.ceiling() ? 0.25 : self.phase == "rises" ? 1.9 : self.phase == "spokoj" ? 0.7 : 0.12
+    },
+    // an incident from a place (e.g. the booth) may squeeze only into silence
+    function freeOnes() {
+        return self.phase != "peak" and self.phase != "breath" and self.ceiling() > 0.3
+    },
+    /// Moves to a new phase for this many seconds.
+    function changePhase(phaseName, seconds) {
+        self.phase = phaseName
+        self.phaseTime = 0
+        self.count = seconds
+    },
+
+    /// Watches Tomek's habits. They grow when he does something and slowly fade by themselves.
+    function learnHabits(dt) {
+        let habits = self.habits()
+        let player = Game.player
+        let headTurn = player.yaw - self.yaw
+        self.yaw = player.yaw
+        headTurn = (((headTurn % FULL_TURN) + FULL_TURN + PI) % FULL_TURN) - PI
+        self.tomekTurn =
+            Math.abs(self.tomekTurn) < 0.02 ? headTurn : self.tomekTurn * Math.exp(-dt * 1.1) + headTurn
+        if Math.abs(self.tomekTurn) > 2.1 and Breath.speed < 1.5 {
+            habits.cons = Math.min(1, habits.cons + 0.09)
+            self.tomekTurn = 0
+        }
+        habits.cons = Math.max(0, habits.cons - dt * 0.0009)
+        let accustom = (habit, happening) => {
+            habits[habit] += ((happening ? 1 : 0) - habits[habit]) * dt * 0.012
+        }
+        if Breath.speed > 0.3 { accustom("runs", Breath.speed > 3.2) }
+        accustom("sw", Game.flash)
+        if Breath.isHeld and not self.heldBreath and not Breath.isAutomatic {
+            habits.breathGasp = Math.min(1, habits.breathGasp + 0.12)
+        }
+        self.heldBreath = Breath.isHeld
+    },
+
+    /// Lets Someone in: on the stairwell two floors away, outdoors behind Tomek's back.
+    function letIn() {
+        let scene = Game.scene
+        let player = Game.player
+        let terrain = self.WHERE[scene.id]
+        let habits = self.habits()
+        if terrain.vertical {
+            let fromAboveOrBelow = Math.random() < 0.5 ? 1 : -1
+            let y = player.y + fromAboveOrBelow * 5.6
+            self.someone = {
+                x: player.x,
+                z: player.z + 1.2,
+                y: y < -1 or y > 11.5 ? player.y - fromAboveOrBelow * 5.6 : y,
+                situation: "isWalking",
+                distanceSinceStep: 0,
+                quietFor: 0,
+                doesKnow: 0,
+                goal: null,
+                untilSigh: 0,
+                watchTime: 0,
+            }
+            return
+        }
+        // usually from behind; for someone who keeps looking back, they come from the side or the front
+        let direction =
+            player.yaw +
+            PI +
+            (
+                Math.random() < habits.cons
+                    ? Sound.randomly(1.2, 2.6) * (Math.random() < 0.5 ? -1 : 1)
+                    : Sound.randomly(-0.7, 0.7)
+            )
+        let distanceTo = terrain.isCramped ? 9 : Sound.randomly(24, 32)
+        self.someone = {
+            x: player.x + Math.sin(direction) * distanceTo,
+            z: player.z - Math.cos(direction) * distanceTo,
+            y: player.y,
+            situation: "isWalking",
+            distanceSinceStep: 0,
+            quietFor: 0,
+            doesKnow: 0,
+            goal: null,
+            untilSigh: 0,
+            watchTime: 0,
+        }
+    },
+    /// Someone leaves: loudly, with steps, or vanishes at once.
+    function callOff(loudly) {
+        let someone = self.someone
+        if not someone or (loudly and someone.situation == "mija") { return }
+        if loudly and someone.situation != "odch" {
+            someone.situation = "odch"
+            let player = Game.player
+            let direction = Math.atan2(someone.x - player.x, someone.z - player.z)
+            someone.goal = [someone.x + Math.sin(direction) * 30, someone.z + Math.cos(direction) * 30]
+            someone.end = 0
+        } else if not loudly { self.someone = null }
+    },
+    /// Whether Someone has heard or seen Tomek: running from afar, steps up close, a torch straight in the eyes.
+    function hears(someone, distanceTo) {
+        let tomekSpeed = Breath.speed
+        let pantingRange = Breath.pantingSeconds > 0 ? 9 : 0
+        if (tomekSpeed > 3.2 and distanceTo < 26) or
+            (tomekSpeed > 0.4 and distanceTo < 8.5) or
+            distanceTo < pantingRange {
+            return 1
+        }
+        if Game.flash and distanceTo < 17 and angleTo(someone.x, someone.z) < 0.4 { return 1 }
+        return 0
+    },
+    /// Has heard or seen Tomek, so knows where to go.
+    function listensForTomek(someone, player, distanceTo) {
+        if self.hears(someone, distanceTo) {
+            someone.goal = [player.x, player.z]
+            someone.doesKnow = 1
+            someone.quietFor = 0
+        }
+    },
+    /// Leaves down the stairs, and six and a half metres further is gone.
+    function comesDownFloors(dt, someone, player, step, levelDifference) {
+        someone.y -= Math.sign(player.y - someone.y or 1) * dt * 0.62
+        someone.distanceSinceStep += dt * 0.62
+        if someone.distanceSinceStep > 0.27 {
+            someone.distanceSinceStep = 0
+            step(0.5)
+        }
+        if levelDifference > 6.5 { self.someone = null }
+    },
+    /// Tomek looks straight at them, so after a second Someone is already elsewhere.
+    function jumpBehind(dt, someone, player, terrain, distanceTo) {
+        someone.watchTime += dt
+        if someone.watchTime > 1.1 {
+            let direction = player.yaw + PI + Sound.randomly(-0.8, 0.8)
+            let further = Math.max(7, distanceTo + 3) * (terrain.isCramped ? 0.8 : 1)
+            someone.x = player.x + Math.sin(direction) * further
+            someone.z = player.z - Math.cos(direction) * further
+            someone.watchTime = 0
+            someone.situation = "isWalking"
+            someone.choc = Sound.randomly(1.5, 4)
+            self.tension = Math.min(1, self.tension + 0.07)
+        }
+    },
+    /// Stands and listens. Without moving or breathing you can wait them out; with time they grow more patient.
+    function standsAndListens(dt, someone, player, terrain, habits) {
+        if someone.situation == "standing" {
+            someone.haltTime += dt
+            someone.untilSigh -= dt
+            if someone.untilSigh <= 0 and not self.notes.isEmpty {
+                // each sigh a bit louder, as if they were leaning closer
+                let volume = [0.35, 0.5, 0.7][Math.min(2, someone.sighCount or 0)]
+                someone.sighCount = (someone.sighCount or 0) + 1
+                someone.untilSigh = Sound.randomly(2.6, 5.2)
+                self.game(
+                    "breath_stranger",
+                    someone.x,
+                    player.y + (terrain.vertical ? someone.y - player.y : 0) + 1.4,
+                    someone.z,
+                    volume,
+                    {},
+                    12
+                )
+            }
+            if Breath.isHeld and Breath.speed < 0.3 {
+                someone.quietFor += dt
+            } else {
+                someone.quietFor = Math.max(0, someone.quietFor - dt * 0.5)
+            }
+            if someone.quietFor > 2.4 + habits.breathGasp * 3.2 {
+                someone.hasLost = 1
+                if terrain.vertical {
+                    someone.situation = "odch"
+                } else {
+                    someone.situation = "mija"
+                    someone.goal = [
+                        player.x + (player.x - someone.x) * 3 + 1.4,
+                        player.z + (player.z - someone.z) * 3 + 1.4
+                    ]
+                }
+            }
+        }
+    },
+    /// Every frame moves Someone. States: idzie (walks), stoi (stands), mija (has lost Tomek and passes by), odch (leaves).
+    function isWalkingAbout(dt) {
+        let someone = self.someone
+        let player = Game.player
+        let scene = Game.scene
+        let terrain = self.WHERE[scene.id]
+        let habits = self.habits()
+        if not someone { return }
+        let distanceTo = distance(
+            someone.x - player.x,
+            someone.z - player.z,
+            terrain.vertical ? (someone.y - player.y) * 2 : 0
+        )
+        someone.distanceTo = distanceTo
+        let step = (volume, tonePitch) => self.game(
+            terrain.stepNoise,
+            someone.x,
+            (terrain.vertical ? someone.y : player.y) + 0.1,
+            someone.z,
+            volume,
+            { tempo: tonePitch or 0.8 + Math.random() * 0.05 },
+            terrain.isCramped ? 16 : terrain.vertical ? 13 : 24
+        )
+        if terrain.vertical {
+            // Half a floor below or above: that's where you stand when waiting for someone.
+            someone.x = player.x
+            someone.z = player.z + 1.2
+            let levelDifference = Math.abs(someone.y - player.y)
+            if someone.situation == "isWalking" {
+                movesAcrossFloors(dt, someone, player, step, levelDifference)
+            } else if someone.situation == "odch" {
+                self.comesDownFloors(dt, someone, player, step, levelDifference)
+                return
+            }
+        } else {
+            // I look straight at them: there's nobody there. The steps go quiet and they're already elsewhere
+            if someone.situation != "odch" and
+                someone.situation != "mija" and
+                distanceTo < 19 and
+                angleTo(someone.x, someone.z) < 0.42 {
+                self.jumpBehind(dt, someone, player, terrain, distanceTo)
+                return
+            }
+            someone.watchTime = Math.max(0, someone.watchTime - dt)
+            self.listensForTomek(someone, player, distanceTo)
+            if someone.choc > 0 {
+                someone.choc -= dt
+                return
+            }
+            // left far ahead: the director moves them closer, always where they can't be heard yet
+            if someone.situation == "isWalking" and not terrain.isCramped and distanceTo > 27 {
+                catchUpBehind(someone, player)
+            }
+            if someone.situation == "standing" and distanceTo > 5.6 {
+                someone.situation = "isWalking"
+                someone.choc = lerp(0.5, 0.15, habits.runs)
+                return
+            }
+            if someone.situation != "standing" {
+                let goal = someone.goal or (someone.goal = [player.x, player.z])
+                let { dx, dz, toGoal, speed } = stepsToGoal(someone, habits, distanceTo, goal)
+                if someone.situation == "isWalking" and distanceTo < 3.4 {
+                    someone.situation = "standing"
+                    someone.haltTime = 0
+                    step(0.85, 0.74)
+                } else if toGoal < 1 {
+                    if someone.situation == "odch" {
+                        self.someone = null
+                        return
+                    }
+                    if someone.situation == "mija" {
+                        self.callOff(1)
+                        return
+                    }
+                    someone.doesKnow = 0
+                    someone.choc = Sound.randomly(1, 2.6)
+                    someone.goal = null
+                    return
+                } else {
+                    someone.x += (dx / toGoal) * speed * dt
+                    someone.z += (dz / toGoal) * speed * dt
+                    someone.distanceSinceStep += speed * dt
+                    if someone.distanceSinceStep > 0.74 {
+                        someone.distanceSinceStep = 0
+                        step(someone.situation == "odch" ? 0.5 : 0.66)
+                    }
+                }
+                if someone.situation == "odch" {
+                    someone.end += dt
+                    if someone.end > 9 { self.someone = null }
+                }
+            }
+        }
+        self.standsAndListens(dt, someone, player, terrain, habits)
+    },
+
+    /// Draws a thread that fits the place. Skips the last three and prefers those that have happened less often.
+    function pickMore(skipped) {
+        let scene = Game.scene
+        let habits = self.habits()
+        let possibleOnes = []
+        habits.w = habits.w or []
+        habits.count = habits.count or {}
+        for title in Object.keys(THREADS ?? {}) {
+            let thread = THREADS[title]
+            if title == skipped or habits.w.includes(title) or not thread.where(scene) { continue }
+            let weight = thread.weight(habits, scene) / (1 + (habits.count[title] or 0) * 0.5)
+            if weight > 0 { possibleOnes.push([title, weight]) }
+        }
+        if not possibleOnes.length and habits.w.length {
+            habits.w.shift()
+            return self.pickMore(skipped)
+        }
+        let rng = Math.random() * possibleOnes.reduce((sum, steam) => sum + steam[1], 0)
+        for [title, weight] in possibleOnes {
+            if (rng -= weight) <= 0 { return title }
+        }
+        return null
+    },
+    /// Starts the thread and the rising phase.
+    function startNow(title) {
+        let habits = self.habits()
+        self.thread = title
+        self.notes = {}
+        self.secondThread = null
+        habits.w = (habits.w or []).concat(title).slice(-3)
+        (habits.count = habits.count or {})[title] = (habits.count[title] or 0) + 1
+        if THREADS[title].start { THREADS[title].start(self.notes) }
+        self.changePhase("rises", Sound.randomly(38, 72))
+    },
+    // cleans up after the threads; loudly = Someone leaves audibly instead of vanishing
+    function abandon(loudly) {
+        for [title, notes] in [
+            [self.thread, self.notes],
+            [self.secondThread, self.secondNotes]
+        ] {
+            if title and THREADS[title].stop { THREADS[title].stop(notes) }
+        }
+        self.thread = (self.secondThread = null)
+        if self.someone { self.callOff(loudly) }
+        self.electricity = 1
+        Graphics.snowTempo = 1
+    },
+    /// First something is heard, and only a moment later Tomek understands what it was, and his heart starts pounding.
+    function scare(fright) {
+        pause(0.8).then(() => {
+            if Game.scene == self.lastScene and not Game.menu { Breath.fear = Math.max(Breath.fear, fright) }
+        })
+    },
+    /// The peak of the “someone” thread: a breath or a whisper right behind.
+    function _near() {
+        let player = Game.player
+        let someone = self.someone
+        let [
+            x,
+            z
+        ] = someone and someone.situation == "standing" ? [someone.x, someone.z] : Dread.pointBehind(1.5)
+        self.scare(1)
+        self.game(Math.random() < 0.4 ? "szept_imie" : "breath_stranger", x, player.y + 1.4, z, 0.8, {}, 11)
+    },
+    /// The torch flickers, and right after it someone breathes behind.
+    function _torch() {
+        Game.blink = 2.2
+        let player = Game.player
+        pause(1.9).then(() => {
+            if Game.scene == self.lastScene and not Game.menu {
+                let [x, z] = Dread.pointBehind(1.8)
+                self.game("breath_stranger", x, player.y + 1.4, z, 0.8, {}, 11)
+                self.scare(1)
+            }
+        })
+    },
+    /// A shadow stands at the corner of the eye. It vanishes when you look at it, turn away or come closer.
+    function _corner() {
+        let player = Game.player
+        let shadow = Game.scene.shadow
+        let whichSide = Math.random() < 0.5 ? 1 : -1
+        let direction = player.yaw + whichSide * 0.5
+        let distanceTo = Sound.randomly(17, 24)
+        let x = player.x + Math.sin(direction) * distanceTo
+        let z = player.z - Math.cos(direction) * distanceTo
+        let floorPanel = Game.scene.floorY(x, z, player.y + 1)
+        if not floorPanel or
+            Game.scene.builder.obstacles.some(
+                (obstacle) => (
+                    x > obstacle.x0 - 0.3 and
+                    x < obstacle.x1 + 0.3 and
+                    z > obstacle.z0 - 0.3 and
+                    z < obstacle.z1 + 0.3 and
+                    obstacle.y1 > 0.5
+                )
+            ) {
+            return self._near()
+        }
+        Object.assign(shadow, {
+            x,
+            y: floorPanel.y,
+            z,
+            yaw: Math.atan2(player.x - x, player.z - z),
+            transparency: 0,
+            visible: 1,
+        })
+        self.scare(0.8)
+        glimpse = {
+            id: "corner",
+            quiet: 1,
+            time: 0,
+            isEnd: (time) => (
+                time > 5 or
+                angleTo(x, z) < 0.24 or
+                angleTo(x, z) > 0.8 or
+                distance(x - player.x, z - player.z) < 13
+            ),
+        }
+    },
+
+    /// Tension grows from what happens and falls on its own; with people around it falls fastest.
+    function computeTension(dt, ceiling, hasPeople, isWorking, thread) {
+        let threat =
+            thread
+                ? thread.threatLevel
+                    ? thread.threatLevel(self.notes)
+                    : 0.2 + 0.6 * clamp(self.phaseTime / self.count, 0, 1)
+                : 0
+        let increment = hasPeople ? -0.12 : isWorking ? -0.03 : -0.05
+        if isWorking and self.phase == "rises" {
+            increment =
+                0.009 +
+                self.darkAround() * 0.008 +
+                threat * 0.03 +
+                Breath.fear * 0.012 +
+                (Breath.exhausted ? 0.02 : 0)
+        }
+        if isWorking and self.phase == "peak" { increment = 0.05 }
+        self.tension = clamp(self.tension + increment * dt, 0, ceiling)
+    },
+    /// After a change of place the thread breaks off, and tension drops by half.
+    function newScene(scene) {
+        if self.lastScene {
+            self.abandon(0)
+            self.someone = null
+        }
+        self.lastScene = scene
+        self.tension *= 0.5
+        self.quiet = 1
+        self.yaw = Game.player.yaw
+        if self.phase != "spokoj" { self.changePhase("spokoj", Sound.randomly(20, 40)) }
+    },
+    /// At high tension a second thread sometimes joins.
+    function tryWeaveSecondThread(ceiling) {
+        self.notes.weaveWasTried = 1
+        if ceiling >= 0.7 and Math.random() < 0.4 {
+            let second = self.pickMore(self.thread)
+            if second and THREADS[second].background {
+                self.secondThread = second
+                self.secondNotes = {}
+                if THREADS[second].start { THREADS[second].start(self.secondNotes) }
+            }
+        }
+    },
+    /// Every frame: computes tension, moves between phases and runs the threads.
+    function step(dt) {
+        let scene = Game.scene
+        if self.lastScene != scene {
+            self.newScene(scene)
+        }
+        let mayScare = self.WHERE[scene.id]
+        let ceiling = self.ceiling()
+        self.volume(dt)
+        if Game.lock or Game.paused or Game.menu or Game.camera or FearAttack.lasts {
+            // during a talk, minigame or fear attack the light and snow return, and the thread finishes after it
+            if not Game.paused {
+                self.electricity = Math.min(1, self.electricity + dt * 2)
+                Graphics.snowTempo = 1
+            }
+            return
+        }
+        self.learnHabits(dt)
+        let hasPeople = not not mayScare and self.people()
+        let maybe =
+            not not mayScare and
+            ceiling > 0 and
+            not Game.descent and
+            not Game.race and
+            not Morning.on and
+            (not scene.isOutdoors or Game.night > 0.42)
+        self.hasPeople = hasPeople
+        // a passer-by doesn't cancel the dread, only holds it: they pass me and everything returns to where it was. Whoever stays with people longer will really catch their breath
+        self.nearPeopleFor =
+            hasPeople
+                ? Math.min(10, (self.nearPeopleFor or 0) + dt)
+                : Math.max(0, (self.nearPeopleFor or 0) - dt * 0.8)
+        if maybe and hasPeople and self.nearPeopleFor < 7 {
+            if self.thread {
+                self.tension = Math.max(0, self.tension - 0.025 * dt)
+                return
+            }
+            if self.phase == "spokoj" { self.phaseTime = Math.min(self.phaseTime + dt * 0.5, self.count) }
+        }
+        let isWorking = maybe and not hasPeople
+        let thread = self.thread and THREADS[self.thread]
+        self.computeTension(dt, ceiling, hasPeople, isWorking, thread)
+        if not isWorking {
+            if self.thread or self.phase == "rises" or self.phase == "peak" {
+                self.abandon(1)
+                self.changePhase("spokoj", Sound.randomly(35, 60))
+            }
+            if self.someone { self.isWalkingAbout(dt) }
+            return
+        }
+        self.phaseTime += dt
+        if self.someone { self.isWalkingAbout(dt) }
+        let phase = self.phase
+        let progress = clamp(self.phaseTime / self.count, 0, 1)
+        if phase == "spokoj" {
+            if self.phaseTime > self.count and not glimpse and not Dread.z and (State.time or 0) > 100 {
+                let title = self.pickMore()
+                if title {
+                    self.startNow(title)
+                } else {
+                    self.phaseTime = 0
+                }
+            }
+            return
+        }
+        if phase == "rises" {
+            if self.tension > 0.3 { Breath.fear = Math.max(Breath.fear, (self.tension - 0.25) * 0.85) }
+            if thread.step { thread.step(self.notes, dt, progress, ceiling) }
+            if self.secondThread {
+                THREADS[self.secondThread].step(self.secondNotes, dt, progress * 0.7, ceiling)
+            } else if progress > 0.55 and not self.notes.weaveWasTried {
+                self.tryWeaveSecondThread(ceiling)
+            }
+            if self.someone and self.someone.hasLost {
+                self.finish(1)
+                return
+            }
+            if self.tension > ceiling * 0.74 or
+                (progress >= 1 and self.tension > ceiling * 0.3) or
+                (thread.isPeakTime and thread.isPeakTime(self.notes)) {
+                self.changePhase("peak", Sound.randomly(5.5, 9))
+                self.notes.peakTime = 0
+                Breath.fear = Math.max(Breath.fear, 0.5)
+                let habits = self.habits()
+                habits.peaks = (habits.peaks or 0) + 1
+                if habits.peaks > 2 and Math.random() < 0.2 {
+                    self.notes.isEmpty = (self.notes.noThoughts = 1)
+                } else {
+                    thread.peak(self.notes, ceiling)
+                }
+            } else if self.phaseTime > self.count * 1.4 { self.finish(0) }
+        } else if phase == "peak" {
+            self.notes.peakTime += dt
+            if thread.lasts and not self.notes.isEmpty { thread.lasts(self.notes, dt) }
+            if self.someone and self.someone.hasLost {
+                self.finish(1)
+            } else if self.phaseTime > self.count and
+                not Dread.z and
+                not (glimpse and glimpse.id == "corner") { self.finish(0) }
+        } else if phase == "breath" {
+            if self.thought and self.phaseTime > 3 and not self.someone {
+                // right after another thought Tomek no longer explains it to himself
+                if Thoughts.isItTime(Thoughts.PEAK_GAP) or self.thought == Texts.director.allOver.lost {
+                    subtitle(self.thought, 5)
+                    Thoughts.lastMoment = State.time or 0
+                }
+                self.thought = null
+            }
+            if self.phaseTime > self.count { self.changePhase("spokoj", Sound.randomly(25, 60)) }
+        }
+    },
+    // End of a thread: everything goes back to normal and Tomek finds an explanation. In the morning the neighbours have
+    // their own view of the flags saved here (story/epilogue.krew).
+    function finish(lostTrack) {
+        if lostTrack {
+            State.flags.lostFollower = 1
+        } else if self.thread == "someone" and self.someone { State.flags.someoneFollowedTomek = 1 }
+        if self.notes.wasZoomed and self.thread == "mouth" { State.flags.someoneCalledSilently = 1 }
+        let habits = self.habits()
+        let thread = THREADS[self.thread]
+        let whichTime = ((habits.count and habits.count[self.thread]) or 1) - 1
+        let explanations = thread.speaks(Game.scene)
+        self.thought =
+            lostTrack and not habits.announcedLoss
+                ? (habits.announcedLoss = 1; Texts.director.allOver.lost)
+                : self.notes.noThoughts
+                    ? null
+                    // every other time there's no explanation for it at all
+                    : (whichTime % 2 ? null : explanations[whichTime / 2]) or null
+        self.abandon(1)
+        self.changePhase("breath", Sound.randomly(55, 95) * (1 + self.tension * 0.5))
+    },
+    // the closer to the peak, the less estate: first the dogs go quiet, then the windows, finally the wind
+    function volume(dt) {
+        let goalValue =
+            self.phase == "rises"
+                ? 1 - 0.75 * clamp(self.tension * 1.25, 0, 1)
+                : self.phase == "peak"
+                    ? 0.1
+                    : 1
+        self.quiet += clamp(goalValue - self.quiet, -dt * 0.35, dt * 0.22)
+        SoundSources.hushFactor = self.quiet
+        if Sound.on and Math.abs(self.quiet - (self.setLevel or 1)) > 0.02 {
+            self.setLevel = self.quiet
+            Sound.background.gain.setTargetAtTime(
+                0.5 * lerp(0.35, 1, self.quiet),
+                Sound.context.currentTime,
+                0.3
+            )
+        }
+    },
+}
+
+// ==================== THREADS ====================
+// Each thread has: where (whether it fits the scene), weight (chance by habits), start, step (every frame while rising,
+// with progress 0..1), threatLevel 0..1, isPeakTime (true = peak at once), peak, lasts (every frame at the
+// peak), stop, speaks (what Tomek thinks of it after, one sentence at a time). background – may join as the second.
+// „notes” is the state of one thread from start to end; noThoughts = Tomek says nothing after.
+
+/// A stairwell where Someone walks between floors.
+const isVerticalScene = (scene) => not not (Director.WHERE[scene.id] or {}).vertical
+/// A point this many metres from Tomek; the angle is counted from where he looks, random if no angle.
+const pointAroundTomek = (distanceTo, sideways) => {
+    let player = Game.player
+    let direction = player.yaw + (sideways == none ? Sound.randomly(0, FULL_TURN) : sideways)
+    return [player.x + Math.sin(direction) * distanceTo, player.z - Math.cos(direction) * distanceTo]
+}
+/// True once every random number of seconds. Counts down in the thread's notes.
+const everyHowMany = (notes, dt, shortest, longest) => {
+    notes.untilNext = (notes.untilNext == none ? 1.5 : notes.untilNext) - dt
+    if notes.untilNext > 0 { return 0 }
+    // unevenly: usually fast, and every fourth time so long that you could think it's over
+    notes.untilNext = Sound.randomly(shortest * 0.8, longest) * (Math.random() < 0.25 ? 1.9 : 1)
+    return 1
+}
+const THREADS = {
+    /// Steps behind: Someone comes up, stops and listens.
+    someone: {
+        where: () => true,
+        weight: (habits, scene) => isVerticalScene(scene) ? 1.2 : 1.6,
+        function start() {
+            Director.letIn()
+        },
+        threatLevel: () => {
+            let someone = Director.someone
+            return (
+                someone and someone.situation != "odch"
+                    ? clamp(1 - (someone.distanceTo or 30) / 20, 0, 1) * 1.4
+                    : 0
+            )
+        },
+        isPeakTime: () => (
+            not not Director.someone and
+            Director.someone.situation == "standing" and
+            Director.someone.haltTime > 7
+        ),
+        // a hint for Someone: just the vicinity, ever tighter
+        function step(notes, dt, progress) {
+            let someone = Director.someone
+            let scatter = lerp(13, 4, progress)
+            if not someone {
+                if progress < 0.6 { Director.letIn() }
+                return
+            }
+            if everyHowMany(notes, dt, 5, 8) and
+                not someone.doesKnow and
+                not isVerticalScene(Game.scene) and
+                someone.situation == "isWalking" {
+                someone.goal = [
+                    Game.player.x + Sound.randomly(-scatter, scatter),
+                    Game.player.z + Sound.randomly(-scatter, scatter)
+                ]
+            }
+        },
+        function peak(notes) {
+            let scene = Game.scene
+            let habits = Director.habits()
+            let possibleOnes = ["near"]
+            if scene.isOutdoors and
+                scene.shadow and
+                not scene.shadow.visible and
+                not glimpse and
+                habits.cons < 0.6 { possibleOnes.push("corner") }
+            if scene.mayAddTracks and not Dread.wasThere("tracks") and not Dread.z and Dread.trackOk() {
+                possibleOnes.push("tracks", "tracks")
+            }
+            if scene.id == "basement" and
+                not Dread.wasThere("silence") and
+                not Dread.z and
+                Game.player.z > 5 and
+                scene.lampBrightness > 0.5 {
+                possibleOnes.splice(0, 9, "silence")
+            }
+            let picked = possibleOnes[(Math.random() * possibleOnes.length) | 0]
+            // “_near” and “_corner” are Director._near and Director._corner, the rest are scenes from the Dread object
+            if Dread[picked] {
+                notes.noThoughts = 1
+                Director.callOff(0)
+                Dread.launch(picked)
+            } else {
+                Director["_" + picked]()
+            }
+        },
+        speaks: (scene) => (
+            isVerticalScene(scene) ? Texts.director.someone.onStairwell : Texts.director.someone.isOutdoors
+        ),
+    },
+    /// The lamps dim more and more often, and at the peak the power fails for four seconds.
+    electricity: {
+        background: 1,
+        where: (scene) => scene.id != "beyondTracks",
+        weight: (habits, scene) => (scene.id == "north" ? 1.5 : 1) + habits.sw * 0.6,
+        function step(notes, dt, progress) {
+            Director.electricity += clamp(1 - Director.electricity, 0, dt * 2.4)
+            if not everyHowMany(notes, dt, lerp(6, 1.6, progress), lerp(9, 3.4, progress)) { return }
+            let [x, z] = pointAroundTomek(Game.scene.isOutdoors ? 9 : 3)
+            let powerAmount = Sound.randomly(0.35, 0.8) - progress * 0.2
+            Director.electricity = Math.max(0.1, powerAmount)
+            if Game.scene.isOutdoors { Game.electricity *= Math.max(0.25, powerAmount) }
+            Director.game(
+                "zarowka_trzask",
+                x,
+                Game.player.y + (Game.scene.isOutdoors ? 5 : 2),
+                z,
+                0.8,
+                {
+                    tempo: Sound.randomly(0.7, 1.1),
+                }
+            )
+            if progress >
+                0.5 { Director.game("neon", x, Game.player.y + 2.4, z, 0.5, { length: 1.4, decaying: 0.3 }) }
+        },
+        function peak(notes) {
+            if Game.scene.isOutdoors and Game.night > 0.55 and not Dread.wasThere("lamps") and not Dread.z {
+                notes.noThoughts = 1
+                Dread.launch("lamps")
+                return
+            }
+            if Game.flash {
+                Director._torch()
+            }
+            notes.itIsDark = 1
+            if Sound.on { play("prad_siada", 0.6) }
+        },
+        function lasts(notes, dt) {
+            if notes.itIsDark {
+                if Game.scene.isOutdoors { Game.electricity = Math.min(Game.electricity, 0.06) }
+                Director.electricity =
+                    notes.peakTime < 4
+                        ? Math.max(0.04, Director.electricity - dt * 3)
+                        : Math.min(1, Director.electricity + dt * 2)
+                if notes.peakTime >= 4 and not notes.hasReturned {
+                    notes.hasReturned = 1
+                    notes.itIsDark = 0
+                    if Sound.on { play("prad_wraca", 0.5) }
+                }
+            }
+        },
+        speaks: () => Texts.director.electricity.explanations,
+    },
+    /// Pipes, the lift and steps a floor above, finally three knocks right behind.
+    blockOfFlats: {
+        where: (scene) => not scene.isOutdoors,
+        weight: (habits, scene) => isVerticalScene(scene) ? 1.9 : 1.6,
+        // the pipe knocks lower and lower, floor by floor, until it knocks right here
+        function step(notes, dt, progress) {
+            if not everyHowMany(notes, dt, lerp(7, 2.6, progress), lerp(10, 4, progress)) { return }
+            let player = Game.player
+            let y = player.y + 1 + (1 - progress) * 9
+            let [x, z] = pointAroundTomek(lerp(4, 1.8, progress))
+            let rng = Math.random()
+            if rng < 0.62 {
+                Director.game(
+                    Math.random() < 0.5 ? "pipe_tapping" : "pipes_knock",
+                    x,
+                    y,
+                    z,
+                    0.9,
+                    { tempo: Sound.randomly(0.85, 1) },
+                    18
+                )
+            } else {
+                Director.game(
+                    rng < 0.75 ? "winda_pusta" : rng < 0.88 ? "kroki_nad" : "blok_osiada",
+                    x,
+                    player.y + 3.4,
+                    z,
+                    0.8,
+                    {},
+                    16
+                )
+            }
+        },
+        function peak(notes) {
+            notes.hasClunked = 0
+        },
+        function lasts(notes) {
+            if not notes.hasClunked and notes.peakTime > 2.8 {
+                notes.hasClunked = 1
+                let player = Game.player
+                let [x, z] = pointAroundTomek(1.7, PI)
+                Director.game("knock_three", x, player.y + 1.2, z, 1, {}, 12)
+                Director.scare(1)
+            }
+        },
+        speaks: () => Texts.director.blockOfFlats.explanations,
+    },
+    /// Behind one of the doors someone walks in slippers and turns a key. At the end the handle slowly moves and nobody comes out.
+    door: {
+        where: isVerticalScene,
+        weight: () => 1.7,
+        function step(notes, dt, progress) {
+            if not everyHowMany(notes, dt, lerp(7, 2.8, progress), lerp(10, 4.4, progress)) { return }
+            let [x, z] = pointAroundTomek(lerp(3.6, 2.2, progress), PI + Sound.randomly(-1, 1))
+            let y = Game.player.y
+            if Math.random() < 0.6 - progress * 0.3 {
+                for i in 0..3 {
+                    pause(i * 0.7).then(() => {
+                        if Director.thread == "door" and not Game.menu {
+                            Director.game(
+                                "step_carpet",
+                                x,
+                                y + 0.1,
+                                z,
+                                0.5,
+                                { tempo: Sound.randomly(0.8, 0.9) },
+                                9
+                            )
+                        }
+                    })
+                }
+            } else {
+                Director.game(
+                    "key",
+                    x,
+                    y + 1,
+                    z,
+                    0.4 + progress * 0.3,
+                    { tempo: Sound.randomly(0.7, 0.8) },
+                    11
+                )
+            }
+        },
+        function peak(notes) {
+            notes.handleMoveCount = 0
+            notes.doorSpot = pointAroundTomek(1.9, PI + Sound.randomly(-0.6, 0.6))
+        },
+        function lasts(notes) {
+            let when = [2.4, 4.6, 5.1][notes.handleMoveCount]
+            if when and notes.peakTime > when {
+                let [x, z] = notes.doorSpot
+                let volume = [0.6, 0.85, 1][notes.handleMoveCount++]
+                Director.game(
+                    "doorHandle",
+                    x,
+                    Game.player.y + 1,
+                    z,
+                    volume,
+                    { tempo: volume < 1 ? 0.5 : 0.62 },
+                    12
+                )
+                Director.scare(1)
+            }
+        },
+        speaks: () => Texts.director.door.explanations,
+    },
+    /// Swings, gates and bottles move by themselves, finally all at once.
+    stuff: {
+        background: 1,
+        where: (scene) => not not scene.isOutdoors,
+        weight: (habits, scene) => scene.id == "yard" or scene.id == "beyondTracks" ? 1.5 : 1.1,
+        // first what really stands in the scene, and if nothing fits, then something out of sight
+        function step(notes, dt, progress) {
+            if not everyHowMany(notes, dt, 7, 12) { return }
+            for id in [
+                "hustawka",
+                "snowman",
+                "altanka",
+                "strachM",
+                "sanie",
+                "dymek"
+            ].filter(
+                (apparition) => (APPARITION_SPOTS[Game.scene.id] or []).includes(apparition)
+            ).sort(() => Math.random() - 0.5) {
+                if not glimpse and not Dread.z and Director.apparition(id) { return }
+            }
+            if Math.random() < 0.5 and Swings.moveOne() { return }
+            let [x, z] = pointAroundTomek(lerp(18, 7, progress), PI + Sound.randomly(-1.2, 1.2))
+            Director.game(
+                ["brama_blok", "bottle", "bottleCap", "puk_szyba"][(Math.random() * 4) | 0],
+                x,
+                Game.player.y + 0.6,
+                z,
+                0.8,
+                { tempo: Sound.randomly(0.8, 1) },
+                34
+            )
+        },
+        function peak(notes) {
+            notes.noiseCount = 0
+            Breath.fear = 0.9
+            Swings.moveAll()
+        },
+        function lasts(notes) {
+            let noises = ["bottle", "puk_szyba", "brama_garaz", "bottleCap", "brama_blok"]
+            if notes.noiseCount < noises.length and notes.peakTime > 0.7 + notes.noiseCount * 0.55 {
+                let [x, z] = pointAroundTomek(9 - notes.noiseCount * 1.1, notes.noiseCount * 1.35 + 0.6)
+                Director.game(noises[notes.noiseCount++], x, Game.player.y + 0.8, z, 1, { tempo: 0.8 }, 34)
+            }
+        },
+        speaks: () => Texts.director.stuff.explanations,
+    },
+    /// The way grows longer: the block Tomek is walking to moves away.
+    space: {
+        background: 1,
+        where: (scene) => (not not scene.isOutdoors or scene.id == "boilerHouse") and not Breath.corridor,
+        weight: () => 1.2,
+        /// The axis along which Tomek looks ('x' or 'z') and the direction (1 or -1).
+        function lookingAt() {
+            let alongX = Math.sin(Game.player.yaw)
+            let alongZ = -Math.cos(Game.player.yaw)
+            let looksAlongX = Math.abs(alongX) > Math.abs(alongZ)
+            return [looksAlongX ? "x" : "z", Math.sign(looksAlongX ? alongX : alongZ) or 1]
+        },
+        /// Stretches the space in front of Tomek the way he is looking.
+        function setState(notes, stretch) {
+            let [os, whichSide] = self.lookingAt()
+            if not notes.corridor or notes.corridor.os != os or notes.corridor.facing != whichSide {
+                if notes.corridor and Breath.lengthening > 1.04 {
+                    notes.corridor.escapeEnd = -1e6 * notes.corridor.facing
+                    return
+                }
+                notes.corridor = {
+                    os,
+                    facing: whichSide,
+                    from: 34,
+                    exitGap: 0,
+                    always: 1,
+                    max: 1,
+                    escapeEnd: 0,
+                }
+                Breath.lengthenCorridor(notes.corridor)
+                notes.corridor = Breath.corridor
+            }
+            notes.corridor.max = stretch
+            notes.corridor.escapeEnd = Game.player[os] + whichSide * 9
+        },
+        function step(notes, dt, progress) {
+            if Breath.corridor and Breath.corridor != notes.corridor { return }
+            self.setState(notes, 1 + progress * 1.3)
+        },
+        function peak() {
+            Director.scare(0.95)
+        },
+        function lasts(notes) {
+            if not Breath.corridor or Breath.corridor == notes.corridor {
+                self.setState(notes, notes.peakTime < 5 ? 3.4 : 1)
+            }
+        },
+        function stop(notes) {
+            if notes.corridor and Breath.corridor == notes.corridor {
+                notes.corridor.escapeEnd = -1e6 * notes.corridor.facing
+            }
+        },
+        speaks: () => Texts.director.space.explanations,
+    },
+    // people far off turn round one by one, always behind my back. At the end one moves their lips and nothing is heard (mouth shapes: engine/mouth.krew)
+    mouth: {
+        where: (scene) => not not scene.isOutdoors and Director.audience(scene).length > 1,
+        weight: () => 1.7,
+        threatLevel: (notes) => Math.min(0.8, 0.22 * (notes.turnedAway ? notes.turnedAway.length : 0)),
+        function step(notes, dt, progress) {
+            let turnedAway = notes.turnedAway or (notes.turnedAway = [])
+            for person in turnedAway { person.looksAtTomek = Math.max(person.looksAtTomek or 0, 0.4) }
+            if not everyHowMany(notes, dt, lerp(6, 2.4, progress), lerp(9, 4, progress)) { return }
+            let following = Director.audience(
+                Game.scene
+            ).find((someone) => not turnedAway.includes(someone) and angleTo(someone.x, someone.z) > 0.95)
+            if following {
+                turnedAway.push(following)
+                Director.game("ubranie", following.x, following.y + 1.2, following.z, 0.5, { tempo: 0.7 }, 24)
+            }
+        },
+        function peak(notes) {
+            let person =
+                Director
+                    .audience(Game.scene)
+                    .filter(
+                        (someone) => (
+                            angleTo(someone.x, someone.z) < 1 and
+                            Shots.canBeSeen(someone.x, someone.y + someone.headHeight(), someone.z)
+                        )
+                    )
+                    .sort(
+                        (first, second) => (
+                            (notes.turnedAway or []).includes(second) -
+                            (notes.turnedAway or []).includes(first)
+                        )
+                    )[0]
+            if not person {
+                Director._near()
+                return
+            }
+            notes.who = person
+            person.looksAtTomek = 9
+            person.mute = Game.time + 9
+            Breath.fear = 0.8
+        },
+        function lasts(notes) {
+            let person = notes.who
+            if not person { return }
+            if not notes.wasZoomed and notes.peakTime > 0.9 {
+                notes.wasZoomed = 1
+                let player = Game.player
+                let y = person.y + person.headHeight() + 0.02
+                let distanceTo = distance(person.x - player.x, person.z - player.z)
+                if Shots.canBeSeen(person.x, y, person.z) and not Shots.z {
+                    Sequences.shot("director-lasts", {
+                        points: {
+                            angle: () => [(clamp(0.85 / distanceTo, 0.12, 0.3)) * 180 / PI],
+                            person: () => [person.x, y, person.z],
+                        },
+                    }).catch(console.error)
+                }
+            }
+        },
+        speaks: () => Texts.director.mouth.explanations,
+    },
+    /// Dogs and rooks bark closer and closer, suddenly go quiet and one howls nearby.
+    animal: {
+        where: (scene) => not not scene.isOutdoors,
+        weight: (habits, scene) => scene.id == "beyondTracks" or scene.id == "railStation" ? 1.5 : 1,
+        function step(notes, dt, progress) {
+            if not everyHowMany(notes, dt, lerp(3.4, 0.7, progress), lerp(5, 1.4, progress)) { return }
+            let [x, z] = pointAroundTomek(lerp(38, 15, progress))
+            Director.game(
+                Math.random() < 0.16 ? "gawrony" : ["dog_d", "dog_m", "dog_balcony"][(Math.random() * 3) | 0],
+                x,
+                1.5,
+                z,
+                1,
+                { tempo: Sound.randomly(0.85, 1.1) },
+                70
+            )
+        },
+        // all of them go quiet at once. Then one, very close, softly
+        function peak(notes) {
+            notes.hasHowled = 0
+        },
+        function lasts(notes) {
+            if not notes.hasHowled and notes.peakTime > 3.2 {
+                notes.hasHowled = 1
+                Director.scare(1)
+                let [x, z] = pointAroundTomek(7, PI)
+                Director.game("pies_wycie", x, 0.6, z, 0.7, { tempo: 0.82 }, 40)
+            }
+        },
+        speaks: () => Texts.director.animals.explanations,
+    },
+    /// The clock slows down along with the snow, until both stop.
+    time: {
+        background: 1,
+        where: () => true,
+        weight: (habits, scene) => scene.id == "railStation" ? 1.8 : 1,
+        // a clock that isn't here goes slower and slower, and the snow with it
+        function step(notes, dt, progress) {
+            Graphics.snowTempo = 1 - progress * 0.85
+            notes.untilTick = (notes.untilTick or 0) - dt
+            if notes.untilTick <= 0 {
+                notes.untilTick = lerp(1, 2.6, progress)
+                notes.tickCount = (notes.tickCount or 0) + 1
+                if Sound.on {
+                    play("zegar_tik", 0.05 + progress * 0.16, { tempo: notes.tickCount % 2 ? 1 : 0.93 })
+                }
+            }
+        },
+        function peak(notes) {
+            Graphics.snowTempo = 0
+            notes.tickCount = 0
+        },
+        function lasts(notes) {
+            if notes.peakTime < 4.6 {
+                Graphics.snowTempo = 0
+            } else {
+                Graphics.snowTempo = 1
+                if not notes.clockStruck {
+                    notes.clockStruck = 1
+                    let [x, z] = pointAroundTomek(Game.scene.isOutdoors ? 22 : 6)
+                    Director.game("zegar_bije", x, Game.player.y + 3, z, 0.9, { tempo: 0.8 }, 60)
+                }
+            }
+        },
+        function stop() {
+            Graphics.snowTempo = 1
+        },
+        speaks: (scene) => scene.isOutdoors ? Texts.director.time.isOutdoors : Texts.director.time.underRoof,
+    },
+    /// Voices from the windows closer and closer, and at the end someone calls Tomek.
+    voices: {
+        background: 1,
+        where: (scene) => scene.id != "boilerHouse" and scene.id != "basement",
+        weight: (habits, scene) => scene.id == "north" ? 1.5 : 1.1,
+        function step(notes, dt, progress) {
+            if not everyHowMany(notes, dt, lerp(8, 3, progress), lerp(12, 5, progress)) { return }
+            let [
+                x,
+                z
+            ] = pointAroundTomek(
+                Game.scene.isOutdoors ? lerp(26, 10, progress) : 4,
+                PI + Sound.randomly(-1.3, 1.3)
+            )
+            Director.game(
+                [
+                    "uproar_window",
+                    "laughter_wall",
+                    "radio_szum",
+                    "bedtimeCartoon",
+                    "talkScene"
+                ][(Math.random() * 5) | 0],
+                x,
+                Game.player.y + 3,
+                z,
+                0.8 - progress * 0.2,
+                { tempo: lerp(1, 0.8, progress), length: 3, decaying: 0.8 },
+                Game.scene.isOutdoors ? 44 : 12
+            )
+        },
+        function peak(notes) {
+            notes.whatIsCalled =
+                Game.scene.id == "yard" or Game.scene.id == "beyondTracks" or Math.random() < 0.5
+                    ? "wola_mama"
+                    : "szept_imie"
+        },
+        function lasts(notes) {
+            if not notes.hasBeenCalled and notes.peakTime > 2.6 {
+                notes.hasBeenCalled = 1
+                Director.scare(1)
+                let isMumCalling = notes.whatIsCalled == "wola_mama"
+                let [
+                    x,
+                    z
+                ] = pointAroundTomek(
+                    isMumCalling ? Game.scene.isOutdoors ? 15 : 4 : 1.4,
+                    PI + Sound.randomly(-0.4, 0.4)
+                )
+                Director.game(
+                    notes.whatIsCalled,
+                    x,
+                    Game.player.y + 1.4,
+                    z,
+                    0.8,
+                    { tempo: isMumCalling ? 0.88 : 1 },
+                    isMumCalling ? 40 : 10
+                )
+            }
+        },
+        speaks: () => Texts.director.voices.explanations,
+    },
+}
+// an illusion on the director's demand: skips the random allotment, but not the conditions of the place
+Director.apparition = (title) => {
+    let hallucinations = State.hallucinations
+    if not hallucinations { return 0 }
+    let lastOnes = hallucinations.l.slice()
+    let lastTime = hallucinations.t
+    let time = State.time
+    hallucinations.l = lastOnes.concat(title)
+    hallucinations.t = -999
+    if not (time > 90) { State.time = 91 }
+    glimpseSomewhere(title)
+    State.time = time
+    let hasAppeared = not not glimpse and glimpse.time == 0
+    hallucinations.l = hasAppeared ? lastOnes.filter((otherName) => otherName != title) : lastOnes
+    hallucinations.t = hasAppeared ? State.time : lastTime
+    return hasAppeared
+}
+wrap story(dt) {
+    next(dt)
+    Director.step(dt)
+}

@@ -1,0 +1,475 @@
+// The underground: a heat node with one proper leak, the shelter, the flooded end of the corridor and a steam pipe.
+// The drops fall before the player's eyes, and the sound comes when a drop hits.
+
+// ---------- textures ----------
+
+texture("puddle")
+texture("waterStain")
+texture("stream")
+// heat node: 8 small 4 × 4 fields at the top, 2 large brush-painted signs at the bottom
+texture("wezelA")
+
+// ---------- water ----------
+/// A puddle on the floor: the sheen and water under the shoes.
+const puddle = (geometry, x, z, radiusX, radiusZ, rotation = 0, y = 0.014) => {}
+/// A wet stain on the wall, from y downwards.
+const waterStain = (geometry, x, y, z, width, height, direction) => wallPicture(
+    geometry,
+    x,
+    y - height / 2,
+    z,
+    width,
+    height,
+    direction,
+    "waterStain",
+    { transparentOnes: 1 }
+)
+/// A drop swells under the pipe at y0, breaks off, falls with acceleration to y1 and only then is it heard.
+/// options.co is the shortest and longest pause in seconds, options.ringRadius is the size of the ring on the water.
+function dripping(scene, soundKey, x, y0, z, y1, options = {}) {
+    let circle = scene.propItem(model("dripping"), {
+        x,
+        y: y1 + 0.012,
+        z,
+        transparentOnes: 1,
+        transparency: 0,
+        scaling: 0.01,
+        condition: () => circle.freshness > 0,
+    })
+    circle.freshness = 0
+    let falls = 0
+    let swellTime = Sound.randomly(0, 2)
+    let speed = 0
+    let drawPause = () => {
+        let [shortest, longest] = options.what or [1.2, 3.2]
+        return Math.random() < 0.14 ? 0.25 : Sound.randomly(shortest, longest)
+    }
+    let intermission = drawPause()
+    scene.propItem(model("dripping-2"), {
+        x,
+        y: y0,
+        z,
+        condition: options.condition,
+        refresh: (droplet, moment, dt) => {
+            if Game.paused { return }
+            if circle.freshness > 0 {
+                circle.freshness = Math.max(0, circle.freshness - dt * 1.7)
+                circle.transparency = circle.freshness * 0.8
+                circle.scaling = (1 - circle.freshness) * (options.ringRadius or 0.2) + 0.01
+            }
+            if not falls {
+                swellTime += dt
+                droplet.y = y0
+                droplet.scaling = clamp(swellTime / intermission, 0.05, 1)
+                if swellTime > intermission {
+                    falls = 1
+                    speed = 0
+                }
+            } else {
+                speed += 9.8 * dt
+                droplet.y -= speed * dt
+                droplet.scaling = 1
+                if droplet.y <= y1 {
+                    falls = 0
+                    swellTime = 0
+                    intermission = drawPause()
+                    droplet.y = y0
+                    droplet.scaling = 0.05
+                    circle.freshness = 1
+                    SoundSources.hit(soundKey)
+                }
+            }
+        },
+    })
+}
+/// A stream from the point (x, y0, z) to the height y1, offset by dx, dz on the way. Three variants in turn, so the water
+/// trembles; a splash at the end.
+function stream(scene, x, y0, z, dx, dz, y1, width, condition) {
+    let pickRandom = randomDraw((x * 31 + z * 7) | 0)
+    for k in 0..3 {
+        scene.propItem(
+            (geometry) => {
+                let SEGMENT_COUNT = 6
+                let streamPoint = (i) => {
+                    let progress = i / SEGMENT_COUNT
+                    return [
+                        dx * progress + (pickRandom() - 0.5) * width * 0.25,
+                        (y1 - y0) * progress * progress,
+                        dz * progress + (pickRandom() - 0.5) * width * 0.25
+                    ]
+                }
+                let previous = [0, 0, 0]
+                let textureShift = pickRandom()
+                for let i = 1; i <= SEGMENT_COUNT; i += 1 {
+                    let following = streamPoint(i)
+                    let halfBottom = width * (0.35 + (0.3 * i) / SEGMENT_COUNT)
+                    let halfTop = width * (0.35 + (0.3 * (i - 1)) / SEGMENT_COUNT)
+                    let streamSlice = [
+                        0,
+                        (i - 1) / SEGMENT_COUNT + textureShift,
+                        1,
+                        i / SEGMENT_COUNT + textureShift
+                    ]
+                    geometry.quad(
+                        [following[0] - halfBottom, following[1], following[2]],
+                        [following[0] + halfBottom, following[1], following[2]],
+                        [previous[0] + halfTop, previous[1], previous[2]],
+                        [previous[0] - halfTop, previous[1], previous[2]],
+                        "stream",
+                        { uv: streamSlice, pieceSide: 9 }
+                    )
+                    geometry.quad(
+                        [following[0], following[1], following[2] - halfBottom],
+                        [following[0], following[1], following[2] + halfBottom],
+                        [previous[0], previous[1], previous[2] + halfTop],
+                        [previous[0], previous[1], previous[2] - halfTop],
+                        "stream",
+                        { uv: streamSlice, pieceSide: 9 }
+                    )
+                    previous = following
+                }
+                for i in 0..9 {
+                    let dropletAngle = pickRandom() * FULL_TURN
+                    let radius = pickRandom() * width * 1.8
+                    let height = pickRandom() * 0.1
+                    let halfDroplet = 0.006 + pickRandom() * 0.01
+                    geometry.quad(
+                        [
+                            previous[0] + Math.cos(dropletAngle) * radius - halfDroplet,
+                            previous[1] + height,
+                            previous[2] + Math.sin(dropletAngle) * radius
+                        ],
+                        [
+                            previous[0] + Math.cos(dropletAngle) * radius + halfDroplet,
+                            previous[1] + height,
+                            previous[2] + Math.sin(dropletAngle) * radius
+                        ],
+                        [
+                            previous[0] + Math.cos(dropletAngle) * radius + halfDroplet,
+                            previous[1] + height + halfDroplet * 2.4,
+                            previous[2] + Math.sin(dropletAngle) * radius
+                        ],
+                        [
+                            previous[0] + Math.cos(dropletAngle) * radius - halfDroplet,
+                            previous[1] + height + halfDroplet * 2.4,
+                            previous[2] + Math.sin(dropletAngle) * radius
+                        ],
+                        "whiteness",
+                        { pieceSide: 9, color: [0.8, 0.95, 1.05] }
+                    )
+                }
+            },
+            {
+                x,
+                y: y0,
+                z,
+                transparentOnes: 1,
+                transparency: 0.8,
+                condition: () => ((Game.time * 13) | 0) % 3 == k and (not condition or condition()),
+            }
+        )
+    }
+    for k in 0..2 {
+        scene.propItem(model("stream"), {
+            x: x + dx,
+            y: y1 + 0.012,
+            z: z + dz,
+            transparentOnes: 1,
+            transparency: 0,
+            scaling: 0.1,
+            condition,
+            refresh: (thing, moment) => {
+                let phase = (moment * 0.9 + k * 0.5) % 1
+                thing.scaling = 0.05 + phase * width * 5
+                thing.transparency = (1 - phase) * 0.5
+            },
+        })
+    }
+}
+
+// ---------- parts ----------
+
+/// A round gauge on a pipe; the number picks a dial on the heat node texture.
+const pressureGauge = (geometry, x, y, z, dialNumber, radius = 0.075) => {}
+/// A bare bulb in a wire cage, with its light and glow.
+const bulb = (scene, geometry, x, z, range = 4.2, brightness = 1.2) => {
+    scene.halo(x, 1.86, z, 0.5, [0.5, 0.34, 0.14], () => scene.lampBrightness > 0.1)
+}
+/// A plank laid on the floor or on other planks.
+const plank = (
+    geometry,
+    x0,
+    z0,
+    x1,
+    z1,
+    y = 0,
+    thickness = 0.03
+) => geometry.box(x0, y, z0, x1, y + thickness, z1, "wood", { meters: 0.8, color: [0.85, 0.75, 0.62] })
+/// A gas mask: rubber, two eyepieces, the filter canister.
+function mask() {}
+/// A sandbag lying on its side.
+function sack(geometry, tint = [0.62, 0.52, 0.38], magnitude = 1) {}
+/// A small pilot light on the control cabinet.
+const smallLamp = (scene, x, y, z, tint, condition) => scene.propItem(
+    (b) => cylinder(b, [0, 0, 0], [0, 0, 0.016], 0.016, "whiteness", { glowing: 1, color: tint, sides: 7 }),
+    {
+        x,
+        y,
+        z,
+        condition,
+    }
+)
+
+/// The steam pipe: a thick jet from under the bandage, which then rises to the ceiling and spreads along the corridor; now and then it puffs.
+function steamPipe(scene) {
+    let outletX = 4.4
+    let outletY = 1.84
+    let outletZ = 11.72
+    scene.steam = { hissStrength: 0, untilHiss: 6 }
+    // an empty solid: counts down the time to the next hiss
+    scene.propItem(
+        () => {},
+        {
+            x: outletX,
+            y: outletY,
+            z: outletZ,
+            refresh: (thing, moment, dt) => {
+                let steam = scene.steam
+                if Game.paused { return }
+                steam.hissStrength = Math.max(0, steam.hissStrength - dt * 0.55)
+                steam.untilHiss -= dt
+                if steam.untilHiss < 0 {
+                    steam.untilHiss = Sound.randomly(7, 19)
+                    steam.hissStrength = 1
+                    SoundSources.hit("steam")
+                }
+            },
+        }
+    )
+    for i in 0..16 {
+        let phaseShift = i / 16
+        let deviationX = Math.sin(i * 5.1)
+        let deviationZ = Math.cos(i * 3.7)
+        let puff = {
+            prop phase {
+                return (Game.time * (0.36 + (i % 3) * 0.05) + phaseShift) % 1
+            },
+            prop x {
+                let phase = self.phase
+                return (
+                    outletX +
+                    deviationX * 0.1 * phase +
+                    0.22 * phase * phase +
+                    Math.sin(Game.time * 0.7 + i) * 0.1 * phase
+                )
+            },
+            prop y {
+                let phase = self.phase
+                return outletY - 0.42 * Math.sin((Math.min(1, phase * 2.6) * PI) / 2) + 0.55 * phase * phase
+            },
+            prop z {
+                let phase = self.phase
+                return (
+                    outletZ -
+                    (0.62 + scene.steam.hissStrength * 0.3) * Math.sin((phase * PI) / 2) +
+                    deviationZ * 0.12 * phase
+                )
+            },
+            smoke: 1,
+            prop sizing {
+                return 0.12 + self.phase * (0.95 + scene.steam.hissStrength * 0.4)
+            },
+            w: 1,
+            prop color {
+                let phase = self.phase
+                let brightness =
+                    (0.12 + scene.steam.hissStrength * 0.07) *
+                    Math.sin((Math.min(1, phase * 5) * PI) / 2) *
+                    Math.pow(1 - phase, 1.3) *
+                    (
+                        0.22 +
+                            (scene.lampBrightness == none ? 1 : scene.lampBrightness) +
+                            (Game.flash ? 0.5 : 0)
+                    )
+                return [brightness, brightness * 0.97, brightness * 0.92]
+            },
+        }
+        scene.halos.push(puff)
+    }
+    scene.spot("steamPipe", null, { x: outletX })
+}
+
+/// A control cabinet with two pilot lights; the red one blinks.
+function hangControlCabinet(scene) {
+    smallLamp(scene, 8.6, 1.42, 0.284, [0.3, 1.2, 0.35], () => 1)
+    smallLamp(scene, 8.9, 1.42, 0.284, [1.4, 0.3, 0.2], () => Game.time % 1.4 < 0.7)
+    scene.halo(8.9, 1.42, 0.33, 0.3, [0.4, 0.06, 0.03], () => Game.time % 1.4 < 0.7)
+    scene.halo(8.6, 1.42, 0.33, 0.2, [0.04, 0.22, 0.06])
+}
+
+/// A pipe wrapped in an inner tube and a rag. While the valve is open the water pours in a stream, afterwards it only drips.
+function makeLeak(scene) {
+    let waterRunning = () => not State.flags.valveClosed
+    stream(scene, 3.33, 1.3, 0.27, 0.04, 0.3, 0.012, 0.07, waterRunning)
+    dripping(scene, "glowny", 3.36, 1.27, 0.27, 0.012, {
+        what: [0.5, 1.3],
+        condition: () => State.flags.valveClosed,
+    })
+}
+
+/// A pump on a concrete plinth; the coupling spins without stopping.
+function placePump(scene) {
+    scene.propItem(model("placePump"), {
+        x: 7.68,
+        y: 0.42,
+        z: 0.64,
+        refresh: (thing, moment) => {
+            thing.rx = moment * 23
+        },
+    })
+}
+
+/// The wall opposite the pipes: the bricklayer poster, spare pipes, a hose and a piece of a radiator.
+function fillOppositeWall(scene, geometry) {
+    posterOnWall(
+        scene,
+        geometry,
+        5.0,
+        1.2,
+        2.53,
+        "nz",
+        "pl_murarz",
+        Texts.underground.heatNode.bricklayerPoster,
+        Texts.underground.heatNode.bricklayerPosterDescription,
+        { height: 0.84, skew: -0.03, color: [0.85, 0.82, 0.76] }
+    )
+}
+
+/// The wheel with which the player shuts off and opens the leaking pipe.
+function fitLeakValve(scene) {
+    scene.propItem(model("fitLeakValve"), {
+        x: 2.85,
+        y: 1.36,
+        z: 0.46,
+        refresh: (thing, moment, dt) => {
+            thing.rz = lerp(thing.rz or 0, State.flags.valveClosed ? -4.4 : 0, Math.min(1, dt * 2.2))
+        },
+    })
+    scene.addInteraction(
+        2.85,
+        1.36,
+        0.5,
+        () => (
+            State.flags.valveClosed
+                ? Texts.underground.heatNode.openTheValve
+                : Texts.underground.heatNode.closeTheValve
+        ),
+        task () => {
+            wait for actOut(Talks.underground.valveInHeatNode, {
+                turnValve: () => {
+                    State.flags.valveClosed = State.flags.valveClosed ? 0 : 1
+                    for i in 0..4 {
+                        setTimeout(
+                            () => Sound.creak(Sound.randomly(0.07, 0.13)),
+                            i * Sound.randomly(260, 330)
+                        )
+                    }
+                },
+            })
+        },
+        { range: 1.5 }
+    )
+}
+
+// =================== HEAT NODE ===================
+appendToScene("basement", (scene, geometry) => {
+    let place = placer(geometry)
+    let height = 2.05
+    bulb(scene, geometry, 3.1, 1.75, 4.6, 1.5)
+    bulb(scene, geometry, 7.3, 1.6, 4.4, 1.5)
+
+    /// A pipe in white lagging.
+    let pipe = (startPoint, end, radius, options) => cylinder(geometry, startPoint, end, radius, "otulina", {
+        sides: 8,
+        lid: 0,
+        repeatsV: 4,
+        repeatsU: 2,
+        ..options,
+    })
+    placePump(scene, geometry, pipe)
+    hangControlCabinet(scene, geometry, height)
+
+    makeLeak(scene, geometry, place)
+
+    fitLeakValve(scene, geometry)
+    fillOppositeWall(scene, geometry)
+})
+
+/// The ladder to the grating in the ceiling, through which blue light falls in from the yard.
+function makeEmergencyExit(scene) {
+    scene.halo(13.1, 1.98, 0.4, 0.9, [0.05, 0.07, 0.12])
+}
+
+/// A siren on a tripod. The cranked handle spins it up and it slowly winds down; Tomek won't touch it a second time.
+function placeCrankSiren(scene) {
+    let crank = scene.propItem(model("placeCrankSiren"), {
+        x: 11.5 + 0.1 * Math.cos(0.5),
+        y: 0.74,
+        z: 2.05 - 0.1 * Math.sin(0.5),
+        ry: 0.5,
+        refresh: (thing, moment, dt) => {
+            thing.momentum = Math.max(0, (thing.momentum or 0) - dt * 2.2)
+            thing.rx = (thing.rx or 1) + thing.momentum * dt
+        },
+    })
+    scene.spot(
+        "pokrecicKorba",
+        task () => {
+            wait for actOut(Talks.underground.shelterSiren.cranking, {
+                turnCrank: () => {
+                    crank.momentum = 11
+                    SoundSources.hit("syrena")
+                },
+                sirenAlreadyWailed: () => scene.sirenWailed,
+                rememberSiren: () => {
+                    scene.sirenWailed = 1
+                },
+            })
+        },
+        { range: 1.4 }
+    )
+}
+
+// =================== SHELTER ===================
+appendToScene("basement", (scene, geometry) => {
+    let height = 2.05
+    bulb(scene, geometry, 12.0, 4.3, 4.8, 1.55)
+
+    placeCrankSiren(scene, geometry)
+
+    makeEmergencyExit(scene, geometry, height)
+})
+
+// =================== FLOODED END AND DRIPPING IN THE CORRIDORS ===================
+
+/// A little boat made of newspaper, bobbing on the puddle.
+function launchLittleBoat(scene) {
+    scene.propItem(model("launchLittleBoat"), {
+        x: 12.95,
+        y: 0.016,
+        z: 11.2,
+        refresh: (thing, moment) => {
+            thing.x = 12.95 + Math.sin(moment * 0.21) * 0.13
+            thing.z = 11.18 + Math.cos(moment * 0.17) * 0.08
+            thing.ry = Math.sin(moment * 0.13) * 1.4
+            thing.rz = Math.sin(moment * 1.3) * 0.07
+        },
+    })
+}
+
+appendToScene("basement", (scene, geometry) => {
+    bulb(scene, geometry, 11.9, 11.25, 3.8, 1.25)
+    launchLittleBoat(scene)
+    dripping(scene, "wiad", 10.74, 1.76, 6.55, 0.22, { what: [1.3, 3.1], ringRadius: 0.12 })
+    steamPipe(scene, geometry)
+})

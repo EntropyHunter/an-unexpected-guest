@@ -1,0 +1,1773 @@
+// Grandpa's Duży Lotek coupon. It is stuck behind the mirror frame in the hall: since November a sheet had hung on it,
+// so nobody saw it. Five numbers crossed out in pencil, the sixth is missing. Three knocks, house, flat,
+// cell, year of birth; nobody says so. Cross out the sixth and submit: only it will be drawn. Don't cross it out: grandpa's
+// five will be drawn, and the sixth will vanish in the snow on the screen. Flags: foundCoupon, unfinishedCrosses = { number: how much },
+// sixthNumber = the crossed number, showedCouponToRysiek, fiveNumbersNotAccepted (he said about five), couponSubmitted,
+// drawAlreadyHeld (1 watched, 2 without us), readResultsInMorning, sixthNumberSlip = the slip under the shutter (1
+// left, 2 taken).
+
+// ---------- drawing and small steps ----------
+
+/// The coupon as large as possible, with room for a hint and a button.
+function fitCouponCanvas(couponCanvas, layout, portrait) {
+    let isShortScreen = not portrait and innerHeight <= 460
+    let scaling =
+        isShortScreen
+            ? Math.min((innerWidth - 160) / layout.width, (innerHeight - 10) / layout.height)
+            : Math.min((innerWidth * 0.97) / layout.width, (innerHeight - 78) / layout.height)
+    couponCanvas.style.width = Math.floor(layout.width * scaling) + "px"
+    couponCanvas.style.height = Math.floor(layout.height * scaling) + "px"
+}
+
+/// A light band widens from the middle, like on an old television.
+function paintScreenWarmup(canvasSurface, screenView) {
+    rectangle(canvasSurface, "#0c1012")
+    let progress = clamp(screenView.time / 1.1, 0, 1)
+    let height = 1 + progress * progress * 90
+    canvasSurface.globalAlpha = 0.9
+    rectangle(canvasSurface, "#aebcc4", 4, 82 - height / 2, 120, height)
+    canvasSurface.globalAlpha = 1
+}
+
+/// The E key: starts crossing out the chosen number, and after crossing closes the coupon.
+function pressSelectedNumber(flags, situation, end, numberAtPoint, startCrossing, incident) {
+    if not incident.repeat and situation.time > 0.35 {
+        if flags.sixthNumber and not situation.beingCrossed {
+            end()
+        } else {
+            if not situation.isByKeys {
+                situation.selectedNumber =
+                    numberAtPoint(situation.mouseX, situation.mouseY) or situation.selectedNumber
+            }
+            startCrossing(situation.selectedNumber)
+        }
+    }
+}
+
+/// Close-up on the TV screen.
+function aimCameraAtRubin() {
+    let screenPosX = 3.706
+    let screenPosY = 0.745
+    let screenZ = 6.53
+    let x = screenPosX - 0.479 * 0.98
+    let z = screenZ - 0.878 * 0.98
+    let y = 0.86
+    Game.camera = {
+        x,
+        y,
+        z,
+        yaw: Math.atan2(screenPosX - x, -(screenZ - z)),
+        pitch: Math.atan2(screenPosY - 0.075 - y, 0.98),
+        fov: 0.62,
+    }
+}
+
+/// Records how much of the cross there is already, and says what is left of it.
+function leaveUnfinishedCross(flags, situation, showSentence, amount) {
+    if situation.progress > 0 and situation.progress < 1 {
+        (
+            flags.unfinishedCrosses or (flags.unfinishedCrosses = {})
+        )[amount] = +Math.max(0.03, situation.progress).toFixed(2)
+        save()
+        showSentence(
+            situation.progress < 0.12
+                ? Texts.grandpasCoupon.openCoupon.dotRemains
+                : Texts.grandpasCoupon.openCoupon.halfCrossRemains,
+            3.4
+        )
+    }
+}
+
+/// The studio and a transparent drum on legs.
+function paintLotteryDrum(canvasSurface, ratio) {
+    rectangle(canvasSurface, "#1d3f5e")
+    for i in 0..8 { rectangle(canvasSurface, i % 2 ? "#224a6d" : "#1b3a57", i * 16, 0, 16, 112) }
+    rectangle(canvasSurface, "#3a2a20", 0, 104, 128, 24)
+    rectangle(canvasSurface, "#54402f", 0, 104, 128, 2)
+    rectangle(canvasSurface, "#7d858a", 38, 98, 5, 10)
+    rectangle(canvasSurface, "#7d858a", 85, 98, 5, 10)
+    disc(canvasSurface, "#93a9b4", 64, 70, 33 / ratio, 33)
+    disc(canvasSurface, "#2b4a5d", 64, 70, 30.5 / ratio, 30.5)
+}
+
+/// A fold in the middle and yellow edges.
+function yellowGrandpasCoupon(layout, canvasSurface) {
+    // folded in half so that it would fit behind the frame; the edges have yellowed
+    canvasSurface.globalAlpha = 0.16
+    rectangle(canvasSurface, "#5a4a28", 0, (layout.height / 2) | 0, layout.width, 1)
+    rectangle(canvasSurface, "#fffbe6", 0, ((layout.height / 2) | 0) + 1, layout.width, 1)
+    let yellowing = canvasSurface.createLinearGradient(0, 0, layout.width, 0)
+    yellowing.addColorStop(0, "#7a5c26")
+    yellowing.addColorStop(0.05, "rgba(122,92,38,0)")
+    yellowing.addColorStop(0.95, "rgba(122,92,38,0)")
+    yellowing.addColorStop(1, "#7a5c26")
+    canvasSurface.globalAlpha = 0.3
+    canvasSurface.fillStyle = yellowing
+    canvasSurface.fillRect(0, 0, layout.width, layout.height)
+    canvasSurface.globalAlpha = 1
+}
+
+/// Eyes with blinking, eyebrows and glasses.
+function paintAnnouncerEyes(canvasSurface, sideways, x, faceOffset, isBlinking) {
+    for whichSide in [-1, 1] {
+        let eyeX = x + faceOffset + whichSide * (8 - sideways * 1.4)
+        if isBlinking {
+            rectangle(canvasSurface, "#a8826a", eyeX - 3, 70, 6, 1)
+        } else {
+            disc(canvasSurface, "#f4f0e6", eyeX, 70, 3.4, 2.4)
+            disc(canvasSurface, "#2a2420", eyeX - sideways * 2.2, 70, 1.5, 2)
+        }
+        rectangle(canvasSurface, "#4a3a2c", eyeX - 4, 64 - sideways * 1.5, 8, 1.6)
+        canvasSurface.strokeStyle = "#3a3632"
+        canvasSurface.lineWidth = 1
+        canvasSurface.strokeRect(eyeX - 5.5, 66.5, 11, 8)
+    }
+}
+
+/// The balls don't go into one another.
+function spreadBalls(screenView, ratio) {
+    for let i = 0; i < screenView.smallBalls.length; i += 1 {
+        for let j = 0; j < i; j += 1 {
+            let firstOne = screenView.smallBalls[i]
+            let secondOne = screenView.smallBalls[j]
+            let dx = firstOne[0] - secondOne[0]
+            let dy = firstOne[1] - secondOne[1]
+            let gap = distance(dx * ratio, dy) or 1
+            if gap < 9 {
+                let slideApart = (9 - gap) * 0.25
+                firstOne[0] += (dx / gap) * slideApart
+                secondOne[0] -= (dx / gap) * slideApart
+                firstOne[1] += (dy / gap) * slideApart
+                secondOne[1] -= (dy / gap) * slideApart
+            }
+        }
+    }
+}
+
+/// Snow on the screen and a light band wandering over it.
+function paintStatic(canvasSurface, screenView) {
+    if screenView.staticNoise > 0.01 {
+        let dashCount = (screenView.staticNoise * 2600) | 0
+        if screenView.staticNoise >
+            0.85 { rectangle(canvasSurface, "rgba(70,76,82,${(screenView.staticNoise - 0.85) * 5})") }
+        for i in 0..dashCount {
+            rectangle(
+                canvasSurface,
+                Math.random() < 0.5 ? "rgba(232,238,244,.62)" : "rgba(10,12,16,.62)",
+                (Math.random() * 128) | 0,
+                (Math.random() * 128) | 0,
+                3,
+                1
+            )
+        }
+        if screenView.staticNoise > 0.3 {
+            let y = ((screenView.time * 90) % 150) - 20
+            rectangle(canvasSurface, "rgba(230,236,242,.22)", 0, y, 128, 14)
+        }
+    }
+}
+
+/// The blower tosses the balls, and they bounce off the walls of the drum.
+function moveBalls(dt, screenView, ratio) {
+    let drumRotation = (screenView.drumRotation += screenView.blower * dt * 7)
+    for pellet in screenView.smallBalls {
+        pellet[3] += 130 * dt
+        if screenView.blower > 0.1 {
+            pellet[2] += (Math.sin(drumRotation * 3 + pellet[0]) * 260 - pellet[2]) * dt * screenView.blower
+            if pellet[1] > 82 { pellet[3] -= (170 + Math.random() * 240) * screenView.blower * dt * 9 }
+        }
+        pellet[2] *= 1 - dt * 0.8
+        pellet[0] += pellet[2] * dt
+        pellet[1] += pellet[3] * dt
+        let dx = (pellet[0] - 64) * ratio
+        let dy = pellet[1] - 70
+        let fromCenter = distance(dx, dy)
+        if fromCenter > 25 {
+            let nx = dx / fromCenter
+            let ny = dy / fromCenter
+            let speedIntoFace = pellet[2] * nx + pellet[3] * ny
+            pellet[0] = 64 + (nx * 25) / ratio
+            pellet[1] = 70 + ny * 25
+            if speedIntoFace > 0 {
+                pellet[2] -= speedIntoFace * nx * 1.5
+                pellet[3] -= speedIntoFace * ny * 1.5
+            }
+        }
+    }
+}
+
+/// Name of the game, instructions and room for a stamp; a different layout on a narrow screen.
+function printCouponHeader(layout, isPortrait, canvasSurface, RED, writePrint, printStripe) {
+    if isPortrait {
+        printStripe(8, 8, 308, 40)
+        writePrint(Texts.grandpasCoupon.couponPrint.bigLotto, 162, 29, 27, "#efe5c6", "center")
+        writePrint("6 z 49", 12, 64, 17)
+        writePrint(Texts.grandpasCoupon.couponPrint.noticeLandscape, 312, 61, 11, RED, "right")
+        writePrint(Texts.grandpasCoupon.couponPrint.validityLandscape, 312, 75, 10, RED, "right", "normal")
+        writePrint(Texts.grandpasCoupon.couponPrint.oneBet, 312, 88, 10, RED, "right", "normal")
+        printStripe(8, 98, 308, 2)
+    } else {
+        printStripe(10, 9, 142, 62)
+        writePrint(Texts.grandpasCoupon.couponPrint.big, 81, 27, 25, "#efe5c6", "center")
+        writePrint(Texts.grandpasCoupon.couponPrint.lotto, 81, 53, 25, "#efe5c6", "center")
+        writePrint("6 z 49", 81, 92, 23, RED, "center")
+        printStripe(10, 108, 142, 2)
+        writePrint(Texts.grandpasCoupon.couponPrint.noticeRow1, 12, 124, 12)
+        writePrint(Texts.grandpasCoupon.couponPrint.noticeRow2, 12, 139, 12)
+        writePrint(Texts.grandpasCoupon.couponPrint.validityRow1, 12, 160, 11, RED, "left", "normal")
+        writePrint(Texts.grandpasCoupon.couponPrint.validityRow2, 12, 173, 11, RED, "left", "normal")
+        writePrint(Texts.grandpasCoupon.couponPrint.oneBet, 12, 186, 11, RED, "left", "normal")
+        printStripe(10, 199, 142, 1)
+        writePrint(Texts.grandpasCoupon.couponPrint.lotteryShopStamp, 81, 312, 9, RED, "center", "normal")
+        canvasSurface.strokeStyle = RED
+        canvasSurface.lineWidth = 1
+        canvasSurface.setLineDash([3, 3])
+        canvasSurface.strokeRect(24.5, 214.5, 113, 88)
+        canvasSurface.setLineDash([])
+        for let y = 10; y < layout.height; y += 9 { disc(canvasSurface, "#c9bd98", 157, y, 1.6) }
+    }
+}
+
+/// Jacket, shirt and tie.
+function paintAnnouncerSuit(canvasSurface) {
+    canvasSurface.fillStyle = "#2d2f3a"
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(16, 128)
+    canvasSurface.lineTo(24, 107)
+    canvasSurface.lineTo(50, 98)
+    canvasSurface.lineTo(78, 98)
+    canvasSurface.lineTo(104, 107)
+    canvasSurface.lineTo(112, 128)
+    canvasSurface.fill()
+    canvasSurface.fillStyle = "#e8e6dc"
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(53, 97)
+    canvasSurface.lineTo(75, 97)
+    canvasSurface.lineTo(64, 122)
+    canvasSurface.fill()
+    canvasSurface.fillStyle = "#7a2430"
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(61, 100)
+    canvasSurface.lineTo(67, 100)
+    canvasSurface.lineTo(68.5, 122)
+    canvasSurface.lineTo(64, 127)
+    canvasSurface.lineTo(59.5, 122)
+    canvasSurface.fill()
+    canvasSurface.fillStyle = "#23252e"
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(52, 97)
+    canvasSurface.lineTo(63, 121)
+    canvasSurface.lineTo(56, 128)
+    canvasSurface.lineTo(44, 100)
+    canvasSurface.fill()
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(76, 97)
+    canvasSurface.lineTo(65, 121)
+    canvasSurface.lineTo(72, 128)
+    canvasSurface.lineTo(84, 100)
+    canvasSurface.fill()
+}
+
+/// Whether a dialog is on screen; the coupon doesn't react then.
+const isCouponDialogActive = () => not not element("dialog").className
+
+const GrandpasCoupon = {
+    GRANDPAS_NUMBERS: [3, 7, 11, 14, 26],
+    /// State of the open coupon or null.
+    isOpen: null,
+    /// State of the TV picture during the draw or null.
+    screenView: null,
+    /// The number of the playthrough in which something is happening with the coupon right now; −1 when nothing.
+    lasts: -1,
+    /// Who speaks in the captions when the announcer talks.
+    ANNOUNCER_VOICE: "W telewizorze",
+    /// The drawn numbers. They depend only on the crossed sixth, so after loading the game the same comes out.
+    function result() {
+        let flags = State.flags
+        if not (flags.couponSubmitted and flags.sixthNumber) { return self.GRANDPAS_NUMBERS }
+        let pickRandom = randomDraw(flags.sixthNumber * 131 + 17)
+        let drawnOnes = []
+        while drawnOnes.length < 5 {
+            let amount = 1 + Math.floor(pickRandom() * 49)
+            if amount != flags.sixthNumber and
+                not self.GRANDPAS_NUMBERS.includes(amount) and
+                not drawnOnes.includes(amount) {
+                drawnOnes.push(amount)
+            }
+        }
+        return [..drawnOnes, flags.sixthNumber]
+    },
+
+    // ---------- coupon ----------
+
+    /// Coupon layout horizontally and vertically: size, start of the number grid and field size.
+    ARTICULATIONS: {
+        widthShort: { width: 480, height: 324, meshX: 164, meshY: 9, fieldWidth: 44, cellHeight: 44 },
+        tall: { width: 324, height: 430, meshX: 8, meshY: 110, fieldWidth: 44, cellHeight: 45 },
+    },
+    /// A dark background with the coupon in the middle; created at the first opening.
+    function overlay() {
+        let overlay = element("lottery")
+        if overlay { return overlay }
+        overlay = document.createElement("div")
+        overlay.id = "lottery"
+        overlay.innerHTML =
+            "<canvas role=\"img\" aria-label=\"Kupon Dużego Lotka: czterdzieści dziewięć liczb\"></canvas><div><p></p><button type=\"button\"></button></div>"
+        let dialogBox = element("dialog")
+        dialogBox.parentNode.insertBefore(overlay, dialogBox)
+        return overlay
+    },
+    /// Top left corner of the field with a number.
+    function cellCorner(layout, amount) {
+        let fieldNo = amount - 1
+        return [
+            layout.meshX + (fieldNo % 7) * layout.fieldWidth,
+            layout.meshY + Math.floor(fieldNo / 7) * layout.cellHeight
+        ]
+    },
+    /// A pencil cross: two strokes, of which a part from 0 to 1 is already drawn (progress). The hand's tremble is computed,
+    /// not random, so that the stroke doesn't crawl. Returns the pencil tip.
+    function drawCross(canvasSurface, x, y, width, height, progress, jitterSeed, options = {}) {
+        let pointCount = 16
+        let strokes = [[[0.18, 0.16], [0.83, 0.86]], [[0.8, 0.13], [0.2, 0.88]]]
+        let vibration = options.tremor or 1
+        let tip = null
+        canvasSurface.save()
+        canvasSurface.lineCap = "round"
+        canvasSurface.strokeStyle = options.color or "#37353b"
+        strokes.forEach(([startPoint, end], strokeNo) => {
+            let strokeAmount = clamp(progress * 2 - strokeNo, 0, 1)
+            if strokeAmount <= 0 { return }
+            let trace = []
+            for let i = 0; i <= pointCount * strokeAmount; i += 1 {
+                let t = i / pointCount
+                let deviation =
+                    Math.sin(jitterSeed * 7.3 + strokeNo * 2.1 + t * 5.2) * 1.5 * vibration +
+                    Math.sin(jitterSeed * 3.1 + t * 17) * 0.5 * vibration
+                let bend = Math.sin(jitterSeed * 2.7 + strokeNo) * 0.06 * vibration
+                trace.push([
+                    x + (lerp(startPoint[0], end[0], t) + bend) * width + deviation,
+                    y + (lerp(startPoint[1], end[1], t) - bend * 0.6) * height - deviation * 0.7
+                ])
+            }
+            let last = trace[trace.length - 1]
+            tip = last
+            for [
+                dx,
+                dy,
+                coverage,
+                thickness
+            ] in [[0, 0, 0.72, 2.1], [0.7, 0.5, 0.34, 1.4], [-0.5, 0.3, 0.26, 1.1]] {
+                canvasSurface.globalAlpha = coverage
+                canvasSurface.lineWidth = thickness * (options.thickness or 1)
+                canvasSurface.beginPath()
+                trace.forEach(
+                    (
+                        [pointX, pointY],
+                        i
+                    ) => (
+                        i
+                            ? canvasSurface.lineTo(pointX + dx, pointY + dy)
+                            : canvasSurface.moveTo(pointX + dx, pointY + dy)
+                    )
+                )
+                if trace.length < 2 { canvasSurface.lineTo(last[0] + 0.6, last[1] + 0.4) }
+                canvasSurface.stroke()
+            }
+        })
+        canvasSurface.restore()
+        return tip or [x + strokes[0][0][0] * width, y + strokes[0][0][1] * height]
+    },
+    /// Print: paper, grid, numbers and grandpa's crosses. Made once per opening.
+    function printCoupon(layout, isPortrait) {
+        let image = document.createElement("canvas")
+        image.width = layout.width
+        image.height = layout.height
+        let canvasSurface = image.getContext("2d", { willReadFrequently: true })
+        let RED = "#a8382e"
+        let LIGHT_RED = "rgba(168,56,46,.16)"
+        randomForTextures = randomDraw(49)
+        rectangle(canvasSurface, "#e4d9b8", 0, 0, layout.width, layout.height)
+        grain(canvasSurface, 13, 1, 0, 0, layout.width, layout.height)
+        for i in 0..90 {
+            canvasSurface.globalAlpha = randomFn(0.05, 0.16)
+            rectangle(
+                canvasSurface,
+                randomFrom(["#8a7a50", "#fff8de"]),
+                randomFn(0, layout.width),
+                randomFn(0, layout.height),
+                randomFn(2, 9),
+                1
+            )
+        }
+        canvasSurface.globalAlpha = 1
+        let writePrint = (
+            text,
+            x,
+            y,
+            magnitude,
+            color = RED,
+            textAlignment = "left",
+            thickness = "bold"
+        ) => textOnTexture(
+            canvasSurface,
+            text,
+            x,
+            y,
+            magnitude,
+            color,
+            "Arial, sans-serif",
+            textAlignment,
+            thickness
+        )
+        let printStripe = (x, y, width, height) => {
+            rectangle(canvasSurface, RED, x, y, width, height)
+        }
+        printCouponHeader(layout, isPortrait, canvasSurface, RED, writePrint, printStripe)
+        for amount in 1..50 {
+            let [x, y] = self.cellCorner(layout, amount)
+            rectangle(canvasSurface, LIGHT_RED, x + 2, y + 2, layout.fieldWidth - 4, layout.cellHeight - 4)
+            canvasSurface.strokeStyle = RED
+            canvasSurface.lineWidth = 1
+            canvasSurface.strokeRect(x + 2.5, y + 2.5, layout.fieldWidth - 5, layout.cellHeight - 5)
+            writePrint(
+                String(amount),
+                x + layout.fieldWidth / 2,
+                y + layout.cellHeight / 2 + 1,
+                19,
+                RED,
+                "center"
+            )
+        }
+        yellowGrandpasCoupon(layout, canvasSurface)
+        // here grandpa put the pencil down and took it away
+        for amount in [6, 21, 24, 38, 49] {
+            let [x, y] = self.cellCorner(layout, amount)
+            canvasSurface.globalAlpha = 0.55
+            disc(canvasSurface, "#4a484e", x + layout.fieldWidth * 0.2, y + layout.cellHeight * 0.2, 1.5)
+            disc(
+                canvasSurface,
+                "#4a484e",
+                x + layout.fieldWidth * 0.2 + 0.8,
+                y + layout.cellHeight * 0.2 + 1,
+                1
+            )
+        }
+        canvasSurface.globalAlpha = 1
+        for amount in self.GRANDPAS_NUMBERS {
+            self.drawCross(
+                canvasSurface,
+                ..self.cellCorner(layout, amount),
+                layout.fieldWidth,
+                layout.cellHeight,
+                1,
+                amount
+            )
+        }
+        return image
+    },
+    /// A pencil with its tip at the given point.
+    function drawPencil(canvasSurface, x, y) {
+        canvasSurface.save()
+        canvasSurface.translate(x, y)
+        canvasSurface.rotate(-0.72)
+        rectangle(canvasSurface, "rgba(0,0,0,.18)", 6, 5, 62, 7)
+        canvasSurface.fillStyle = "#e2c79a"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(0, 0)
+        canvasSurface.lineTo(11, -4)
+        canvasSurface.lineTo(11, 4)
+        canvasSurface.fill()
+        canvasSurface.fillStyle = "#2e2c32"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(0, 0)
+        canvasSurface.lineTo(4, -1.5)
+        canvasSurface.lineTo(4, 1.5)
+        canvasSurface.fill()
+        rectangle(canvasSurface, "#b9402f", 11, -4, 50, 8)
+        rectangle(canvasSurface, "#d9705c", 11, -4, 50, 2.4)
+        rectangle(canvasSurface, "#8a2a20", 11, 2, 50, 2)
+        rectangle(canvasSurface, "#d9c08a", 61, -4, 3, 8)
+        canvasSurface.restore()
+    },
+    /// Sentences for numbers Tomek knows from somewhere; the rest take one of the general ones.
+    SENTENCES: Texts.grandpasCoupon.sentencesAboutNumbers.byNumber,
+    function sentence(amount) {
+        return (
+            self.SENTENCES[amount] or
+            Texts.grandpasCoupon.generalSentence.toChoose[amount % 3].replace("Ta", String(amount))
+        )
+    },
+    /// Arrows move over the grid and wrap over the edge to the other side.
+    function moveNumberSelection(situation, layout, dx, dy) {
+        let i = (situation.selectedNumber - 1) % 7
+        let j = ((situation.selectedNumber - 1) / 7) | 0
+        situation.selectedNumber = ((j + dy + 7) % 7) * 7 + ((i + dx + 7) % 7) + 1
+        situation.isByKeys = 1
+        let [x, y] = self.cellCorner(layout, situation.selectedNumber)
+        situation.mouseX = x + layout.fieldWidth * 0.18
+        situation.mouseY = y + layout.cellHeight * 0.16
+    },
+    /// Unfinished crosses, the sixth number, stamp, selection frame and pencil.
+    function drawCouponCrosses(canvasSurface, flags, situation, layout, isPortrait, numberAtPoint) {
+        let tip = null
+        for amount in Object.keys(flags.unfinishedCrosses ?? {}) {
+            if situation.beingCrossed != +amount {
+                self.drawCross(
+                    canvasSurface,
+                    ..self.cellCorner(layout, +amount),
+                    layout.fieldWidth,
+                    layout.cellHeight,
+                    flags.unfinishedCrosses[amount],
+                    +amount + 0.5,
+                    { tremor: 1.5, thickness: 1.15 }
+                )
+            }
+        }
+        if situation.beingCrossed {
+            tip = self.drawCross(
+                canvasSurface,
+                ..self.cellCorner(layout, situation.beingCrossed),
+                layout.fieldWidth,
+                layout.cellHeight,
+                situation.progress,
+                situation.beingCrossed + 0.5,
+                {
+                    tremor: 1.5,
+                    thickness: 1.15,
+                }
+            )
+        }
+        if flags.sixthNumber {
+            self.drawCross(
+                canvasSurface,
+                ..self.cellCorner(layout, flags.sixthNumber),
+                layout.fieldWidth,
+                layout.cellHeight,
+                1,
+                flags.sixthNumber + 0.5,
+                { tremor: 1.5, thickness: 1.15 }
+            )
+        }
+        if flags.couponSubmitted {
+            self.applyStamp(
+                canvasSurface,
+                isPortrait ? 100 : 81,
+                isPortrait ? 79 : 258,
+                isPortrait ? 0.62 : 1
+            )
+        }
+        if not flags.sixthNumber and not situation.beingCrossed {
+            let [x, y] = self.cellCorner(layout, situation.selectedNumber)
+            let isMarked = situation.isByKeys or numberAtPoint(situation.mouseX, situation.mouseY)
+            if isMarked {
+                canvasSurface.strokeStyle = "rgba(40,38,44,.75)"
+                canvasSurface.lineWidth = 2
+                canvasSurface.strokeRect(x + 1, y + 1, layout.fieldWidth - 2, layout.cellHeight - 2)
+            }
+        }
+        if not flags.sixthNumber and (situation.beingCrossed or not situation.isTouch) {
+            self.drawPencil(canvasSurface, ..tip or [situation.mouseX, situation.mouseY])
+        }
+    },
+    /// The hint below the coupon, when there is nothing more urgent to say.
+    function couponHint(flags) {
+        return (
+            flags.sixthNumber
+                ? flags.couponSubmitted
+                    ? Texts.grandpasCoupon.openCoupon.submitted
+                    : Texts.grandpasCoupon.openCoupon.stillLotteryShop
+                : forTouch
+                    ? Texts.grandpasCoupon.openCoupon.touchHint
+                    : Texts.grandpasCoupon.openCoupon.keysHint
+        )
+    },
+    /// Layout and print of the coupon fitted to the window, and converting screen points to fields.
+    function couponView(couponCanvas, situation) {
+        let view = { layout: none, isPortrait: none, printout: none }
+        view.fitSize = () => {
+            let portrait = innerHeight > innerWidth
+            if portrait != view.isPortrait {
+                view.isPortrait = portrait
+                view.layout = self.ARTICULATIONS[portrait ? "tall" : "widthShort"]
+                couponCanvas.width = view.layout.width
+                couponCanvas.height = view.layout.height
+                view.printout = self.printCoupon(view.layout, portrait)
+                let [x, y] = self.cellCorner(view.layout, situation.selectedNumber)
+                situation.mouseX = x + view.layout.fieldWidth * 0.18
+                situation.mouseY = y + view.layout.cellHeight * 0.16
+            }
+            fitCouponCanvas(couponCanvas, view.layout, portrait)
+        }
+        view.numberAtPoint = (x, y) => {
+            let i = Math.floor((x - view.layout.meshX) / view.layout.fieldWidth)
+            let j = Math.floor((y - view.layout.meshY) / view.layout.cellHeight)
+            return i >= 0 and i < 7 and j >= 0 and j < 7 ? j * 7 + i + 1 : 0
+        }
+        view.fromScreen = (screenPosX, screenPosY) => {
+            let frameBorder = couponCanvas.getBoundingClientRect()
+            return [
+                ((screenPosX - frameBorder.left) / frameBorder.width) * view.layout.width,
+                ((screenPosY - frameBorder.top) / frameBorder.height) * view.layout.height
+            ]
+        }
+        return view
+    },
+    /// The pencil on the coupon: starts, interrupts and finishes a cross, along with its sound.
+    function couponCrossing(situation, flags, episode, canCross, showSentence, end) {
+        let pencilSound = null
+        let isCrossedOut = 0
+        let stopPencil = () => {
+            if pencilSound {
+                pencilSound.stop(0.08)
+                pencilSound = null
+            }
+        }
+        /// Putting the pencil to a field; grandpa's numbers and a second started cross are untouchable.
+        let startCrossing = (amount) => {
+            if not canCross() or
+                situation.beingCrossed or
+                not amount or
+                Game.paused or
+                isCouponDialogActive() { return }
+            if self.GRANDPAS_NUMBERS.includes(amount) {
+                showSentence(Texts.grandpasCoupon.openCoupon.thisIsGrandpas)
+                if Sound.on { play("paper", 0.12, { tempo: 1.5 }) }
+                return
+            }
+            let unfinished = flags.unfinishedCrosses or {}
+            if Object.keys(
+                unfinished
+            ).some((otherOne) => +otherOne != amount and unfinished[otherOne] >= 0.5) {
+                showSentence(Texts.grandpasCoupon.openCoupon.oneAlreadyStarted)
+                return
+            }
+            situation.beingCrossed = amount
+            situation.progress = unfinished[amount] or 0
+            if Sound.on {
+                pencilSound = SoundPlayer.looping("to_olowek", Sound.effects, 0.5, { smoothness: 0.03 })
+            }
+        }
+        /// Letting go before the end leaves a dot or half a cross forever.
+        let interruptCrossing = () => {
+            if not situation.beingCrossed { return }
+            let amount = situation.beingCrossed
+            situation.beingCrossed = 0
+            stopPencil()
+            leaveUnfinishedCross(flags, situation, showSentence, amount)
+        }
+        /// A whole cross: the sixth number is chosen, Tomek says a sentence about it and the coupon closes.
+        let finishCross = task (amount) => {
+            situation.beingCrossed = 0
+            stopPencil()
+            flags.sixthNumber = amount
+            if flags.unfinishedCrosses { delete flags.unfinishedCrosses[amount] }
+            isCrossedOut = 1
+            save()
+            showSentence("", 0)
+            situation.isFillingIn = 1
+            Game.lock += 1
+            try {
+                wait 0.5
+                if episode != Game.playthroughNo { return }
+                wait for actOut(Talks.grandpasCoupon.openCoupon.afterCrossing, {
+                    sentenceAboutNumber: self.sentence(amount),
+                })
+            } finally {
+                if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            }
+            situation.isFillingIn = 0
+            if episode == Game.playthroughNo { end() }
+        }
+        return {
+            startCrossing,
+            interruptCrossing,
+            finishCross,
+            stopPencil,
+            /// The pencil goes silent for a moment halfway, between one stroke and the other.
+            soundPencil: () => {
+                if pencilSound {
+                    pencilSound.voice(Math.abs(situation.progress - 0.5) < 0.035 ? 0 : 0.5, 0.02)
+                }
+            },
+            isCrossedOut: () => isCrossedOut,
+        }
+    },
+    /// A finger on the coupon: touching starts a cross, and sliding off the field or lifting it interrupts it.
+    function couponTouch(view, situation, putAwayButton, crossing, end) {
+        let onTouch = (incident) => {
+            incident.preventDefault()
+            if incident.target == putAwayButton { return end() }
+            if situation.time < 0.35 or Game.paused or isCouponDialogActive() { return }
+            let finger = incident.changedTouches[0]
+            [situation.mouseX, situation.mouseY] = view.fromScreen(finger.clientX, finger.clientY)
+            situation.isTouch = 1
+            let amount = view.numberAtPoint(situation.mouseX, situation.mouseY)
+            if amount {
+                situation.selectedNumber = amount
+                crossing.startCrossing(amount)
+            }
+        }
+        let onFingerMove = (incident) => {
+            incident.preventDefault()
+            if not situation.beingCrossed { return }
+            let finger = incident.changedTouches[0]
+            if view.numberAtPoint(..view.fromScreen(finger.clientX, finger.clientY)) !=
+                situation.beingCrossed {
+                crossing.interruptCrossing()
+            }
+        }
+        let onFingerRelease = (incident) => {
+            incident.preventDefault()
+            crossing.interruptCrossing()
+        }
+        return { onTouch, onFingerMove, onFingerRelease }
+    },
+    /// Keys, mouse and touch with the coupon open, and hooking and unhooking their listeners.
+    function couponControls(overlay, view, situation, flags, crossing, end) {
+        let putAwayButton = overlay.querySelector("button")
+        let {
+            onTouch,
+            onFingerMove,
+            onFingerRelease
+        } = self.couponTouch(view, situation, putAwayButton, crossing, end)
+        let moveWithArrow = (dx, dy) => {
+            if situation.beingCrossed or isCouponDialogActive() { return }
+            self.moveNumberSelection(situation, view.layout, dx, dy)
+            if Sound.on { play("paper", 0.06, { tempo: 2 }) }
+        }
+        let onKeyDown = (incident) => {
+            if Game.paused or isCouponDialogActive() { return }
+            let pianoKey = incident.code
+            if ["ArrowLeft", "KeyA"].includes(pianoKey) {
+                moveWithArrow(-1, 0)
+            } else if ["ArrowRight", "KeyD"].includes(pianoKey) {
+                moveWithArrow(1, 0)
+            } else if ["ArrowUp", "KeyW"].includes(pianoKey) {
+                moveWithArrow(0, -1)
+            } else if ["ArrowDown", "KeyS"].includes(pianoKey) {
+                moveWithArrow(0, 1)
+            } else if ["KeyE", "Space", "Enter"].includes(pianoKey) {
+                pressSelectedNumber(
+                    flags,
+                    situation,
+                    end,
+                    view.numberAtPoint,
+                    crossing.startCrossing,
+                    incident
+                )
+            } else if ["KeyX", "Backspace", "KeyQ"].includes(pianoKey) {
+                end()
+            } else {
+                return
+            }
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+        }
+        let onKeyUp = (incident) => {
+            if ["KeyE", "Space", "Enter"].includes(incident.code) { crossing.interruptCrossing() }
+        }
+        let highlightButton = (isHighlighted) => {
+            situation.isOnButton = isHighlighted
+            putAwayButton.className = isHighlighted ? "selected" : ""
+        }
+        let afterMouseMove = (incident) => {
+            if Game.paused or situation.beingCrossed or isCouponDialogActive() { return }
+            if document.pointerLockElement {
+                if not incident.movementX and not incident.movementY { return }
+                let isShortScreen = not view.isPortrait and innerHeight <= 460
+                situation.mouseX = clamp(
+                    situation.mouseX + incident.movementX * 0.55,
+                    2,
+                    view.layout.width + (isShortScreen ? 30 : -3)
+                )
+                situation.mouseY = clamp(
+                    situation.mouseY + incident.movementY * 0.55,
+                    2,
+                    view.layout.height + (isShortScreen ? -3 : 30)
+                )
+                highlightButton(situation.mouseX > view.layout.width or situation.mouseY > view.layout.height)
+            } else {
+                [situation.mouseX, situation.mouseY] = view.fromScreen(incident.clientX, incident.clientY)
+            }
+            situation.isByKeys = 0
+            situation.selectedNumber =
+                view.numberAtPoint(situation.mouseX, situation.mouseY) or situation.selectedNumber
+        }
+        let onClickDone = (incident) => {
+            incident.stopPropagation()
+            if incident.target == putAwayButton {
+                incident.preventDefault()
+                end()
+                return
+            }
+            if situation.time < 0.35 or Game.paused or isCouponDialogActive() { return }
+            if not document.pointerLockElement {
+                [situation.mouseX, situation.mouseY] = view.fromScreen(incident.clientX, incident.clientY)
+            }
+            situation.isByKeys = 0
+            let amount = view.numberAtPoint(situation.mouseX, situation.mouseY)
+            if amount {
+                situation.selectedNumber = amount
+                crossing.startCrossing(amount)
+            }
+        }
+        /// With the mouse captured a click hits the document, so it has to be intercepted earlier.
+        let onCapturedClick = (incident) => {
+            if document.pointerLockElement and not isCouponDialogActive() and not Game.paused {
+                incident.stopImmediatePropagation()
+                if situation.isOnButton {
+                    end()
+                } else {
+                    onClickDone(incident)
+                }
+            }
+        }
+        let onMouseRelease = () => crossing.interruptCrossing()
+        let attachHandlers = () => {
+            addEventListener("keydown", onKeyDown, true)
+            addEventListener("keyup", onKeyUp, true)
+            addEventListener("resize", view.fitSize)
+            document.addEventListener("mousemove", afterMouseMove)
+            addEventListener("mouseup", onMouseRelease, true)
+            addEventListener("mousedown", onCapturedClick, true)
+            overlay.addEventListener("mousedown", onClickDone)
+            overlay.addEventListener("touchstart", onTouch, { passive: false })
+            overlay.addEventListener("touchmove", onFingerMove, { passive: false })
+            overlay.addEventListener("touchend", onFingerRelease, { passive: false })
+            overlay.addEventListener("touchcancel", onFingerRelease, { passive: false })
+        }
+        let detachHandlers = () => {
+            removeEventListener("keydown", onKeyDown, true)
+            removeEventListener("keyup", onKeyUp, true)
+            removeEventListener("resize", view.fitSize)
+            document.removeEventListener("mousemove", afterMouseMove)
+            removeEventListener("mouseup", onMouseRelease, true)
+            removeEventListener("mousedown", onCapturedClick, true)
+            overlay.removeEventListener("mousedown", onClickDone)
+            overlay.removeEventListener("touchstart", onTouch)
+            overlay.removeEventListener("touchmove", onFingerMove)
+            overlay.removeEventListener("touchend", onFingerRelease)
+            overlay.removeEventListener("touchcancel", onFingerRelease)
+        }
+        return { highlightButton, attachHandlers, detachHandlers }
+    },
+    /// Opens the coupon and handles the crossing. The promise gives 1 if the sixth has just been crossed out.
+    function openCoupon(afterOpening) {
+        return new Promise((resolve) => {
+            let overlay = self.overlay()
+            let couponCanvas = overlay.querySelector("canvas")
+            let canvasSurface = couponCanvas.getContext("2d")
+            let hint = overlay.querySelector("p")
+            let putAwayButton = overlay.querySelector("button")
+            let episode = Game.playthroughNo
+            let flags = State.flags
+            let situation = (
+                self.isOpen = {
+                    time: 0,
+                    selectedNumber: 24,
+                    beingCrossed: 0,
+                    mouseX: 0,
+                    mouseY: 0,
+                    sentenceTime: 0,
+                }
+            )
+            let isEnd = 0
+            let previousMoment = performance.now()
+            let view = self.couponView(couponCanvas, situation)
+            let showSentence = (text, seconds = 2.6) => {
+                hint.textContent = text
+                situation.sentenceTime = seconds
+            }
+            let canCross = () => not flags.sixthNumber and not isEnd
+            // ---------- closing ----------
+            let removeHandlers = () => {
+                crossing.stopPencil()
+                controls.detachHandlers()
+                if nextLine == doNothing { nextLine = null }
+                overlay.className = ""
+                if self.isOpen == situation { self.isOpen = null }
+            }
+            let end = () => {
+                // during a cross and a talk the coupon stays on the table
+                if isEnd or situation.isFillingIn or isCouponDialogActive() { return }
+                isEnd = 1
+                if situation.beingCrossed { crossing.interruptCrossing() }
+                removeHandlers()
+                if Sound.on { play("paper", 0.3) }
+                resolve(crossing.isCrossedOut())
+            }
+            self.removeHandlers = () => {
+                if not isEnd {
+                    isEnd = 1
+                    removeHandlers()
+                }
+            }
+            /// Substituted as the next line: the dialog doesn't take the E key when the coupon is open.
+            let doNothing = () => {}
+            let crossing = self.couponCrossing(situation, flags, episode, canCross, showSentence, () => end())
+            let controls = self.couponControls(overlay, view, situation, flags, crossing, end)
+
+            // ---------- opening and frames ----------
+            controls.highlightButton(false)
+            putAwayButton.textContent =
+                forTouch
+                    ? Texts.grandpasCoupon.openCoupon.putDown
+                    : Texts.grandpasCoupon.openCoupon.putAwayWithKeyX
+            view.fitSize()
+            controls.attachHandlers()
+            nextLine = doNothing
+            overlay.className = "on"
+            if Sound.on {
+                play("paper", 0.45)
+                SoundPlayer.wants("to_olowek", 0)
+            }
+            hint.textContent = self.couponHint(flags)
+            if afterOpening {
+                pause(0.7).then(() => {
+                    if not isEnd and episode == Game.playthroughNo { afterOpening() }
+                })
+            }
+            let stairwell = (timeNow) => {
+                if isEnd { return }
+                if episode != Game.playthroughNo {
+                    isEnd = 1
+                    removeHandlers()
+                    return
+                }
+                requestAnimationFrame(stairwell)
+                let dt = Math.min(0.15, (timeNow - previousMoment) / 1000)
+                previousMoment = timeNow
+                if Game.paused {
+                    if situation.beingCrossed { crossing.interruptCrossing() }
+                    return
+                }
+                if not nextLine and not isCouponDialogActive() { nextLine = doNothing }
+                situation.time += dt
+                if situation.sentenceTime > 0 and
+                    (situation.sentenceTime -= dt) <= 0 { hint.textContent = self.couponHint(flags) }
+                if situation.beingCrossed {
+                    situation.progress = Math.min(1, situation.progress + dt / 1.15)
+                    crossing.soundPencil()
+                    if situation.progress >= 1 { crossing.finishCross(situation.beingCrossed) }
+                }
+                canvasSurface.globalAlpha = 1
+                canvasSurface.drawImage(view.printout, 0, 0)
+                self.drawCouponCrosses(
+                    canvasSurface,
+                    flags,
+                    situation,
+                    view.layout,
+                    view.isPortrait,
+                    view.numberAtPoint
+                )
+            }
+            requestAnimationFrame(stairwell)
+        })
+    },
+    /// The blue stamp of the lottery office.
+    function applyStamp(canvasSurface, x, y, scaling) {
+        canvasSurface.save()
+        canvasSurface.translate(x, y)
+        canvasSurface.rotate(-0.13)
+        canvasSurface.scale(scaling, scaling)
+        canvasSurface.globalAlpha = 0.72
+        canvasSurface.strokeStyle = "#2f4a86"
+        canvasSurface.lineWidth = 2
+        canvasSurface.strokeRect(-52, -21, 104, 42)
+        canvasSurface.lineWidth = 1
+        canvasSurface.strokeRect(-49, -18, 98, 36)
+        textOnTexture(
+            canvasSurface,
+            Texts.grandpasCoupon.rubberStamp.lotteryShop,
+            0,
+            -7,
+            14,
+            "#2f4a86",
+            "Arial, sans-serif"
+        )
+        textOnTexture(
+            canvasSurface,
+            Texts.grandpasCoupon.rubberStamp.accepted,
+            0,
+            9,
+            14,
+            "#2f4a86",
+            "Arial, sans-serif"
+        )
+        canvasSurface.restore()
+        canvasSurface.globalAlpha = 1
+    },
+
+    // ---------- hall ----------
+
+    /// The slip behind the mirror frame: the first finding, and then each following opening of the coupon.
+    task peekBehindMirror() {
+        if self.lasts == Game.playthroughNo { return }
+        let episode = (self.lasts = Game.playthroughNo)
+        let flags = State.flags
+        Game.lock += 1
+        try {
+            if not flags.foundCoupon {
+                wait for actOut(Talks.grandpasCoupon.peekBehindMirror.paperBehindFrame)
+                if episode != Game.playthroughNo { return }
+                flags.foundCoupon = 1
+                save()
+                refreshSheet()
+                let isCrossedOut = wait for self.openCoupon(
+                    () => actOut(Talks.grandpasCoupon.peekBehindMirror.fiveNumbersNoSixth)
+                )
+                if episode != Game.playthroughNo { return }
+                wait for actOut(Talks.grandpasCoupon.peekBehindMirror.badge)
+                wait for self.afterCoupon(isCrossedOut)
+            } else {
+                wait for self.afterCoupon(wait for self.openCoupon())
+            }
+        } finally {
+            if self.lasts == episode { self.lasts = -1 }
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// After closing the coupon: a comment if the sixth has just been crossed, and where to submit it.
+    task afterCoupon(isCrossedOut) {
+        return actOut(Talks.grandpasCoupon.afterCoupon, {
+            isCrossedOut: () => isCrossedOut,
+            whereToSubmit: () => subtitle(
+                State.stage < 4
+                    ? Texts.grandpasCoupon.afterCoupon.lotteryAtKiosk
+                    : Texts.grandpasCoupon.afterCoupon.kioskClosed,
+                4.5
+            ),
+        })
+    },
+
+    // ---------- kiosk ----------
+
+    /// The lottery office at the kiosk: Mr Rysiek recognises Staszek's coupon and accepts it only with the sixth number.
+    task lotteryShop() {
+        if self.lasts == Game.playthroughNo { return }
+        let episode = (self.lasts = Game.playthroughNo)
+        let flags = State.flags
+        Game.lock += 1
+        try {
+            if not flags.foundCoupon {
+                return wait for say("", takeText(Texts.grandpasCoupon.lotteryShop.withoutCoupon, "toKo"))
+            }
+            if flags.couponSubmitted {
+                return wait for actOut(Talks.grandpasCoupon.lotteryShop.alreadySubmitted)
+            }
+            if not flags.showedCouponToRysiek {
+                wait for actOut(Talks.grandpasCoupon.lotteryShop.showsCoupon)
+                if episode != Game.playthroughNo { return }
+                save()
+            }
+            if not flags.sixthNumber {
+                if not flags.fiveNumbersNotAccepted {
+                    wait for actOut(Talks.grandpasCoupon.lotteryShop.wontAcceptFive)
+                    if episode != Game.playthroughNo { return }
+                    save()
+                    refreshSheet()
+                }
+                let choice = wait for ask(Talks.grandpasCoupon.lotteryShop.askCrossSixth)
+                if episode != Game.playthroughNo { return }
+                if choice != 0 {
+                    flags.putOffSixthNumber = 1
+                    save()
+                    refreshSheet()
+                    subtitle(takeText(Texts.grandpasCoupon.lotteryShop.takesCoupon, "toZa"), 4)
+                    return
+                }
+                wait for self.openCoupon()
+                if episode != Game.playthroughNo { return }
+                if not flags.sixthNumber {
+                    refreshSheet()
+                    return
+                }
+            }
+            wait for actOut(Talks.grandpasCoupon.lotteryShop.acceptsCoupon)
+            if episode != Game.playthroughNo { return }
+            wait for actOut(Talks.grandpasCoupon.lotteryShop.rubberStamp)
+        } finally {
+            if self.lasts == episode { self.lasts = -1 }
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+
+    // ---------- the draw on television ----------
+
+    /// A screen pixel is wider than tall. A doily lies on the television, so the picture is visible from row 36 down.
+    PIXEL_RATIO: 1.18,
+    /// A ball with a number; `turning` 1 means the number is on the other side and only the shade is seen.
+    function drawBall(canvasSurface, x, y, radius, amount, turning = 0) {
+        let ratio = self.PIXEL_RATIO
+        disc(canvasSurface, "rgba(0,0,0,.35)", x + 1, y + 1.5, radius / ratio, radius)
+        disc(canvasSurface, "#e9e2c4", x, y, radius / ratio, radius)
+        disc(
+            canvasSurface,
+            "#fffdf0",
+            x - radius * 0.3,
+            y - radius * 0.35,
+            (radius * 0.3) / ratio,
+            radius * 0.3
+        )
+        if amount and turning < 1 {
+            canvasSurface.save()
+            canvasSurface.translate(x, y + 0.5)
+            canvasSurface.scale((1 - turning) / ratio, 1)
+            textOnTexture(canvasSurface, String(amount), 0, 0, radius * 1.25, "#1c1a1e", "Arial, sans-serif")
+            canvasSurface.restore()
+        } else if turning >= 1 {
+            disc(
+                canvasSurface,
+                "#d8d0ae",
+                x + radius * 0.2,
+                y + radius * 0.25,
+                (radius * 0.55) / ratio,
+                radius * 0.55
+            )
+        }
+    },
+    /// State of the screen at the start of the draw. A ball is [x, y, velocity x, velocity y]. The blower, the static and the announcer's
+    /// glance (sideways) slowly tend to the values with the suffix „Target”.
+    function startBroadcast() {
+        let smallBalls = []
+        for i in 0..17 { smallBalls.push([44 + (i % 5) * 9, 78 - ((i / 5) | 0) * 6, 0, 0]) }
+        self.screenView = {
+            phase: "grzeje",
+            time: 0,
+            drawnOnes: [],
+            smallBalls: smallBalls,
+            blower: 0,
+            blowerTarget: 0,
+            staticNoise: 1,
+            staticNoiseTarget: 0.07,
+            sideways: 0,
+            sidewaysTarget: 0,
+            rollProgress: -1,
+            drumRotation: 0,
+        }
+    },
+    /// The drawn ball slides down the tube to its place; the one that gets lost doesn't show its number.
+    function paintRollingBall(dt, canvasSurface, screenView) {
+        if screenView.rollProgress >= 0 {
+            screenView.rollProgress = Math.min(
+                1,
+                screenView.rollProgress + dt / (screenView.isVanishing ? 1.7 : 0.8)
+            )
+            let nr = screenView.drawnOnes.length - 1
+            let whereTo = 13 + nr * 20.4
+            let progress = screenView.rollProgress
+            let y = 100 + Math.min(1, progress * 3) * 15.5
+            let x = lerp(64, whereTo, clamp(progress * 1.5 - 0.4, 0, 1))
+            let turning =
+                screenView.isVanishing ? 1 : Math.abs(Math.cos(progress * 7)) * (progress < 1 ? 1 : 0)
+            self.drawBall(
+                canvasSurface,
+                x,
+                y,
+                9,
+                screenView.drawnOnes[nr],
+                screenView.isVanishing ? 1 : turning > 0.9 ? 1 : turning
+            )
+            if progress >= 1 and not screenView.isVanishing { screenView.rollProgress = -1 }
+        }
+    },
+    /// The „Losowanie” or „Przerwa” card.
+    function paintTitleCard(canvasSurface, screenView) {
+        let isBreak = screenView.phase == "intermission"
+        rectangle(canvasSurface, isBreak ? "#2a3038" : "#18335c")
+        if not isBreak {
+            for i in 0..6 { rectangle(canvasSurface, i % 2 ? "#1f4376" : "#1b3b69", 0, 36 + i * 16, 128, 16) }
+            for i in 0..6 { self.drawBall(canvasSurface, 14 + i * 20, 108, 9, 0) }
+            textOnTexture(
+                canvasSurface,
+                Texts.grandpasCoupon.captionsOnScreen.randomDraw,
+                64,
+                72,
+                19,
+                "#f0e3b0",
+                "Arial, sans-serif"
+            )
+            rectangle(canvasSurface, "#b8412f", 16, 84, 96, 3)
+        } else {
+            rectangle(canvasSurface, "#8a949c", 14, 66, 100, 28)
+            rectangle(canvasSurface, "#2a3038", 16, 68, 96, 24)
+            textOnTexture(
+                canvasSurface,
+                Texts.grandpasCoupon.captionsOnScreen.intermission,
+                64,
+                81,
+                18,
+                "#c4ccd0",
+                "Arial, sans-serif"
+            )
+        }
+    },
+    /// One frame of the picture in the Rubin: warming up, the card, the announcer, the drum with balls, and on top the snow.
+    function paintScreen(dt) {
+        if not tvCanvas {
+            tvCanvas = document.createElement("canvas")
+            tvCanvas.width = (tvCanvas.height = TEXTURE_SIDE)
+        }
+        let canvasSurface = tvCanvas.getContext("2d", { willReadFrequently: true })
+        let screenView = self.screenView
+        let ratio = self.PIXEL_RATIO
+        screenView.time += dt
+        for cellArea in ["staticNoise", "sideways", "blower"] {
+            screenView[cellArea] += clamp(
+                screenView[cellArea + "Target"] - screenView[cellArea],
+                -dt * (cellArea == "staticNoise" ? 0.75 : 1.6),
+                dt * (cellArea == "staticNoise" ? 0.75 : 1.6)
+            )
+        }
+        canvasSurface.globalAlpha = 1
+        randomForTextures = Math.random
+        if screenView.phase == "grzeje" {
+            paintScreenWarmup(canvasSurface, screenView)
+        } else if screenView.phase == "card" or screenView.phase == "intermission" {
+            self.paintTitleCard(canvasSurface, screenView)
+        } else if screenView.phase == "announcer" {
+            self.paintAnnouncer(canvasSurface, screenView)
+        } else {
+            paintLotteryDrum(canvasSurface, ratio)
+            moveBalls(dt, screenView, ratio)
+            spreadBalls(screenView, ratio)
+            for pellet in screenView.smallBalls { self.drawBall(canvasSurface, pellet[0], pellet[1], 4.7, 0) }
+            canvasSurface.globalAlpha = 0.28
+            disc(canvasSurface, "#dff2ff", 54, 56, 9 / ratio, 5)
+            canvasSurface.globalAlpha = 1
+            // the tube and places for six balls
+            rectangle(canvasSurface, "#93a9b4", 60, 100, 8, 5)
+            rectangle(canvasSurface, "#0e1b26", 2, 105, 124, 21)
+            rectangle(canvasSurface, "#93a9b4", 2, 105, 124, 1)
+            for i in 0..6 {
+                disc(canvasSurface, "#1c3040", 13 + i * 20.4, 115.5, 9 / ratio, 9)
+            }
+            screenView.drawnOnes.forEach((amount, i) => {
+                if i == screenView.drawnOnes.length - 1 and screenView.rollProgress >= 0 { return }
+                self.drawBall(canvasSurface, 13 + i * 20.4, 115.5, 9, amount)
+            })
+            self.paintRollingBall(dt, canvasSurface, screenView)
+        }
+        paintStatic(canvasSurface, screenView)
+        Graphics.replacePicture(TEXTURE_INDEX.screenView, tvCanvas, TEXTURE_SIDE)
+    },
+    /// The man from the studio; display.sideways says how much he is looking to the side.
+    function paintAnnouncer(canvasSurface, screenView) {
+        let sideways = screenView.sideways
+        let x = 64 + sideways * 1.5
+        let ratio = self.PIXEL_RATIO
+        rectangle(canvasSurface, "#5b6a72")
+        for i in 0..9 { rectangle(canvasSurface, i % 2 ? "#54636b" : "#64747c", i * 15 - 3, 0, 9, 128) }
+        rectangle(canvasSurface, "#3a454b", 0, 34, 128, 3)
+        paintAnnouncerSuit(canvasSurface)
+        rectangle(canvasSurface, "#c39a7e", 57, 88, 14, 12)
+        disc(canvasSurface, "#d9b195", x, 71, 21 / ratio, 25)
+        disc(canvasSurface, "#c99f83", x + 19 - sideways * 4, 72, 3, 5)
+        if sideways < 0.5 { disc(canvasSurface, "#c99f83", x - 19, 72, 3, 5) }
+        // hair with a parting
+        canvasSurface.fillStyle = "#4a3a2c"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(x - 19, 68)
+        canvasSurface.bezierCurveTo(x - 23, 34, x + 23, 32, x + 19, 68)
+        canvasSurface.lineTo(x + 16, 60)
+        canvasSurface.bezierCurveTo(x + 6, 58, x - 4, 56, x - 8 - sideways * 3, 53)
+        canvasSurface.bezierCurveTo(x - 12, 57, x - 15, 60, x - 16, 64)
+        canvasSurface.fill()
+        let faceOffset = -sideways * 6.5
+        let isBlinking = screenView.time % 3.4 < 0.12
+        paintAnnouncerEyes(canvasSurface, sideways, x, faceOffset, isBlinking)
+        textLine(canvasSurface, "#3a3632", x + faceOffset - 2, 69, x + faceOffset + 2, 69, 1)
+        rectangle(canvasSurface, "#c0967a", x + faceOffset - 1.5 - sideways * 2, 71, 3 + sideways, 8)
+        let mouthOpening =
+            screenView.speaks and Math.sin(screenView.time * 13) + Math.sin(screenView.time * 7.3) > 0 ? 3 : 1
+        rectangle(canvasSurface, "#8a4a42", x + faceOffset - 5, 84, 10, mouthOpening + 0.6)
+        rectangle(canvasSurface, "#26282c", 92, 104, 3, 24)
+        disc(canvasSurface, "#1c1e22", 93, 103, 4, 5)
+    },
+    /// A ball drops out of the drum and starts rolling down the tube.
+    function releaseBall(screenView, amount) {
+        screenView.drawnOnes.push(amount)
+        screenView.rollProgress = 0
+        play("to_kulka", 0.5)
+    },
+    /// Six submitted: the sixth ball is the one Tomek crossed out. Returns whether the playthrough is still going.
+    task drawTomekSixth(screenView, results, isOngoing, sounds) {
+        wait for actOut(Talks.grandpasCoupon.watchDraw.notOneOfGrandpas)
+        if not isOngoing() { return false }
+        wait 0.5
+        self.releaseBall(screenView, results[5])
+        wait 1.4
+        if not isOngoing() { return false }
+        screenView.blowerTarget = 0
+        if sounds.drum { sounds.drum.stop(0.8) }
+        sounds.drum = null
+        wait for actOut(Talks.grandpasCoupon.watchDraw.mySixth, { sixthNumber: results[5] })
+        return isOngoing()
+    },
+    /// Without a submitted six: the announcer reads five numbers, and the sixth vanishes in the snow. Returns whether the playthrough is still going.
+    task loseSixthInStatic(screenView, isOngoing, sounds) {
+        // at the end someone knocks three times
+        screenView.phase = "announcer"
+        screenView.speaks = 1
+        if sounds.drum { sounds.drum.voice(0.1, 0.2) }
+        wait for say(self.ANNOUNCER_VOICE, Texts.grandpasCoupon.announcer.readsFive)
+        if not isOngoing() { return false }
+        screenView.speaks = 0
+        screenView.phase = "drum"
+        if sounds.drum { sounds.drum.voice(0.32, 0.2) }
+        wait 1.1
+        if not isOngoing() { return false }
+        screenView.isVanishing = 1
+        self.releaseBall(screenView, 0)
+        wait 0.75
+        if not isOngoing() { return false }
+        screenView.staticNoiseTarget = 0.72
+        play("radio_szum", 0.5, { length: 6.4, fadeInTime: 0.5, decaying: 1 })
+        wait 1.3
+        if not isOngoing() { return false }
+        if sounds.drum { sounds.drum.stop(0.5) }
+        sounds.drum = null
+        play("knock_three", 0.75, { tempo: 0.92 })
+        wait 1.9
+        if not isOngoing() { return false }
+        screenView.phase = "announcer"
+        screenView.sidewaysTarget = 1
+        screenView.staticNoiseTarget = 0.3
+        wait 2.3
+        if not isOngoing() { return false }
+        screenView.staticNoiseTarget = 1
+        wait 1.1
+        if not isOngoing() { return false }
+        screenView.phase = "intermission"
+        screenView.staticNoiseTarget = 0.1
+        wait 1.9
+        return isOngoing()
+    },
+    /// The draw on television. With a submitted six only it is drawn; without it grandpa's five numbers are drawn, and the sixth ball
+    /// vanishes in the snow.
+    task watchDraw() {
+        if self.lasts == Game.playthroughNo { return }
+        let episode = (self.lasts = Game.playthroughNo)
+        let flags = State.flags
+        let results = self.result()
+        let isMySixth = results.length > 5
+        let isOngoing = () => episode == Game.playthroughNo
+        let sounds = { drum: null }
+        Game.lock += 1
+        try {
+            wait for actOut(Talks.grandpasCoupon.watchDraw.turnsOnTv)
+            play("click", 0.8, { tempo: 0.7 })
+            if Sound.on {
+                SoundPlayer.wants("to_melodia", 0)
+                SoundPlayer.wants("to_beben", 0)
+                SoundPlayer.wants("knock_three", 0)
+            }
+            wait 0.7
+            if not isOngoing() { return }
+            aimCameraAtRubin()
+            self.startBroadcast()
+            let screenView = self.screenView
+            play("radio_szum", 0.16, { length: 1.6, decaying: 0.6 })
+            wait 1.5
+            if not isOngoing() { return }
+
+            // the card, the announcer and an empty drum
+            screenView.phase = "card"
+            play("to_melodia", 0.5)
+            wait 3.4
+            if not isOngoing() { return }
+            screenView.phase = "announcer"
+            screenView.speaks = 1
+            wait for say(self.ANNOUNCER_VOICE, Texts.grandpasCoupon.announcer.releasingLock)
+            if not isOngoing() { return }
+            screenView.speaks = 0
+            screenView.phase = "drum"
+            screenView.blowerTarget = 1
+            play("doorHandle", 0.25, { tempo: 1.3 })
+            if Sound.on {
+                self.drumSound = (
+                    sounds.drum = SoundPlayer.looping("to_beben", Sound.effects, 0.32, { smoothness: 0.3 })
+                )
+            }
+            wait 1.9
+            if not isOngoing() { return }
+
+            // the first five balls
+            for i in 0..5 {
+                self.releaseBall(screenView, results[i])
+                wait i == 3 and not isMySixth ? 2.1 : 1.55
+                if not isOngoing() { return }
+                if not isMySixth and
+                    i == 2 { wait for actOut(Talks.grandpasCoupon.watchDraw.grandpasFirstThree) }
+            }
+
+            let isStillRunning =
+                isMySixth
+                    ? wait for self.drawTomekSixth(screenView, results, isOngoing, sounds)
+                    : wait for self.loseSixthInStatic(screenView, isOngoing, sounds)
+            if not isStillRunning { return }
+
+            // end: Tomek switches off the television
+            play("click", 0.8, { tempo: 0.7 })
+            self.screenView = null
+            flags.drawAlreadyHeld = 1
+            save()
+            refreshSheet()
+            wait 0.5
+            if not isOngoing() { return }
+            Game.camera = null
+            if not isMySixth {
+                wait for actOut(Talks.grandpasCoupon.watchDraw.sixthGotLost, {
+                    sixthNumber: flags.sixthNumber,
+                })
+            }
+        } finally {
+            if sounds.drum { sounds.drum.stop(0.3) }
+            if self.lasts == episode { self.lasts = -1 }
+            if isOngoing() {
+                self.screenView = null
+                Game.camera = null
+                Game.lock = Math.max(0, Game.lock - 1)
+            }
+        }
+    },
+    /// A jingle from behind the wall reminds you that they are drawing: three times and done.
+    jingle: { playthroughNo: -1, time: 0, timesCount: 0 },
+    /// The same jingle through a filter, as through a wall.
+    function playBehindWall() {
+        if not Sound.on { return }
+        let filterFn = Sound.context.createBiquadFilter()
+        filterFn.type = "lowpass"
+        filterFn.frequency.value = 620
+        filterFn.connect(Sound.effects)
+        play("to_melodia", 0.42, { exit: filterFn, length: 3.3 })
+        setTimeout(
+            () => {
+                try {
+                    filterFn.disconnect()
+                } catch {}
+            },
+            9000
+        )
+    },
+    /// Every frame: at home the jingle from behind the wall, and in the morning in the yard a sheet with the results.
+    function gameFrame(dt) {
+        let flags = State.flags
+        let scene = Game.scene
+        if not scene { return }
+        if scene.id == "house" and State.stage == 5 and flags.foundCoupon and not flags.drawAlreadyHeld {
+            let jingle = self.jingle
+            if jingle.playthroughNo != Game.playthroughNo {
+                Object.assign(jingle, { playthroughNo: Game.playthroughNo, time: 0, timesCount: 0 })
+            }
+            if not Game.lock and
+                not Game.camera and
+                (jingle.time += dt) > [5, 40, 60][jingle.timesCount] and
+                jingle.timesCount < 3 {
+                jingle.time = 0
+                self.playBehindWall()
+                subtitle(Texts.grandpasCoupon.tuneBehindWall.subsequentTimes[jingle.timesCount++], 4.5)
+            }
+        }
+        if scene.id == "yard" and State.stage >= 7 { self.writeResultsNote() }
+    },
+
+    // ---------- morning: a sheet on the shutter ----------
+
+    /// A sheet with the results on the kiosk shutter, written in ballpoint; without the sixth number a dash remains.
+    function writeResultsNote() {
+        let results = self.result()
+        let notation = results.join()
+        if self.resultsOnNote == notation { return }
+        self.resultsOnNote = notation
+        let noteCanvas = self.noteCanvas or (self.noteCanvas = document.createElement("canvas"))
+        noteCanvas.width = (noteCanvas.height = TEXTURE_SIDE)
+        let canvasSurface = noteCanvas.getContext("2d", { willReadFrequently: true })
+        randomForTextures = randomDraw(5)
+        rectangle(canvasSurface, "#efe8d2")
+        grain(canvasSurface, 10)
+        for let y = 30; y < 128; y += 15 { rectangle(canvasSurface, "rgba(90,120,160,.3)", 0, y, 128, 1) }
+        let INK = "#2b3f7a"
+        handwrite(
+            canvasSurface,
+            Texts.grandpasCoupon.resultsNote.lotto,
+            64,
+            16,
+            17,
+            INK,
+            "ballpoint",
+            {
+                strokeThickness: 2.4,
+                sloppiness: 0.5,
+            }
+        )
+        rectangle(canvasSurface, INK, 20, 29, 88, 1.6)
+        for i in 0..6 {
+            let x = i % 2 ? 94 : 34
+            let y = 48 + (i >> 1) * 29
+            if results[i] {
+                handwrite(canvasSurface, String(results[i]), x, y, 19, INK, "ballpoint", {
+                    strokeThickness: 2.6,
+                    sloppiness: 0.5,
+                })
+            } else {
+                rectangle(canvasSurface, INK, 78, y + 2, 32, 2.4)
+            }
+        }
+        for [x, y] in [[6, 4], [116, 4]] {
+            disc(canvasSurface, "#8a8f94", x + 2, y + 2, 2.6)
+        }
+        Graphics.replacePicture(TEXTURE_INDEX.itsNote, noteCanvas, TEXTURE_SIDE)
+    },
+    /// In the morning at the kiosk: Tomek reads the results and can take the slip from under the shutter.
+    task viewNoteInMorning() {
+        if self.lasts == Game.playthroughNo { return }
+        let episode = (self.lasts = Game.playthroughNo)
+        let flags = State.flags
+        let isMySixth = self.result().length > 5
+        Game.lock += 1
+        try {
+            let wasAlready = flags.readResultsInMorning
+            flags.readResultsInMorning = 1
+            save()
+            if wasAlready and not (isMySixth and not flags.sixthNumberSlip) {
+                return wait for actOut(Talks.grandpasCoupon.viewNoteInMorning.readsNoteAgain, {
+                    isMySixth: not not isMySixth,
+                })
+            }
+            if not isMySixth {
+                return wait for actOut(Talks.grandpasCoupon.viewNoteInMorning.resultsWithoutSixth)
+            }
+            if not wasAlready {
+                wait for actOut(Talks.grandpasCoupon.viewNoteInMorning.resultsWithMySixth, {
+                    sixthNumber: flags.sixthNumber,
+                })
+            }
+            if episode != Game.playthroughNo { return }
+            let choice = wait for ask(Talks.grandpasCoupon.viewNoteInMorning.whatAboutSlip)
+            if episode != Game.playthroughNo { return }
+            flags.sixthNumberSlip = choice == 1 ? 2 : 1
+            play("paper", 0.45)
+            save()
+            subtitle(
+                choice == 1
+                    ? Texts.grandpasCoupon.slipUnderBlind.taken
+                    : Texts.grandpasCoupon.slipUnderBlind.pushedDeeper,
+                4.5
+            )
+        } finally {
+            if self.lasts == episode { self.lasts = -1 }
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// On going out to the menu closes the coupon and aborts the draw.
+    function tidyUp() {
+        if self.removeHandlers { self.removeHandlers() }
+        self.removeHandlers = null
+        // the drum spins in a loop, and an aborted draw won't stop it by itself
+        if self.drumSound { self.drumSound.stop(0.3) }
+        self.drumSound = null
+        self.screenView = null
+        self.lasts = -1
+        self.resultsOnNote = ""
+        let overlay = element("lottery")
+        if overlay { overlay.className = "" }
+    },
+}
+VOICE_PITCH[GrandpasCoupon.ANNOUNCER_VOICE] = 116
+
+
+// ---------- things in the world ----------
+texture("to_kupon")
+texture("itsNote")
+texture("to_szyld")
+texture("to_pud")
+
+/// At home: the corner of the coupon behind the mirror frame, a pencil on a thread and a television which at draw time switches on the draw.
+appendToScene("house", (scene) => {
+    let isBeforePasterka = () => State.stage >= 1 and State.stage < 5.5
+    // the coupon behind the mirror frame: only the corner sticking out is seen; next to it a pencil dangles on a thread from a nail in the frame
+    scene.propItem(model(
+        "grandpasCoupon"
+    ), {
+        x: 4.566,
+        y: 1.036,
+        z: 2.921,
+        condition: () => isBeforePasterka() and not State.flags.foundCoupon,
+        highlight: 0.5,
+    })
+    scene.propItem(model("grandpasCoupon-2"), { x: 4.545, y: 0.968, z: 2.918 })
+    scene.addInteraction(
+        4.56,
+        1.06,
+        2.88,
+        () => (
+            State.flags.foundCoupon
+                ? Texts.grandpasCoupon.captionsAtHome.grandpasCoupon
+                : Texts.grandpasCoupon.captionsAtHome.paperBehindFrame
+        ),
+        () => GrandpasCoupon.peekBehindMirror(),
+        { range: 1.7, priority: 1, condition: () => isBeforePasterka() and not State.flags.couponSubmitted }
+    )
+    let television = scene.items.find((thing) => thing.label == "Telewizor")
+    if television {
+        let previousSwitchOn = television.action
+        let isDrawTime = () => (
+            State.stage == 5 and State.flags.foundCoupon and not State.flags.drawAlreadyHeld
+        )
+        television.label = () => (
+            isDrawTime()
+                ? Texts.grandpasCoupon.captionsAtHome.turnOnDraw
+                : Texts.grandpasCoupon.captionsAtHome.television
+        )
+        television.action = task () => {
+            return actOut(Talks.grandpasCoupon.tvAtHome, {
+                isDrawTime: () => isDrawTime(),
+                watchDraw: () => GrandpasCoupon.watchDraw(),
+                usualTv: () => previousSwitchOn(),
+            })
+        }
+    }
+})
+
+/// Kiosk: the lottery sign and a box for coupons, and in the morning a sheet with the results and a slip under the shutter.
+appendToScene("yard", (scene) => {
+    let isKioskOpen = () => State.stage < 4
+    let isMorning = () => State.stage == 7
+    let kioskX = -21
+    let kioskZ = 20
+    scene.propItem(model("grandpasCoupon-3"), { x: kioskX, y: 0, z: kioskZ, condition: isKioskOpen })
+    scene.spot(
+        "lotteryShop",
+        () => GrandpasCoupon.lotteryShop(),
+        { range: 2, priority: 1, condition: isKioskOpen }
+    )
+    scene.propItem(model("grandpasCoupon-4"), {
+        x: kioskX - 0.66,
+        y: 1.53,
+        z: kioskZ + 1.19,
+        condition: isMorning,
+    })
+    scene.propItem(model("grandpasCoupon-5"), {
+        x: kioskX,
+        y: 0,
+        z: kioskZ,
+        condition: () => (
+            isMorning() and GrandpasCoupon.result().length > 5 and not State.flags.sixthNumberSlip
+        ),
+    })
+    scene.spot(
+        "resultsNote",
+        () => GrandpasCoupon.viewNoteInMorning(),
+        {
+            range: 2.1,
+            priority: 1,
+            condition: isMorning,
+        }
+    )
+})
+
+// ---------- hook-ups ----------
+wrap story(dt) {
+    next(dt)
+    GrandpasCoupon.gameFrame(dt)
+}
+
+// you sit down to the table after the draw or without it
+wrap task Actions.finale() {
+    if State.stage == 5 and State.flags.foundCoupon and not State.flags.drawAlreadyHeld {
+        let episode = Game.playthroughNo
+        let choice = wait for ask(Talks.grandpasCoupon.beforeSupper.isDrawFirst, {
+            stubOrCoupon:
+                State.flags.couponSubmitted
+                    ? Texts.grandpasCoupon.beforeSupper.segment
+                    : Texts.grandpasCoupon.beforeSupper.coupon,
+        })
+        if episode != Game.playthroughNo { return }
+        if choice == 0 {
+            wait for GrandpasCoupon.watchDraw()
+            if episode != Game.playthroughNo { return }
+        } else {
+            State.flags.drawAlreadyHeld = 2
+            save()
+            refreshSheet()
+        }
+    }
+    return next()
+}
+{
+    let previousTalk = Morning.dialogueLines.fatOne
+    Morning.dialogueLines.fatOne = () => {
+        let flags = State.flags
+        let talkScene = typeof(previousTalk) == "function" ? previousTalk() : previousTalk
+        if not flags.foundCoupon or
+            not (flags.readResultsInMorning or flags.drawAlreadyHeld == 1) { return talkScene }
+        return [
+            flags.couponSubmitted
+                ? Texts.grandpasCoupon.talkWithGruby.aboutOneHit
+                : flags.sixthNumber
+                    ? [
+                        [
+                            Texts.grandpasCoupon.talkWithGruby.tomek,
+                            flags.drawAlreadyHeld == 1
+                                ? Texts.grandpasCoupon.talkWithGruby.sixthWasSnowy
+                                : Texts.grandpasCoupon.talkWithGruby.dashInsteadOfSixth
+                        ],
+                        Texts.grandpasCoupon.talkWithGruby.whichYouHad,
+                        [
+                            Texts.grandpasCoupon.talkWithGruby.tomek,
+                            insert(Texts.grandpasCoupon.talkWithGruby.iDidntSubmit, {
+                                toS: flags.sixthNumber,
+                            })
+                        ],
+                        Texts.grandpasCoupon.talkWithGruby.couldHaveBeen
+                    ]
+                    : Texts.grandpasCoupon.talkWithGruby.aboutGrandpasFive,
+            ..talkScene
+        ]
+    }
+}
+
+Epilogue.PANELS.splice(10, 0, [
+    "drawAlreadyHeld",
+    () => (
+        State.flags.couponSubmitted
+            ? [
+                Texts.grandpasCoupon.misc.epilogStub,
+                State.flags.sixthNumberSlip == 2
+                    ? Texts.grandpasCoupon.misc.epilogSlip
+                    : Texts.grandpasCoupon.misc.epilogKiosk
+            ]
+            : Texts.grandpasCoupon.misc.epilogFiveNumbers
+    )
+])
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.foundCoupon {
+        rows.push([
+            Texts.grandpasCoupon.tally.grandpasCoupon,
+            flags.couponSubmitted
+                ? Texts.grandpasCoupon.tally.oneIsFromMe
+                : flags.drawAlreadyHeld == 1
+                    ? Texts.grandpasCoupon.tally.sixthGotLost
+                    : Texts.grandpasCoupon.tally.sixthNotAnnounced
+        ])
+    }
+    return rows
+}
+afterLoad(() => {
+    wrap television(dt) {
+        if GrandpasCoupon.screenView and Game.scene and Game.scene.id == "house" {
+            if not Game.paused { GrandpasCoupon.paintScreen(dt) }
+        } else {
+            next(dt)
+        }
+    }
+    wrap toMenu(..args) {
+        let result = next(..args)
+        GrandpasCoupon.tidyUp()
+        return result
+    }
+})

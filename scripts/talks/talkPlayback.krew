@@ -1,0 +1,262 @@
+// Player of talks saved in the dane/rozmowy/*.json files.
+// A talk is a list of steps. All steps and conditions are described in dane/CZYTAJ.md.
+
+// ---------- Conditions („kiedy”) ----------
+
+/// Compares a value with the JSON spec: 2 (equal), ">=3", "<1", "!=2".
+function fits(value, pattern) {
+    let parts = typeof(pattern) == "string" and pattern.match(regex(r"^(<=|>=|!=|<|>)(.*)$"))
+    if not parts { return value == pattern }
+    let prg = parts[2] != "" and not isNaN(parts[2]) ? +parts[2] : parts[2]
+    match parts[1] {
+        "<" => return value < prg
+        ">" => return value > prg
+        "<=" => return value <= prg
+        ">=" => return value >= prg
+        else => return value != prg
+    }
+}
+
+/// A value given by code: ready or computed only when the talk asks for it.
+const valueFromCode = (values, title) => typeof(values[title]) == "function" ? values[title]() : values[title]
+
+/// Meaning of each condition field. All fields must match at once.
+const CHECKING = {
+    stage: (pattern) => fits(State.stage, pattern),
+    scene: (title) => Boolean(Game.scene) and Game.scene.id == title,
+    money: (pattern) => fits(State.zlotys, pattern),
+    has: (stuff) => stuff.every((thing) => State.stuff[thing]),
+    lacks: (stuff) => stuff.every((thing) => not State.stuff[thing]),
+    was: (incidents) => incidents.every((incident) => State.flags[incident]),
+    wasNot: (incidents) => incidents.every((incident) => not State.flags[incident]),
+    flags: (patterns) => Object.entries(
+        patterns
+    ).every(([flag, pattern]) => fits(State.flags[flag], pattern)),
+    any: (conditions, values) => conditions.some((condition) => fulfilled(condition, values)),
+    all: (conditions, values) => conditions.every((condition) => fulfilled(condition, values)),
+    not: (condition, values) => not fulfilled(condition, values),
+    check: (title, values) => valueFromCode(values, title),
+    checkNot: (title, values) => not valueFromCode(values, title),
+}
+
+/// Whether the JSON condition is met now? No condition means "always". "values" is given by the code that plays the talk.
+function fulfilled(condition, values = {}) {
+    if not condition { return true }
+    return Object.entries(condition).every(([cellArea, pattern]) => {
+        if not CHECKING[cellArea] {
+            throw new Error("Nieznane pole warunku: ${cellArea}")
+        }
+        return CHECKING[cellArea](pattern, values)
+    })
+}
+
+/// The first variant whose condition is met (or null).
+const chooseVariant = (variants, values) => (
+    variants.find((variant) => fulfilled(variant.when, values)) or null
+)
+
+// ---------- Talk steps ----------
+
+/// Which visit at a given entry this is, so successive texts go in order.
+const visitCounter = new WeakMap()
+
+function following(listing, entry) {
+    let number = visitCounter.get(entry) or 0
+    visitCounter.set(entry, number + 1)
+    return listing[number % listing.length]
+}
+
+const degrees = (angle) => (angle * PI) / 180
+
+/// Camera from JSON (angles in degrees) to engine camera (radians).
+function cameraSetup(camera) {
+    if not camera { return null }
+    let { x, y, z, rotation, tilting = 0, angle: fieldOfView } = camera
+    let setting = { x, y, z, yaw: degrees(rotation), pitch: degrees(tilting), handheld: 1 }
+    if fieldOfView { setting.fov = degrees(fieldOfView) }
+    return setting
+}
+
+/// Saves the game after a state change and refreshes the goal note.
+function recordChange() {
+    save()
+    refreshSheet()
+}
+
+/// A sign that the talk ended before the last step; "result" is the value for the code that played it.
+class TalkEnd {
+    function new(result) {
+        self.result = result
+    }
+}
+
+/// Field of view and camera roll from JSON (in degrees) in the shot options.
+function shotOptions({ angle: fieldOfView, tiltSideways }) {
+    let options = {}
+    if fieldOfView { options.fov = degrees(fieldOfView) }
+    if tiltSideways { options.roll = degrees(tiltSideways) }
+    return options
+}
+
+/// A deed for each kind of step. The key is the field by which the step is recognized.
+const STEPS = {
+    question: task (step, values) => {
+        let choice = wait for ask(step, values)
+        return runSteps(step.answers[choice].steps or [], values)
+    },
+    variants: (step, values) => {
+        let variant = chooseVariant(step.variants, values)
+        return variant ? runSteps(variant.steps, values) : none
+    },
+    subtitle: (step, values) => subtitle(insert(step.subtitle, values), step.seconds),
+    badge: (step, values) => badge(insert(step.badge, values)),
+    card: (step) => card(step.card),
+    sound: (step) => {
+        let options = {}
+        if step.tempo != none { options.tempo = step.tempo }
+        if step.lasts != none { options.length = step.lasts }
+        if step.fadeInTime != none { options.fadeInTime = step.fadeInTime }
+        if step.fadeOutTime != none { options.decaying = step.fadeOutTime }
+        if step.from != none { options.from = step.from }
+        play(step.sound, step.volume, options)
+    },
+    backdrop: (step) => {
+        Sound.backdrop(step.backdrop, {
+            volume: step.volume,
+            fadeInTime: step.fadeInTime,
+            tail: step.fadeOutTime,
+        })
+    },
+    effect: (step) => {
+        Sound[step.effect](..step.values or [])
+    },
+    pause: (step) => pause(step.pause),
+    fadeOut: (step) => fadeOut(1, step.fadeOut),
+    fadeIn: (step) => fadeOut(0, step.fadeIn),
+    camera: (step) => {
+        Game.camera = cameraSetup(step.camera)
+    },
+    player: (step) => {
+        Game.lock += step.player == "standing" ? 1 : -1
+    },
+    remember: (step) => {
+        Object.assign(State.flags, step.remember)
+        recordChange()
+    },
+    give: (step) => {
+        if not step.quiet { return receiveThing(step.give, step.badge) }
+        State.stuff[step.give] = 1
+        recordChange()
+    },
+    take: (step) => {
+        State.stuff[step.take] = 0
+        recordChange()
+    },
+    money: (step) => {
+        State.zlotys += step.money
+        recordChange()
+    },
+    purse: (step) => {
+        State.zlotys = step.purse
+        recordChange()
+    },
+    save: () => recordChange(),
+    newGoal: () => refreshSheet(true),
+    stage: (step) => setStage(step.stage),
+    chapter: (step) => {
+        State.chapter = step.chapter
+        save()
+        refreshSheet(true)
+    },
+    showLetter: (step) => UnsignedLetter.show(step.showLetter),
+    settled: (step) => Notebook.settle(step.settled),
+    fear: (step) => {
+        Breath.fear = step.fear
+    },
+    go: (step) => goToScene(step.go.scene, step.go.entrance, step.go.sound),
+    shot: ({ shot }) => {
+        Shots.cameraMoves.cut(shot.z, shot.na, shotOptions(shot))
+    },
+    dolly: ({ dolly }) => Shots.cameraMoves.drive(dolly.z, dolly.na, dolly.seconds, shotOptions(dolly)),
+    closeUp: ({ closeUp }) => Shots.cameraMoves.zoom(closeUp.na, closeUp.seconds, degrees(closeUp.angle)),
+    hold: (step) => Shots.cameraMoves.stand(step.hold),
+    run: (step, values) => values[step.run](),
+    end: (step) => new TalkEnd(step.result),
+}
+// "daj" also has a plakietka field, and "pytanie" nothing but itself, so the more important fields come first
+const STEP_KINDS = ["question", "variants", "give", ..Object.keys(STEPS)]
+
+const isLine = (step) => ["text", "narration", "inTurn", "texts"].some((cellArea) => has(step, cellArea))
+
+/// From several texts takes the first that fits the situation. "kolejno" counts visits separately for each entry.
+function chosenText({ texts }, values) {
+    let chosen = chooseVariant(texts, values)
+    return chosen.inTurn ? { text: following(chosen.inTurn, chosen) } : { text: chosen.text }
+}
+
+/// A line from JSON as [who, what they say, whether important]. Narration has an empty "who"; an important line gets a close-up.
+function line(step, values) {
+    if step.texts {
+        return line({ who: step.who, important: step.important, ..chosenText(step, values) }, values)
+    }
+    let text = step.inTurn ? following(step.inTurn, step) : step.narration or step.text
+    return [step.who or "", insert(text, values), step.important]
+}
+
+/// Speaks lines standing side by side as one talk, so the camera sees it whole.
+task utterance(steps, values) {
+    let dialogueLines = steps.filter((step) => fulfilled(step.when, values)).map((step) => line(step, values))
+    if dialogueLines.length == 1 and not dialogueLines[0][2] {
+        wait for say(dialogueLines[0][0], dialogueLines[0][1])
+    } else if dialogueLines.length { wait for dialog(..dialogueLines) }
+}
+
+task runSteps(steps, values = {}) {
+    for let i = 0; i < steps.length; i += 1 {
+        if isLine(steps[i]) {
+            let startPoint = i
+            while i + 1 < steps.length and isLine(steps[i + 1]) { i += 1 }
+            wait for utterance(steps.slice(startPoint, i + 1), values)
+            continue
+        }
+        if not fulfilled(steps[i].when, values) { continue }
+        let kind = STEP_KINDS.find((cellArea) => has(steps[i], cellArea))
+        if not kind {
+            throw new Error("Nieznany krok rozmowy: ${JSON.stringify(steps[i])}")
+        }
+        let result = wait for STEPS[kind](steps[i], values)
+        if result is TalkEnd { return result }
+        if steps[i].end { return new TalkEnd(result) }
+    }
+    return none
+}
+
+/// Plays a talk: a list of steps or { warianty: [{ kiedy, kroki }] }, from which it picks the first that fits.
+/// "values" go into the {nazwa} places in texts and into conditions { "wartosc": "nazwa" }.
+task actOut(talkScene, values) {
+    let end =
+        Array.isArray(talkScene)
+            ? wait for runSteps(talkScene, values)
+            : talkScene.steps
+                ? wait for runSteps(talkScene.steps, values)
+                : wait for STEPS.variants(talkScene, values)
+    return end is TalkEnd ? end.result : none
+}
+
+/// Asks a question from JSON and returns the answer number (from zero), when the continuation is in code.
+function ask(question, values = {}) {
+    let version = Array.isArray(question) ? chooseVariant(question, values) : question
+    let answers = version.answers.map((reply) => reply.text)
+    return inquire(version.who or "", insert(version.question, values), answers)
+}
+
+/// A person who says something different each time. "raz": after the last talk they only repeat the last one.
+function inTurn({ nextTalks }, { once: onlyOnce = false } = {}) {
+    let number = 0
+    return () => {
+        let talkScene = nextTalks[Math.min(number, nextTalks.length - 1)]
+        let lastOne = number + 1 >= nextTalks.length
+        number = not lastOne ? number + 1 : onlyOnce ? nextTalks.length - 1 : 0
+        return runSteps(talkScene)
+    }
+}

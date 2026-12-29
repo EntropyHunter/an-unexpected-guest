@@ -1,0 +1,751 @@
+// Peace Race between the garages: three stages sculpted in snow, four caps, a ruler as a bridge and a piece of gutter.
+// Everything sits in the Caps object: here flags, routes, cap motion and rivals' ideas, in quests/capsGround.krew the look of the square,
+// in quests/capsRace.krew the course of the race and the screen. From the rest of the game it uses only Game.race (arm and aiming)
+// and Race.abort (exit to menu).
+
+// ---------- flags on plasticine: 5×5 atlas ----------
+/// Background color under the flag, in the order of flag numbers.
+const CAP_SHEETS = [
+    "#d8d2c0",
+    "#c9a83a",
+    "#7a2a24",
+    "#5a78a8",
+    "#8a8a86",
+    "#d8b428",
+    "#4a8a4a",
+    "#d87a30",
+    "#6a6a62",
+    "#3a6ab0",
+    "#b0583a",
+    "#c8b84a",
+    "#8a4a8a",
+    "#e08a30",
+    "#c8b8a8",
+    "#4a7ac0",
+    "#3a7a3a",
+    "#d8d2c0",
+    "#9ab0c0",
+    "#d0d8e0",
+    "#a83a34",
+    "#c8c8c0",
+    "#4aa04a",
+    "#a0c8d8",
+    "#7a98b8"
+]
+
+texture("kpA")
+/// What each cap can do: multipliers (1 = normal) and a sentence to show at selection. The index in the array is the flag number.
+/// resistance and iceDrag – friction, uphill and downhill – effect of slope, bounciness – rebound, fickleness – chance
+/// in the rebound, radius – in metres, momentum – strength, firstStrength – first flick of a stage, strengthAfterFallOff,
+/// railGrip – how hard it is to fall off, aimRange – how far the dots reach, deviation – spread of direction,
+/// gaugeTempo – how fast the strength gauge oscillates.
+const CAP_FLAGS = [
+    [{ momentum: 1.03, railGrip: 1.05 }, Texts.bottleCaps.capTraits.poland],
+    [{ resistance: 0.91 }, Texts.bottleCaps.capTraits.eastGermany],
+    [{ mass: 1.8, momentum: 0.95, bounciness: 0.8 }, Texts.bottleCaps.capTraits.ussr],
+    [{ downhill: 1.45, uphill: 0.92 }, Texts.bottleCaps.capTraits.czechoslovakia],
+    [{ momentum: 1.07, fickleness: 0.5 }, Texts.bottleCaps.capTraits.yugoslavia],
+    [{ firstStrength: 1.22 }, Texts.bottleCaps.capTraits.france],
+    [{ momentum: 1.13, railGrip: 0.72 }, Texts.bottleCaps.capTraits.italy],
+    [{ resistance: 0.87, uphill: 1.4 }, Texts.bottleCaps.capTraits.netherlands],
+    [{ railGrip: 1.15 }, Texts.bottleCaps.capTraits.belgium],
+    [{ mass: 1.35, bounciness: 1.15 }, Texts.bottleCaps.capTraits.cuba],
+    [{ bounciness: 0.5, railGrip: 1.2 }, Texts.bottleCaps.capTraits.hungary],
+    [{ strengthAfterFallOff: 1.25 }, Texts.bottleCaps.capTraits.romania],
+    [
+        { resistance: 0.95, momentum: 1.03, railGrip: 1.12, iceDrag: 0.92 },
+        Texts.bottleCaps.capTraits.mongolia
+    ],
+    [{ resistance: 1.05, iceDrag: 2 }, Texts.bottleCaps.capTraits.spain],
+    [{ mass: 0.7, momentum: 1.1 }, Texts.bottleCaps.capTraits.bulgaria],
+    [{ iceDrag: 0.82, railGrip: 1.1 }, Texts.bottleCaps.capTraits.sweden],
+    [{ bounciness: 1.35 }, Texts.bottleCaps.capTraits.portugal],
+    [{ radius: 0.058, mass: 1.35, momentum: 0.98, railGrip: 1.1 }, Texts.bottleCaps.capTraits.denmark],
+    [{ iceDrag: 0.82, mass: 1.2 }, Texts.bottleCaps.capTraits.norway],
+    [{ deviation: 0, railGrip: 1.05 }, Texts.bottleCaps.capTraits.finland],
+    [{ uphill: 0.45 }, Texts.bottleCaps.capTraits.austria],
+    [{ gaugeTempo: 0.62 }, Texts.bottleCaps.capTraits.switzerland],
+    [{ aimRange: 1.7 }, Texts.bottleCaps.capTraits.ireland],
+    [{ radius: 0.042, mass: 0.85, resistance: 0.97 }, Texts.bottleCaps.capTraits.luxembourg],
+    [{ iceDrag: 1.7, railGrip: 1.2, resistance: 0.97 }, Texts.bottleCaps.capTraits.iceland]
+]
+/// Full set of traits of the cap with a given flag: normal values with the exceptions overridden.
+const capParams = (flagNo) => ({
+    mass: 1,
+    resistance: 1,
+    iceDrag: 1,
+    uphill: 1,
+    downhill: 1,
+    bounciness: 1,
+    radius: 0.05,
+    momentum: 1,
+    railGrip: 1,
+    aimRange: 1,
+    gaugeTempo: 1,
+    deviation: 1,
+    firstStrength: 1,
+    strengthAfterFallOff: 1,
+    fickleness: 0,
+    ..CAP_FLAGS[flagNo][0],
+})
+
+// ---------- routes ----------
+/// Corner of the square with routes; route nodes are in metres from it.
+const TRACK_X = 48.75
+const TRACK_Z = 26.9
+const POINT_SPACING = 0.05
+/// Three routes. Node: [x, z, changes], and in the changes: y – height, yBeyondPoint – height just past the node (step),
+/// halfWidth, surface (0 snow, 1 ice, 2 ruler, 3 gutter) and rails ('l' left, 'p' right); whatever is missing
+/// stays from the previous node. Obstacle spots: [route metre, metres sideways from the axis].
+const ROUTES = [
+    {
+        title: Texts.bottleCaps.stages.firstPlaceName,
+        knots: [
+            [0.9, 0.75, { y: 0.035, halfWidth: 0.31, rinkBoards: "lp" }],
+            [2.0, 0.6, { rinkBoards: "" }],
+            [3.4, 0.95, { rinkBoards: "p" }],
+            [4.7, 0.72, { rinkBoards: "l" }],
+            [5.75, 0.7, { rinkBoards: "l", halfWidth: 0.28 }],
+            [6.45, 1.35, { rinkBoards: "l" }],
+            [5.8, 2.1, { rinkBoards: "l" }],
+            [4.6, 2.2, { rinkBoards: "", halfWidth: 0.24 }],
+            [3.2, 2.05, { rinkBoards: "" }],
+            [2.0, 2.2, { rinkBoards: "p", halfWidth: 0.28 }],
+            [1.2, 2.85, { rinkBoards: "p" }],
+            [1.7, 3.65, { rinkBoards: "p" }],
+            [2.9, 3.95, { rinkBoards: "", halfWidth: 0.26 }],
+            [4.4, 3.7, { rinkBoards: "p" }],
+            [6.5, 4.0, { rinkBoards: "lp", halfWidth: 0.3 }]
+        ],
+        obstacleSpots: [[4.0, 0.1], [6.15, -0.12], [9.6, 0.07], [12.9, -0.05]],
+    },
+    {
+        title: Texts.bottleCaps.stages.secondPlaceName,
+        knots: [
+            [5.7, 6.35, { y: 0.035, halfWidth: 0.3, rinkBoards: "lp" }],
+            [4.6, 6.3, { rinkBoards: "" }],
+            [3.4, 6.35, { y: 0.12, rinkBoards: "l" }],
+            [2.0, 6.3, { y: 0.26, rinkBoards: "p" }],
+            [1.05, 6.85, { y: 0.31, rinkBoards: "p", halfWidth: 0.27 }],
+            [0.75, 7.8, { y: 0.32, rinkBoards: "p" }],
+            [1.15, 8.75, { y: 0.32, rinkBoards: "p" }],
+            [2.05, 9.1, { y: 0.32, surface: 2, rinkBoards: "", halfWidth: 0.15 }],
+            [3.15, 9.1, { y: 0.32, surface: 0, rinkBoards: "lp", halfWidth: 0.2 }],
+            [3.7, 9.08, { y: 0.32, surface: 3, rinkBoards: "lp", halfWidth: 0.1 }],
+            [5.5, 8.95, { y: 0.13, yBeyondPoint: 0.035, surface: 0, rinkBoards: "lp", halfWidth: 0.27 }],
+            [6.35, 9.3, { y: 0.035, rinkBoards: "l" }],
+            [6.45, 10.2, { rinkBoards: "l" }],
+            [5.6, 10.85, { rinkBoards: "", halfWidth: 0.25 }],
+            [4.2, 10.75, { rinkBoards: "l" }],
+            [3.0, 10.5, { rinkBoards: "p", halfWidth: 0.24 }],
+            [2.6, 9.7, { rinkBoards: "p", halfWidth: 0.22 }],
+            [2.6, 8.7, { rinkBoards: "", halfWidth: 0.22 }],
+            [2.95, 7.85, { rinkBoards: "l", halfWidth: 0.26 }],
+            [3.9, 7.55, { rinkBoards: "" }],
+            [6.1, 7.65, { rinkBoards: "lp", halfWidth: 0.3 }]
+        ],
+        obstacleSpots: [[3.0, 0.1], [21.0, 0.07]],
+    },
+    {
+        title: Texts.bottleCaps.stages.thirdPlaceName,
+        knots: [
+            [0.9, 12.7, { y: 0.035, halfWidth: 0.31, rinkBoards: "lp" }],
+            [2.1, 12.75, { rinkBoards: "" }],
+            [3.3, 12.55, { surface: 1, rinkBoards: "lp", halfWidth: 0.27 }],
+            [5.0, 12.6, { surface: 0, rinkBoards: "l" }],
+            [6.2, 13.0, { rinkBoards: "l" }],
+            [6.5, 14.0, { rinkBoards: "l" }],
+            [5.7, 14.65, { rinkBoards: "", halfWidth: 0.25 }],
+            [4.5, 14.4, { y: 0.05, rinkBoards: "l" }],
+            [3.5, 14.55, { y: 0.13, yBeyondPoint: 0.035, rinkBoards: "l" }],
+            [2.3, 14.75, { y: 0.035, rinkBoards: "" }],
+            [1.2, 15.0, { rinkBoards: "l", halfWidth: 0.27 }],
+            [0.75, 15.85, { rinkBoards: "l" }],
+            [1.5, 16.6, { rinkBoards: "l" }],
+            [2.7, 16.65, { surface: 1, rinkBoards: "", halfWidth: 0.27 }],
+            [4.9, 16.5, { surface: 0, rinkBoards: "lp" }],
+            [6.5, 16.6, { rinkBoards: "lp", halfWidth: 0.3 }]
+        ],
+        obstacleSpots: [[1.9, -0.1], [2.45, 0.11], [9.0, 0.06], [12.4, -0.09]],
+    }
+]
+
+/// In the gutter the cap slides from the edge toward the middle.
+function pullToGutterBottom(bottleCap, dt, point) {
+    if point.surface != 3 { return }
+    let nx = -point.directionZ
+    let nz = point.directionX
+    let sideSpeed = bottleCap.vx * nx + bottleCap.vz * nz
+    let shove = -(bottleCap.sideways or 0) * 60 * dt - sideSpeed * 5 * dt
+    bottleCap.vx += nx * shove
+    bottleCap.vz += nz * shove
+}
+
+/// Smooth curve through all the route points, 40 segments between points.
+function smoothRoutePolyline(points, traits) {
+    let pointOrEnd = (i) => points[clamp(i, 0, points.length - 1)]
+    let curve = []
+    for let i = 0; i + 1 < points.length; i += 1 {
+        for j in 0..40 {
+            let progress = j / 40
+            let [secondToLast, startPoint, end, following] = [
+                pointOrEnd(i - 1),
+                pointOrEnd(i),
+                pointOrEnd(i + 1),
+                pointOrEnd(i + 2)
+            ]
+            let coordinate = (whichAxis) => (
+                0.5 *
+                (
+                    2 * startPoint[whichAxis] +
+                        (end[whichAxis] - secondToLast[whichAxis]) * progress +
+                        (
+                            2 * secondToLast[whichAxis] -
+                                5 * startPoint[whichAxis] +
+                                4 * end[whichAxis] -
+                                following[whichAxis]
+                        ) *
+                            progress *
+                            progress +
+                        (
+                            3 * startPoint[whichAxis] -
+                                secondToLast[whichAxis] -
+                                3 * end[whichAxis] +
+                                following[whichAxis]
+                        ) *
+                            progress ** 3
+                )
+            )
+            curve.push({
+                x: coordinate(0),
+                z: coordinate(1),
+                y: lerp(traits[i].yBeyondPoint, traits[i + 1].y, progress),
+                halfWidth: lerp(traits[i].halfWidth, traits[i + 1].halfWidth, progress),
+                surface: traits[i].surface,
+                rinkBoards: traits[i].rinkBoards,
+            })
+        }
+    }
+    let last = points.length - 1
+    curve.push({
+        x: points[last][0],
+        z: points[last][1],
+        y: traits[last].y,
+        halfWidth: traits[last].halfWidth,
+        surface: traits[last - 1].surface,
+        rinkBoards: traits[last - 1].rinkBoards,
+    })
+    return curve
+}
+
+/// Curve points at equal spacing; thanks to this the point number is simply the distance from the start divided by 5 cm.
+function splitRouteEveryFiveCm(curve) {
+    let evenOnes = []
+    let untilNext = 0
+    for let i = 0; i + 1 < curve.length; i += 1 {
+        let fromHere = curve[i]
+        let soFar = curve[i + 1]
+        let length = distance(soFar.x - fromHere.x, soFar.z - fromHere.z)
+        while untilNext <= length {
+            let progress = length ? untilNext / length : 0
+            evenOnes.push({
+                x: TRACK_X + lerp(fromHere.x, soFar.x, progress),
+                z: TRACK_Z + lerp(fromHere.z, soFar.z, progress),
+                y: lerp(fromHere.y, soFar.y, progress),
+                halfWidth: lerp(fromHere.halfWidth, soFar.halfWidth, progress),
+                surface: fromHere.surface,
+                rinkBoards: fromHere.rinkBoards,
+            })
+            untilNext += POINT_SPACING
+        }
+        untilNext -= length
+    }
+    return evenOnes
+}
+
+const Caps = {
+    GRAVITY: 9.8,
+    SURFACE_FRICTION: [2.2, 0.72, 2.1, 0.9],
+    /// Makes a finished route from nodes: points every 5 cm (tangent, slope, rails), length and obstacles.
+    function prepareRoute(route) {
+        let points = route.knots
+        let traits = []
+        let previous = { y: 0.035, halfWidth: 0.28, surface: 0, rinkBoards: "" }
+        for point in points {
+            let changes = point[2] or {}
+            traits.push({
+                y: changes.y ?? previous.y,
+                halfWidth: changes.halfWidth ?? previous.halfWidth,
+                surface: changes.surface ?? previous.surface,
+                rinkBoards: changes.rinkBoards ?? previous.rinkBoards,
+                yBeyondPoint: changes.yBeyondPoint ?? changes.y ?? previous.y,
+            })
+            Object.assign(previous, {
+                y: changes.yBeyondPoint ?? changes.y ?? previous.y,
+                halfWidth: changes.halfWidth ?? previous.halfWidth,
+                surface: changes.surface ?? previous.surface,
+                rinkBoards: changes.rinkBoards ?? previous.rinkBoards,
+            })
+        }
+        let curve = smoothRoutePolyline(points, traits)
+        let evenOnes = splitRouteEveryFiveCm(curve)
+        let count = evenOnes.length
+        let smoothed = evenOnes.map((point, i) => {
+            let sum = 0
+            let takenCount = 0
+            for let j = -3; j <= 3; j += 1 {
+                let neighbor = evenOnes[clamp(i + j, 0, count - 1)]
+                if Math.abs(neighbor.y - point.y) > 0.06 { continue }
+                sum += neighbor.y
+                takenCount += 1
+            }
+            return sum / takenCount
+        })
+        evenOnes.forEach((q, i) => {
+            q.y = smoothed[i]
+        })
+        evenOnes.forEach((point, i) => {
+            let previous = evenOnes[Math.max(0, i - 1)]
+            let following = evenOnes[Math.min(count - 1, i + 1)]
+            let length = distance(following.x - previous.x, following.z - previous.z) or 1
+            point.directionX = (following.x - previous.x) / length
+            point.directionZ = (following.z - previous.z) / length
+            let subsequent = evenOnes[Math.min(count - 1, i + 1)]
+            let dy = subsequent.y - point.y
+            point.slope = Math.abs(dy) > 0.05 ? 0 : dy / POINT_SPACING
+            point.leftRail = point.rinkBoards.includes("l")
+            point.rightRail = point.rinkBoards.includes("p")
+        })
+        return Object.assign(route, {
+            points: evenOnes,
+            length: (count - 1) * POINT_SPACING,
+            obstacles: route.obstacleSpots.map(([fromRaceStart, sideways]) => {
+                let point = evenOnes[Math.round(fromRaceStart / POINT_SPACING)]
+                return {
+                    fromRaceStart: fromRaceStart,
+                    sideways: sideways,
+                    x: point.x - point.directionZ * sideways,
+                    z: point.z + point.directionX * sideways,
+                    y: point.y,
+                    radius: 0.032,
+                }
+            }),
+        })
+    },
+    pointNo: (route, fromRaceStart) => clamp(
+        Math.round(fromRaceStart / POINT_SPACING),
+        0,
+        route.points.length - 1
+    ),
+    /// Spot on the route at a given distance from the start and sideways from the axis; “point” is the nearest route point.
+    function routePoint(route, fromRaceStart, sideways = 0) {
+        fromRaceStart = clamp(fromRaceStart, 0, route.length)
+        let number = Math.min(route.points.length - 2, Math.floor(fromRaceStart / POINT_SPACING))
+        let fromHere = route.points[number]
+        let soFar = route.points[number + 1]
+        let progress = fromRaceStart / POINT_SPACING - number
+        return {
+            x: lerp(fromHere.x, soFar.x, progress) - fromHere.directionZ * sideways,
+            z: lerp(fromHere.z, soFar.z, progress) + fromHere.directionX * sideways,
+            y: Math.abs(fromHere.y - soFar.y) > 0.05 ? soFar.y : lerp(fromHere.y, soFar.y, progress),
+            point: fromHere,
+        }
+    },
+    /// Projection onto the route axis: [route metre, how far sideways]. Searches only near the last spot, because above the bridge and under
+    /// the bridge are two different kilometres.
+    function projectOntoRoute(route, x, z, recently) {
+        let points = route.points
+        let nearestSquared = 1e9
+        let nearestSpot = recently
+        let whichSide = 0
+        let fromIndex = Math.max(0, Math.floor(recently / POINT_SPACING) - 8)
+        let toIndex = Math.min(points.length - 2, fromIndex + 17)
+        for let i = fromIndex; i <= toIndex; i += 1 {
+            let fromHere = points[i]
+            let soFar = points[i + 1]
+            let dx = soFar.x - fromHere.x
+            let dz = soFar.z - fromHere.z
+            let progress = clamp(((x - fromHere.x) * dx + (z - fromHere.z) * dz) / (dx * dx + dz * dz), 0, 1)
+            let errorX = x - fromHere.x - dx * progress
+            let errorZ = z - fromHere.z - dz * progress
+            let distanceSquared = errorX * errorX + errorZ * errorZ
+            if distanceSquared < nearestSquared {
+                nearestSquared = distanceSquared
+                nearestSpot = (i + progress) * POINT_SPACING
+                whichSide = -dz * errorX + dx * errorZ
+            }
+        }
+        let distanceFromAxis = Math.sqrt(nearestSquared)
+        return [nearestSpot, whichSide < 0 ? -distanceFromAxis : distanceFromAxis]
+    },
+    /// A cap on the ground sticks to the surface, and at a step it lifts off and flies.
+    function fallOntoRoute(bottleCap, dt, routeHeight) {
+        let flightHeight = bottleCap.y + (bottleCap.vy or 0) * dt - 0.5 * self.GRAVITY * dt * dt
+        if flightHeight > routeHeight + 0.004 {
+            bottleCap.y = flightHeight
+            bottleCap.vy -= self.GRAVITY * dt
+        } else {
+            bottleCap.vy = clamp((routeHeight - bottleCap.y) / dt, -1.5, 0.7)
+            bottleCap.y = routeHeight
+        }
+    },
+    /// One step of one cap. Returns an event: 'band', 'przeszk', 'lad' (landing), 'wyp' (fell off), 'meta' or 0.
+    /// really is empty when a rival is only calculating in their head.
+    function capStep(route, bottleCap, dt, really) {
+        let params = bottleCap.params
+        let points = route.points
+        let point = points[self.pointNo(route, bottleCap.routeMetre)]
+        let incident = 0
+        let airborne = bottleCap.y > point.y + 0.004
+        let speed = distance(bottleCap.vx, bottleCap.vz)
+        if not airborne {
+            let frictionDecel =
+                self.SURFACE_FRICTION[point.surface] *
+                (point.surface == 1 ? params.iceDrag : params.resistance)
+            let slope = point.slope
+            let speedAlong = bottleCap.vx * point.directionX + bottleCap.vz * point.directionZ
+            let acceleration =
+                -self.GRAVITY * slope * (speedAlong * slope > 0 ? params.uphill : params.downhill)
+            if speed < 0.03 and Math.abs(acceleration) <= frictionDecel {
+                bottleCap.vx = (bottleCap.vz = 0)
+                bottleCap.standing = 1
+                return 0
+            }
+            bottleCap.vx += point.directionX * acceleration * dt
+            bottleCap.vz += point.directionZ * acceleration * dt
+            speed = distance(bottleCap.vx, bottleCap.vz)
+            let leftOver = Math.max(0, speed - frictionDecel * dt) / (speed or 1)
+            bottleCap.vx *= leftOver
+            bottleCap.vz *= leftOver
+            pullToGutterBottom(bottleCap, dt, point)
+        }
+        bottleCap.x += bottleCap.vx * dt
+        bottleCap.z += bottleCap.vz * dt
+        let [
+            fromRaceStart,
+            sideways
+        ] = self.projectOntoRoute(route, bottleCap.x, bottleCap.z, bottleCap.routeMetre)
+        bottleCap.routeMetre = fromRaceStart
+        bottleCap.sideways = sideways
+        point = points[self.pointNo(route, fromRaceStart)]
+        if fromRaceStart >= route.length - 0.04 { return "finishLine" }
+        let routeHeight = self.routePoint(route, fromRaceStart).y
+        if airborne {
+            bottleCap.vy -= self.GRAVITY * dt
+            bottleCap.y += bottleCap.vy * dt
+            if bottleCap.y <= routeHeight {
+                bottleCap.y = routeHeight
+                bottleCap.vy = 0
+                incident = "lad"
+            }
+        } else {
+            self.fallOntoRoute(bottleCap, dt, routeHeight)
+        }
+        let whichSide = sideways < 0 ? -1 : 1
+        let rails = sideways < 0 ? point.leftRail : point.rightRail
+        let distanceFromAxis = Math.abs(sideways)
+        let nx = -point.directionZ * whichSide
+        let nz = point.directionX * whichSide
+        if rails and
+            distanceFromAxis + params.radius * 0.8 > point.halfWidth and
+            bottleCap.y < routeHeight + 0.07 {
+            let speedIntoRail = bottleCap.vx * nx + bottleCap.vz * nz
+            if speedIntoRail > 0 {
+                if point.surface != 3 and
+                    speedIntoRail > 2.05 * params.railGrip { return self.fallOff(bottleCap) }
+                let chance =
+                    params.fickleness and really ? 1 + randomNumber(-params.fickleness, params.fickleness) : 1
+                let reflection = (point.surface == 3 ? 0.25 : 0.52) * params.bounciness * chance
+                bottleCap.vx -= nx * speedIntoRail * (1 + reflection)
+                bottleCap.vz -= nz * speedIntoRail * (1 + reflection)
+                let slowdown = point.surface == 3 ? 1 : 0.95
+                bottleCap.vx *= slowdown
+                bottleCap.vz *= slowdown
+                incident = speedIntoRail > 0.25 ? "rails" : 0
+            }
+            let overhangs = distanceFromAxis + params.radius * 0.8 - point.halfWidth
+            bottleCap.x -= nx * overhangs
+            bottleCap.z -= nz * overhangs
+            bottleCap.sideways = whichSide * (point.halfWidth - params.radius * 0.8)
+        } else if not rails and distanceFromAxis > point.halfWidth + 0.012 { return self.fallOff(bottleCap) }
+        for obstacle in route.obstacles {
+            let dx = bottleCap.x - obstacle.x
+            let dz = bottleCap.z - obstacle.z
+            let centerDistance = distance(dx, dz)
+            let radiiSum = obstacle.radius + params.radius
+            if centerDistance >= radiiSum or Math.abs(bottleCap.y - obstacle.y) > 0.08 { continue }
+            let directionX = dx / (centerDistance or 1)
+            let directionZ = dz / (centerDistance or 1)
+            let closingSpeed = bottleCap.vx * directionX + bottleCap.vz * directionZ
+            if closingSpeed < 0 {
+                bottleCap.vx -= directionX * closingSpeed * 1.55
+                bottleCap.vz -= directionZ * closingSpeed * 1.55
+                incident = "przeszk"
+                if really { obstacle.isStruck = 1 }
+            }
+            bottleCap.x = obstacle.x + directionX * radiiSum
+            bottleCap.z = obstacle.z + directionZ * radiiSum
+        }
+        return incident
+    },
+    /// The cap flies over the route edge; it hops for a moment and lies in the snow.
+    function fallOff(bottleCap) {
+        bottleCap.hasFallenOff = 1
+        bottleCap.vy = Math.max(bottleCap.vy or 0, 0.7)
+        return "wyp"
+    },
+    /// Dry run: the route metre the cap will reach after such a flick; −1 when it falls off the route.
+    function checkWhereItLands(route, bottleCap, angle, speed) {
+        let trial = {
+            params: bottleCap.params,
+            x: bottleCap.x,
+            z: bottleCap.z,
+            y: bottleCap.y,
+            routeMetre: bottleCap.routeMetre,
+            sideways: bottleCap.sideways,
+            vx: Math.sin(angle) * speed,
+            vz: -Math.cos(angle) * speed,
+            vy: 0,
+        }
+        for i in 0..700 {
+            let incident = self.capStep(route, trial, 1 / 120)
+            if incident == "wyp" { return -1 }
+            if incident == "finishLine" { return route.length + 1 - i * 0.0005 }
+            if trial.standing { break }
+        }
+        return trial.routeMetre
+    },
+    /// Initial velocity from the gauge strength (0–1) and the cap's traits.
+    flickSpeed: (strength, bottleCap) => (
+        (0.75 + 2.95 * strength) *
+        bottleCap.params.momentum *
+        (bottleCap.firstFlick ? bottleCap.params.firstStrength : 1) *
+        (bottleCap.afterFallOff ? bottleCap.params.strengthAfterFallOff : 1)
+    ),
+    /// The rival tries many shots in their head and errs a little in execution; after mishaps at the same spot plays
+    /// more carefully.
+    function planFlick(route, bottleCap) {
+        let bestOne = null
+        let mishapCount = Math.min(3, bottleCap.mishapsAtSpot or 0)
+        let riskPenalty = 0.55 / (1 + mishapCount * 1.6)
+        let inaccuracy = bottleCap.failure / (1 + mishapCount * 0.35)
+        let farthestWorthwhile = mishapCount ? 2.4 / mishapCount : 99
+        for ahead in [0.35, 0.6, 0.9, 1.25, 1.65, 2.1, 2.6] {
+            for sideways in [0, -0.1, 0.1] {
+                let goal = self.routePoint(route, bottleCap.routeMetre + ahead, sideways)
+                if bottleCap.routeMetre + ahead > route.length + 0.5 { continue }
+                let angle = Math.atan2(goal.x - bottleCap.x, -(goal.z - bottleCap.z))
+                for strength in [0.18, 0.34, 0.5, 0.66, 0.82, 1] {
+                    let speed = self.flickSpeed(strength, bottleCap)
+                    let landingSpot = self.checkWhereItLands(route, bottleCap, angle, speed)
+                    if landingSpot < bottleCap.routeMetre + 0.04 { continue }
+                    let score = Math.min(farthestWorthwhile, landingSpot - bottleCap.routeMetre)
+                    if score < (bestOne ? bestOne.score : 0) { continue }
+                    let possibleError = bottleCap.failure * 1.6
+                    if self.checkWhereItLands(route, bottleCap, angle + possibleError, speed) <
+                        0 { score *= riskPenalty }
+                    if self.checkWhereItLands(route, bottleCap, angle - possibleError, speed) <
+                        0 { score *= riskPenalty }
+                    if mishapCount and
+                        self.checkWhereItLands(route, bottleCap, angle, speed * 1.12) <
+                            0 { score *= riskPenalty }
+                    if not bestOne or
+                        score > bestOne.score { bestOne = { angle: angle, strength: strength, score: score } }
+                }
+            }
+        }
+        if not bestOne {
+            let goal = self.routePoint(route, bottleCap.routeMetre + 0.4)
+            bestOne = { angle: Math.atan2(goal.x - bottleCap.x, -(goal.z - bottleCap.z)), strength: 0.2 }
+        }
+        let randomError = () => (Math.random() + Math.random() + Math.random() - 1.5) * 1.1
+        return {
+            angle: bestOne.angle + randomError() * inaccuracy,
+            strength: clamp(bestOne.strength * (1 + randomError() * inaccuracy * 1.6), 0.05, 1),
+        }
+    },
+    /// Flick with a small random deviation; a cap that has moved from its spot stops remembering previous
+    /// mishaps.
+    function flick(bottleCap, angle, strength) {
+        let speed = self.flickSpeed(strength, bottleCap)
+        let deviation = bottleCap.params.deviation * 0.012 * (Math.random() + Math.random() - 1)
+        if distance(bottleCap.x - (bottleCap.lastX ?? 9e9), bottleCap.z - bottleCap.lastZ) > 0.25 {
+            bottleCap.mishapsAtSpot = 0
+            bottleCap.lastX = bottleCap.x
+            bottleCap.lastZ = bottleCap.z
+        }
+        Object.assign(bottleCap, {
+            vx: Math.sin(angle + deviation) * speed,
+            vz: -Math.cos(angle + deviation) * speed,
+            vy: 0,
+            standing: 0,
+            firstFlick: 0,
+            afterFallOff: 0,
+        })
+        bottleCap.flicks += 1
+    },
+    /// All four at once: collisions and returns to the route. Reports every event through report, returns whether anything is still
+    /// moving.
+    function stepAll(route, bottleCaps, dt, report) {
+        let moves = 0
+        for bottleCap in bottleCaps {
+            if bottleCap.finishLine or bottleCap.waits { continue }
+            if bottleCap.hasFallenOff {
+                bottleCap.vy -= self.GRAVITY * dt
+                bottleCap.x += bottleCap.vx * dt
+                bottleCap.z += bottleCap.vz * dt
+                bottleCap.y += bottleCap.vy * dt
+                bottleCap.spinInFlight = (bottleCap.spinInFlight or 0) + dt * 14
+                if bottleCap.y < 0.03 {
+                    bottleCap.y = 0.03
+                    bottleCap.vy *= -0.3
+                    bottleCap.vx *= 1 - dt * 9
+                    bottleCap.vz *= 1 - dt * 9
+                    bottleCap.spinInFlight *= 1 - dt * 12
+                }
+                bottleCap.fallOffTime = (bottleCap.fallOffTime or 0) + dt
+                if bottleCap.fallOffTime > 0.75 {
+                    self.returnToRoute(route, bottleCap, bottleCaps)
+                } else {
+                    moves = 1
+                }
+                continue
+            }
+            if bottleCap.standing { continue }
+            moves = 1
+            let incident = self.capStep(route, bottleCap, dt, 1)
+            if incident { report(incident, bottleCap) }
+            if incident == "finishLine" { bottleCap.finishLine = 1 }
+        }
+        for let i = 0; i < bottleCaps.length; i += 1 {
+            for let j = i + 1; j < bottleCaps.length; j += 1 {
+                let first = bottleCaps[i]
+                let second = bottleCaps[j]
+                if first.finishLine or
+                    second.finishLine or
+                    first.hasFallenOff or
+                    second.hasFallenOff or
+                    first.waits or
+                    second.waits or
+                    (first.standing and second.standing) {
+                    continue
+                }
+                let dx = second.x - first.x
+                let dz = second.z - first.z
+                let centerDistance = distance(dx, dz)
+                let radiiSum = first.params.radius + second.params.radius
+                if centerDistance >= radiiSum or Math.abs(first.y - second.y) > 0.06 { continue }
+                let directionX = dx / (centerDistance or 1)
+                let directionZ = dz / (centerDistance or 1)
+                let closingSpeed = (first.vx - second.vx) * directionX + (first.vz - second.vz) * directionZ
+                let firstMass = first.params.mass
+                let secondMass = second.params.mass
+                let slideApart = (radiiSum - centerDistance) / 2 + 0.0005
+                first.x -= directionX * slideApart
+                first.z -= directionZ * slideApart
+                second.x += directionX * slideApart
+                second.z += directionZ * slideApart
+                if closingSpeed > 0 {
+                    let impulse =
+                        ((closingSpeed * 1.72 * firstMass * secondMass) / (firstMass + secondMass)) *
+                        Math.min(1.1, (first.params.bounciness + second.params.bounciness) / 2)
+                    first.vx -= (directionX * impulse) / firstMass
+                    first.vz -= (directionZ * impulse) / firstMass
+                    second.vx += (directionX * impulse) / secondMass
+                    second.vz += (directionZ * impulse) / secondMass
+                    first.standing = (second.standing = 0)
+                    if closingSpeed > 0.2 { report("knock", first, second) }
+                }
+            }
+        }
+        return moves
+    },
+    /// After falling off, the cap returns to where it started from; when the spot is taken, it backs up bit by bit.
+    function returnToRoute(route, bottleCap, bottleCaps) {
+        let returnSpot = bottleCap.from
+        Object.assign(bottleCap, {
+            x: returnSpot.x,
+            z: returnSpot.z,
+            y: returnSpot.y,
+            routeMetre: returnSpot.routeMetre,
+            sideways: returnSpot.sideways,
+            vx: 0,
+            vz: 0,
+            vy: 0,
+            hasFallenOff: 0,
+            fallOffTime: 0,
+            spinInFlight: 0,
+            standing: 1,
+            afterFallOff: 1,
+        })
+        bottleCap.fallOffCount += 1
+        bottleCap.mishapsAtSpot = (bottleCap.mishapsAtSpot or 0) + 1
+        for attempt in 0..12 {
+            let hindrance = bottleCaps.find(
+                (another) => (
+                    another != bottleCap and
+                    not another.finishLine and
+                    not another.hasFallenOff and
+                    not another.waits and
+                    distance(another.x - bottleCap.x, another.z - bottleCap.z) <
+                        another.params.radius + bottleCap.params.radius + 0.004 and
+                    Math.abs(another.y - bottleCap.y) < 0.06
+                )
+            )
+            if not hindrance { break }
+            bottleCap.routeMetre = Math.max(0.06, bottleCap.routeMetre - 0.06)
+            let freeSpot = self.routePoint(
+                route,
+                bottleCap.routeMetre,
+                clamp(
+                    bottleCap.sideways,
+                    -halfWidthForCap(route, bottleCap.routeMetre),
+                    halfWidthForCap(route, bottleCap.routeMetre)
+                )
+            )
+            bottleCap.x = freeSpot.x
+            bottleCap.z = freeSpot.z
+            bottleCap.y = freeSpot.y
+        }
+    },
+    /// Racer with the cap of a given flag; error is accuracy (in radians), totalTime – seconds from all stages.
+    function newRacer(who, flag, failure) {
+        return { who, flag, params: capParams(flag), failure, totalTime: 0 }
+    },
+    /// Lines the caps up at the start and resets the stage counters.
+    function setAtStart(route, bottleCaps) {
+        bottleCaps.forEach((bottleCap, i) => {
+            let spot = self.routePoint(route, 0.14, (i - (bottleCaps.length - 1) / 2) * 0.142)
+            Object.assign(bottleCap, {
+                x: spot.x,
+                z: spot.z,
+                y: spot.y,
+                routeMetre: 0.14,
+                sideways: (i - (bottleCaps.length - 1) / 2) * 0.142,
+                vx: 0,
+                vz: 0,
+                vy: 0,
+                standing: 1,
+                hasFallenOff: 0,
+                fallOffTime: 0,
+                spinInFlight: 0,
+                finishLine: 0,
+                flicks: 0,
+                fallOffCount: 0,
+                firstFlick: 1,
+                afterFallOff: 0,
+                finishPlace: 0,
+                mishapsAtSpot: 0,
+                lastX: 9e9,
+            })
+            bottleCap.from = { ..bottleCap }
+        })
+    },
+}
+
+/// How far from the axis a cap can stand without sticking out of the route.
+const halfWidthForCap = (route, fromRaceStart) => Math.max(
+    0,
+    route.points[Caps.pointNo(route, fromRaceStart)].halfWidth - 0.06
+)
+ROUTES.forEach((route) => Caps.prepareRoute(route))

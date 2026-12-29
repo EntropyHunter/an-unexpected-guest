@@ -1,0 +1,240 @@
+// The high-rise: the scene „wiezowiec” with the ground floor and the tenth floor, which stand side by side, 40 metres apart. The lift state
+// is held by scene.lift = { where: the cabin level, opening: 0–1, goal: 0 closed or 1 open, ride: 1 on the way }.
+
+/// The glow of things (e.g. lift doors), which brightens and dims along with the scene's lamps.
+const lampLikeGlow = (scene) => () => [scene.lampBrightness, scene.lampBrightness, scene.lampBrightness]
+
+/// The doors slide apart little by little; you can pass when they are four fifths open. After six seconds without Tomek
+/// nearby they close by themselves.
+function startLiftDoors(scene, lift, lockTop, lockBottom) {
+    scene.sceneStep = (dt) => {
+        lift.opening += clamp(lift.goal - lift.opening, -dt * 1.1, dt * 1.1)
+        toggleBlocker(lockBottom, lift.where != 0 or lift.opening < 0.8)
+        toggleBlocker(lockTop, lift.where != 1 or lift.opening < 0.8)
+        if lift.goal and not lift.dolly and not Game.lock {
+            let player = Game.player
+            let x = lift.where * 40 + 1.9
+            lift.untilClose = distance(player.x - x, player.z - 6.6) < 2 ? 6 : (lift.untilClose or 0) - dt
+            if lift.untilClose <= 0 {
+                lift.goal = 0
+                SoundSources.hit("lift", "door")
+            }
+        }
+    }
+}
+
+/// A radiator, a pram, posters, flat doors and a chair by the window.
+function placeThingsInHighRise(geometry, place) {
+    place("basketU", 0.45, 0, 0.5, 0)
+}
+
+/// Buttons in the corridor that call the lift to the given level.
+function addLiftButtons(scene, geometry, lift) {
+    let callLift = task (floorNo) => {
+        if lift.dolly { return }
+        if lift.where == floorNo and lift.goal {
+            wait for actOut(Talks.estate.inHighRise.liftAlreadyOpen)
+            return
+        }
+        Sound.click()
+        if lift.where != floorNo {
+            lift.dolly = 1
+            SoundSources.hit("lift", "drives", 3)
+            wait 3
+            lift.where = floorNo
+            lift.dolly = 0
+        }
+        SoundSources.hit("lift", "door")
+        lift.goal = 1
+        lift.untilClose = 6
+    }
+    // curly braces: the action is not supposed to wait until the lift arrives
+    let liftButton = (floorNo) => () => {
+        callLift(floorNo)
+    }
+    scene.spot("summonLift", liftButton(0), { range: 1.7 })
+    scene.spot("summonLift2", liftButton(1), { range: 1.7 })
+}
+
+/// The lift state, two pairs of leaves and two invisible locks, one per floor.
+function insertLiftDoors(scene, geometry) {
+    scene.lift = { where: 0, opening: 0, goal: 0, dolly: 0 }
+    let lift = scene.lift
+    for cabinX in [0, 40] {
+        for whichSide in [-1, 1] {
+            scene.propItem(model("insertLiftDoors"), {
+                x: cabinX + 1.9 + whichSide * 0.25,
+                z: 5.97,
+                glowing: lampLikeGlow(scene),
+                refresh: (wing) => {
+                    wing.x =
+                        cabinX +
+                        1.9 +
+                        whichSide * (0.25 + 0.49 * (lift.where * 40 == cabinX ? lift.opening : 0))
+                },
+            })
+        }
+    }
+    geometry.solid(41.4, 5.93, 42.4, 6.03)
+    let lockTop = geometry.obstacles[geometry.obstacles.length - 1]
+    geometry.solid(1.4, 5.93, 2.4, 6.03)
+    let lockBottom = geometry.obstacles[geometry.obstacles.length - 1]
+    return { lift, lockTop, lockBottom }
+}
+
+/// The view from the window over the whole estate; the camera slowly moves sideways.
+function addTenthFloorWindow(scene) {
+    scene.spot(
+        "wyjrzecPrzezOkno",
+        task () => {
+            Game.lock += 1
+            wait for fadeOut(1, 0.5)
+            let yard = SceneList.yard.build()
+            let previousYaw = Game.player.yaw
+            yard.wolga.visible = false
+            Game.night = nightTarget()
+            Game.electricity = 1
+            Game.viewFromWindow = 1
+            Game.scene = yard
+            let windowCamera = (x, y, z, startAngle, endAngle, tilting, fov) => {
+                let start = Game.time
+                return {
+                    x,
+                    y,
+                    z,
+                    pitch: tilting,
+                    fov,
+                    handheld: 1,
+                    prop yaw {
+                        let progress = clamp((Game.time - start) / 15, 0, 1)
+                        return lerp(startAngle, endAngle, progress * progress * (3 - 2 * progress))
+                    },
+                }
+            }
+            Game.camera = windowCamera(47.1, 30, 80.5, -PI / 2 + 0.95, -PI / 2 - 0.35, -0.3, 1.05)
+            wait for actOut(Talks.estate.inHighRise.viewFromWindow)
+            State.flags.viewFromHighRise = 1
+            wait 0.6
+            wait for fadeOut(1, 0.5)
+            Game.camera = null
+            Game.viewFromWindow = 0
+            Game.scene = scene
+            Game.player.yaw = previousYaw
+            Game.player.pitch = 0
+            wait for fadeOut(0, 0.5)
+            Game.lock -= 1
+            save()
+        },
+        { range: 1.9 }
+    )
+}
+
+/// A lift ride: the doors, a jolt halfway and moving Tomek to the other level.
+function addCabinButtons(scene, lift) {
+    let drive = (floorNo) => (task () => {
+        if lift.dolly { return }
+        lift.dolly = 1
+        Game.lock += 1
+        let player = Game.player
+        Sound.click()
+        lift.goal = 0
+        SoundSources.hit("lift", "door")
+        wait 1.2
+        if not scene.commentMade {
+            scene.commentMade = 1
+            wait for actOut(Talks.estate.inHighRise.pressesButton, { isGoingUp: not not floorNo })
+        }
+        SoundSources.hit("lift", "drives", 6.5)
+        let start = Game.time
+        let previousY = player.y
+        Game.camera = { x: player.x, y: 1.22, z: player.z, yaw: player.yaw, pitch: player.pitch, fov: 1.1 }
+        let hasJolted = 0
+        while Game.time - start < 6.5 {
+            let elapsed = Game.time - start
+            Game.camera.y =
+                1.22 +
+                (
+                    elapsed < 0.5 or elapsed > 6
+                        ? Math.sin(elapsed * 30) * 0.02
+                        : Math.sin(elapsed * 41) * 0.004
+                )
+            scene.lampBrightness =
+                not hasJolted and elapsed > 3.2 and elapsed < 3.9 ? Math.random() < 0.5 ? 0.3 : 0.8 : 1
+            if elapsed > 3.9 and not hasJolted {
+                hasJolted = 1
+                if Math.random() < 0.4 { wait for actOut(Talks.estate.inHighRise.liftJolt) }
+            }
+            wait 0.016
+        }
+        scene.lampBrightness = 1
+        let offset = floorNo ? 40 : -40
+        lift.where = floorNo
+        player.x += offset
+        Game.camera = null
+        player.y = previousY
+        wait 0.3
+        SoundSources.hit("lift", "door")
+        lift.goal = 1
+        lift.untilClose = 6
+        lift.dolly = 0
+        Game.lock -= 1
+        save()
+    })
+    scene.spot("floorButtonX", drive(1), { range: 1.6, priority: 1 })
+    scene.spot("groundFloorButton", drive(0), { range: 1.6, priority: 1 })
+}
+
+/// The ground floor and the corridor on the tenth: walls, floors, two lift cabins and lamps.
+function placeHighRiseWalls(scene) {
+    for [
+        x,
+        y,
+        z,
+        range,
+        power
+    ] in [[2.5, 2.35, 3, 5.6, 1.7], [38, 2.35, 4.5, 5, 1.5], [43.6, 2.35, 4.5, 5, 1.4]] {
+        scene.addLamp(x, y, z, [0.95, 0.92, 0.72], range, power, { mainsPowered: 1 })
+    }
+}
+
+/// The whole scene; each part is built by a separate function above.
+scene("highRise", (scene, geometry) => {
+    let height = 2.6
+    geometry.fineness = 0.9
+    let place = placer(geometry)
+    /// A wall the full height of the storey.
+    let masonry = (os, position, startPoint, end, frontTexture, backTexture, openings) => wall(
+        geometry,
+        os,
+        position,
+        startPoint,
+        end,
+        0,
+        height,
+        frontTexture,
+        backTexture,
+        openings,
+        {
+            meters: 2.6,
+            verticalMeters: 2.6,
+        }
+    )
+    let day = () => State.stage < 4
+    placeHighRiseWalls(scene, geometry, height, masonry)
+    // fittings
+    placeThingsInHighRise(geometry, place)
+
+    // lift doors, a pair of leaves on each level
+    let { lift, lockTop, lockBottom } = insertLiftDoors(scene, geometry)
+    startLiftDoors(scene, lift, lockTop, lockBottom)
+    addLiftButtons(scene, geometry, lift)
+    addCabinButtons(scene, lift)
+    // the window on the tenth floor: the whole estate at once
+    addTenthFloorWindow(scene)
+    scene.person("studentZDziesiatego", {
+        condition: day,
+        action: inTurn(Talks.estate.inHighRise.student),
+    })
+    scene.lampBrightness = 1
+    addBottleCap(scene, "w2", 45.7, 0, 3.35)
+})

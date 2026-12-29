@@ -1,0 +1,546 @@
+// The aerial: what is on the televisions and radios. Recordings arrive from sound/recordings.krew; until they are there, the old murmur
+// and the harmonium play. One programme = one tape counted from the clock: all receivers tuned to the same station say
+// the same word, also through the wall and after returning to the flat.
+
+const Antenna = {
+    /// Station programmes. A piece is [recording, variant, how much silence after it]; without a recording: silence alone. The function gets
+    /// the cycle number.
+    PROGRAMS: {
+        // in the afternoon the news; in the morning and at night a carol and a cartoon
+        function tv(cycleNo) {
+            let carol = [["an_past", 0, 0.1], ["an_past", 1, 3]]
+            let fairyTale = [0, 1, 2, 3, 4].map((segment) => ["an_ba", segment, segment < 4 ? 1.1 : 4])
+            if State.stage < 2 or State.stage >= 5.5 { return [..cycleNo % 2 ? fairyTale : carol, [0, 0, 6]] }
+            let NEWS = [9, 2, 3, 4, 5]
+            let twoNewsItems = [NEWS[cycleNo % 5], NEWS[(cycleNo + 1) % 5]]
+            return [
+                ["an_dz", 0, 0.4],
+                ["an_dz", 1, 0.9],
+                ..twoNewsItems.map((newsNo) => ["an_dz", newsNo, 1]),
+                ["an_dz", 6, 0.8],
+                ..cycleNo % 3 == 1 ? [["an_dz", 8, 1.6]] : [],
+                ["an_dz", 7, 2.5],
+                ..carol,
+                [0, 0, 5]
+            ]
+        },
+        // time for children: jingle, cartoon, jingle
+        bedtime: () => [
+            ["bedtimeCartoon", 0, 0.3],
+            ..[0, 1, 2, 3, 4].map((segment) => ["an_ba", segment, segment < 4 ? 1.1 : 1.6]),
+            ["bedtimeCartoon", 0, 14]
+        ],
+        // a tape from the rental shop, over and over; between the end and the start someone rewinds
+        vhs: () => [..[0, 1, 2, 3, 4].map((skit) => ["an_fi", skit, 0.35]), ["an_fi", 5, 9]],
+        // a lady reads out wishes; the "minute of silence" at the end lasts as long as it can on the radio
+        wishes: (cycleNo) => [
+            ["an_zy", 0, 1],
+            ..(cycleNo % 2 ? [1, 4, 5] : [2, 5, 4]).map((wishes) => ["an_zy", wishes, 1.4]),
+            ["an_zy", 6, 11],
+            ["an_zy", 7, 3],
+            ["an_po", 4, 1.5],
+            ["an_past", 0, 0.1],
+            ["an_past", 1, 6]
+        ],
+        weather: (cycleNo) => [
+            ["an_po", 0, 1.2],
+            ["an_po", 1, 1.6],
+            ..State.stage >= 1 and State.stage < 2 ? [["an_po", 2, 2]] : [],
+            ..cycleNo % 2 ? [["an_po", 3, 2]] : [],
+            ["an_po", 4, 1.5],
+            ["an_past", 0, 0.1],
+            ["an_past", 1, 9]
+        ],
+        water: (cycleNo) => [
+            ["an_wo", 0, 1],
+            ["an_wo", 1, 1.2],
+            ["an_wo", 2, 1.4],
+            ["an_wo", 3, 3],
+            ..cycleNo % 3 == 2 ? [["an_wo", 4, 5]] : [],
+            [0, 0, 8]
+        ],
+    },
+    stations: {},
+    receivers: [],
+    /// Bedtime cartoon time: television then broadcasts a cartoon instead of the news.
+    cartoonTime: () => State.stage >= 2.5 and State.stage <= 3,
+    function whichStation(railStation) {
+        return railStation == "tv" and self.cartoonTime() ? "bedtime" : railStation
+    },
+    function hasRecordings(railStation) {
+        return self.arrangeProgram(
+            self.whichStation(railStation),
+            0
+        ).every(
+            (piece) => (
+                not piece[0] or
+                (
+                    piece[0] == "bedtimeCartoon"
+                        ? Pr.recipes[piece[0]]
+                        : Recordings.doesHave(piece[0], piece[1])
+                )
+            )
+        )
+    },
+    /// The list of pieces that make up the given cycle of a programme.
+    function arrangeProgram(railStation, cycleNo) {
+        return self.PROGRAMS[railStation](cycleNo)
+    },
+    /// What is on at the given moment: { recording (0 = silence on air), variant, from: from which second, remainingCount,
+    /// break_: how much silence after it, next: the next piece }. The "stations" field remembers for each station which piece
+    /// is on and since when; here we move it to the given moment.
+    function timeNow(railStation, moment) {
+        let situation = self.stations[railStation]
+        let howLongItLasts = (piece) => piece[0] ? SoundPlayer.debt(piece[0], piece[1]) : 0
+        if not situation {
+            situation = (self.stations[railStation] = { nr: (Math.random() * 6) | 0, which: 0, startTime: 0 })
+            situation.program = self.arrangeProgram(railStation, situation.nr)
+            situation.which = (Math.random() * (situation.program.length - 1)) | 0
+            situation.startTime = moment - Math.random() * 3
+        }
+        // the browser tab slept for long: instead of catching up, we start a new cycle
+        if moment - situation.startTime > 900 {
+            situation.startTime = moment
+            situation.which = 0
+            situation.program = self.arrangeProgram(railStation, ++situation.nr)
+        }
+        for let piece; (
+            piece = situation.program[situation.which];
+            moment - situation.startTime >= howLongItLasts(piece) + piece[2]
+        ); {
+            situation.startTime += howLongItLasts(piece) + piece[2]
+            if ++situation.which >= situation.program.length {
+                situation.which = 0
+                situation.program = self.arrangeProgram(railStation, ++situation.nr)
+            }
+        }
+        let piece = situation.program[situation.which]
+        let fromWhich = Math.max(0, moment - situation.startTime)
+        let lastingTime = howLongItLasts(piece)
+        let following = situation.program[situation.which + 1]
+        return (
+            fromWhich < lastingTime - 0.12
+                ? {
+                    recording: piece[0],
+                    variant: piece[1],
+                    from: fromWhich,
+                    remainingCount: lastingTime - fromWhich,
+                    intermission: piece[2],
+                    following: following,
+                }
+                : {
+                    recording: 0,
+                    from: fromWhich,
+                    remainingCount: Math.max(0.06, lastingTime + piece[2] - fromWhich),
+                    following: following,
+                }
+        )
+    },
+    /// Plays the station in the source and returns after how many seconds to ask again. lateness = how much this receiver is behind,
+    /// atMost = how many seconds to play at most (0 = to the end of the piece).
+    function playSound(railStation, moment, source, volume = 0.8, lateness = 0, atMost = 0) {
+        let context = Sound.context
+        let whatsOn = self.timeNow(self.whichStation(railStation), moment - lateness)
+        let following = whatsOn.following
+        if following and
+            following[0] and
+            whatsOn.remainingCount < 6 { SoundPlayer.wants(following[0], following[1]) }
+        if not whatsOn.recording {
+            return atMost ? Math.min(whatsOn.remainingCount + 0.05, atMost) : whatsOn.remainingCount + 0.02
+        }
+        let playPiece = (sinceWhen, piece, secondCount) => SoundPlayer.playSound(piece.recording, {
+            moment: sinceWhen,
+            exit: source.receiverGain,
+            variant: piece.variant,
+            from: piece.from,
+            volume: volume,
+            length: secondCount,
+            fadeInTime: piece.from > 0.3 ? 0.25 : 0.01,
+            decaying: atMost and secondCount < piece.remainingCount ? 0.7 : 0.05,
+        })
+        if not source.receiverGain {
+            source.receiverGain = context.createGain()
+            source.receiverGain.gain.value = self.ducking
+            source.receiverGain.connect(source.exit)
+            self.receivers.push(source.receiverGain)
+        }
+        let lastingTime = atMost ? Math.min(atMost, whatsOn.remainingCount) : whatsOn.remainingCount
+        if SoundPlayer.use(whatsOn.recording + "#" + whatsOn.variant) {
+            playPiece(moment, whatsOn, lastingTime)
+        } else if not atMost {
+            SoundPlayer.wants(whatsOn.recording, whatsOn.variant)
+            return 0.5
+        }
+        // behind the door: it will come in mid-word, once the recording is there
+        else {
+            SoundPlayer.wants(whatsOn.recording, whatsOn.variant, () => {
+                let nowOn = self.timeNow(
+                    self.whichStation(railStation),
+                    context.currentTime + 0.05 - lateness
+                )
+                let remainingCount = Math.min(
+                    nowOn.remainingCount,
+                    moment + lastingTime - context.currentTime
+                )
+                if nowOn.recording == whatsOn.recording and
+                    nowOn.variant == whatsOn.variant and
+                    remainingCount > 1 {
+                    playPiece(context.currentTime + 0.05, nowOn, remainingCount)
+                }
+            })
+        }
+        return lastingTime + (atMost ? 0 : whatsOn.intermission)
+    },
+    // when someone is talking to Tomek, the receivers get quieter
+    ducking: 1,
+    /// Turns all receivers down and up at once.
+    function step() {
+        let volume = Sound.speaks > Sound.context.currentTime or Game.lock ? 0.42 : 1
+        if volume != self.ducking {
+            self.ducking = volume
+            for receiverSet in self.receivers {
+                receiverSet.gain.setTargetAtTime(volume, Sound.context.currentTime, 0.25)
+            }
+        }
+    },
+    /// Turns the sound source standing at the given spot into a receiver; the old sound stays in case there are no recordings.
+    function turnOnReceiver(sceneId, xyz, railStation, volume) {
+        let source = (
+            SOURCES[sceneId] or []
+        ).find(
+            (sought) => (
+                sought.position and
+                (sought.what or sought.noises) and
+                Math.hypot(..sought.position.map((coordinate, i) => coordinate - xyz[i])) < 0.06
+            )
+        )
+        if not source {
+            console.warn("antena: nie ma źródła", sceneId, xyz.join())
+            return
+        }
+        self.connectSource(source, railStation, volume)
+    },
+    /// Swaps what the source plays: the station if there are recordings, and if not, the old way.
+    function connectSource(source, railStation, volume = 0.8) {
+        let previousWhat = source.what
+        if typeof(previousWhat) == "function" {
+            source.what = function (moment, source, sources) {
+                return (
+                    Antenna.hasRecordings(railStation)
+                        ? Antenna.playSound(railStation, moment, source, volume)
+                        : previousWhat.call(self, moment, source, sources)
+                )
+            }
+            source.constant = 1
+        }
+    },
+}
+wrap SoundSources.construct(sceneId) {
+    Antenna.receivers.length = 0
+    return next(sceneId)
+}
+wrap SoundSources.step(dt) {
+    if Sound.on and Sound.context { Antenna.step() }
+    return next(dt)
+}
+
+// ---------- Receivers ----------
+
+{
+    let playStations = (railStation, volume) => (moment, source) => Antenna.playSound(
+        railStation,
+        moment,
+        source,
+        volume
+    )
+    let addReceiver = (sceneId, options) => {
+        if SOURCES[sceneId] { SOURCES[sceneId].push({ freshScale: 1, constant: 1, ..options }) }
+    }
+    /// Behind the door you hear a piece of the programme, just the one that is on; without recordings the old flat sound stays.
+    let behindDoor = (noise, railStation, shortest, longest, volume) => {
+        let previous = HOUSEHOLD[noise]
+        HOUSEHOLD[noise] = function (moment, source, sources) {
+            if not Antenna.hasRecordings(railStation) { return previous.call(self, moment, source, sources) }
+            sources.hadVoice = 1
+            return Antenna.playSound(
+                railStation,
+                moment,
+                source,
+                volume,
+                0,
+                Sound.randomly(shortest, longest)
+            )
+        }
+    }
+    behindDoor("television", "tv", 11, 22, 0.8)
+    behindDoor("film", "vhs", 14, 26, 0.9)
+    if HOUSEHOLD.bk_cartoon {
+        wrap HOUSEHOLD.bk_cartoon(moment, source, sources) {
+            if not Antenna.hasRecordings(
+                "bedtime"
+            ) { return next(moment, source, sources) }
+            let lastingTime = Antenna.playSound("bedtime", moment, source, 0.85, 0, 14)
+            if Math.random() < 0.35 {
+                SoundPlayer.playSound("dzieci_smiech", {
+                    moment: moment + lastingTime + 0.2,
+                    exit: source.exit,
+                    volume: 0.5,
+                })
+            }
+            return lastingTime + 1.4
+        }
+    }
+    HOUSEHOLD.radio = (moment, source) => {
+        SoundPlayer.playSound("radio_szum", {
+            moment: moment,
+            exit: source.exit,
+            volume: 0.1,
+            length: 12,
+            fadeInTime: 0.4,
+            decaying: 1,
+        })
+        return Antenna.hasRecordings("wishes") ? Antenna.playSound("wishes", moment, source, 0.8, 0, 14) : 6
+    }
+    AUDIBLE.radio = Texts.tvAndRadio.overheard.radio
+    // at home, at Mrs Halinka's, in the shop's back room, in the kiosk, at the watchman of the televisions
+    {
+        let ourTv = SOURCES.house.find(
+            (source) => source.mainsPowered and source.constant and source.masonry == 2100
+        )
+        if ourTv { Antenna.connectSource(ourTv, "tv", 0.8) }
+    }
+    Antenna.turnOnReceiver("halina", [2.45, 1, 7.15], "wishes", 0.8)
+    Antenna.turnOnReceiver("shop", [8.8, 1, -2.4], "weather", 0.85)
+    Antenna.turnOnReceiver("yard", [-20.8, 1.5, 20], "wishes", 0.85)
+    addReceiver("yard", {
+        position: [83.9, 1.2, 32],
+        range: 9,
+        volume: 0.4,
+        masonry: 2400,
+        mainsPowered: 1,
+        condition: () => State.stage < 4 and Antenna.hasRecordings("tv"),
+        what: playStations("tv", 0.8),
+    })
+    // block L: Mr Walczak leaves the television on for the voice; after the bedtime cartoon he watches a tape from Ryszard
+    if SOURCES.walczak {
+        let [bedtimeCartoon, otherProgram] = SOURCES.walczak
+        /// The source starts playing the station; returns its copy done the old way, in case there are no recordings.
+        let swap = (source, railStation, volume) => {
+            let loops = source.loops
+            source.constant = 1
+            source.freshScale = 1
+            let previousWhat = source.what
+            source.loops = none
+            let oldSound = {
+                ..source,
+                loops: loops,
+                what: previousWhat,
+                condition: () => (
+                    (not source.originalCondition or source.originalCondition()) and
+                    not Antenna.hasRecordings(railStation)
+                ),
+            }
+            source.what = playStations(railStation, volume)
+            return oldSound
+        }
+        let bedtimeCartoonCondition = bedtimeCartoon.condition
+        let otherCondition = otherProgram.condition
+        bedtimeCartoon.originalCondition = bedtimeCartoonCondition
+        otherProgram.originalCondition = otherCondition
+        let oldBedtimeCartoon = swap(bedtimeCartoon, "bedtime", 0.9)
+        let oldOther = swap(otherProgram, "tv", 0.7)
+        otherProgram.volume = 0.3
+        bedtimeCartoon.condition = () => bedtimeCartoonCondition() and Antenna.hasRecordings("bedtime")
+        otherProgram.condition = () => otherCondition() and Antenna.hasRecordings("tv")
+        SOURCES.walczak.push(oldBedtimeCartoon, oldOther)
+    }
+    // radios: Mrs Stefania listens to the water levels, the hotel and the school take whatever there is
+    if SOURCES.stefania {
+        let radio = SOURCES.stefania.find(
+            (source) => source.position and source.position[0] == 6.85 and source.loops
+        )
+        if radio { Antenna.connectSource(radio, "water", 0.85) }
+    }
+    /// A new receiver in a spot where nothing played before; it speaks only when the station has recordings.
+    let insertReceiver = (sceneId, xyz, railStation, volume, options = {}) => addReceiver(sceneId, {
+        position: xyz,
+        range: 6,
+        volume: 0.34,
+        mainsPowered: 1,
+        masonry: 1900,
+        ..options,
+        condition: () => (
+            (not options.condition or options.condition()) and Antenna.hasRecordings(railStation)
+        ),
+        what: playStations(railStation, volume),
+    })
+    insertReceiver("school", [14.1, 1.1, -3.95], "weather", 0.75, { range: 5.5, volume: 0.3 })
+    insertReceiver(
+        "cinema",
+        [4.6, 1.1, 8.6],
+        "water",
+        0.7,
+        { volume: 0.24, masonry: 1100, condition: () => not Projection.film }
+    )
+    /// Hushes the old radio in the source when the station has recordings; loops from that source stay separate. Returns the former condition.
+    let hushOld = (sceneId, xyz, railStation) => {
+        let source = (
+            SOURCES[sceneId] or []
+        ).find(
+            (sought) => (
+                sought.position and
+                sought.noises and
+                Math.hypot(..sought.position.map((coordinate, i) => coordinate - xyz[i])) < 0.06
+            )
+        )
+        if source {
+            let previousCondition = source.condition
+            if source.loops {
+                SOURCES[sceneId].push({ ..source, what: none, noises: none })
+                source.loops = none
+            }
+            source.condition = () => (
+                (not previousCondition or previousCondition()) and not Antenna.hasRecordings(railStation)
+            )
+            return previousCondition
+        }
+    }
+    hushOld("cinema", [4.6, 1.1, 8.6], "water")
+    {
+        let previousCondition = hushOld("hotel", [0.4, 0.8, 37.3], "wishes")
+        if previousCondition {
+            insertReceiver(
+                "hotel",
+                [0.4, 0.8, 37.3],
+                "wishes",
+                0.8,
+                { range: 6.5, condition: previousCondition }
+            )
+        }
+    }
+    {
+        let radioBehindWall = (
+            SOURCES.hotel or []
+        ).find((source) => source.livePosition and source.noises and source.masonry == 1500)
+        if radioBehindWall {
+            let previousCondition = radioBehindWall.condition
+            radioBehindWall.condition = () => previousCondition() and not Antenna.hasRecordings("water")
+            SOURCES.hotel.push({
+                livePosition: radioBehindWall.livePosition,
+                range: 8.5,
+                volume: 0.42,
+                masonry: 1500,
+                freshScale: 1,
+                constant: 1,
+                condition: () => previousCondition() and Antenna.hasRecordings("water"),
+                what: playStations("water", 0.85),
+            })
+        }
+    }
+}
+
+/// The cartoon: a nativity scene, a donkey and a cow, and in the last episodes someone for whom room was made.
+function drawNativityOnTv(canvasSurface, moment, whatsOn) {
+    rectangle(canvasSurface, "#6a4428", 18, 58, 92, 40)
+    rectangle(canvasSurface, "#e9b860", 26, 66, 76, 32)
+    let nod = Math.sin(moment * 2) > 0.6 ? 1 : 0
+    rectangle(canvasSurface, "#8d7a68", 34, 76 - nod, 20, 13)
+    disc(canvasSurface, "#8d7a68", 34, 74 - nod, 6, 6)
+    rectangle(canvasSurface, "#8d7a68", 30, 63 - nod, 3, 9)
+    rectangle(canvasSurface, "#8d7a68", 35, 63 - nod, 3, 9)
+    rectangle(canvasSurface, "#f3efe6", 72, 74, 24, 15)
+    disc(canvasSurface, "#5a3a28", 80, 80, 4, 4)
+    disc(canvasSurface, "#f3efe6", 97, 73, 6, 6)
+    if whatsOn.recording == "an_ba" and whatsOn.variant >= 3 {
+        rectangle(canvasSurface, "#3a4a6a", 60, 72, 8, 18)
+        disc(canvasSurface, "#d8b090", 64, 69, 4, 4)
+    }
+}
+
+/// The newsreader at a table, and behind him a chart: weather, roads or nothing.
+function drawNewsreader(canvasSurface, moment, whatsOn, falling) {
+    rectangle(canvasSurface, "#27507c")
+    rectangle(canvasSurface, "#3b6b98", 8, 10, 44, 34)
+    if whatsOn.variant == 6 {
+        disc(canvasSurface, "#c9d6dd", 30, 27, 13, 11)
+        for i in 0..5 {
+            rectangle(canvasSurface, "#eef4f8", 14 + i * 8, 14 + ((falling(9, 26) + i * 7) % 26), 2, 2)
+        }
+    } else if whatsOn.variant == 5 {
+        disc(canvasSurface, "#c8b27a", 28, 27, 13, 7)
+        rectangle(canvasSurface, "#c8b27a", 40, 21, 6, 12)
+    } else {
+        rectangle(canvasSurface, "#90a9bd", 14, 20, 32, 3)
+    }
+    let swaying = Math.sin(moment * 0.7) * 0.8
+    disc(canvasSurface, "#3a2a20", 80 + swaying, 46, 13, 15)
+    disc(canvasSurface, "#d8b090", 80 + swaying, 50, 11, 14)
+    rectangle(canvasSurface, "#2a2a30", 62, 66, 38, 34)
+    rectangle(canvasSurface, "#e8e6e0", 76, 66, 9, 18)
+    rectangle(canvasSurface, "#7a2a30", 79, 68, 3, 18)
+    disc(
+        canvasSurface,
+        "#2b1a14",
+        80 + swaying,
+        57,
+        3.4,
+        Math.sin(moment * 13) > -0.1 and Math.sin(moment * 3.1) > -0.8 ? 1.8 : 0.5
+    )
+    rectangle(canvasSurface, "#4b3626", 0, 96, 128, 32)
+    rectangle(canvasSurface, "#efe9dc", 62, 98, 34, 8)
+}
+
+/// Draws on the screen of the TV at home what is heard right now; returns 0 when the old picture is to stay.
+Antenna.screenView = (canvasSurface, moment) => {
+    if not Sound.on or not Sound.context or not Antenna.hasRecordings("tv") { return 0 }
+    let whatsOn = Antenna.timeNow(Antenna.whichStation("tv"), Sound.context.currentTime)
+    let recording = whatsOn.recording
+    let falling = (speed, height) => (moment * speed) % height
+    if not recording {
+        rectangle(canvasSurface, "#1f2d3d")
+        textOnTexture(canvasSurface, Texts.tvAndRadio.screenView.intermission, 64, 66, 17, "#cfd8df")
+        return 1
+    }
+    if recording == "an_dz" {
+        if whatsOn.variant == 0 {
+            rectangle(canvasSurface, "#123a6a")
+            disc(canvasSurface, "#2c6aa8", 64, 60, 34, 34)
+            rectangle(canvasSurface, "#123a6a", 30, 58, 68, 4)
+            textOnTexture(canvasSurface, Texts.tvAndRadio.screenView.logbook, 64, 64, 20, "#eef2f4")
+            return 1
+        }
+        drawNewsreader(canvasSurface, moment, whatsOn, falling)
+        return 1
+    }
+    if recording == "an_ba" or recording == "bedtimeCartoon" {
+        rectangle(canvasSurface, "#1d2850")
+        for i in 0..9 {
+            rectangle(
+                canvasSurface,
+                i % 3 == ((moment * 2) | 0) % 3 ? "#fff4c0" : "#9aa6d0",
+                9 + ((i * 37) % 116),
+                8 + ((i * 23) % 42),
+                2,
+                2
+            )
+        }
+        rectangle(canvasSurface, "#dfe6ee", 0, 92, 128, 36)
+        if recording == "bedtimeCartoon" {
+            disc(canvasSurface, "#f2e2a0", 64, 50, 18, 18)
+            disc(canvasSurface, "#1d2850", 72, 46, 16, 16)
+            return 1
+        }
+        drawNativityOnTv(canvasSurface, moment, whatsOn)
+        return 1
+    }
+    return 0 // a carol: the choir as before
+}
+
+/// What Tomek says when he walks up to a switched-on TV: [sentence] or 0 when a carol or silence is on.
+Antenna.description = () => {
+    if not Sound.on or not Sound.context or State.stage >= 5 or not Antenna.hasRecordings("tv") { return 0 }
+    let whatsOn = Antenna.timeNow(Antenna.whichStation("tv"), Sound.context.currentTime)
+    if whatsOn.recording == "an_dz" { return Texts.tvAndRadio.whatsOn.logbook[Sound.rng("opDz", 3)] }
+    if whatsOn.recording == "an_ba" { return [Texts.tvAndRadio.whatsOn.fairyTale[Sound.rng("opBa", 2)]] }
+    return 0
+}

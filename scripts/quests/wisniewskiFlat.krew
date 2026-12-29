@@ -1,0 +1,661 @@
+// The Wiśniewskis' flat at number eight (scene „osemka”) and traces of the parcel from Bochum in other scenes: in the stairwell, in the yard
+// and in the evening at Tomek's home. Carrying and splitting the parcel is in quests/parcelFromBochum.krew, the item solids
+// in quests/bochumParcelDrawings.krew.
+
+/// In the stairwell: the box from the ground floor, Renia and the actions at the parcel, and in the evening the slippers on flat eight's doormat.
+appendToScene("stairwell", (scene) => {
+    scene.spawnPoints.eighthNote = [1.3, 5.6, 1.0, PI]
+    scene.builder.obstacles.push(Parcel.lump)
+    scene.propItem(model("wisniewskiFlat"), {
+        x: 2.36,
+        y: 0,
+        z: 0.52,
+        condition: () => Parcel.isInStairwell() and not Parcel.isCarrying,
+        refresh: (carton) => {
+            let descent = Parcel.slidesDown
+            let spot = Parcel.livePosition()
+            if descent and descent.x != none {
+                carton.x = descent.x
+                carton.y = descent.y + 0.02
+                carton.z = descent.z
+                carton.ry = PI / 2
+                carton.rx = 0
+                carton.rz = (descent.x < 1.3 ? 1 : -1) * 0.46
+            } else if not descent {
+                carton.x = spot[0]
+                carton.y = spot[1]
+                carton.z = spot[2]
+                carton.rz = 0
+                carton.ry = State.flags.parcelStage ? -(Parcel.rotation or 0) + PI : 0
+            }
+            carton.rememberedLight = null
+        },
+    })
+    let renia = (
+        Parcel.reniasPerson = scene.person("renia", {
+            action: () => Parcel.talkInStairwell(),
+            condition: () => Parcel.isInStairwell(),
+        })
+    )
+    renia.small = 1
+    let talkWithRenia = scene.items[scene.items.length - 1]
+    letFollow(talkWithRenia, renia, 0.95)
+    let parcelTask = scene.addInteraction(
+        2.36,
+        0.2,
+        0.6,
+        () => (
+            State.flags.parcelStage == 1
+                ? Texts.parcelFromBochum.stairwell.pickUpParcel
+                : Texts.parcelFromBochum.stairwell.parcelFromGermany
+        ),
+        () => Parcel.inspectParcel(),
+        {
+            range: 1.7,
+            condition: () => Parcel.isInStairwell() and not Parcel.isCarrying and not Parcel.slidesDown,
+            priority: () => State.flags.parcelStage == 1 ? 2 : 0,
+        }
+    )
+    for [i, os] in [[0, "x"], [1, "y"], [2, "z"]] {
+        Object.defineProperty(parcelTask, os, {
+            get: () => (
+                Parcel.livePosition()[i] + (i == 1 ? 0.28 : i == 2 and not State.flags.parcelStage ? 0.16 : 0)
+            ),
+        })
+    }
+    Customs.swapDoor(scene, 8, (previousDoor) => Parcel.flatEightDoor(previousDoor))
+    // in the evening the slippers stand on the doormat, toes towards the door
+    let isEvening = () => State.flags.parcelStage == 3 and State.stage >= 5 and State.stage < 7
+    scene.propItem(model("wisniewskiFlat-2"), {
+        x: 1.52,
+        y: 5.622,
+        z: 0.4,
+        ry: PI,
+        condition: isEvening,
+    })
+    scene.spot("kapcieWKrate", null, {
+        values: () => ({
+            whereSlippers:
+                State.flags.whereSlippers == 2
+                    ? Texts.parcelFromBochum.stairwell.slippersUnderChair
+                    : Texts.parcelFromBochum.stairwell.slippersAtThreshold,
+        }),
+        condition: isEvening,
+    })
+})
+/// A track in the yard: someone dragged a box across the snow right up to the stairwell.
+appendToScene("yard", (scene) => {
+    let isVisible = () => Parcel.isItTime() and not State.flags.parcelStage
+    for i in 0..6 {
+        let x = 0.35 + Math.sin(i * 0.9) * 0.12 + i * 0.14
+        let z = 1.5 + i * 0.62
+        scene.propItem(model("wisniewskiFlat-3"), {
+            x,
+            y: 0.03,
+            z,
+            ry: 0.22 + Math.cos(i * 0.9) * 0.16,
+            transparentOnes: 1,
+            transparency: 0.5,
+            condition: isVisible,
+            refresh: (trace) => {
+                trace.y = 0.03 + Snowdrifts.depth(trace.x, trace.z, scene)
+            },
+        })
+    }
+    scene.spot("sladPoPudle", null, { condition: isVisible })
+})
+
+/// Lamps, light in the corners and the glow of the Christmas tree.
+function lightFlatEightLamps(scene) {
+    scene.halo(5.24, 0.95, 0.5, 0.7, [0.36, 0.24, 0.1], () => 1)
+}
+
+/// Morning: slippers on auntie's feet and a snow-covered suitcase.
+function placeAuntTrudasThings(scene, isMorning) {
+    for whichSide in [-1, 1] {
+        scene.propItem(model("placeAuntTrudasThings"), {
+            x: 2.575,
+            y: 0,
+            z: 2.2 + whichSide * 0.09,
+            ry: PI / 2,
+            scaling: 1.08,
+            condition: isMorning,
+        })
+    }
+    scene.propItem(model(
+        "placeAuntTrudasThings-2"
+    ), { x: 5.35, y: 0, z: 4.4, ry: PI / 2, condition: isMorning })
+    scene.spot("walizkaCioci", null, { condition: isMorning })
+}
+
+/// Fifth chair: by the wall, and in the morning at the table, with Aunt Truda.
+function placeFifthChair(scene, isMorning) {
+    let chairSolid = { x0: 5.3, z0: 3.75, x1: 5.72, z1: 4.17, y0: 0, y1: 0.9 }
+    scene.builder.obstacles.push(chairSolid)
+    scene.propItem(model("furnishTomekAndGrandpaRoom"), {
+        x: 5.52,
+        z: 3.96,
+        ry: -PI / 2,
+        large: 1,
+        refresh: (chair) => {
+            let isItMorning = isMorning()
+            chair.x = isItMorning ? 2.12 : 5.52
+            chair.z = isItMorning ? 2.2 : 3.96
+            chair.ry = isItMorning ? PI / 2 : -PI / 2
+            Object.assign(
+                chairSolid,
+                isItMorning
+                    ? { x0: 1.92, x1: 2.32, z0: 2, z1: 2.4 }
+                    : { x0: 5.31, x1: 5.72, z0: 3.76, z1: 4.16 }
+            )
+        },
+    })
+}
+
+/// Box with three, two and one knot, and at the end empty under the table.
+function putBoxOnTable(scene, isMorning) {
+    for knotCount in [3, 2, 1] {
+        scene.propItem(
+            (geometry) => Parcel.buildBox(geometry, knotCount),
+            {
+                x: 3.2,
+                y: 0.762,
+                z: 2.25,
+                condition: () => (
+                    State.flags.parcelStage == 2 and
+                    3 - Math.min(3, State.flags.parcelUnpacking or 0) == knotCount
+                ),
+            }
+        )
+    }
+    scene.propItem(model("putBoxOnTable"), {
+        x: 3.2,
+        y: 0.762,
+        z: 2.25,
+        condition: () => State.flags.parcelStage == 2 and State.flags.parcelUnpacking == 3,
+    })
+    scene.propItem(model("putBoxOnTable-2"), {
+        x: 3.2,
+        y: 0.012,
+        z: 2.2,
+        ry: 0.15,
+        condition: () => (State.flags.parcelUnpacking or 0) >= 4 and not isMorning(),
+    })
+    scene.addInteraction(
+        3.2,
+        1.06,
+        2.3,
+        () => (
+            Texts.parcelFromBochum.flatEight.knotCaptions[State.flags.parcelUnpacking or 0] or
+            Texts.parcelFromBochum.flatEight.flapLid
+        ),
+        () => Parcel.untieKnot(),
+        {
+            range: 1.8,
+            priority: 1,
+            condition: () => State.flags.parcelStage == 2 and (State.flags.parcelUnpacking or 0) < 5,
+        }
+    )
+}
+
+/// The household and auntie; each can be given what Tomek is holding. who: the person's letter, as in Parcel.TO_WHOM.
+function placeWisniewskis(scene, isMorning) {
+    let addHouseholdMember = (id, x, y, z, rotation, caption, who, extras = {}) => {
+        let character = scene.addCharacter(id, x, y, z, rotation, {
+            name: caption,
+            action: () => Parcel.talkWithHouseholdMember(who),
+            ..extras,
+        })
+        let talkScene = scene.items[scene.items.length - 1]
+        talkScene.label = () => (
+            Parcel.inHands and Parcel.inHands != "slippers"
+                ? Texts.parcelFromBochum.flatEight.giveSomeone + Parcel.TO_WHOM[who]
+                : caption
+        )
+        talkScene.priority = () => Parcel.inHands ? 1 : 0
+        return character
+    }
+    addHouseholdMember("zygmunt", 5.22, 0, 1.5, -PI / 2, "Tata Reni", "t", {
+        pose: "sits",
+        condition: () => not Parcel.hasDadComeOut,
+    })
+    addHouseholdMember("pc_grandma", 0.66, 0, 0.7, PI *
+        0.28, "Babcia Reni", "b", { pose: "sits" }).armPair = [
+        [-0.1, -1.55, -0.24],
+        [-0.1, -1.55, 0.24]
+    ]
+    addHouseholdMember("pc_krysia", 0.98, 0, 3.42, -PI /
+        2, "Mama Reni", "m", { pose: "table", condition: () => not isMorning() })
+    addHouseholdMember("pc_krysia", 2.35, 0, 2.95, PI * 0.8, "Mama Reni", "m", { condition: isMorning })
+    let renia = addHouseholdMember("pc_renia", 4.1, 0, 3.52, -PI * 0.72, "Renia", "r")
+    renia.small = 0
+    let truda = addHouseholdMember("pc_truda", 2.12, 0, 2.2, PI / 2, "Ciocia Truda", "c", {
+        pose: "sits",
+        condition: isMorning,
+    })
+    truda.small = 1
+}
+
+/// The tights on the chair disappear in the morning, and it gets light outside the window.
+function setFlatEightMorningLook(scene, isMorning) {
+    scene.propItem(model(
+        "setFlatEightMorningLook"
+    ), { x: 3.6, z: 2.86, ry: PI, condition: () => not isMorning() })
+    // in the morning it is light outside
+    scene.propItem(model("setFlatEightMorningLook-2"), { condition: isMorning })
+}
+
+/// Slippers: on the table, by the door or under the fifth chair.
+function laySlippersFromParcel(scene, isMorning) {
+    scene.propItem(model("wisniewskiFlat-2"), {
+        x: 0,
+        z: 0,
+        condition: () => (
+            State.flags.parcelStage >= 2 and
+            State.flags.parcelUnpacking >= 5 and
+            Parcel.inHands != "slippers" and
+            not isMorning()
+        ),
+        refresh: (slippers) => {
+            let where = State.flags.whereSlippers or 0
+            [slippers.x, slippers.y, slippers.z, slippers.ry] =
+                [
+                    [3.1, 0.764, 2.2, 0.12],
+                    [4.18, 0.022, 4.42, PI * 0.02],
+                    [5.42, 0.004, 3.96, -PI / 2]
+                ][where]
+            if slippers.lastPlace != where {
+                slippers.lastPlace = where
+                slippers.rememberedLight = null
+            }
+        },
+    })
+    let slipperAction = scene.spot(
+        "kapcieWKrate",
+        () => Parcel.takeItem("slippers"),
+        {
+            range: 1.6,
+            condition: () => (
+                State.flags.parcelStage == 2 and State.flags.parcelUnpacking == 5 and not Parcel.inHands
+            ),
+        }
+    )
+    for [axisNo, os] in ["x", "y", "z"].entries() {
+        Object.defineProperty(slipperAction, os, {
+            get: () => [
+                [3.1, 0.84, 2.2],
+                [4.18, 0.1, 4.42],
+                [5.36, 0.1, 3.96]
+            ][State.flags.whereSlippers or 0][axisNo],
+        })
+    }
+}
+
+/// Table with chairs, sofa bed, grandma's armchair, a basin of laundry and a crooked Christmas tree.
+function placeFlatEightFurniture(scene) {
+    // either the tree stands crooked or the block does
+    scene.propItem(model("placeFlatEightFurniture"), { x: 5.28, y: 0, z: 0.46, rz: 0.1, large: 1 })
+}
+
+/// A ball of yarn, moving needles with a scarf and clothes pegs on the floor.
+function layReniaGrandmasKnitting(scene) {
+    scene.propItem(model("layReniaGrandmasKnitting"), {
+        x: 0.66 + 0.3 * Math.sin(PI * 0.28),
+        y: 0.67,
+        z: 0.7 + 0.3 * Math.cos(PI * 0.28),
+        ry: PI * 0.28,
+        refresh: (knitting, moment) => {
+            knitting.rz = Math.sin(moment * 7) * 0.04
+        },
+    })
+}
+
+/// Five glasses of coffee: in the morning for everyone, and after the ending „na środku stołu” near the edge, because the middle is taken.
+function placeFlatEightGlasses(scene, isMorning) {
+    let placeGlasses = (places, condition) => scene.propItem(
+        (builder) => {
+            for [x, z] in places {
+                builder.at(x, 0, z, 0, (geometry) => {
+                    geometry.lathe(
+                        [{ y: 0, radius: 0.05 }, { y: 0.008, radius: 0.055 }],
+                        9,
+                        "whiteness",
+                        { lid: true }
+                    )
+                    geometry.lathe(
+                        [{ y: 0.008, radius: 0.026 }, { y: 0.075, radius: 0.031 }],
+                        9,
+                        "whiteness",
+                        { color: [0.85, 0.85, 0.9] }
+                    )
+                    geometry.lathe(
+                        [{ y: 0.06, radius: 0.029 }, { y: 0.062, radius: 0.001 }],
+                        9,
+                        "shoes",
+                        { color: [1.4, 0.9, 0.6] }
+                    )
+                })
+            }
+        },
+        { x: 3.2, y: 0.765, z: 2.2, condition }
+    )
+    placeGlasses([[-0.48, -0.12], [-0.3, 0.16], [0.1, 0.2], [0.42, -0.14], [0.05, -0.2]], isMorning)
+    placeGlasses(
+        [[-0.45, -0.34], [0.4, -0.34], [-0.3, 0.35], [0.2, 0.35], [-0.02, -0.35]],
+        () => State.flags.splitResult == 2 and not isMorning()
+    )
+}
+
+/// Where an item can be put and what to look at to guess who could use what.
+function addFlatEightPlaces(scene, width, isMorning) {
+    let amIHolding = (kind) => () => (
+        State.flags.parcelStage == 2 and
+        not not Parcel.inHands and
+        (kind == "drip" ? Parcel.inHands == "slippers" : Parcel.inHands != "slippers")
+    )
+    scene.spot(
+        "polozycNaSrodkuDlaWszystkich",
+        () => Parcel.giveItem("w"),
+        { range: 1.7, condition: amIHolding("w") }
+    )
+    scene.spot("odlozycKapcie", () => Parcel.putItemAside(), { range: 1.7, condition: amIHolding("drip") })
+    scene.spot(
+        "powiesicNaGwozdziu",
+        () => Parcel.giveItem("g"),
+        {
+            range: 2.2,
+            priority: 2,
+            condition: () => State.flags.parcelStage == 2 and Parcel.inHands == "calendarItem",
+        }
+    )
+    scene.spot(
+        "postawicPrzyDrzwiach",
+        () => Parcel.giveItem("door"),
+        {
+            range: 1.8,
+            priority: 1,
+            condition: amIHolding("drip"),
+        }
+    )
+    scene.spot(
+        "postawicPodPiatymKrzeslem",
+        () => Parcel.giveItem("krz"),
+        {
+            range: 1.8,
+            priority: 1,
+            condition: amIHolding("drip"),
+        }
+    )
+    // traces of people: they tell who needs what
+    scene.spot("sloikPoKawie", null, { condition: () => not Parcel.inHands })
+
+    scene.spot("rajstopyNaKrzesle", null, { condition: () => not Parcel.inHands and not isMorning() })
+    scene.look(
+        width - 0.1,
+        1.62,
+        1.95,
+        () => Texts.parcelFromBochum.flatEight.nail,
+        Texts.parcelFromBochum.flatEight.bareNail,
+        {
+            range: 2.1,
+            condition: () => not Parcel.inHands and (State.flags.parcelSplit or {}).calendarItem != "g",
+        }
+    )
+    scene.spot("piateKrzeslo", null, { condition: () => not isMorning() and not Parcel.inHands })
+    scene.spot(
+        "listFromLid",
+        () => UnsignedLetter.show("pc_list"),
+        {
+            range: 1.5,
+            condition: () => State.flags.parcelUnpacking >= 4 and not Parcel.inHands and not isMorning(),
+        }
+    )
+    scene.spot(
+        "toStairwell",
+        task () => {
+            Parcel.putItemAside()
+            if isMorning() and not State.flags.flatEightMorning { return Parcel.morningTalk("r") }
+            wait for goToScene("stairwell", "eighthNote", "door")
+        },
+        { range: 1.7, priority: () => Parcel.inHands == "slippers" ? -2 : 0 }
+    )
+}
+
+/// Eight items: they lie on the table or where Tomek put them.
+function layOutParcelItems(scene, width, isMorning) {
+    let isVisible = (thing) => (
+        State.flags.parcelStage >= 2 and
+        State.flags.parcelUnpacking >= 4 and
+        Parcel.inHands != thing and
+        not isMorning() and
+        not (Parcel.laidOutCount < Parcel.ORDER.indexOf(thing) + 1)
+    )
+    Parcel.ORDER.forEach((thing, nr) => {
+        let isOnWall = () => thing == "calendarItem" and (State.flags.parcelSplit or {}).calendarItem == "g"
+        let handleHeight = thing == "choc" ? 0.03 : thing == "prosz" ? 0.16 : thing == "coffee" ? 0.12 : 0.07
+        scene.propItem(Parcel.ITEM_SOLIDS[thing], {
+            x: 0,
+            z: 0,
+            condition: () => isVisible(thing) and not isOnWall(),
+            refresh: (lump) => {
+                let spot = Parcel.where(thing)
+                if not spot { return }
+                if lump.x != spot[0] or lump.z != spot[2] {
+                    [lump.x, lump.y, lump.z] = spot
+                    lump.y += 0.004
+                    lump.rememberedLight = null
+                    let whoHas = (State.flags.parcelSplit or {})[thing]
+                    lump.ry =
+                        (
+                            whoHas == "m"
+                                ? PI / 2
+                                : whoHas == "t"
+                                    ? -PI / 2
+                                    : whoHas == "r"
+                                        ? PI
+                                        : whoHas == "b"
+                                            ? 0.4
+                                            : 0
+                        ) +
+                        Math.sin(nr * 2.3) * 0.22
+                }
+            },
+        })
+        let activity = scene.addInteraction(
+            0,
+            0,
+            0,
+            Parcel.THINGS[thing].n,
+            () => Parcel.takeItem(thing),
+            {
+                range: 1.5,
+                condition: () => (
+                    isVisible(thing) and
+                    State.flags.parcelStage == 2 and
+                    State.flags.parcelUnpacking == 5 and
+                    not Parcel.inHands
+                ),
+            }
+        )
+        for [axisNo, os] in ["x", "y", "z"].entries() {
+            Object.defineProperty(activity, os, {
+                get: () => {
+                    let spot = Parcel.where(thing) or [width - 0.08, 1.62, 1.95]
+                    return spot[axisNo] + (axisNo == 1 and spot[1] < 1.5 ? handleHeight : 0)
+                },
+            })
+        }
+    })
+    scene.propItem(model("layOutParcelItems"), {
+        x: width - 0.062,
+        y: 1.6,
+        z: 1.95,
+        ry: -PI / 2,
+        condition: () => State.flags.parcelStage >= 2 and (State.flags.parcelSplit or {}).calendarItem == "g",
+    })
+}
+
+/// The Wiśniewskis' flat: a room with eight places for presents, a kitchen behind a partition and five chairs for four
+/// people.
+scene("eighthNote", (scene, geometry) => {
+    let place = placer(geometry)
+    let width = 5.8
+    let depth = 4.8
+    let height = 2.5
+    let isMorning = () => State.stage == 7
+    geometry.fineness = 0.6
+    scene.beams = 0
+    scene.tint = [1.08, 1.02, 0.95]
+    placeFlatEightFurniture(scene, geometry, place, depth)
+    setFlatEightMorningLook(scene, isMorning)
+    layReniaGrandmasKnitting(scene, geometry)
+    lightFlatEightLamps(scene, geometry, height)
+    placeFifthChair(scene, isMorning)
+    placeWisniewskis(scene, isMorning)
+    placeAuntTrudasThings(scene, isMorning)
+    placeFlatEightGlasses(scene, isMorning)
+    putBoxOnTable(scene, isMorning)
+    layOutParcelItems(scene, width, isMorning)
+    laySlippersFromParcel(scene, isMorning)
+    addFlatEightPlaces(scene, width, isMorning)
+    shadowUnderThing(scene)
+})
+/// Sounds of the flat: cutlery in the kitchen, grandma's needles and the upstairs neighbours' steps.
+SOURCES.eighthNote = [
+    {
+        position: [0.3, 1, 3.4],
+        range: 5,
+        volume: 0.45,
+        mainsPowered: 1,
+        what: [6, 16],
+        noises: [["sztucce", 0.4, { timesCount: [1, 2] }], ["plates", 0.4]],
+    },
+    {
+        position: [0.66, 0.8, 0.7],
+        range: 3.4,
+        volume: 0.4,
+        what: [2, 6],
+        noises: [["click", 0.18, { timesCount: [3, 7], from: [0.28, 0.4], tempo: [1.9, 2.3] }]],
+    },
+    {
+        livePosition: (p) => [clamp(p.x, 0.5, 5.3), 2.7, clamp(p.z, 0.5, 4.3)],
+        range: 6,
+        volume: 0.5,
+        masonry: 460,
+        what: [26, 60],
+        noises: [["kroki_nad", 0.8], ["blok_osiada", 0.5]],
+    }
+]
+Object.assign(Sound.PLACE_AMBIENCES, { eighthNote: { home_amb: 0.18, wind: [0.04, 380] } })
+Sound.PLACE_REVERBS.eighthNote = ["room", 0.16]
+Sound.PLACE_PRELOADS.eighthNote = [
+    "step_wood",
+    "paper",
+    "papier_stos",
+    "klucz_sznurek",
+    "ubranie",
+    "newspaper",
+    "doorHandle",
+    "glassCup",
+    "stuk_tepy",
+    "step_carpet"
+]
+SoundSources.PAUSE.eighthNote = [9, 20]
+SoundSources.power.eighthNote = 2.3
+FilmCamera.WHERE.eighthNote = Texts.parcelFromBochum.photoCaption.atWisniewskis
+
+/// In the evening a saucer with something from flat eight stands on the telephone shelf; what with depends on the ending.
+appendToScene("house", (scene) => {
+    let isSaucer = (ending) => () => (
+        State.flags.parcelStage == 3 and
+        State.stage >= 5 and
+        State.stage < 6 and
+        (not ending or State.flags.splitResult == ending)
+    )
+    let x = 6.78
+    let y = 0.772
+    let z = 2.8
+    scene.propItem(model("wisniewskiFlat-4"), { x, y, z, condition: isSaucer(1) })
+    scene.propItem(model("wisniewskiFlat-5"), { x, y, z, condition: isSaucer(2) })
+    scene.propItem(model("wisniewskiFlat-6"), { x, y, z, condition: isSaucer(3) })
+    scene.propItem(model("wisniewskiFlat-7"), { x, y, z, condition: isSaucer(4) })
+    scene.spot("spodekSpodOsemki", null, {
+        values: () => ({
+            whatOnSaucer: {
+                "1": insert(Texts.parcelFromBochum.saucerAtHome.coffee, {
+                    x:
+                        Texts.parcelFromBochum.saucerAtHome.cupFromWhom[(State.flags.parcelSplit or {}).coffee] or
+                        Texts.parcelFromBochum.saucerAtHome.cupFromMum,
+                }),
+                "2": insert(Texts.parcelFromBochum.saucerAtHome.pineappleRing, {
+                    x:
+                        (State.flags.parcelSplit or {}).pineapple == "w"
+                            ? Texts.parcelFromBochum.saucerAtHome.fromTableCenter
+                            : "",
+                }),
+                "3": Texts.parcelFromBochum.saucerAtHome.twoSoaps,
+                "4": Texts.parcelFromBochum.saucerAtHome.chocolateRow,
+            }[State.flags.splitResult],
+        }),
+        condition: isSaucer(),
+    })
+})
+
+/// Every frame: slippers, fingers and the sliding box.
+wrap story(dt) {
+    next(dt)
+    Parcel.gameFrame(dt)
+}
+/// With the parcel in his hands Tomek walks slower, the more his fingers hurt.
+wrap Breath.stepMultiplier() {
+    return (
+        next() *
+        (
+            Parcel.isCarrying
+                ? lerp(0.5, 0.38, clamp(Parcel.fingerPain, 0, 1))
+                : Parcel.inHands == "prosz"
+                    ? 0.85
+                    : 1
+        )
+    )
+}
+/// Neighbours don't come onto the stairs while Tomek is carrying the parcel; Mr Wiśniewski doesn't sit there after it's delivered.
+wrap Neighbors.pickMore() {
+    let incident = next()
+    let stage = State.flags.parcelStage or 0
+    return (
+        (incident == "zygmunt" and stage >= 2) or
+            (stage == 1 and Parcel.isItTime() and (incident == "caretaking" or incident == "choices"))
+            ? null
+            : incident
+    )
+}
+Epilogue.PANELS.splice(8, 0, [
+    "splitResult",
+    () => [
+        Texts.parcelFromBochum.misc.epilogByEnding[State.flags.splitResult],
+        State.flags.flatEightMorning
+            ? Texts.parcelFromBochum.misc.epilogTruda
+            : Texts.parcelFromBochum.misc.epilogList
+    ]
+])
+wrap Effects.tally() {
+    let rows = next()
+    let ending = State.flags.splitResult
+    if ending {
+        rows.push([
+            Texts.parcelFromBochum.tally.parcelFromBochum,
+            Texts.parcelFromBochum.tally.byEnding[ending]
+        ])
+    }
+    return rows
+}
+/// In the morning it is as light in flat eight as at ours.
+afterLoad(() => {
+    wrap ambience(scene) {
+        let light = next(scene)
+        if scene.id != "eighthNote" or State.stage != 7 { return light }
+        light.surroundTint = light.surroundTint.map((component, i) => component * [1.9, 2.05, 2.3][i])
+        return light
+    }
+})

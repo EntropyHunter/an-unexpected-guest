@@ -1,0 +1,638 @@
+// Handwriting: writing on walls, plaques and numbers. No font, each letter is a few strokes, slightly different
+// every time. The most important is the handwrite function; below, textures with ready writing are made.
+
+/// Letters: strokes are separated by "|", a point is two digits: x (0–6) and y (0–9, downwards), "~" at the start means an arc.
+const LETTERS = {
+    A: "09 30 69|16 56",
+    B: "09 00|~00 40 52 34 04|~04 44 67 49 09",
+    C: "~61 40 10 03 06 19 49 67",
+    D: "09 00|~00 40 63 66 49 09",
+    E: "60 00 09 69|04 44",
+    F: "60 00 09|04 44",
+    G: "~61 40 10 03 06 19 49 66|66 35",
+    H: "00 09|60 69|04 64",
+    I: "00 09",
+    J: "~40 46 28 07",
+    K: "00 09|50 04 59",
+    L: "00 09 59",
+    M: "09 00 35 60 69",
+    N: "09 00 69 60",
+    O: "~30 11 04 17 39 57 64 51 30",
+    P: "09 00|~00 50 62 44 05",
+    R: "09 00|~00 50 62 44 05|25 69",
+    S: "~61 40 11 23 45 67 49 18 07",
+    T: "00 60|30 39",
+    U: "~00 05 18 39 58 65 60",
+    W: "00 19 34 59 60",
+    Y: "00 34 60|34 39",
+    Z: "00 60 09 69",
+    V: "00 39 60",
+    X: "00 69|60 09",
+    Q: "~30 11 04 17 39 57 64 51 30|46 69",
+    "0": "~30 11 04 17 39 57 64 51 30",
+    "1": "03 30 39",
+    "2": "~02 20 40 53 36 09|09 59",
+    "3": "~01 30 52 34|~34 57 39 08",
+    "4": "40 06 66|43 49",
+    "5": "50 10 04|~04 44 57 39 08",
+    "6": "~50 21 05 18 39 57 45 06",
+    "7": "00 60 29",
+    "8": "~34 12 30 52 34 07 39 67 34",
+    "9": "~54 25 12 30 52 55 39 19",
+    "+": "32 37|05 65",
+    "=": "04 64|07 67",
+    "-": "05 45",
+    "!": "00 06|08 09",
+    "?": "~01 30 52 35 36|38 39",
+    ".": "08 09",
+    ",": "08 09",
+    "'": "00 02",
+    ":": "03 04|08 09",
+    "/": "50 09",
+    "%": "60 09|~10 02 13 21 10|~47 58 49 38 47",
+    "♥": "~32 10 02 05 39|~32 50 62 65 39",
+    "→": "05 95|72 95 78",
+    "★": "19 30 59 03 63 19",
+    "(": "~20 03 06 29",
+    ")": "~00 23 26 09",
+}
+/// Polish letters with a tail or accent: we draw the base letter and add the mark.
+const TAILS = { Ą: "A", Ę: "E" }
+const STROKES = { Ć: "C", Ń: "N", Ó: "O", Ś: "S", Ź: "Z" }
+/// Turns a sign into strokes and a letter width; an unknown sign is an empty gap.
+function letterShape(sign) {
+    let letter = sign.toUpperCase()
+    let extras = []
+    if TAILS[letter] {
+        letter = TAILS[letter]
+        extras.push([[5.6, 9], [4.9, 10.4], [6.4, 11]])
+    } else if STROKES[letter] {
+        letter = STROKES[letter]
+        extras.push([[2.6, -1], [4.4, -2.8]])
+    } else if letter == "Ż" {
+        letter = "Z"
+        extras.push([[2.9, -2], [3.3, -1.7]])
+    } else if letter == "Ł" {
+        letter = "L"
+        extras.push([[-1.2, 6], [2.8, 3.4]])
+    }
+    let notation = LETTERS[letter]
+    if not notation { return { width: 3, strokes: [] } }
+    let penStrokes = notation
+        .split("|")
+        .map((fraction) => {
+            let isArc = fraction[0] == "~"
+            let points = fraction.replace("~", "").split(" ").map((digits) => [+digits[0], +digits[1]])
+            return { isArc, points }
+        })
+        .concat(extras.map((points) => ({ isArc: 0, points })))
+    return {
+        width: Math.max(
+            ..penStrokes.slice(
+                0,
+                notation.split("|").length
+            ).flatMap((dash) => dash.points.map((point) => point[0]))
+        ),
+        strokes: penStrokes,
+    }
+}
+/// Smooths a polyline into a curve that passes through all the points.
+const smoothArc = (points) => {
+    let smoothOnes = []
+    for let i = 0; i < points.length - 1; i += 1 {
+        let previous = points[i - 1] or points[i]
+        let current = points[i]
+        let following = points[i + 1]
+        let afterNext = points[i + 2] or following
+        for step in 0..6 {
+            let progress = step / 6
+            let coordinate = (j) => (
+                0.5 *
+                (
+                    2 * current[j] +
+                        (following[j] - previous[j]) * progress +
+                        (2 * previous[j] - 5 * current[j] + 4 * following[j] - afterNext[j]) *
+                            progress *
+                            progress +
+                        (3 * current[j] - previous[j] - 3 * following[j] + afterNext[j]) *
+                            progress *
+                            progress *
+                            progress
+                )
+            )
+            smoothOnes.push([coordinate(0), coordinate(1)])
+        }
+    }
+    smoothOnes.push(points[points.length - 1])
+    return smoothOnes
+}
+/// Two slightly trembling lines, one on the other.
+function drawWithPen(canvasSurface, points, thickness) {
+    for nr in 0..2 {
+        canvasSurface.globalAlpha = nr ? 0.6 : 1
+        canvasSurface.lineWidth = thickness
+        canvasSurface.beginPath()
+        points.forEach((point, i) => {
+            let x = point[0] + randomFn(-0.25, 0.25)
+            let y = point[1] + randomFn(-0.25, 0.25)
+            if i {
+                canvasSurface.lineTo(x, y)
+            } else {
+                canvasSurface.moveTo(x, y)
+            }
+        })
+        canvasSurface.stroke()
+    }
+}
+
+/// Three thin lines and a dark shadow along the first.
+function scratchMark(canvasSurface, color, thickness, segments) {
+    for [startPoint, end, length] in segments {
+        let directionX = (end[0] - startPoint[0]) / (length or 1)
+        let directionY = (end[1] - startPoint[1]) / (length or 1)
+        for nr in 0..3 {
+            let tremor = () => randomFn(-0.7, 0.7)
+            let x0 = startPoint[0] - directionX * randomFn(0, 1.8) + tremor()
+            let y0 = startPoint[1] - directionY * randomFn(0, 1.8) + tremor()
+            let x1 = end[0] + directionX * randomFn(0, 2.4) + tremor()
+            let y1 = end[1] + directionY * randomFn(0, 2.4) + tremor()
+            if not nr {
+                canvasSurface.globalAlpha = 0.75
+                textLine(canvasSurface, "#1b2420", x0 + 0.9, y0 + 0.9, x1 + 0.9, y1 + 0.9, thickness + 0.5)
+            }
+            canvasSurface.globalAlpha = randomFn(0.7, 1)
+            textLine(canvasSurface, color, x0, y0, x1, y1, thickness * randomFn(0.6, 1))
+        }
+    }
+}
+
+/// Four strands of bristles; towards the end of the stroke the paint runs out.
+function drawWithBrush(canvasSurface, color, thickness, segments, totalLength) {
+    let bristle = [
+        -0.36,
+        -0.12,
+        0.12,
+        0.36
+    ].map((position) => [position + randomFn(-0.06, 0.06), randomFn(0.55, 1)])
+    let beforeSegment = 0
+    for [startPoint, end, length] in segments {
+        let nx = -(end[1] - startPoint[1]) / (length or 1)
+        let ny = (end[0] - startPoint[0]) / (length or 1)
+        for let distanceCovered = 0; distanceCovered < length; distanceCovered += 0.6 {
+            let progress = (beforeSegment + distanceCovered) / (totalLength or 1)
+            let x = lerp(startPoint[0], end[0], distanceCovered / length)
+            let y = lerp(startPoint[1], end[1], distanceCovered / length)
+            let trailWidth = thickness * (1.12 - 0.34 * progress)
+            bristle.forEach(([sideways, paintAmount]) => {
+                if progress > paintAmount * 0.9 and randomForTextures() < 0.55 { return }
+                canvasSurface.globalAlpha = randomFn(0.65, 1)
+                disc(
+                    canvasSurface,
+                    color,
+                    x + nx * sideways * trailWidth,
+                    y + ny * sideways * trailWidth,
+                    trailWidth * 0.22
+                )
+            })
+        }
+        beforeSegment += length
+    }
+}
+
+/// A cloud of dots, and sometimes a drip at the ends.
+function drawWithSpray(canvasSurface, points, color, thickness, height, alongStroke) {
+    alongStroke(Math.max(0.7, thickness * 0.25), (x, y) => {
+        canvasSurface.globalAlpha = 0.5
+        disc(canvasSurface, color, x, y, thickness * randomFn(0.42, 0.56))
+        if randomForTextures() < 0.7 {
+            let angle = randomFn(0, FULL_TURN)
+            let scatter = thickness * randomFn(0.6, 1.7)
+            canvasSurface.globalAlpha = randomFn(0.15, 0.6)
+            canvasSurface.fillRect(x + Math.cos(angle) * scatter, y + Math.sin(angle) * scatter, 1, 1)
+        }
+    })
+    for wordEnding in [points[0], points[points.length - 1]] {
+        canvasSurface.globalAlpha = 0.7
+        disc(canvasSurface, color, wordEnding[0], wordEnding[1], thickness * 0.62)
+        if randomForTextures() < 0.34 {
+            let dripLength = height * randomFn(0.25, 1.1)
+            for downward in 0..dripLength {
+                canvasSurface.globalAlpha = 0.85 - (0.5 * downward) / dripLength
+                canvasSurface.fillRect(
+                    wordEnding[0] - 0.5,
+                    wordEnding[1] + downward,
+                    downward > dripLength - 2 ? 2 : 1.3,
+                    1.2
+                )
+            }
+        }
+    }
+}
+
+/// Points scattered along the stroke; a thick one has a solid middle underneath, otherwise from afar only sparkling dots remain.
+function drawWithChalk(canvasSurface, points, color, thickness, segments) {
+    if thickness >= 5 {
+        canvasSurface.globalAlpha = 1
+        canvasSurface.strokeStyle = "#8f8b82"
+        canvasSurface.lineWidth = thickness * 0.5
+        canvasSurface.lineJoin = "round"
+        canvasSurface.beginPath()
+        points.forEach(
+            (point, i) => (
+                i ? canvasSurface.lineTo(point[0], point[1]) : canvasSurface.moveTo(point[0], point[1])
+            )
+        )
+        canvasSurface.stroke()
+        canvasSurface.strokeStyle = color
+    }
+    for [startPoint, end, length] in segments {
+        for let distanceCovered = 0; distanceCovered < length; distanceCovered += 0.5 {
+            if randomForTextures() < 0.16 { continue }
+            let x = lerp(startPoint[0], end[0], distanceCovered / length)
+            let y = lerp(startPoint[1], end[1], distanceCovered / length)
+            for nr in 0..2 {
+                canvasSurface.globalAlpha = randomFn(0.35, 0.95)
+                canvasSurface.fillRect(
+                    x + randomFn(-thickness, thickness) * 0.5,
+                    y + randomFn(-thickness, thickness) * 0.5,
+                    1,
+                    1
+                )
+            }
+        }
+    }
+}
+
+/// One stroke. Tools: spray, pedzel, kreda, rysa, dlugopis.
+function penStroke(canvasSurface, points, tool, color, thickness, height) {
+    let segments = []
+    let totalLength = 0
+    for let i = 0; i < points.length - 1; i += 1 {
+        let length = distance(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1])
+        segments.push([points[i], points[i + 1], length])
+        totalLength += length
+    }
+    let alongStroke = (step, paint) => {
+        for [startPoint, end, length] in segments {
+            for let distanceCovered = 0; distanceCovered < length; distanceCovered += step {
+                paint(
+                    lerp(startPoint[0], end[0], distanceCovered / length),
+                    lerp(startPoint[1], end[1], distanceCovered / length)
+                )
+            }
+        }
+    }
+    canvasSurface.fillStyle = (canvasSurface.strokeStyle = color)
+    canvasSurface.lineCap = "round"
+    if tool == "spray" {
+        drawWithSpray(canvasSurface, points, color, thickness, height, alongStroke)
+    } else if tool == "brush" {
+        drawWithBrush(canvasSurface, color, thickness, segments, totalLength)
+    } else if tool == "chalk" {
+        drawWithChalk(canvasSurface, points, color, thickness, segments)
+    } else if tool == "scratch" {
+        scratchMark(canvasSurface, color, thickness, segments)
+    } else {
+        drawWithPen(canvasSurface, points, thickness)
+    }
+    canvasSurface.globalAlpha = 1
+    canvasSurface.lineCap = "butt"
+}
+/// A label. Point x, y is its middle (with options.textAlignment = 'l' the left edge), height is the letter height in pixels.
+/// Other options: maxWidth (a wider label gets squeezed), sloppiness (1 normal, 0 even), strokeThickness, from (gap between
+/// letters), letter pitch and tilt of the whole row.
+function handwrite(canvasSurface, subtitle, x, y, height, color, tool = "brush", options = {}) {
+    let scaling = height / 9
+    let letters = [..subtitle].map((sign) => sign == " " ? { width: 2.6, strokes: [] } : letterShape(sign))
+    let gap = options.from or 2.3
+    let labelWidth = letters.reduce((sum, letter) => sum + letter.width + gap, -gap) * scaling
+    let squeeze = options.maxWidth and labelWidth > options.maxWidth ? options.maxWidth / labelWidth : 1
+    let thickness =
+        options.strokeThickness or
+        { spray: height * 0.17, brush: height * 0.19, chalk: 1.8, scratch: 1.1, ballpoint: 1 }[tool]
+    let sloppiness = options.sloppiness == none ? 1 : options.sloppiness
+    let letterX = options.textAlignment == "l" ? x : x - (labelWidth * squeeze) / 2
+    let drooping = randomFn(-0.02, 0.02) * sloppiness + (options.tilt or 0)
+    let xAtStart = letterX
+    for letter in letters {
+        let rotation = randomFn(-0.09, 0.09) * sloppiness
+        let magnification = 1 + randomFn(-0.1, 0.1) * sloppiness
+        let dy = randomFn(-0.07, 0.07) * height * sloppiness + (letterX - xAtStart) * drooping
+        let cosRotation = Math.cos(rotation)
+        let sinRotation = Math.sin(rotation)
+        for dash in letter.strokes {
+            let points = (
+                dash.isArc and tool != "scratch" ? smoothArc(dash.points) : dash.points
+            ).map(([sampleX, sampleY]) => {
+                let sideways =
+                    (sampleX - letter.width / 2) * scaling * magnification +
+                    randomFn(-0.03, 0.03) * height * sloppiness * 0.5
+                let downward = (sampleY - 4.5) * scaling * magnification
+                let tilting = -downward * (options.tilting or 0)
+                return [
+                    letterX +
+                        (
+                            (letter.width / 2) * scaling +
+                                (sideways + tilting) * cosRotation -
+                                downward * sinRotation
+                        ) *
+                            squeeze,
+                    y + dy + sideways * sinRotation + downward * cosRotation
+                ]
+            })
+            penStroke(canvasSurface, points, tool, color, thickness, height)
+        }
+        letterX += (letter.width + gap * randomFn(0.85, 1.15)) * scaling * squeeze
+    }
+}
+
+// ---------- wall writings (transparent background) ----------
+
+/// Adds a transparent texture; you draw on it at a height given in pixels.
+const addHandwritingTexture = (title, height, paint) => texture(title)
+addHandwritingTexture("gr_aneta", 90, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.aneta,
+        62,
+        34,
+        32,
+        "#b83a36",
+        "spray",
+        {
+            maxWidth: 112,
+            tilt: -0.05,
+        }
+    )
+    handwrite(canvasSurface, "♥", 100, 68, 24, "#b83a36", "spray")
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.signatureG,
+        30,
+        70,
+        14,
+        "#2a2a30",
+        "spray",
+        {
+            strokeThickness: 2.4,
+        }
+    )
+})
+addHandwritingTexture("gr_wrona", 80, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.crow,
+        62,
+        24,
+        26,
+        "#d8d3c4",
+        "brush",
+        {
+            maxWidth: 108,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.willDie,
+        66,
+        56,
+        26,
+        "#d8d3c4",
+        "brush",
+        {
+            maxWidth: 104,
+        }
+    )
+    for i in 0..26 {
+        canvasSurface.globalAlpha = randomFn(0.35, 0.8)
+        rectangle(
+            canvasSurface,
+            randomFrom(["#5d7a66", "#577360", "#648069"]),
+            randomFn(2, 70),
+            randomFn(6, 66),
+            randomFn(20, 52),
+            randomFn(3, 6)
+        )
+    }
+    canvasSurface.globalAlpha = 1
+})
+addHandwritingTexture("gr_tele", 84, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.giveItBack,
+        62,
+        20,
+        19,
+        "#23242c",
+        "spray",
+        {
+            maxWidth: 114,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.teleranek,
+        64,
+        50,
+        21,
+        "#23242c",
+        "spray",
+        {
+            maxWidth: 118,
+            tilt: 0.04,
+        }
+    )
+    handwrite(canvasSurface, "!", 118, 72, 14, "#23242c", "spray", { strokeThickness: 3 })
+})
+addHandwritingTexture("gr_rysy", 128, (canvasSurface) => {
+    let color = "#c4bfa9"
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.whoReadsThis,
+        60,
+        16,
+        12,
+        color,
+        "scratch",
+        {
+            maxWidth: 106,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.thatDummy,
+        52,
+        34,
+        12,
+        color,
+        "scratch",
+        { maxWidth: 84 }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.jolaZbych,
+        70,
+        60,
+        11,
+        color,
+        "scratch",
+        {
+            maxWidth: 96,
+        }
+    )
+    handwrite(canvasSurface, "= ♥", 52, 78, 12, color, "scratch")
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.youAreYourself,
+        78,
+        98,
+        9,
+        color,
+        "scratch",
+        { maxWidth: 76 }
+    )
+    for [
+        xFrom,
+        yFrom,
+        xTo,
+        yTo
+    ] in [[14, 92, 14, 122], [24, 92, 24, 122], [4, 102, 34, 102], [4, 112, 34, 112]] {
+        penStroke(canvasSurface, [[xFrom, yFrom], [xTo, yTo]], "scratch", color, 1.1, 10)
+    }
+    handwrite(canvasSurface, "X", 9, 97, 6, color, "scratch")
+    handwrite(canvasSurface, "O", 19, 107, 6, color, "scratch")
+    handwrite(canvasSurface, "X", 29, 117, 6, color, "scratch")
+})
+addHandwritingTexture("gr_halik", 80, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.iWasHere,
+        58,
+        22,
+        18,
+        "#e6e2d4",
+        "chalk",
+        {
+            maxWidth: 100,
+            strokeThickness: 2.6,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.tonyHalik,
+        64,
+        54,
+        19,
+        "#e6e2d4",
+        "chalk",
+        {
+            maxWidth: 116,
+            strokeThickness: 2.8,
+            tilt: -0.03,
+        }
+    )
+})
+addHandwritingTexture("gr_komuno", 60, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.communismComeBack,
+        64,
+        21,
+        21,
+        "#c43a30",
+        "brush",
+        {
+            maxWidth: 118,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.noNeed,
+        84,
+        48,
+        11,
+        "#efece2",
+        "chalk",
+        {
+            maxWidth: 70,
+            strokeThickness: 2.2,
+        }
+    )
+})
+addHandwritingTexture("gr_depesze", 70, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.depeche,
+        56,
+        18,
+        20,
+        "#1f2a5a",
+        "spray",
+        {
+            maxWidth: 100,
+            tilting: 0.15,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.mode,
+        78,
+        46,
+        22,
+        "#1f2a5a",
+        "spray",
+        {
+            maxWidth: 74,
+            tilting: 0.15,
+        }
+    )
+})
+addHandwritingTexture("gr_schron", 60, (canvasSurface) => {
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.shelter,
+        62,
+        20,
+        23,
+        "#c9c3a8",
+        "brush",
+        {
+            maxWidth: 112,
+            sloppiness: 0.6,
+        }
+    )
+    handwrite(canvasSurface, "→", 66, 48, 17, "#c9c3a8", "brush", { strokeThickness: 4 })
+})
+addHandwritingTexture("gr_bramka", 64, (canvasSurface) => {
+    for points in [[[8, 62], [10, 8]], [[9, 8], [118, 6]], [[118, 6], [120, 62]]] {
+        penStroke(canvasSurface, points, "chalk", "#efece2", 3.4, 20)
+    }
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.dogsDziki32,
+        64,
+        26,
+        10,
+        "#efece2",
+        "chalk",
+        {
+            maxWidth: 92,
+        }
+    )
+    handwrite(
+        canvasSurface,
+        Texts.handwriting.wallWritings.noFoul,
+        60,
+        44,
+        8,
+        "#efece2",
+        "chalk",
+        {
+            maxWidth: 50,
+        }
+    )
+})
+/// Plaques for flat doors: 1–16, print on cream.
+texture("nrdrzwi")
+/// Numbers painted with a brush: 4×4 cells, from 1 to 16.
+texture("phoneNumbers")

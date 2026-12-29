@@ -1,0 +1,278 @@
+// Structures of Colonia C (ColoniaC): tracks with catenary, train cars, cube houses, signs, clock, satellite dish and
+// small solids from the station and the gardens. The scene itself is built by estate/coloniaCStation.krew.
+
+/// Boxes under the car floor, and on the roof two pantographs: the front one raised, the rear one folded.
+function undercarriageAndPantographs(geometry, hasPantograph) {
+    geometry.box(-6.2, 0.35, -0.9, -2.4, 0.8, 0.9, "shoes", { color: [0.6, 0.6, 0.6], pieceSide: 30 })
+    geometry.box(1.6, 0.35, -0.9, 6, 0.8, 0.9, "shoes", { color: [0.6, 0.6, 0.6], pieceSide: 30 })
+    if hasPantograph {
+        for x in [-6.4, 6.4] {
+            let collectorHeight = x < 0 ? 5.42 : 4.3
+            geometry.box(x - 1, 3.86, -0.5, x + 1, 3.98, 0.5, "rdza", { color: [0.6, 0.4, 0.35] })
+            for z in [-0.5, 0.5] {
+                geometry.tube(
+                    [x - 0.9, 3.95, z],
+                    [x + 0.5, (3.95 + collectorHeight) / 2, z * 0.7],
+                    0.025,
+                    "rdza",
+                    {
+                        color: [0.9, 0.4, 0.3],
+                    }
+                )
+                geometry.tube(
+                    [x + 0.5, (3.95 + collectorHeight) / 2, z * 0.7],
+                    [x, collectorHeight, z * 0.9],
+                    0.02,
+                    "rdza",
+                    {
+                        color: [0.9, 0.4, 0.3],
+                    }
+                )
+            }
+            geometry.tube([x, collectorHeight, -0.8], [x, collectorHeight, 0.8], 0.03, "metal")
+        }
+    }
+}
+
+/// Half of a car roof with an arched cross-section, sprinkled with snow.
+function layCarRoof(geometry, halfDepthLength, whichSide) {
+    let roofProfile = [[1.4, 3.35], [1.22, 3.62], [0.7, 3.8], [0, 3.85]]
+    for i in 0..3 {
+        let [z0, y0] = roofProfile[i]
+        let [z1, y1] = roofProfile[i + 1]
+        if whichSide > 0 {
+            geometry.quad(
+                [-halfDepthLength, y0, z0],
+                [halfDepthLength, y0, z0],
+                [halfDepthLength, y1, z1],
+                [-halfDepthLength, y1, z1],
+                i ? "snow" : "metal",
+                {
+                    meters: 4,
+                    pieceSide: 30,
+                    color: i ? [0.8, 0.82, 0.88] : [0.5, 0.5, 0.52],
+                }
+            )
+        } else {
+            geometry.quad(
+                [halfDepthLength, y0, -z0],
+                [-halfDepthLength, y0, -z0],
+                [-halfDepthLength, y1, -z1],
+                [halfDepthLength, y1, -z1],
+                i ? "snow" : "metal",
+                {
+                    meters: 4,
+                    pieceSide: 30,
+                    color: i ? [0.8, 0.82, 0.88] : [0.5, 0.5, 0.52],
+                }
+            )
+        }
+    }
+}
+
+/// Front with headlights or a smooth wall with a passage to the next unit.
+function closeCarEnds(geometry, hasCab, isLast, halfDepthLength) {
+    for end in [-1, 1] {
+        let isFrontEnd = hasCab and end < 0
+        geometry.at(end * halfDepthLength, 0, 0, (end * PI) / 2, (geometry) => {
+            geometry.quad(
+                [-1.4, 0.85, 0],
+                [1.4, 0.85, 0],
+                [1.4, 3.4, 0],
+                [-1.4, 3.4, 0],
+                isFrontEnd ? "sj_eztc" : "metal",
+                {
+                    pieceSide: 30,
+                    color: isFrontEnd ? [1, 1, 1] : [0.35, 0.36, 0.38],
+                }
+            )
+            geometry.quad(
+                [-1.4, 3.4, 0],
+                [1.4, 3.4, 0],
+                [0.7, 3.8, 0],
+                [-0.7, 3.8, 0],
+                "metal",
+                { color: [0.5, 0.5, 0.52] }
+            )
+            if not isFrontEnd {
+                geometry.box(-0.55, 0.9, 0, 0.55, 3, 0.28, "shoes", { color: [0.5, 0.5, 0.5] })
+            }
+        })
+        if isFrontEnd {
+            for z in [-0.8, 0.8] {
+                geometry.tube([-halfDepthLength, 1, z], [-halfDepthLength - 0.42, 1, z], 0.1, "rdza")
+            }
+            geometry.quad(
+                [-halfDepthLength - 0.05, 0.35, -1.2],
+                [-halfDepthLength - 0.05, 0.35, 1.2],
+                [-halfDepthLength - 0.02, 0.85, 1.25],
+                [-halfDepthLength - 0.02, 0.85, -1.25],
+                "rdza",
+                { color: [0.45, 0.42, 0.4], pieceSide: 30 }
+            )
+            for z in [-0.93, 0.93] {
+                geometry.at(
+                    -halfDepthLength - 0.012,
+                    1.72,
+                    z,
+                    -PI / 2,
+                    (geometry) => geometry.quad(
+                        [-0.16, -0.16, 0],
+                        [0.16, -0.16, 0],
+                        [0.16, 0.16, 0],
+                        [-0.16, 0.16, 0],
+                        "lamp",
+                        {
+                            glowing: 1,
+                            color: isLast ? [1.5, 0.14, 0.08] : [1.5, 1.35, 0.95],
+                        }
+                    )
+                )
+            }
+        }
+    }
+}
+
+/// Structures and vehicles of Colonia C. Each method puts up a solid at point 0,0, and the caller positions it.
+const ColoniaC = {
+    /// Sign from the sj_szyldy texture (cell number) with rusty metal on the back.
+    function hangShopSign(geometry, x, y, z, width, height, number, rotation = 0, options = {}) {},
+    /// Rectangle with a slice of any texture: station board, poster, price list.
+    function hangBoard(geometry, x, y, z, width, height, rotation, textureName, cutout, options = {}) {},
+    /// Smooth transition from 0 to 1, without a jerk at the start or the end.
+    smoothOut: (progress) => smoothStep(0, 1, progress),
+    /// How many minutes the clock is off when the hand tries to move: every few seconds it twitches and goes back.
+    function handHesitation() {
+        let inCycle = Game.time % 7.3
+        return inCycle < 0.09 ? 0.5 : inCycle < 0.22 ? -0.12 : inCycle < 0.3 ? 0.3 : 0
+    },
+    /// From the yard side the tracks run on an embankment (2,1 m), beyond the gardens they come down to the ground, and track one swings off to the platform.
+    function embankmentHeight(x) {
+        return 2.1 - 2 * self.smoothOut((x - 112) / 74)
+    },
+    /// Axis of track one: between 125 and 305 it swings off the straight line by not quite five metres, to make room for the platform.
+    function platformTrackPosition(x) {
+        return 140.95 - 4.85 * (self.smoothOut((x - 125) / 60) - self.smoothOut((x - 305) / 67))
+    },
+    /// Posts every 22 metres and wires over both tracks.
+    function stringCatenary() {
+        let poles = []
+        for let x = -36; x < 450; x += 22 { poles.push(x) }
+    },
+    /// The section of track one where it swings off the straight towards the platform: ballast and two rails.
+    function layPlatformTrack() {},
+    /// Embankment, ballast, rails, sleepers and catenary, from x = −170 to 480.
+    function layTracks() {
+        let sections = [-170, -90, -30, 30, 107]
+        for let x = 111; x < 187; x += 4 { sections.push(x) }
+        sections.push(190, 212, 234, 256, 278, 300)
+        for let x = 307; x < 374; x += 6 { sections.push(x) }
+        sections.push(400, 440, 480)
+    },
+    carWindows: [-9.05, -7.55, -3.5, -2.1, -0.7, 0.7, 2.1, 3.5, 7.55, 9.05],
+    /// One unit of the train: 21 m along x, front (cab) towards −x, y = 0 at the top of the rail. platformSide says which
+    /// side the real doors are on.
+    function buildUnit(geometry, hasCab, platformSide, hasPantograph, isLast) {
+        let ownLamp = { glowing: 1, pieceSide: 30 }
+        let halfDepthLength = 10.55
+        for whichSide in [-1, 1] {
+            /// A rectangle on the side of a car; on the other side reversed, so it isn't visible from behind.
+            let layOnSide = (x0, y0, x1, y1, z, textureName, options) => (
+                whichSide > 0
+                    ? geometry.quad(
+                        [x0, y0, z],
+                        [x1, y0, z],
+                        [x1, y1, z],
+                        [x0, y1, z],
+                        textureName,
+                        { pieceSide: 30, ..options }
+                    )
+                    : geometry.quad(
+                        [x1, y0, -z],
+                        [x0, y0, -z],
+                        [x0, y1, -z],
+                        [x1, y1, -z],
+                        textureName,
+                        {
+                            pieceSide: 30,
+                            ..options,
+                        }
+                    )
+            )
+            layOnSide(-halfDepthLength, 0.85, halfDepthLength, 3.35, 1.4, "sj_eztb", { repeats: [7, 1] })
+            self.carWindows.forEach((x, i) => {
+                if hasCab and i < 1 {
+                    layOnSide(x - 0.3, 2.0, x + 0.35, 2.75, 1.412, "paneC")
+                    return
+                }
+                layOnSide(x - 0.56, 1.86, x + 0.56, 2.82, 1.408, "whiteness", { color: [0.55, 0.56, 0.58] })
+                layOnSide(x - 0.5, 1.92, x + 0.5, 2.76, 1.416, "sj_eztw", ownLamp)
+            })
+            for x in [-5.3, 5.3] {
+                layOnSide(x - 0.68, 0.95, x + 0.68, 3.05, 1.41, "sj_eztp", ownLamp)
+                if whichSide != platformSide {
+                    layOnSide(x - 0.68, 0.95, x + 0.68, 3.05, 1.43, "sj_eztd", { color: [0.9, 0.9, 0.9] })
+                }
+                layOnSide(x - 0.74, 3.05, x + 0.74, 3.13, 1.42, "metal")
+            }
+            layOnSide(-halfDepthLength, 0.3, halfDepthLength, 0.85, 1.25, "rdza", {
+                repeats: [9, 0.4],
+                color: [0.3, 0.28, 0.27],
+            })
+            for x in [-7.4, 7.4] {
+                for d in [-1.15, 1.15] { layOnSide(x + d - 0.45, 0, x + d + 0.45, 0.9, 1.262, "tyre") }
+            }
+            if platformSide == whichSide {
+                for x in [-5.3, 5.3] { layOnSide(x - 0.6, 0.55, x + 0.6, 0.62, 1.5, "metal") }
+            }
+            layCarRoof(geometry, halfDepthLength, whichSide)
+        }
+        closeCarEnds(geometry, hasCab, isLast, halfDepthLength)
+        undercarriageAndPantographs(geometry, hasPantograph)
+    },
+    /// Cube house: front at z = 0, width 10, depth 10, two storeys, roof flat as a table.
+    function buildCubeHouse() {},
+    /// A round dial made of little strips, because a texture has corners and a clock doesn't.
+    function clockFace() {},
+    /// Satellite dish, the first in Colonia C: the bowl aimed a bit at Astra and a bit at the Kowalskis' kitchen.
+    function satelliteDish(geometry, radius = 0.75) {},
+    /// Christmas tree in the garden: a real one, growing.
+    function gardenTree() {},
+    /// Fairy lights from the bazaar, each in a different mood. Every other bulb on a spiral around the tree; two
+    /// such sets blink in turns.
+    function christmasLights(height, whichLights) {
+        return (geometry) => {
+            let colors = [[1.7, 0.3, 0.2], [0.3, 1.4, 0.4], [0.3, 0.5, 1.8], [1.7, 1.2, 0.3]]
+            for let i = whichLights; i < 46; i += 2 {
+                let progress = i / 46
+                let y = height * (0.16 + progress * 0.74)
+                let fromTrunk = coneRadius(
+                    [0, 1, 2, 3, 4].map((i) => {
+                        let branchRadius = height * 0.34 * (1 - i / 5.6)
+                        return [height * (0.12 + i * 0.165), branchRadius, height * 0.27, branchRadius * 0.16]
+                    }),
+                    y
+                )
+                let bulbAngle = progress * 21
+                geometry.box(
+                    Math.cos(bulbAngle) * fromTrunk - 0.035,
+                    y - 0.05,
+                    Math.sin(bulbAngle) * fromTrunk - 0.035,
+                    Math.cos(bulbAngle) * fromTrunk + 0.035,
+                    y + 0.03,
+                    Math.sin(bulbAngle) * fromTrunk + 0.035,
+                    "lamp",
+                    { glowing: 1, color: colors[(i >> 1) % 4], pieceSide: 9 }
+                )
+            }
+        }
+    },
+    /// Expansion loop: the pipe has to have somewhere to breathe, so it makes a detour.
+    function expansionLoop() {},
+    /// Fuel pump with a hose.
+    function fuelPump() {},
+    /// Bale of waste paper covered with snow.
+    function paperBale(geometry, width = 1.1, height = 0.8, depth = 0.8) {},
+    /// Heap of coal or potatoes with a cap of snow.
+    function fuelHeap(geometry, x, z, radius, height, fateSeed, textureName = "coal") {},
+}

@@ -1,0 +1,290 @@
+// A torch on a flat battery. The battery weakens while it shines and recovers while it rests (they really did that); you can see it
+// on the icon. The contact is loose, so the light sometimes blinks, and the weaker the battery, the more often. A weak one can also
+// go out by itself: then you have to light it again (F), sometimes it catches at once, sometimes only after a tap on the palm. A completely empty one
+// always goes out and won't light until the first bar comes back.
+//
+// In the Torch object mixerTap, brightness and yellowing go from 0 to 1; fault is '', 'mruga', 'slabnie' or 'gasnie'.
+// Clicks that won't light it yet are counted by clickCount. State.flags.torchBlinkCount
+// and torchWentOutCount count faults over the whole game.
+const Torch = {
+    battery: 1,
+    /// How many seconds a full battery shines and how long an empty one rests before it is full again.
+    SHINE_SECONDS: 35,
+    REST_SECONDS: 90,
+    BAR_COUNT: 5,
+    isDrained: 0,
+    brightness: 1,
+    yellowing: 0,
+    hasGoneOutByItself: 0,
+    clickCount: 0,
+    handMotion: 0,
+    fault: "",
+    faultTime: 0,
+    untilFault: 40,
+    flashAfterTap: 0,
+    untilBlink: 0,
+    eyeBlink: 1,
+    wentOutAt: -999,
+    fearAmount: () => clamp((Darkness.fright or 0) * 0.6 + (Breath.fear or 0) * 0.5, 0, 1),
+    /// Whether a fault may happen now: not in a talk, not in a scene and not where the light has its own script
+    function canBlink() {
+        let scene = Game.scene
+        return not (
+            Game.lock or
+                Game.camera or
+                Game.menu or
+                Game.paused or
+                Game.blink > 0 or
+                Game.race or
+                Game.descent or
+                glimpse or
+                Director.phase == "peak" or
+                Dial.photoCamera or
+                GrandpaRadio.situation or
+                Dangle.currentOne or
+                ShadowTheatre.show or
+                Binoculars.openView or
+                TomekMap.opened or
+                (scene.id == "boilerHouse" and (BoilerRoom.darkTime > 0 or BoilerRoom.inWhichZone() == 3)) or
+                (scene.id == "hotel" and Hotel.stage() > 0)
+        )
+    },
+    function postponeFault() {
+        self.untilFault = Sound.randomly(38, 80) * (0.25 + 0.75 * self.battery)
+    },
+    /// Every frame: battery, further faults and brightness of the light.
+    function step(dt) {
+        let scene = Game.scene
+        if not scene or not dt { return }
+        self.handMotion = Math.max(0, self.handMotion - dt)
+        self.flashAfterTap = Math.max(0, self.flashAfterTap - dt)
+        if scene != self.previousScene or State.flags != self.previousFlags {
+            if State.flags != self.previousFlags {
+                self.battery = 1
+                self.isDrained = 0
+                self.postponeFault()
+                self.wentOutAt = -999
+            }
+            self.previousScene = scene
+            self.previousFlags = State.flags
+            self.hasGoneOutByItself = 0
+            self.fault = ""
+        }
+        let isShining = Game.flash
+        if isShining and self.hasGoneOutByItself {
+            self.hasGoneOutByItself = 0
+            self.fault = ""
+        }
+        if not isShining and self.fault { self.fault = "" }
+        self.drainBattery(dt, isShining)
+        self.showBattery()
+        let weakness = 1 - self.battery
+        let goalBrightness = (1 - weakness * 0.4) * (0.6 + 0.4 * Math.min(1, self.battery * self.BAR_COUNT))
+        let targetYellow = weakness * 0.75
+        if isShining and not self.battery and self.fault != "goesOut" and self.canBlink() {
+            self.fault = "goesOut"
+            self.faultTime = 0
+            self.howLongItLasts = 2
+        } else if isShining and not self.fault and self.canBlink() {
+            self.untilFault -=
+                dt *
+                (
+                    1 +
+                        weakness * 0.9 +
+                        self.fearAmount() * 0.7 +
+                        (Breath.speed > 3.2 ? 0.5 : 0) +
+                        (scene.isOutdoors ? 0.2 : 0)
+                )
+            if self.untilFault <= 0 { self.startFault() }
+        }
+        if isShining and self.fault {
+            self.faultTime += dt
+            self.untilBlink -= dt
+            let darkest = Darkness.fearStrength() < 2 ? 0.4 : 0
+            if self.untilBlink <= 0 {
+                self.untilBlink = Sound.randomly(0.06, 0.2)
+                self.eyeBlink = Math.random() < 0.45 ? Sound.randomly(0.12, 0.45) : Sound.randomly(0.8, 1)
+            }
+            let eyeBlink = Math.max(darkest, self.eyeBlink)
+            if self.fault == "blinks" {
+                goalBrightness *= eyeBlink
+                if self.faultTime > self.howLongItLasts { self.faultEnd() }
+            } else if self.fault == "slabnie" {
+                let progress = self.faultTime / self.howLongItLasts
+                let dimming = Math.sin(clamp(progress, 0, 1) * PI)
+                goalBrightness *= 1 - dimming * 0.6
+                targetYellow = Math.max(targetYellow, dimming)
+                if progress >= 1 { self.faultEnd() }
+            } else {
+                let progress = self.faultTime / self.howLongItLasts
+                targetYellow = Math.max(targetYellow, progress)
+                goalBrightness *=
+                    (progress < 0.55 ? eyeBlink : 1) * (1 - clamp((progress - 0.45) / 0.55, 0, 1) * 0.93)
+                if progress >= 1 or not self.canBlink() { self.goDark() }
+            }
+        }
+        if self.flashAfterTap > 0 {
+            self.brightness = 0.5
+            self.yellowing = 1
+        } else {
+            self.brightness += (goalBrightness - self.brightness) * Math.min(1, dt * 28)
+            self.yellowing += (targetYellow - self.yellowing) * Math.min(1, dt * 6)
+        }
+    },
+    /// The battery drains only when Tomek is really walking with the torch lit, and always rests when it is off.
+    function drainBattery(dt, isShining) {
+        if not isShining {
+            self.battery = Math.min(1, self.battery + dt / self.REST_SECONDS)
+        } else if not Game.lock and not Game.camera and not Game.menu {
+            self.battery = Math.max(0, self.battery - dt / self.SHINE_SECONDS)
+        }
+        if self.battery >= 1 / self.BAR_COUNT { self.isDrained = 0 }
+    },
+    /// The icon by the stamina bar: visible while the torch shines and afterwards until the battery has rested to full.
+    function showBattery() {
+        let icon = element("battery")
+        let isVisible =
+            State.stuff.torch and
+            State.stuff.battery and
+            not Game.menu and
+            not Game.lock and
+            not Game.camera and
+            (Game.flash or self.battery < 1)
+        let strokes = self.battery * self.BAR_COUNT
+        let fullCount = Game.flash ? Math.ceil(strokes) : Math.floor(strokes)
+        let classRef = [
+            isVisible and "on",
+            not Game.flash and "odpoczywa",
+            Game.flash and fullCount <= 1 and "slaba",
+            self.isDrained and "pusta"
+        ].filter(Boolean).join(" ")
+        if classRef != icon.className { icon.className = classRef }
+        if fullCount == self.previousBars { return }
+        self.previousBars = fullCount
+        [..icon.children].forEach((dash, i) => {
+            dash.className = i < fullCount ? "full" : i == fullCount ? "nextOne" : ""
+        })
+    },
+    /// Lights without clicking, for example when entering the basement, as long as the battery isn't empty.
+    function lightUp() {
+        if not self.isDrained { Game.flash = true }
+    },
+    function faultEnd() {
+        self.fault = ""
+        self.postponeFault()
+    },
+    /// Draws a fault: it will blink, dim or go out.
+    function startFault() {
+        let flags = State.flags
+        let whichTime = (flags.torchBlinkCount = (flags.torchBlinkCount or 0) + 1)
+        self.faultTime = 0
+        self.untilBlink = 0
+        let weakness = 1 - self.battery
+        let sinceWentOut = Game.time - self.wentOutAt
+        // the first time it only blinks; later it goes out only with a weaker battery and never twice in the same minute
+        if whichTime > 1 and
+            sinceWentOut > 60 and
+            self.battery < 0.4 and
+            Math.random() < (Darkness.fearStrength() ? 0.05 : 0.02) + self.fearAmount() * 0.1 {
+            self.fault = "goesOut"
+            self.howLongItLasts = Sound.randomly(1.1, 2.2)
+            return
+        }
+        if whichTime > 1 and Math.random() < 0.3 + weakness * 0.3 {
+            self.fault = "slabnie"
+            self.howLongItLasts = Sound.randomly(4, 7)
+            return
+        }
+        self.fault = "blinks"
+        self.howLongItLasts = Sound.randomly(0.5, 1.4)
+        if whichTime == 1 {
+            setTimeout(
+                () => {
+                    if Game.flash and not Game.lock { Thoughts.show(Texts.torch.blinking.firstTime) }
+                },
+                1500
+            )
+        }
+    },
+    /// The torch goes out by itself; draws how many clicks are needed for it to shine again.
+    function goDark() {
+        let flags = State.flags
+        self.fault = ""
+        Game.flash = false
+        self.hasGoneOutByItself = 1
+        self.wentOutAt = Game.time
+        if not self.battery { self.isDrained = 1 }
+        flags.torchWentOutCount = (flags.torchWentOutCount or 0) + 1
+        self.clickCount =
+            self.isDrained
+                ? 1
+                : flags.torchWentOutCount == 1
+                    ? 2
+                    : Math.random() < 0.4
+                        ? 1
+                        : Math.random() < 0.7
+                            ? 2
+                            : 3
+        play("click", 0.16, { tempo: 0.7 })
+        if Game.electricity < 0.4 or not Game.scene.isOutdoors { Breath.fear = Math.max(Breath.fear, 0.45) }
+        if self.isDrained {
+            subtitle(takeText(Texts.torch.discharge.ranDown, "laR"), 4)
+        } else if flags.torchWentOutCount < 3 {
+            subtitle(forTouch ? Texts.torch.blackout.lightByTouch : Texts.torch.blackout.lightByKey, 4)
+        } else if Thoughts.isItTime() {
+            Thoughts.show(takeText(Texts.torch.blackout.thoughtsAfterBlackout, "laG"))
+        }
+    },
+    /// The F key: lights, switches off or tries to wake a torch that went out by itself.
+    function click() {
+        if self.isDrained and not Game.flash {
+            if self.handMotion > 0.12 { return }
+            Sound.click()
+            self.handMotion = 0.42
+            setTimeout(
+                () => {
+                    if not Game.flash { self.flashAfterTap = 0.07 }
+                },
+                190
+            )
+            subtitle(takeText(Texts.torch.discharge.mustRest, "laO"), 2.5)
+            return
+        }
+        if not self.hasGoneOutByItself or Game.flash {
+            Game.flash = not Game.flash
+            self.hasGoneOutByItself = 0
+            self.fault = ""
+            Sound.click()
+            if Game.flash { self.untilFault = Math.max(self.untilFault, 14) }
+            return
+        }
+        if self.handMotion > 0.12 { return }
+        Sound.click()
+        self.handMotion = 0.42
+        if --self.clickCount > 0 {
+            if Sound.on { play("puk_drewno", 0.22, { tempo: 1.7, moment: Sound.timeNow + 0.13 }) }
+            setTimeout(
+                () => {
+                    if self.hasGoneOutByItself { self.flashAfterTap = 0.09 }
+                },
+                190
+            )
+            subtitle(takeText(Texts.torch.clicking.unlit, "laP"), 2)
+            return
+        }
+        self.hasGoneOutByItself = 0
+        Game.flash = true
+        self.brightness = 0.2
+        self.fault = "blinks"
+        self.faultTime = 0
+        self.howLongItLasts = 0.5
+        self.postponeFault()
+        if State.flags.torchWentOutCount == 1 { subtitle(Texts.torch.clicking.shinesAgain, 4) }
+    },
+}
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        Torch.step(dt)
+    }
+})

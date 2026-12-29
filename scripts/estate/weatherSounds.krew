@@ -1,0 +1,427 @@
+
+{
+    /// Weather sounds in the game; the “do…” fields are seconds until the next refresh, crack and door movement.
+    let noises = (
+        Weather.noises = {
+            loops: {},
+            untilRefresh: 0,
+            untilCrack: 30,
+            toDoor: 20,
+            isGustOngoing: 0,
+            // a door moved by the draught: scene → spot
+            door: { stairwell: [1.3, 0.2, 5.8] },
+        }
+    )
+    let OUTDOOR_SCENES = ["yard", "north", "railStation", "beyondTracks"]
+    // what creaks from a gust: [sound, [x, y, z], volume, range, options]
+    noises.stuff = {
+        yard: [
+            ["hustawka", [22.3, 2.1, 24], 0.7, 26],
+            ["hustawka", [23.8, 2.1, 24], 0.5, 24, { tempo: 0.84 }],
+            ["pg_szyld", [-20.7, 3, 21.2], 0.8, 24],
+            ["pg_szyld", [-38, 3.2, 38], 0.6, 26, { tempo: 0.85 }],
+            ["pg_furtka", [-73, 1, 52], 0.8, 30],
+            ["pg_furtka", [58, 1, 40], 0.6, 28, { tempo: 0.9 }],
+            ["skrzyp_metal", [8, 2, 22], 0.5, 18, { tempo: 0.75 }],
+            ["ubranie", [-17, 1.6, 32.4], 0.8, 16, { tempo: 0.55 }],
+            ["foil_wind", [17, 2.3, 80.4], 0.8, 22, { length: 2.4, fadeInTime: 0.2, decaying: 0.8 }],
+            ["linka_maszt", [-11, 17, -4], 0.7, 46],
+            ["blacha_dach", [36.5, 2.7, 35], 0.7, 30],
+            ["pg_szyld", [16, 2.4, 97.6], 0.6, 24]
+        ],
+        north: [
+            ["pg_furtka", [8, 1, -62], 0.8, 28],
+            ["foil_wind", [20, 1.4, -72.6], 0.8, 24, { length: 2.6, fadeInTime: 0.2, decaying: 0.8 }],
+            ["pg_szyld", [-17.4, 3, -98.4], 0.8, 26],
+            ["pg_szyld", [20.3, 2.8, -63], 0.7, 24, { tempo: 1.1 }],
+            ["skrzyp_metal", [-14, 2, -19], 0.5, 18, { tempo: 0.75 }],
+            ["ubranie", [40, 1.6, -137], 0.8, 16, { tempo: 0.55 }],
+            ["linka_maszt", [-75, 6, -118], 0.7, 44],
+            ["blacha_dach", [0, 16, -45], 0.6, 40]
+        ],
+        railStation: [
+            ["foil_wind", [290, 6, 25], 0.9, 50, { length: 3, fadeInTime: 0.2, decaying: 0.9 }],
+            ["dzwigary", [300, 9, 25], 0.6, 60],
+            ["linka_maszt", [275, 9, 22], 0.6, 50],
+            ["pg_furtka", [222, 1, 62], 0.8, 30],
+            ["pg_szyld", [240, 3.4, 131], 0.8, 30],
+            ["blacha_dach", [150, 3, 60], 0.6, 34],
+            ["pg_szyld", [214, 3.6, 130.4], 0.6, 26, { tempo: 1.12 }]
+        ],
+        beyondTracks: [
+            ["pg_furtka", [18, 1, 44], 0.8, 34],
+            ["pg_furtka", [-38, 1, 91], 0.7, 34, { tempo: 0.9 }],
+            ["blacha_dach", [36, 3, 11], 0.6, 34],
+            ["linka_maszt", [0, 6, 0], 0.5, 30, { tempo: 0.8 }]
+        ],
+    }
+    /// Sets the volume and tint of a loop; switches it on when it becomes audible and releases it after a longer silence.
+    let setLoop = (title, volume, options) => {
+        let looping = noises.loops[title]
+        if volume < 0.004 and not looping { return }
+        if not looping {
+            looping = (
+                noises.loops[title] = SoundPlayer.looping(title, noises.pan, 0, {
+                    smoothness: 0.7,
+                    lowPass: options.lowPass or 9000,
+                })
+            )
+            looping.silenceTime = 0
+        }
+        if volume < 0.004 {
+            looping.voice(0, 0.5)
+            if (looping.silenceTime += 0.15) > 8 {
+                looping.stop(0.5)
+                delete noises.loops[title]
+            }
+            return
+        }
+        looping.silenceTime = 0
+        if Math.abs(volume - looping.volume) > 0.004 { looping.voice(volume, options.smoothness or 0.35) }
+        if options.tempo { looping.tempo(options.tempo, 0.5) }
+        if options.lowPass and Math.abs(options.lowPass - (looping.upperLimit or 0)) > 40 {
+            looping.upperLimit = options.lowPass
+            looping.darkAround(options.lowPass, options.smoothness or 0.3)
+        }
+    }
+    /// A sound from a spot in the scene, if its sample exists.
+    noises.playAtSpot = (title, spot, volume, range, options) => {
+        if Sound.on and Pr.recipes[title] {
+            SoundSources.where(title, spot, volume, range, { reverbStrength: 0.8, ..options })
+        }
+    }
+    /// A gust goes through the estate: first to sound is whatever stands on the windward side.
+    noises.gust = (scene, strength) => {
+        let player = Game.player
+        let townMap = Weather.sceneMap(scene)
+        let untilStir = (noises.stuff[scene.id] or [])
+            .filter((thing) => distance(thing[1][0] - player.x, thing[1][2] - player.z) < thing[3])
+            .sort(() => Math.random() - 0.5)
+            .slice(0, 3)
+        let timeNow = Sound.context.currentTime
+        if townMap and townMap.snowCaps.length {
+            for i in 0..6 {
+                let brink = townMap.snowCaps[(Math.random() * townMap.snowCaps.length) | 0]
+                let distanceTo = distance(brink[0] - player.x, brink[2] - player.z)
+                if distanceTo > 34 { continue }
+                untilStir.push([
+                    Math.random() < 0.55 ? "pg_druty" : "blacha_dach",
+                    [brink[0], brink[1], brink[2]],
+                    0.55,
+                    44
+                ])
+                break
+            }
+        }
+        for [title, spot, volume, range, options] in untilStir {
+            let withWind =
+                (spot[0] - player.x) * Weather.windDirection.x +
+                (spot[2] - player.z) * Weather.windDirection.z
+            let lag = clamp((withWind + 12) / 14, 0, 3.2) + Math.random() * 0.5
+            noises.playAtSpot(title, spot, volume * (0.5 + 0.5 * strength), range, {
+                ..options,
+                moment: timeNow + lag,
+                tempo: ((options and options.tempo) or 1) * Sound.randomly(0.94, 1.06),
+            })
+        }
+    }
+    afterLoad(() => {
+        /// Puts a world filter, the world volume and a separate reverb volume before the sound output.
+        wrap Sound.init() {
+            let wasRunningBefore = self.on
+            next()
+            if not self.on or wasRunningBefore { return }
+            let context = self.context
+            // snow muffles: one filter on the world bus and quieter reverb, because powder gives no echo
+            let worldFilter = (noises.worldFilter = context.createBiquadFilter())
+            let worldVolume = (noises.worldVolume = context.createGain())
+            let reverbVolume = (noises.reverbVolume = context.createGain())
+            worldFilter.type = "lowpass"
+            worldFilter.frequency.value = 18000
+            worldFilter.Q.value = 0.5
+            self.worldBus.disconnect()
+            self.worldBus.connect(worldFilter)
+            worldFilter.connect(worldVolume)
+            worldVolume.connect(self.exit)
+            self.reverbConvolver.disconnect()
+            self.reverbConvolver.connect(reverbVolume)
+            reverbVolume.connect(self.exit)
+            noises.pan = context.createStereoPanner ? context.createStereoPanner() : context.createGain()
+            noises.pan.connect(self.background)
+            noises.thingsVolume = context.createGain()
+            noises.thingsVolume.gain.value = 0.8
+            noises.thingsVolume.connect(self.exit)
+            self.weatherBus = noises.thingsVolume
+        }
+        /// In frost the snow squeaks under your boots.
+        wrap Sound.step(surface, volume = 1) {
+            next(surface, volume)
+            let freeze = Weather.situation.freeze
+            if self.on and
+                Weather.isRunning and
+                freeze > 0.45 and
+                (surface == "snow" or surface == "packed") and
+                Pr.recipes.pg_creak {
+                play(
+                    "pg_creak",
+                    (freeze - 0.4) *
+                        (surface == "packed" ? 0.42 : 0.3) *
+                        volume *
+                        Sound.randomly(0.7, 1.15),
+                    {
+                        moment: self.timeNow + Sound.randomly(0.02, 0.05),
+                        tempo: 0.88 + freeze * 0.26 + Sound.randomly(-0.05, 0.05),
+                        pan: (self.leg or 1) * 0.14,
+                    }
+                )
+            }
+        }
+        for sceneId in OUTDOOR_SCENES {
+            if Sound.PLACE_AMBIENCES[sceneId] { delete Sound.PLACE_AMBIENCES[sceneId].wind }
+        }
+        // gaps, foils and panels are heard more the harder it blows
+        for sceneId in Object.keys(SOURCES ?? {}) {
+            for source in SOURCES[sceneId] {
+                if source.loops {
+                    for looping in source.loops {
+                        if regex(r"^wind|^foil").test(looping[0]) {
+                            let normalVolume = looping[1] == none ? 1 : looping[1]
+                            looping[1] = () => (
+                                (typeof(normalVolume) == "function" ? normalVolume() : normalVolume) *
+                                Math.min(1.7, 0.3 + 1.5 * Weather.windPower) *
+                                (weatherIncidents().silence > 0 ? 0.1 : 1)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if SOURCES.house {
+            SOURCES.house.push({
+                position: [4.6, 2.3, 0.3],
+                range: 3.8,
+                volume: 0.2,
+                freshScale: 1,
+                loops: [["pg_went", () => 0.35 + 0.9 * Weather.windPower]],
+            })
+        }
+    })
+    let weatherIncidents = () => Weather.incidents
+    /// The stairwell draught is heard everywhere except underground and in a dream.
+    let isStairwellAudible = (sceneId) => (
+        sceneId != "basement" and sceneId != "tunnel" and sceneId != "boilerHouse" and sceneId != "dream"
+    )
+    /// The thicker it snows, the quieter and darker the world sounds.
+    function muffleWorldWithSnow(weatherState, isOutdoors, isSilent, timeNow) {
+        let muffling = isOutdoors ? clamp(weatherState.snowfall - 0.25, 0, 0.75) / 0.75 : 0
+        if Math.abs(muffling - (noises.muffling == none ? 9 : noises.muffling)) > 0.02 or
+            isSilent != noises.isSilent {
+            noises.muffling = muffling
+            noises.isSilent = isSilent
+            noises.worldFilter.frequency.setTargetAtTime(
+                18000 * Math.pow(2700 / 18000, muffling),
+                timeNow,
+                0.6
+            )
+            noises.worldVolume.gain.setTargetAtTime(
+                (1 - 0.22 * muffling) * (isSilent ? 0.3 : 1),
+                timeNow,
+                isSilent ? 0.7 : 1.6
+            )
+            noises.reverbVolume.gain.setTargetAtTime(1 - 0.7 * muffling, timeNow, 0.8)
+        }
+        return muffling
+    }
+
+    /// In calm, frosty air a tree cracks somewhere far off now and then.
+    function crackInFrost(dt, weatherState, wind, isOutdoors) {
+        if isOutdoors and
+            dt and
+            weatherState.freeze > 0.6 and
+            wind < 0.35 and
+            not Game.menu and
+            (noises.untilCrack -= dt) < 0 {
+            noises.untilCrack = 22 + Math.random() * 55
+            let angle = Math.random() * FULL_TURN
+            let distanceTo = 12 + Math.random() * 16
+            noises.playAtSpot(
+                "pg_mroz",
+                [
+                    Game.player.x + Math.sin(angle) * distanceTo,
+                    4,
+                    Game.player.z + Math.cos(angle) * distanceTo
+                ],
+                0.75,
+                44,
+                {
+                    tempo: Sound.randomly(0.88, 1.12),
+                    reverbStrength: 1.3,
+                }
+            )
+        }
+    }
+
+    /// Every frame fits the sounds to the weather and to where Tomek stands.
+    Weather.onEveryFrame.push((dt, scene) => {
+        if not Sound.on or not noises.worldFilter { return }
+        let weatherState = Weather.situation
+        let cover = Weather.cover
+        let wind = Weather.windPower
+        let isOutdoors = Weather.isRunning or (scene.isOutdoors and OUTDOOR_SCENES.includes(scene.id))
+        let isSilent = weatherIncidents().silence > 0 ? 1 : 0
+        let timeNow = Sound.context.currentTime
+        if Weather.gust > 0.34 and not noises.isGustOngoing and dt {
+            noises.isGustOngoing = 1
+            if isOutdoors and not Game.menu and not Game.paused {
+                noises.gust(scene, Weather.gust)
+            } else if not scene.isOutdoors and
+                isStairwellAudible(scene.id) and
+                noises.door[scene.id] and
+                noises.toDoor <= 0 {
+                noises.toDoor = 25 + Math.random() * 40
+                noises.playAtSpot("pg_drzwi", noises.door[scene.id], 0.7, 16, { reverbStrength: 1.3 })
+            }
+        }
+        if Weather.gust < 0.15 { noises.isGustOngoing = 0 }
+        noises.toDoor -= dt
+        crackInFrost(dt, weatherState, wind, isOutdoors)
+        if (noises.untilRefresh -= Math.max(dt, 0.016)) > 0 { return }
+        noises.untilRefresh = 0.15
+        let quietening = (isSilent ? 0.16 : 1) * (nextLine ? 0.55 : 1)
+        let opening = Math.min(1.25, cover.opening + (Game.player.y > 20 ? 0.3 : 0))
+        let inGap = cover.prze
+        let betweenBlocks = cover.blockOfFlats
+        let rotation = Game.camera ? Game.camera.yaw : Game.player.yaw
+        let straightInFace = -(
+            Math.sin(rotation) * Weather.windDirection.x - Math.cos(rotation) * Weather.windDirection.z
+        )
+        let fromSide = -(
+            Math.cos(rotation) * Weather.windDirection.x + Math.sin(rotation) * Weather.windDirection.z
+        )
+        let windHere = wind * opening
+        if noises.pan.pan { noises.pan.pan.setTargetAtTime(clamp(fromSide * 0.55, -0.6, 0.6), timeNow, 0.3) }
+        // a talk takes priority over the wind; in silence only just enough remains for it to be heard
+        setLoop(
+            "pg_pomruk",
+            isOutdoors
+                ? (0.05 + 0.46 * Math.pow(Math.min(wind, 1.15), 1.25)) * (0.45 + 0.55 * opening) * quietening
+                : 0,
+            {
+                lowPass: 320 + 900 * wind,
+                tempo: 0.94 + 0.12 * wind,
+                smoothness: 0.5,
+            }
+        )
+        setLoop(
+            "pg_szum",
+            isOutdoors
+                ? (0.02 + 0.56 * Math.min(windHere, 1.15)) *
+                    (1 - 0.4 * inGap) *
+                    (1 + 0.22 * Math.max(0, straightInFace)) *
+                    quietening
+                : 0,
+            {
+                lowPass: 420 + 5200 * clamp(windHere, 0, 1) ** 1.2,
+                tempo: 0.9 + 0.16 * wind,
+                smoothness: cover.timeNow < cover.opening - 0.1 ? 0.1 : 0.3,
+            }
+        )
+        setLoop(
+            "pg_gwizd",
+            isOutdoors
+                ? clamp(wind - 0.26, 0, 1) *
+                    (0.2 + 0.75 * betweenBlocks) *
+                    (0.35 + 0.65 * opening) *
+                    quietening
+                : 0,
+            {
+                lowPass: 900 + 3600 * clamp(wind, 0, 1),
+                tempo: 0.88 + 0.24 * wind,
+            }
+        )
+        setLoop(
+            "pg_butelka",
+            isOutdoors ? inGap * (0.07 + 0.5 * Math.min(wind, 1.15)) * quietening : 0,
+            {
+                lowPass: 1600,
+                tempo: 0.95 + 0.1 * wind,
+            }
+        )
+        setLoop(
+            "pg_krupy",
+            isOutdoors
+                ? weatherState.snowfall *
+                    (1 - weatherState.large * 0.72) *
+                    (1 - cover.roof) *
+                    (0.14 + 0.5 * Math.min(wind, 1.15)) *
+                    quietening
+                : 0,
+            {
+                lowPass: 2600 + 3800 * clamp(wind, 0, 1),
+            }
+        )
+        setLoop(
+            "pg_galezie",
+            isOutdoors and noises.tree(scene)
+                ? noises.treeProximity *
+                    clamp(wind - 0.12, 0, 1) *
+                    (0.35 + 0.65 * weatherState.freeze) *
+                    0.8 *
+                    quietening
+                : 0,
+            {
+                lowPass: 5200,
+                tempo: 0.92 + 0.2 * wind,
+            }
+        )
+        // muffling and silence
+        let muffling = muffleWorldWithSnow(weatherState, isOutdoors, isSilent, timeNow)
+        let backgrounds = Sound.ambienceLoops
+        let backgroundVolumes = Sound.placeAmbiences or {}
+        let normalVolume = (background) => (
+            Array.isArray(backgroundVolumes[background])
+                ? backgroundVolumes[background][0]
+                : backgroundVolumes[background] or 0
+        )
+        if backgrounds.city and isOutdoors {
+            backgrounds.city.voice(normalVolume("city") * (1 - 0.78 * muffling) * (isSilent ? 0.12 : 1), 0.9)
+        }
+        if backgrounds.wind and not scene.isOutdoors {
+            let openPane = scene.id == "house" and State.flags.openedWindow and State.stage == 6
+            backgrounds.wind.voice((openPane ? 0.34 : normalVolume("wind")) * (0.45 + 1.7 * wind), 0.5)
+        }
+    })
+    /// Looks for the nearest tree with bare branches; true when it is close enough to be heard.
+    noises.tree = (scene) => {
+        let townMap = Weather.sceneMap(scene)
+        if not townMap or not townMap.trees or not townMap.trees.length { return 0 }
+        let nearest = 1e9
+        for [x, z] in townMap.trees {
+            let distanceTo = distance(x - Game.player.x, z - Game.player.z)
+            if distanceTo < nearest { nearest = distanceTo }
+        }
+        noises.treeProximity = clamp(1.15 - nearest / 15, 0, 1)
+        return noises.treeProximity > 0.02
+    }
+    // while making the scene map, remembers where the trees are (by the branch texture)
+    wrap Weather.makeMap(scene, structure) {
+        next(scene, structure)
+        let townMap = self.maps[scene.id]
+        let vertices = structure.vertices
+        let computedOnes = new Set()
+        if not townMap { return }
+        townMap.trees = []
+        for let i = 0; i < vertices.length; i += 78 {
+            if (
+                vertices[i + 5] == TEXTURE_INDEX.branches or vertices[i + 5] == TEXTURE_INDEX.branches2
+            ) and
+                vertices[i + 1] > 1.5 {
+                let grille = Math.round(vertices[i] / 4) + "," + Math.round(vertices[i + 2] / 4)
+                if not computedOnes.has(grille) {
+                    computedOnes.add(grille)
+                    townMap.trees.push([vertices[i], vertices[i + 2]])
+                }
+            }
+        }
+    }
+}

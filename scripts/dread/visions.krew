@@ -1,0 +1,1091 @@
+/// When Tomek is afraid, he sees and hears things. Every few seconds the world rolls a die, and fear says how many pips
+/// are enough. With little fear almost nothing happens, with a lot the buildings ripple, the room narrows or widens, someone
+/// whispers, something slams, someone stands to the side. It doesn't matter what he is afraid of: the dark, doctors or the director. When
+/// the fear passes, everything returns to its place.
+const Visions = {
+    /// How strongly it ripples now (0–1).
+    waveStrength: 0,
+    /// How many seconds of rippling are left.
+    waveEndsIn: 0,
+    time: 0,
+    /// The ongoing series of whispers.
+    whisperSeries: null,
+    /// Seconds until the next roll of the die.
+    nextRollIn: 6,
+    /// The last vision: the same one doesn't come twice in a row.
+    last: "",
+    /// How far the walls have already moved (three axes) and where they are to get to.
+    offset: [0, 0, 0],
+    room: null,
+    /// Whether the walls are now out of place.
+    on: 0,
+    /// The strongest of the three fears: of breath on the neck, of the dark and of doctors.
+    function fright() {
+        return Math.max(Breath.fright or 0, Darkness.fright * 0.9, Doctors.fright * 0.9)
+    },
+    /// The chance of a vision at one roll.
+    function chance(fright) {
+        let power = Darkness.fearStrength()
+        return (
+            not power or fright < 0.16
+                ? 0
+                : (0.05 + 0.8 * Math.pow((fright - 0.16) / 0.84, 1.25)) * (power == 1 ? 0.5 : 1)
+        )
+    },
+    /// How many times more often comes what comes anyway: illusions and the director. In calm at most one and a half times.
+    function frequencyFactor(fright) {
+        let mostOften = Director.phase == "spokoj" ? 1.5 : 3.2
+        return fright < 0.2 ? lerp(0.55, 1, fright / 0.2) : lerp(1, mostOften, (fright - 0.2) / 0.8)
+    },
+    /// Whether visions may start now. The peak belongs to the director and to silence.
+    function slowly() {
+        return (
+            not Game.menu and
+            not Game.camera and
+            not Game.lock and
+            not Morning.on and
+            not Game.descent and
+            not Game.race and
+            not Tumble.ongoingFall and
+            // with closed eyes the illusion would go to waste
+            FearAttack.occluder < 0.2 and
+            Director.phase != "peak"
+        )
+    },
+    /// Every frame: the wave and walls drift to their target, and every few seconds a roll of the die.
+    function step(dt) {
+        if not dt or Game.paused { return }
+        let fright = (self.fearLevel = self.fright())
+        let scene = Game.scene
+        // it should drift, not jerk
+        self.time += dt * (0.4 + fright * 0.16)
+        if self.scene != scene {
+            ShadowsInDark.lasts = (ShadowsInDark.comeback = (ShadowsInDark.lastPlace = null))
+            self.scene = scene
+            self.offset = [0, 0, 0]
+            self.room = null
+            self.waveStrength = (self.waveEndsIn = 0)
+            self.nextRollIn = 5
+        }
+        // wave
+        if self.waveEndsIn > 0 and ((self.waveEndsIn -= dt) <= 0 or fright < 0.12) { self.waveEndsIn = 0 }
+        let targetWave = self.waveEndsIn > 0 and not Game.camera ? clamp(fright * 1.2, 0.35, 1) : 0
+        self.waveStrength += clamp(targetWave - self.waveStrength, -dt * 0.2, dt * 0.15)
+        // room
+        let room = self.room
+        if room and
+            ((room.time -= dt) <= 0 or fright < 0.12 or Game.camera or (Breath.lengthening or 1) > 1.05) {
+            self.room = null
+        }
+        let tempo = self.room ? 0.042 : 0.09
+        for i in 0..3 {
+            let isLacking = (self.room ? self.room.offset[i] : 0) - self.offset[i]
+            self.offset[i] +=
+                clamp(isLacking, -dt * tempo, dt * tempo) *
+                (self.room ? (Math.abs(self.room.offset[i]) or 0.1) * 3 : 1)
+            if Math.abs(self.offset[i]) < 0.002 and not self.room { self.offset[i] = 0 }
+        }
+        if self.whisperSeries { self.whisperBehind(dt, fright) }
+        if not self.slowly() or (self.nextRollIn -= dt) > 0 { return }
+        // right after the peak there is nothing: without a moment to breathe, fear becomes commonplace
+        if Director.phase == "breath" and Director.phaseTime < 30 {
+            self.nextRollIn = 3
+            return
+        }
+        // uneven, so that no rhythm can be felt; after a vision a longer break, the shorter, the greater the fear
+        self.nextRollIn = Math.random() < 0.7 ? Sound.randomly(3, 5.5) : Sound.randomly(7, 13)
+        if Math.random() < self.chance(fright) and self.cos(fright) {
+            self.nextRollIn += Sound.randomly(4, 12) * (1.3 - fright * 0.7)
+        }
+    },
+    /// Draws one of the visions possible in this place and starts it with the method z_ and its name.
+    function cos(fright) {
+        let scene = Game.scene
+        let quiet = not Dread.z and not Tunnel.currentMode
+        let possibleOnes = []
+        if not self.waveEndsIn { possibleOnes.push(["wave", scene.isOutdoors ? 0.6 : 0.4]) }
+        if not scene.isOutdoors and
+            not self.room and
+            not self.offset[0] and
+            not Tunnel.currentMode and
+            (Breath.lengthening or 1) < 1.05 {
+            possibleOnes.push(["room", 0.7])
+        }
+        if quiet and not self.whisperSeries { possibleOnes.push(["whisper", 1.1]) }
+        if quiet { possibleOnes.push(["sound", 1.3]) }
+        if quiet and not glimpse and APPARITION_SPOTS[scene.id] { possibleOnes.push(["flash", 0.8]) }
+        if quiet and
+            not glimpse and
+            scene.shadow and
+            scene.isOutdoors and
+            Game.night > 0.5 and
+            fright > 0.45 and
+            not Director.people() {
+            possibleOnes.push(["character", 0.7])
+        }
+        let otherThanLastTime = possibleOnes.filter((steam) => steam[0] != self.last)
+        let rng = Math.random() * otherThanLastTime.reduce((sum, steam) => sum + steam[1], 0)
+        for [title, weight] in otherThanLastTime {
+            if (rng -= weight) <= 0 {
+                self.last = title
+                self["z_" + title](fright, scene)
+                return title
+            }
+        }
+        self.last = ""
+    },
+    /// Blocks or walls ripple for a dozen or so seconds.
+    function z_wave(fright, scene) {
+        self.waveEndsIn = Sound.randomly(10, 14) + fright * 6
+        Thoughts.schedule(
+            scene.isOutdoors ? "f_dwor" : "f_dom",
+            3,
+            () => self.waveStrength > 0.25,
+            {
+                importance: 2,
+                intermission: 14,
+                time: 4,
+                waits: 1,
+            }
+        )
+    },
+    /// The walls at the sides close in (whichSide -1) or run away (1), and the ceiling after them.
+    function z_room(fright) {
+        let whichSide = Math.random() < 0.55 ? -1 : 1
+        let gaze = Graphics.forward or [0, 0, -1]
+        let looksAlongX = Math.abs(gaze[0]) > Math.abs(gaze[2])
+        let sideways = whichSide < 0 ? -0.15 - 0.17 * fright : 0.25 + 0.45 * fright
+        let along = whichSide < 0 ? -0.03 : 0.12 + 0.18 * fright
+        let upward = whichSide < 0 ? -0.05 - 0.1 * fright : 0.08 + 0.24 * fright
+        self.room = {
+            time: Sound.randomly(14, 19) + fright * 6,
+            offset: looksAlongX ? [along, upward, sideways] : [sideways, upward, along],
+        }
+        let [sourceX, sourceZ] = pointAroundTomek(2.5, Math.random() < 0.5 ? 1.5 : -1.5)
+        Incidents.dz(
+            sourceX,
+            Game.player.y + 1.8,
+            sourceZ,
+            (moment, exit, sources) => sources.playBack("blok_osiada", moment, exit, 0.4 +
+                fright * 0.3, { tempo: whichSide < 0 ? 0.8 : 0.66 }),
+            12
+        )
+        Thoughts.schedule(
+            whichSide < 0 ? "f_wask" : "f_szer",
+            4.5,
+            () => self.room and Math.abs(self.offset[looksAlongX ? 2 : 0]) > 0.05,
+            {
+                importance: 2,
+                intermission: 12,
+                time: 6,
+                waits: 1,
+            }
+        )
+    },
+    /// Starts a series of two to four whispers.
+    function z_whisper() {
+        self.whisperSeries = {
+            whisperCount: 2 + ((Math.random() * 3) | 0),
+            untilNext: 0,
+            angle: PI + Sound.randomly(-0.9, 0.9),
+            circlingDirection: Math.random() < 0.5 ? 1 : -1,
+            whichWhisper: 0,
+        }
+    },
+    /// One noise from nowhere, from the side or from behind. Only the director has someone else's breath: rarely, so it works.
+    function z_sound(fright, scene) {
+        let noises =
+            scene.isOutdoors
+                ? ["step_snow", "bottle", "brama_blok", "bottleCap", "pies_wycie"]
+                : scene.id == "tunnel"
+                    ? ["droplet", "step_concrete"]
+                    : scene.id == "clinic"
+                        ? ["brzek_szklo", "kaszel_m", "blok_osiada", "skrzyp_metal"]
+                        : [
+                            "blok_osiada",
+                            "paper",
+                            "bottleCap",
+                            (Director.WHERE[scene.id] or { stepNoise: "step_concrete" }).stepNoise,
+                            "skrzyp_metal",
+                            "key",
+                            "drapanie"
+                        ]
+        let which = (Math.random() * noises.length) | 0
+        if noises[which] == self.lastNoise { which = (which + 1) % noises.length }
+        let noise = (self.lastNoise = noises[which])
+        if scene.isOutdoors and Math.random() < 0.3 and Swings.moveOne() { return }
+        let [
+            x,
+            z
+        ] = pointAroundTomek(
+            scene.isOutdoors ? Sound.randomly(6, 12) : Sound.randomly(2, 4),
+            PI + Sound.randomly(-1.1, 1.1)
+        )
+        let volume = 0.45 + fright * 0.35
+        let options = { tempo: Sound.randomly(0.74, 0.92) }
+        let y = Game.player.y + 0.5
+        let timesCount = regex(r"^step").test(noise) ? 3 : 1
+        for k in 0..timesCount {
+            pause(k * 0.62).then(() => {
+                if Game.scene == scene and
+                    not Game.menu {
+                    Director.game(noise, x, y, z, volume, options, scene.isOutdoors ? 34 : 13)
+                }
+            })
+        }
+        let key = "d_" + (regex(r"^step").test(noise) ? "steps" : noise)
+        if Director.phase == "spokoj" and Thoughts.isLeft(key) {
+            Thoughts.schedule(key, 0.8 +
+                timesCount * 0.4, null, { importance: 1, intermission: 18, time: 2.4, spot: [x, y, z] })
+        }
+    },
+    /// An illusion that suits this scene.
+    function z_flash(fright, scene) {
+        let places = APPARITION_SPOTS[scene.id]
+        glimpseSomewhere(places[(Math.random() * places.length) | 0])
+    },
+    /// A black figure seen out of the corner of the eye.
+    function z_character() {
+        Director._corner()
+    },
+    /// A whisper circles behind your back and fades when the fear lets go.
+    function whisperBehind(dt, fright) {
+        let whisper = self.whisperSeries
+        if Game.menu or Game.camera or fright < 0.12 {
+            self.whisperSeries = null
+            return
+        }
+        if Game.lock or (whisper.untilNext -= dt) > 0 { return }
+        let [x, z] = pointAroundTomek(Sound.randomly(1.3, 2.4), whisper.angle)
+        let y = Game.player.y + 1.3
+        let isLast = whisper.whichWhisper == whisper.whisperCount - 1
+        let rng = isLast ? Math.random() : 1
+        // the last one is sometimes Tomek's name or a single word that can be understood
+        let recording =
+            rng < 0.3
+                ? "szept_imie"
+                : rng < 0.65 and Recordings.doesHave("szept_slowo", 0)
+                    ? "szept_slowo"
+                    : "whisper"
+        whisper.angle += whisper.circlingDirection * Sound.randomly(0.5, 1.1)
+        Incidents.dz(
+            x,
+            y,
+            z,
+            (moment, exit, sources) => sources.playBack(
+                recording,
+                moment,
+                exit,
+                (0.35 + fright * 0.4) * (whisper.whichWhisper ? 1 : 0.7),
+                {
+                    tempo: Sound.randomly(0.86, 1.08),
+                }
+            ),
+            9
+        )
+        if whisper.whichWhisper == 1 {
+            Thoughts.schedule("f_szept", 0.6, null, {
+                importance: 2,
+                intermission: 14,
+                time: 2.5,
+                spot: [x, y, z],
+            })
+        }
+        // the next one comes in before this one ends, but not all at once
+        whisper.untilNext = Sound.randomly(1.1, 2.2)
+        if ++whisper.whichWhisper >= whisper.whisperCount { self.whisperSeries = null }
+    },
+    /// Every frame passes the wave and the wall shift to the graphics.
+    function image(surroundings) {
+        let isOutdoors = Game.scene.isOutdoors
+        surroundings.wave =
+            self.waveStrength > 0.01 and not Game.menu
+                ? [
+                    self.waveStrength *
+                        self.waveStrength *
+                        (3 - 2 * self.waveStrength) *
+                        (isOutdoors ? 0.3 : 0.03),
+                    self.time,
+                    isOutdoors ? 1 : 0,
+                    0
+                ]
+                : null
+        let offset = self.offset
+        self.on =
+            not isOutdoors and not Game.menu and not Game.camera and (offset[0] or offset[1] or offset[2])
+                ? 1
+                : 0
+        if self.on {
+            let breath = 1 + Math.sin(self.time * 1.1) * 0.035
+            surroundings.room = [offset[0] * breath, offset[1] * breath, offset[2] * breath, 1]
+        } else {
+            surroundings.room = null
+        }
+    },
+    /// The point with which a figure moves as a whole, instead of stretching along with the walls.
+    function armatureAnchor(person) {
+        if self.on {
+            Draw.anchor(person and [person.x, person.y + 1, person.z])
+        }
+    },
+    /// Looks for the person who holds this thing; remembers the result for just under half a second.
+    function beside(thing) {
+        if not self.on { return }
+        if not (thing.anchorUntil > Game.time) {
+            thing.anchorUntil = Game.time + 0.4
+            thing.personByThing = null
+            let nearest = 1
+            for person in Game.scene.characters {
+                if person is Person and (not person.condition or person.condition()) {
+                    let distanceTo = distance(person.x - thing.x, person.z - thing.z)
+                    if distanceTo < nearest and
+                        Math.abs(thing.y - person.y - 0.9) < 1.2 and
+                        (thing.refresh or (person.grip and person.grip.thing == thing)) {
+                        nearest = distanceTo
+                        thing.personByThing = person
+                    }
+                }
+            }
+        }
+        self.armatureAnchor(thing.personByThing)
+    },
+}
+/// Shadows that belong to a place: where they can show up [x, y, z], who, in what pose and for how long. "wall" is the axis
+/// to which the shadow is pressed, "step" – metres per second. Each comes from something Tomek has seen or heard in that
+/// place, and happens once. What he thinks afterwards: data/texts/visions.json, afterShadow.
+const PLACE_SHADOWS = {
+    basement: [
+        {
+            // grandpa walked this way from lamp to lamp and counted the bulbs
+            title: "liczyZarowki",
+            where: [[0.8, 0, 9], [5.6, 0, 5.7], [5.6, 0, 11.3], [10.3, 0, 8.2], [10.3, 0, 3]],
+            posture: { pose: "points" },
+            seconds: [0.3, 0.42],
+        },
+        {
+            // the bucket under the pipe is never full, and nobody has seen who empties it
+            title: "przyWiadrze",
+            where: [[10.3, 0, 7]],
+            rotation: PI / 2,
+            posture: { pose: "crouches" },
+            seconds: [0.28, 0.4],
+        }
+    ],
+    dryingRoom: [
+        {
+            title: "naPrzescieradle",
+            where: [3.8, 6.8, 2.3].map((x) => [x, 0, 1.44]).concat([3.8, 6.8, 5.2].map((x) => [x, 0, 2.84])),
+            rotation: 0,
+            wall: "z",
+            withoutLegs: 1,
+            posture: { pose: "standing" },
+            seconds: [0.28, 0.4],
+        }
+    ],
+    stairwell: [
+        {
+            // at number eight, facing the door
+            title: "podOsemka",
+            where: [[1.3, 5.6, 0.55]],
+            rotation: PI,
+            posture: { pose: "standing" },
+            seconds: [0.3, 0.42],
+        }
+    ],
+    school: [
+        {
+            title: "dutyPupil",
+            where: [[1.6, 0, -1.2], [9.4, 0, -1.2], [30.5, 0, -7.4], [20, 0, -7.6]],
+            posture: { pose: "standing" },
+            seconds: [0.3, 0.42],
+        },
+        {
+            // between the slipper bags, Tomek's height
+            title: "miedzyWorkami",
+            where: [[26.1, 0, -1.3], [26.1, 0, -4.8], [21.9, 0, -1.3], [21.9, 0, -4.8]],
+            who: "tomekD",
+            posture: { pose: "standing" },
+            seconds: [0.24, 0.36],
+        }
+    ],
+    highRise: [
+        {
+            // a bebok from the notebook of fears: floor X, the rubbish chute, has a sack
+            title: "przyZsypie",
+            where: [[38.1, 0, 5.2]],
+            rotation: 0,
+            posture: { pose: "standing", tiltIt: 0.6 },
+            seconds: [0.3, 0.42],
+        }
+    ],
+    boilerHouse: [
+        {
+            // grandpa came here backwards and wiped out his tracks
+            title: "tylemMiedzyKotlami",
+            where: [[4, 0, 21], [7, 0, 21], [11, 0, 21]],
+            rotation: -PI / 2,
+            step: [2.4, 0],
+            posture: {
+                pose: "standing",
+                tiltIt: 0.35,
+                legsPair: [[-0.4, 0.4], [0.12, 0.5]],
+                lowerDown: 0.03,
+            },
+            seconds: [0.34, 0.46],
+        }
+    ],
+    tunnel: [
+        {
+            // next to the writing „Baba cię widzi”
+            title: "babaPrzyNapisie",
+            where: [[0.62, 0, 13.3]],
+            who: "woman1",
+            posture: { pose: "standing", tiltIt: 0.12 },
+            seconds: [0.3, 0.42],
+        }
+    ],
+    yard: [
+        {
+            title: "poWoldze",
+            where: [[41, 0, 40.5]],
+            posture: { pose: "standing" },
+            seconds: [0.3, 0.42],
+        },
+        {
+            // at the carpet frame by the nursery school, in the evening, without a rug
+            title: "przyTrzepaku",
+            where: [[-83.8, 0, 96], [66.2, 0, 75.6]],
+            posture: { pose: "standing" },
+            seconds: [0.3, 0.42],
+        }
+    ],
+    railStation: [
+        {
+            title: "naPeronie",
+            where: [[240, 0.48, 132.4], [221, 0.48, 132.4], [208, 0.48, 132.4]],
+            posture: { pose: "standing" },
+            seconds: [0.3, 0.42],
+        }
+    ],
+    beyondTracks: [
+        {
+            title: "uphillName",
+            where: [[3, 24], [-7, 31], [9, 34], [2, 47]].map(([x, z]) => [x, terrainHeight(x, z), z]),
+            rotation: 0,
+            step: [0, 1.4],
+            posture: {
+                pose: "standing",
+                tiltIt: 0.35,
+                legsPair: [[-0.4, 0.4], [0.12, 0.5]],
+                lowerDown: 0.03,
+            },
+            seconds: [0.34, 0.46],
+        }
+    ],
+}
+/// Black silhouettes that Tomek sees in the dark for a split second: someone stands in a corner, someone crouches, a shadow runs along
+/// a wall or across the way.
+/// They are visible only in the dark: a lit torch removes them at once, and when it goes out, the same shadow rarely flickers
+/// once more, closer. They always stand on the floor or lie flat on a wall, and take their tint from what is behind them on the screen.
+/// They happen rarely, a bit more often in greater fear. Nobody comments on the ordinary ones; those from PLACE_SHADOWS have their own
+/// reason and happen once.
+const ShadowsInDark = {
+    /// From this much fear of the dark something shows itself.
+    THRESHOLD: 0.45,
+    /// How many seconds pass between shadows: at the smallest and at the greatest fear.
+    PAUSE: [130, 75],
+    untilNext: 25,
+    /// Seconds since the last shadow; the one that belongs to a place may come already after PLACE_GAP.
+    sinceLast: 20,
+    PLACE_GAP: 45,
+    untilCheck: 0,
+    /// The shadow just visible: { person, time, count, motion: [x, z] per second, scene, wall, withoutLegs,
+    /// tint }.
+    /// When a wall axis is given (x or z), the figure is pressed to it and looks like a shadow.
+    /// withoutLegs – doesn't draw what would stick out under the sheet.
+    lasts: null,
+    lastKind: "",
+    /// Where the last shadow was: [x, y, z]; from there it returns closer after the torch is switched off.
+    lastPlace: null,
+    /// A shadow removed by the torch waits for it to go out: { za: seconds, whereFrom: [x, y, z] }. Returns about once in fifteen.
+    comeback: null,
+    /// How many seconds after a shadow lighting the torch still concerns it.
+    SHADOW_MEMORY: 20,
+    RETURN_CHANCE: 1 / 15,
+    /// What they look like: body pose, speed and how many seconds they are visible. More often in a corner and on a wall.
+    KINDS: {
+        angle: { weight: 3, seconds: [0.2, 0.36], posture: { pose: "standing", tiltIt: 0.05 } },
+        wall: {
+            weight: 3,
+            seconds: [0.28, 0.42],
+            posture: {
+                pose: "standing",
+                tiltIt: 0.3,
+                legsPair: [[-0.75, 0.45], [0.35, 0.95]],
+                lowerDown: 0.12,
+            },
+            speed: 4.2,
+        },
+        crouches: { weight: 1, seconds: [0.18, 0.32], posture: { pose: "crouches" } },
+        runsAcross: {
+            weight: 1,
+            seconds: [0.22, 0.36],
+            posture: {
+                pose: "standing",
+                tiltIt: 0.3,
+                legsPair: [[-0.75, 0.45], [0.35, 0.95]],
+                lowerDown: 0.12,
+            },
+            speed: 4.5,
+        },
+    },
+    /// Whether shadows can show up now at all: dark, Tomek is alone, torch off and nothing else is scaring.
+    function isThereRoom() {
+        return (
+            Visions.slowly() and
+            not Game.flash and
+            not glimpse and
+            not Dread.z and
+            not Director.someone and
+            not Tunnel.currentMode and
+            not Visions.on and
+            Darkness.fearStrength() > 0 and
+            Darkness.darkAround > 0.25 and
+            not not Darkness.isAlone
+        )
+    },
+    /// Whether it is dark there and whether the whole figure can be seen there from Tomek's eyes.
+    function isVisible(x, y, z) {
+        let player = Game.player
+        let scene = Game.scene
+        if Darkness.darknessAmount(scene, x, y + 1.2, z, Graphics.surroundings) < 0.2 { return false }
+        // in interiors what you can't walk through also covers, e.g. laundry; it doesn't stop light
+        let occluders =
+            scene.isOutdoors
+                ? scene.builder.occluders
+                : [
+                    ..scene.builder.occluders,
+                    ..scene.builder.obstacles.filter(
+                        (obstacle) => obstacle.y1 > y + 1.3 and obstacle.y0 < y + 1
+                    ).map(({ x0, y0, z0, x1, y1, z1 }) => [x0, y0, z0, x1, Math.min(y1, y + 2.2), z1])
+                ]
+        return [
+            0.4,
+            1.4
+        ].every((height) => not isOccluded(player.x, player.y + 1.22, player.z, x, y + height, z, occluders))
+    },
+    /// Whether something tall stands within the margin's distance from the point.
+    function isTaken(x, y, z, reserve) {
+        return Game.scene.builder.obstacles.some(
+            (obstacle) => (
+                x > obstacle.x0 - reserve and
+                x < obstacle.x1 + reserve and
+                z > obstacle.z0 - reserve and
+                z < obstacle.z1 + reserve and
+                obstacle.y1 > y + 0.3 and
+                obstacle.y0 < y + 1.7
+            )
+        )
+    },
+    /// A free spot on the floor in front of Tomek, a bit to the side.
+    function drawSpot(maxSideways, distanceTo = Game.scene.isOutdoors ? [6, 12] : [2.8, 7.5]) {
+        let scene = Game.scene
+        let player = Game.player
+        let whichSide = Math.random() < 0.5 ? -1 : 1
+        let [
+            x,
+            z
+        ] = pointAroundTomek(Sound.randomly(..distanceTo), whichSide * Sound.randomly(0.05, maxSideways))
+        let floorPanel = scene.floorY(x, z, player.y + 0.6)
+        if not floorPanel or Math.abs(floorPanel.y - player.y) > 1.5 { return null }
+        if self.isTaken(x, floorPanel.y, z, 0.3) or not self.isVisible(x, floorPanel.y, z) { return null }
+        return { x, y: floorPanel.y, z, whichSide, step: [0, 0] }
+    },
+    /// Looking for a spot for each kind of shadow; null when this one throw missed.
+    SPOTS: {
+        /// A corner: a wall at the side and a second wall perpendicular to it.
+        function angle(shadows) {
+            let spot = shadows.drawSpot(0.6)
+            if not spot { return null }
+            let { x, y, z } = spot
+            let nextTo = (dx, dz) => shadows.isTaken(x + dx, y, z + dz, 0.28)
+            let alongX = nextTo(0.6, 0) or nextTo(-0.6, 0)
+            let alongZ = nextTo(0, 0.6) or nextTo(0, -0.6)
+            return alongX and alongZ ? spot : null
+        },
+        crouches: (shadows) => shadows.drawSpot(0.55),
+        /// Across the way; at the end it has to be free too.
+        function runsAcross(shadows, speed) {
+            let spot = shadows.drawSpot(0.5)
+            if not spot { return null }
+            let sideways = Game.player.yaw + PI / 2
+            let facing = Math.random() < 0.75 ? -spot.whichSide : spot.whichSide
+            let step = [Math.sin(sideways) * facing * speed, -Math.cos(sideways) * facing * speed]
+            let [x, z] = [spot.x + step[0] * 0.36, spot.z + step[1] * 0.36]
+            if shadows.isTaken(x, spot.y, z, 0.3) or not shadows.isVisible(x, spot.y, z) { return null }
+            return Object.assign(spot, { step })
+        },
+        wall: (shadows, speed) => shadows.findWall(speed),
+    },
+    /// The nearest wall straight along the gaze turned by a random angle: wide, tall and wholly in view.
+    function findWall(speed) {
+        let scene = Game.scene
+        let player = Game.player
+        let direction = player.yaw + Sound.randomly(-0.55, 0.55)
+        let [dx, dz] = [Math.sin(direction), -Math.cos(direction)]
+        let eye = player.y + 1.22
+        let distanceTo = scene.isOutdoors ? 14 : 8
+        let struck = null
+        for [x0, y0, z0, x1, y1, z1] in scene.builder.occluders {
+            if y0 > eye or y1 < eye { continue }
+            let toX = ((dx > 0 ? x0 : x1) - player.x) / dx
+            let toZ = ((dz > 0 ? z0 : z1) - player.z) / dz
+            let entrance = Math.max(toX, toZ)
+            let exit = Math.min(((dx > 0 ? x1 : x0) - player.x) / dx, ((dz > 0 ? z1 : z0) - player.z) / dz)
+            if not (entrance > 0 and entrance < exit and entrance < distanceTo) { continue }
+            distanceTo = entrance
+            struck = { y0, y1, isAlongZ: toX > toZ, from: toX > toZ ? z0 : x0, to: toX > toZ ? z1 : x1 }
+        }
+        if not struck or distanceTo < 1.8 { return null }
+        let { isAlongZ } = struck
+        // on a wall seen at a slant only a line would be left of the shadow
+        if Math.abs(isAlongZ ? dx : dz) < 0.55 { return null }
+        // just in front of the wall surface
+        let x = player.x + dx * distanceTo - (isAlongZ ? Math.sign(dx) * 0.09 : 0)
+        let z = player.z + dz * distanceTo - (isAlongZ ? 0 : Math.sign(dz) * 0.09)
+        let floorPanel = scene.floorY(x - dx * 0.3, z - dz * 0.3, player.y + 0.6)
+        if not floorPanel or struck.y0 > floorPanel.y + 0.4 or struck.y1 < floorPanel.y + 2 { return null }
+        let facing = Math.random() < 0.5 ? -1 : 1
+        let [stepX, stepZ] = isAlongZ ? [0, facing * speed] : [facing * speed, 0]
+        // the whole way on the same wall and with nothing that would cover it
+        for time in [-0.21, 0, 0.21] {
+            let [thereX, thereZ] = [x + stepX * time, z + stepZ * time]
+            let along = isAlongZ ? thereZ : thereX
+            if along < struck.from + 0.35 or along > struck.to - 0.35 { return null }
+            if not self.isVisible(thereX - dx * 0.2, floorPanel.y, thereZ - dz * 0.2) { return null }
+        }
+        return {
+            x: x - stepX * 0.21,
+            y: floorPanel.y,
+            z: z - stepZ * 0.21,
+            step: [stepX, stepZ],
+            wall: isAlongZ ? "x" : "z",
+        }
+    },
+    /// A matrix that presses a figure to the wall perpendicular to the given axis.
+    function pressToWall(person, os) {
+        let flatly = os == "x" ? [0.015, 1.12, 1.12] : [1.12, 1.12, 0.015]
+        return Matrix.multiply(
+            Matrix.multiply(Matrix.offset(person.x, person.y, person.z), Matrix.scaling(..flatly)),
+            Matrix.offset(-person.x, -person.y, -person.z)
+        )
+    },
+    /// Lights up a shadow for a split second.
+    function uncover(
+        { x, y, z, rotation, step = [0, 0], wall, withoutLegs, seconds, posture, who = "grandpa" }
+    ) {
+        let facing = rotation != none ? rotation : Math.atan2(Game.player.x - x, Game.player.z - z)
+        // in a snowdrift one stands on the snow, not under it
+        let snowdrift = Game.scene.deepSnow and not wall ? Snowdrifts.depth(x, z) * 0.8 : 0
+        let options = { look: false, cane: 0, bag: 0, dy: snowdrift - (posture.lowerDown or 0) }
+        let person = Object.assign(new Person(who, x, y, z, facing, options), posture)
+        self.lasts = {
+            person,
+            time: 0,
+            count: Sound.randomly(..seconds),
+            motion: step,
+            scene: Game.scene,
+            wall,
+            withoutLegs,
+        }
+        self.lastPlace = [x, y, z]
+        self.sinceLast = 0
+        Breath.fear = Math.max(Breath.fear, 0.7)
+    },
+    /// A shadow that has its own place and reason, if Tomek is just looking at that place. Each once in the whole game.
+    function showAtSpot() {
+        let scene = Game.scene
+        let player = Game.player
+        let seen = State.flags.placeShadows or {}
+        let [nearest, farthest] = scene.isOutdoors ? [6, 20] : [2.2, 11]
+        for shadow in PLACE_SHADOWS[scene.id] or [] {
+            if seen[shadow.title] { continue }
+            for [x, y, z] in shadow.where {
+                let distanceTo = distance(x - player.x, z - player.z)
+                if distanceTo < nearest or
+                    distanceTo > farthest or
+                    Math.abs(y - player.y) > 2 or
+                    angleTo(x, z) > 0.42 { continue }
+                let [stepX, stepZ] = shadow.step or [0, 0]
+                let towardTomek = [(player.x - x) / distanceTo, (player.z - z) / distanceTo]
+                let fromWall = shadow.wall ? 0.2 : 0
+                // a shadow on a sheet is visible only from the side on which it lies
+                if shadow.wall and towardTomek[1] > -0.5 { continue }
+                if not self.isVisible(
+                    x + towardTomek[0] * fromWall,
+                    y,
+                    z + towardTomek[1] * fromWall
+                ) { continue }
+                self.uncover({ ..shadow, x, y, z, step: [stepX, stepZ] })
+                State.flags.placeShadows = { ..seen, [shadow.title]: 1 }
+                let content = Texts.visions.thoughts.afterShadow[shadow.title]
+                Thoughts.schedule(
+                    "",
+                    1.6,
+                    () => Game.scene == scene,
+                    { content, importance: 2, intermission: 25, time: 30 }
+                )
+                return true
+            }
+        }
+        return false
+    },
+    /// Draws a kind of shadow and a spot for it. When there is no corner or wall here, takes what there is room for; the same
+    /// kind as last time comes only when nothing else fits.
+    function show(kinds = Object.keys(self.KINDS)) {
+        let order = kinds.map(
+            (kind) => [kind, kind == self.lastKind ? 0 : Math.pow(Math.random(), 1 / self.KINDS[kind].weight)]
+        ).sort((oneNumber, second) => second[1] - oneNumber[1])
+        for [kind] in order {
+            let { seconds, posture, speed = 0 } = self.KINDS[kind]
+            let spot = null
+            for let attempt = 0; attempt < 24 and
+                not spot; attempt += 1 { spot = self.SPOTS[kind](self, speed) }
+            if not spot { continue }
+            let rotation = speed ? Math.atan2(spot.step[0], spot.step[1]) : none
+            self.uncover({ ..spot, rotation, seconds, posture })
+            self.lastKind = kind
+            return true
+        }
+        return false
+    },
+    /// The same shadow after the torch is switched off: halfway to Tomek, and when there is no way to stand there, somewhere near.
+    function showCloser(whereFrom) {
+        let player = Game.player
+        let [x, _pomin, z] = whereFrom
+        let distanceTo = distance(x - player.x, z - player.z)
+        let closer = Math.max(1.7, distanceTo * 0.5)
+        let [
+            closerX,
+            closerZ
+        ] = [
+            player.x + ((x - player.x) / distanceTo) * closer,
+            player.z + ((z - player.z) / distanceTo) * closer
+        ]
+        let floorPanel = Game.scene.floorY(closerX, closerZ, player.y + 0.6)
+        let spot = null
+        if distanceTo > 2.2 and
+            floorPanel and
+            angleTo(x, z) < 0.5 and
+            not self.isTaken(closerX, floorPanel.y, closerZ, 0.25) and
+            self.isVisible(closerX, floorPanel.y, closerZ) {
+            spot = { x: closerX, y: floorPanel.y, z: closerZ }
+        }
+        for let attempt = 0; attempt < 20 and not spot; attempt += 1 { spot = self.drawSpot(0.45, [1.7, 3]) }
+        if not spot { return }
+        self.uncover({ ..spot, seconds: [0.14, 0.24], posture: { pose: "standing", tiltIt: 0.12 } })
+        Breath.fear = Math.max(Breath.fear, 0.85)
+    },
+    /// The torch removes the shadow, and after it is switched off a moment passes and rarely the same shadow flickers closer. True while this lasts.
+    function makeRoomForTorch(dt) {
+        if Game.flash {
+            if self.lastPlace {
+                let willReturn = self.sinceLast < self.SHADOW_MEMORY and Math.random() < self.RETURN_CHANCE
+                self.comeback =
+                    willReturn ? { za: Sound.randomly(0.5, 1.4), whereFrom: self.lastPlace } : null
+            }
+            self.lasts = (self.lastPlace = null)
+            return true
+        }
+        if not self.comeback { return false }
+        self.comeback.za -= dt
+        if self.comeback.za > 0 { return true }
+        if self.isThereRoom() {
+            self.showCloser(self.comeback.whereFrom)
+        } else if self.comeback.za > -4 { return true }
+        self.comeback = (self.lastPlace = null)
+        return not not self.lasts
+    },
+    function step(dt) {
+        self.sinceLast += dt
+        if self.makeRoomForTorch(dt) { return }
+        let shadow = self.lasts
+        if shadow {
+            shadow.time += dt
+            shadow.person.x += shadow.motion[0] * dt
+            shadow.person.z += shadow.motion[1] * dt
+            if shadow.time > shadow.count or
+                Game.menu or
+                Game.camera or
+                shadow.scene != Game.scene { self.lasts = null }
+            return
+        }
+        if not self.isThereRoom() or Darkness.fright < self.THRESHOLD { return }
+        self.untilNext -= dt
+        if (self.untilCheck -= dt) > 0 { return }
+        self.untilCheck = 0.4
+        if self.sinceLast < self.PLACE_GAP { return }
+        if self.showAtSpot() {
+            self.untilNext = Math.max(self.untilNext, self.PAUSE[1])
+            return
+        }
+        if self.untilNext > 0 { return }
+        let fearAmount = clamp((Darkness.fright - self.THRESHOLD) / (1 - self.THRESHOLD), 0, 1)
+        self.untilNext = self.show() ? lerp(..self.PAUSE, fearAmount) * Sound.randomly(0.75, 1.4) : 1.5
+    },
+    /// The tint from what is on the screen behind the shadow: on a light background darker than it, in blackness a hair lighter.
+    /// There is one reading per shadow.
+    function pickTint({ person }) {
+        let background = [0, 0, 0]
+        let pitches = [0.5, 0.9, 1.3, 1.6]
+        for atHeight in pitches {
+            let seen = Draw.colourAt([person.x, person.y + atHeight, person.z])
+            for i in [0, 1, 2] { background[i] += seen[i] / pitches.length }
+        }
+        let brightness = (background[0] + background[1] + background[2]) / 3
+        let dimAmount = clamp((brightness - 0.07) / 0.06, 0, 1)
+        return background.map(
+            (component, i) => lerp(component + [0.05, 0.053, 0.063][i], component * 0.35, dimAmount)
+        )
+    },
+    /// A uniform silhouette, without face or clothes: the card gets fog in the shadow's tint, dense right from the eyes, so every
+    /// point of the figure has the same tint. Towards the end it fades.
+    function paint() {
+        let shadow = self.lasts
+        if not shadow { return }
+        if not shadow.tint { shadow.tint = self.pickTint(shadow) }
+        let { surroundings } = Graphics
+        let fog = { fogTint: shadow.tint, fog: [-2, -1], fogDensity: 1 }
+        Draw.air(fog)
+        Graphics.driftedOnes(0)
+        let coverage = (shadow.wall ? 0.8 : 0.92) * clamp((shadow.count - shadow.time) / 0.08, 0.15, 1)
+        let plainDrawing = Graphics.draw
+        let onWall = shadow.wall and self.pressToWall(shadow.person, shadow.wall)
+        if onWall {
+            Graphics.draw = (geometry, matrix, ..tints) => {
+                if shadow.withoutLegs and matrix[13] < shadow.person.y + 0.6 { return }
+                plainDrawing.call(Graphics, geometry, Matrix.multiply(onWall, matrix), ..tints)
+            }
+        }
+        Graphics.phantom(coverage, () => shadow.person.draw(ZERO3, ZERO3))
+        Graphics.draw = plainDrawing
+        Graphics.driftedOnes(1)
+        Draw.air(surroundings)
+    },
+}
+/// Someone who walks in a blizzard at the edge of visibility. When Tomek sets off after him, he slowly vanishes into the snow, and his tracks
+/// break off at a certain spot. When Tomek stands, that one simply walks off into the blowing snow.
+const WalkerInBlizzard = {
+    /// How many times in the whole game and how many seconds of blizzard pass between meetings.
+    AT_MOST: 3,
+    PAUSE: [80, 170],
+    untilNext: 14,
+    /// How many metres Tomek has to walk after him for him to start vanishing, and how many seconds that takes.
+    CHASE: 1.5,
+    VANISHING: 6,
+    /// Who is walking now: { person, opacity, time, direction, vanishes, sinceStep, feet, whereTomekFrom,
+    /// lastTrack, scene }.
+    lasts: null,
+    /// Where the tracks broke off: { scene, x, z }; the thought comes when Tomek gets there.
+    brokenOffTracks: null,
+    isSnowing: () => (
+        not not Weather.isRunning and
+        Game.scene.isOutdoors and
+        Weather.situation.snowfall > 0.7 and
+        Weather.situation.fog > 0.6
+    ),
+    /// Whether you can walk a bit in this direction from here.
+    function isPathClear(x, z, direction, count) {
+        for let meters = 0; meters <= count; meters += 1 {
+            let [thereX, thereZ] = [x + Math.sin(direction) * meters, z + Math.cos(direction) * meters]
+            let floorPanel = Game.scene.floorY(thereX, thereZ, 0.6)
+            if not floorPanel or
+                floorPanel.y > 0.6 or
+                ShadowsInDark.isTaken(thereX, floorPanel.y, thereZ, 0.4) { return false }
+        }
+        return true
+    },
+    /// Puts him in front of Tomek where the snow already covers almost everything; goes the same way, a bit sideways.
+    function startNow() {
+        let player = Game.player
+        let distanceTo = Weather.sightRange * 0.55
+        for attempt in 0..16 {
+            let [x, z] = pointAroundTomek(distanceTo, Sound.randomly(-0.4, 0.4))
+            let direction =
+                Math.atan2(x - player.x, z - player.z) +
+                (Math.random() < 0.5 ? -1 : 1) * Sound.randomly(0.5, 1.1)
+            if not self.isPathClear(x, z, direction, 9) { continue }
+            if isOccluded(
+                player.x,
+                player.y + 1.22,
+                player.z,
+                x,
+                1.2,
+                z,
+                Game.scene.builder.occluders
+            ) { continue }
+            let person = new Person("grandpa", x, 0, z, direction, { look: false, cane: 0, bag: 0 })
+            person.pose = "isWalking"
+            self.lasts = {
+                person,
+                coverage: 0,
+                time: 0,
+                direction,
+                vanishes: 0,
+                sinceStep: 0,
+                feet: {},
+                whereTomekFrom: [player.x, player.z],
+                scene: Game.scene,
+            }
+            State.flags.walkerInBlizzard = (State.flags.walkerInBlizzard or 0) + 1
+            return true
+        }
+        return false
+    },
+    /// A step forward; before a wall or fence it turns, and when there is nowhere to go, it vanishes.
+    function walk(phantom, dt) {
+        let { person } = phantom
+        if not self.isPathClear(person.x, person.z, phantom.direction, 2) {
+            let steer = [
+                0.5,
+                -0.5,
+                1,
+                -1
+            ].find((angle) => self.isPathClear(person.x, person.z, phantom.direction + angle, 3))
+            if steer == none {
+                phantom.vanishes = 1
+                return
+            }
+            phantom.direction += steer
+        }
+        let meters = 0.95 * dt
+        person.yaw += clamp(phantom.direction - person.yaw, -dt * 1.5, dt * 1.5)
+        person.x += Math.sin(person.yaw) * meters
+        person.z += Math.cos(person.yaw) * meters
+        person.time += dt * 7
+        let floorPanel = Game.scene.floorY(person.x, person.z, 0.6)
+        if floorPanel { person.y = floorPanel.y }
+        if Game.scene.deepSnow { person.options.dy = Snowdrifts.depth(person.x, person.z) * 0.6 }
+        phantom.sinceStep += meters
+        // the tracks end before he vanishes completely
+        if phantom.sinceStep < 0.62 or phantom.coverage < 0.35 { return }
+        phantom.sinceStep = 0
+        Tracks.footShape(
+            Game.scene,
+            "others",
+            phantom.feet,
+            person.x,
+            person.z,
+            PI - person.yaw,
+            person.y,
+            "bootShape"
+        )
+        phantom.lastTrace = [person.x, person.z]
+        Incidents.crunch(person, 0.6)
+    },
+    function step(dt) {
+        let player = Game.player
+        let tracks = self.brokenOffTracks
+        if tracks and
+            not Game.menu and
+            (tracks.scene != Game.scene or distance(tracks.x - player.x, tracks.z - player.z) < 2.2) {
+            if tracks.scene ==
+                Game.scene { Thoughts.schedule("brokenOffTracks", 0.4, null, { importance: 3, time: 25 }) }
+            self.brokenOffTracks = null
+        }
+        let phantom = self.lasts
+        if not phantom {
+            if not self.isSnowing() or not Visions.slowly() or not Darkness.fearStrength() { return }
+            if (State.flags.walkerInBlizzard or 0) >= self.AT_MOST or (self.untilNext -= dt) > 0 { return }
+            self.untilNext =
+                not glimpse and not Dread.z and self.startNow() ? Sound.randomly(..self.PAUSE) : 2
+            return
+        }
+        if Game.menu or not Game.scene.isOutdoors or phantom.scene != Game.scene {
+            self.lasts = null
+            return
+        }
+        if Game.camera or Game.lock { return }
+        let { person } = phantom
+        phantom.time += dt
+        // as long as he is emerging, Tomek isn't following anyone yet
+        if phantom.time < 2.5 { phantom.whereTomekFrom = [player.x, player.z] }
+        let toHim = Math.atan2(person.x - phantom.whereTomekFrom[0], person.z - phantom.whereTomekFrom[1])
+        let [dx, dz] = [player.x - phantom.whereTomekFrom[0], player.z - phantom.whereTomekFrom[1]]
+        let cameUp = dx * Math.sin(toHim) + dz * Math.cos(toHim)
+        let tooClose = distance(person.x - player.x, person.z - player.z) < Weather.sightRange * 0.35
+        if cameUp > self.CHASE or
+            tooClose or
+            phantom.time > 22 or
+            not self.isSnowing() { phantom.vanishes = 1 }
+        phantom.coverage = clamp(
+            phantom.coverage + (phantom.vanishes ? -dt / self.VANISHING : dt / 2.5),
+            0,
+            1
+        )
+        self.walk(phantom, dt)
+        if phantom.coverage > 0 or not phantom.vanishes { return }
+        if phantom.lastTrace {
+            self.brokenOffTracks = { scene: Game.scene, x: phantom.lastTrace[0], z: phantom.lastTrace[1] }
+        }
+        self.lasts = null
+    },
+    /// An ordinary figure in ordinary fog, only dark and more and more transparent.
+    function paint() {
+        if not self.lasts { return }
+        let { person, coverage } = self.lasts
+        let light = Graphics.surroundings.fogTint.map((component) => component * 0.35)
+        Graphics.phantom(coverage * coverage * (3 - 2 * coverage), () => person.draw(light, ZERO3))
+    },
+}
+Object.assign(THOUGHTS, Texts.visions.thoughts.whenScared)
+THOUGHTS.brokenOffTracks = Texts.visions.thoughts.brokenOffTracks
+// Visions now does the same, and at every kind of fear.
+Darkness.imagination = () => {}
+wrap story(dt) {
+    next(dt)
+    Visions.step(dt)
+    if dt and not Game.paused {
+        ShadowsInDark.step(dt)
+        WalkerInBlizzard.step(dt)
+    }
+    if Director.phase == "spokoj" and dt and not Game.lock and not Game.paused and not Game.menu {
+        Director.phaseTime += dt * (Visions.frequencyFactor(Visions.fearLevel or 0) - 1)
+    }
+}
+wrap Director.weight() {
+    return next() * Visions.frequencyFactor(Visions.fearLevel or 0)
+}
+wrap Breath.changePicture(cam, surroundings) {
+    next(cam, surroundings)
+    Visions.image(surroundings)
+}
+// Each person gets their own anchor point for the duration of drawing.
+wrap Person.prototype.draw(..args) {
+    Visions.armatureAnchor(self)
+    next(..args)
+    Visions.armatureAnchor(null)
+}
+// Window panes don't move with the walls, so for that time they disappear.
+wrap Weather.glazing.paint(scene) {
+    if not Visions.on { next(scene) }
+}
+afterLoad(() => {
+    wrap toMenu(..args) {
+        Object.assign(Visions, {
+            waveStrength: 0,
+            waveEndsIn: 0,
+            nextRollIn: 6,
+            whisperSeries: null,
+            room: null,
+            offset: [0, 0, 0],
+            fearLevel: 0,
+        })
+        ShadowsInDark.lasts = (ShadowsInDark.comeback = (ShadowsInDark.lastPlace = null))
+        ShadowsInDark.untilNext = 25
+        WalkerInBlizzard.lasts = (WalkerInBlizzard.brokenOffTracks = null)
+        WalkerInBlizzard.untilNext = 14
+        ShadowsInDark.sinceLast = 20
+        return next(..args)
+    }
+})

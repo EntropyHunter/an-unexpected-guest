@@ -1,0 +1,253 @@
+// Doctors: the second thing Tomek is afraid of. Grandpa went to the clinic healthy and came back ill; in that
+// order he remembered it. He is afraid of the place, not the person: the clinic from afar, the waiting room, most of all the door of the
+// surgery, and at school the dentist's chair. The fear goes from 0 to 1 and passes after a talk with the doctor
+// (State.flags.clinicStage >= 3): the smell remains.
+const Doctors = {
+    fright: 0,
+    /// How much slower the legs go (0–0.45).
+    resistance: 0,
+    /// How many seconds Tomek has been in this scene.
+    sinceEntry: 0,
+    previousScene: null,
+    /// Whether Tomek has already talked with the doctor and is less afraid.
+    isUsedToIt: () => (State.flags.clinicStage | 0) >= 3,
+    /// What scares in this scene: background – fear in the whole place, places – points [x, z, radius, strength].
+    function whatScaresHere(scene) {
+        let fraction = self.isUsedToIt() ? 0.3 : 1
+        if scene.id == "clinic" {
+            return {
+                background: 0.34 * fraction,
+                places: [[7, 1.55, 4.2, 0.42 * fraction], [8.75, 2.1, 2.2, 0.3 * fraction]],
+            }
+        }
+        if scene.id == "yard" {
+            return { background: 0, places: Clinic.openToday() ? [[-96, 0.6, 13, 0.46 * fraction]] : [] }
+        }
+        if scene.id == "school" { return { background: 0, places: [[10.5, -2.5, 4.4, 0.55]] } }
+        return null
+    },
+    /// Every frame: fear grows near what scares, and the legs go slower when Tomek walks straight towards it.
+    function step(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        if not dt or not scene or Game.menu or Game.paused { return }
+        if self.previousScene != scene {
+            let whereCameFrom = self.previousScene
+            self.previousScene = scene
+            self.resistance = 0
+            self.sinceEntry = 0
+            self.afterEntering(scene, whereCameFrom)
+        }
+        let haunts = self.whatScaresHere(scene)
+        let targetFear = 0
+        let opposite = 0
+        if haunts {
+            targetFear = haunts.background
+            for [x, z, range, strength] in haunts.places {
+                let howFar = distance(player.x - x, player.z - z)
+                let proximity = clamp(1 - howFar / range, 0, 1)
+                let howVisible = Math.max(angleTo(x, z) < 0.9 ? 1 : 0.6, howFar < 1.5 ? 1 : 0)
+                targetFear += strength * proximity * howVisible
+                if proximity > 0.05 and howFar > 0.7 and (Game.speedX or Game.speedZ) {
+                    let speed = distance(Game.speedX, Game.speedZ) or 1
+                    opposite = Math.max(
+                        opposite,
+                        (((x - player.x) * Game.speedX + (z - player.z) * Game.speedZ) / howFar / speed) *
+                            Math.sqrt(proximity) *
+                            strength
+                    )
+                }
+            }
+        }
+        self.fright += clamp(clamp(targetFear, 0, 1) - self.fright, -dt * 0.22, dt * 0.3)
+        self.resistance +=
+            (clamp(opposite * 1.5, 0, 0.45) * (self.fright > 0.2 ? 1 : 0) - self.resistance) *
+            Math.min(1, dt * 3)
+        if self.fright > 0.3 { Breath.fear = Math.max(Breath.fear, (self.fright - 0.16) * 0.9) }
+        if not haunts or Game.lock or Game.camera { return }
+        self.sinceEntry += dt
+        self.thinkAboutSight(scene, player)
+    },
+    /// Thoughts about doctors don't come one after another either.
+    mayThink: () => not Thoughts.pending and Thoughts.isItTime(25),
+    /// A thought that comes only once in the whole game; returns 1 when it succeeded.
+    function thinkOnce(whichThought, content, lag = 0.3) {
+        let beenThere = State.flags.doctorFears or (State.flags.doctorFears = {})
+        if beenThere[whichThought] or not self.mayThink() { return 0 }
+        beenThere[whichThought] = 1
+        Thoughts.schedule("", lag, null, {
+            content,
+            importance: 3,
+            intermission: 0,
+            time: 7,
+        })
+        return 1
+    },
+    /// The thought is always about what Tomek is just looking at or has just heard.
+    function thinkAboutSight(scene, player) {
+        let flags = State.flags
+        let isUsedToIt = self.isUsedToIt()
+        if scene.id == "yard" {
+            if not isUsedToIt and Clinic.openToday() and seesPoint(-94.8, 2.7, 0.3, 13, 0.5) {
+                self.thinkOnce("signboard", Texts.fearOfDoctor.doctorThoughts.signboard)
+            }
+            return
+        }
+        if scene.id == "school" {
+            if seesPoint(10.5, 1.1, -2.5, 4.4, 0.5) {
+                self.thinkOnce("dent", Texts.fearOfDoctor.doctorThoughts.dentistChair)
+            }
+            return
+        }
+        if scene.id != "clinic" { return }
+        if isUsedToIt {
+            if self.sinceEntry >
+                1.5 { self.thinkOnce("po", Texts.fearOfDoctor.doctorThoughts.smellAfterVisit) }
+            return
+        }
+        if self.sinceEntry > 1.6 and
+            self.thinkOnce("smell", Texts.fearOfDoctor.doctorThoughts.smell) { return }
+        if ((flags.clinicStage | 0) < 2 and
+            self.sinceEntry > 9 and
+            distance(player.x - 6.9, player.z - 1.55) < 3.6 and
+            not (flags.doctorFears or {}).clink and
+            self.mayThink()) {
+            Incidents.dz(
+                8.6,
+                1,
+                1.2,
+                (t, exit, soundPlayer) => {
+                    soundPlayer.playBack("stuk_metal", t, exit, 0.5, { tempo: 1.7 })
+                    soundPlayer.playBack("brzek_szklo", t + 0.35, exit, 0.35, { tempo: 1.3 })
+                },
+                9
+            )
+            Breath.fear = 0.9
+            self.fright = Math.min(1, self.fright + 0.2)
+            self.thinkOnce("clink", Texts.fearOfDoctor.doctorThoughts.clinkBehindDoor, 0.9)
+            return
+        }
+        if player.x < 7 {
+            if self.sinceEntry > 14 and seesPoint(6.9, 1.4, 1.55, 5, 0.35) {
+                self.thinkOnce("door", Texts.fearOfDoctor.doctorThoughts.officeDoor)
+            }
+            return
+        }
+        if seesPoint(10.7, 1.2, 0.3, 3, 0.4) and
+            self.thinkOnce("cupboard", Texts.fearOfDoctor.doctorThoughts.medicineCabinet) {
+            return
+        }
+        if seesPoint(
+            10.3,
+            0.6,
+            3.4,
+            3,
+            0.4
+        ) { self.thinkOnce("koz", Texts.fearOfDoctor.doctorThoughts.examCouch) }
+    },
+    /// After leaving the clinic before the talk with the doctor it counts the escapes.
+    function afterEntering(scene, whereCameFrom) {
+        let stage = State.flags.clinicStage | 0
+        if whereCameFrom and whereCameFrom.id == "clinic" and scene.id == "yard" and stage < 3 {
+            State.flags.clinicEscapes = (State.flags.clinicEscapes or 0) + 1
+            if stage {
+                Thoughts.schedule("", 1.2, null, {
+                    content: Texts.fearOfDoctor.afterExit.leftQuickly[Math.min(
+                        1,
+                        State.flags.clinicEscapes - 1
+                    )],
+                    importance: 2,
+                    intermission: 0,
+                })
+            }
+        }
+    },
+    /// At the examination: Tomek asks about an injection or hides his hands.
+    task examination() {
+        if State.flags.fearDuringExam { return }
+        State.flags.fearDuringExam = 1
+        self.fright = Math.max(self.fright, 0.8)
+        Breath.fear = 1
+        let reply = wait for ask(Talks.fearOfDoctor.doctorExam.question)
+        if reply == 0 {
+            wait for actOut(Talks.fearOfDoctor.doctorExam.asksAboutInjection)
+        } else {
+            let doctor = Game.scene.characters.find((person) => person.id == "pr_doc")
+            if doctor {
+                doctor.tiltIt = 0.2
+                doctor.armPair = [[-0.7, -0.3], [-0.7, -0.3]]
+            }
+            wait for actOut(Talks.fearOfDoctor.doctorExam.hidesHands)
+            if doctor { doctor.tiltIt = (doctor.armPair = none) }
+        }
+        self.fright = 0.45
+        State.flags.calmedAtDoctor = 1
+    },
+    /// A sentence about doctors for the summary at the end of the game.
+    function tally() {
+        let stage = State.flags.clinicStage | 0
+        return (
+            stage >= 3
+                ? Texts.fearOfDoctor.tally.wasHereBefore
+                : State.flags.clinicEscapes
+                    ? Texts.fearOfDoctor.tally.ranAway
+                    : (State.flags.doctorFears or {}).signboard
+                        ? Texts.fearOfDoctor.tally.avoided
+                        : Texts.fearOfDoctor.tally.wasNotThere
+        )
+    },
+}
+wrap story(dt) {
+    next(dt)
+    Doctors.step(dt)
+}
+// In front of the surgery one walks slower.
+wrap Breath.stepMultiplier() {
+    return next() * (1 - Doctors.resistance)
+}
+// Before the doctor says anything: the examination and the fear of an injection.
+wrap task Clinic.talkWithDoctor(scene) {
+    if (State.flags.clinicStage | 0) < 3 and
+        not State.flags.doctorChecksEyes { wait for Doctors.examination() }
+    return next(scene)
+}
+// After the talk about March the fear passes.
+wrap task Clinic.talkAboutMarch(..args) {
+    wait for next(..args)
+    Doctors.fright = 0.1
+    Thoughts.schedule("", 6, null, {
+        content: Texts.fearOfDoctor.afterTalk.nothingHurt,
+        importance: 3,
+        intermission: 0,
+        time: 20,
+    })
+}
+afterLoad(() => {
+    wrap toMenu(..args) {
+        Doctors.fright = (Doctors.resistance = 0)
+        Doctors.previousScene = null
+        return next(..args)
+    }
+    wrap endCredits() {
+        next()
+        if Morning.collects { return }
+        let addToCheckup = (title, content) => {
+            let row = document.createElement("div")
+            let headline = document.createElement("dt")
+            let description = document.createElement("dd")
+            headline.textContent = title
+            description.textContent = content
+            row.append(headline, description)
+            element("tally").append(row)
+        }
+        let TEXTS = Texts.fearOfDoctor.endCredits
+        addToCheckup(TEXTS.doctors, Doctors.tally())
+        let count = State.flags.tumbleCount
+        if count {
+            addToCheckup(
+                TEXTS.falls,
+                count == 1 ? TEXTS.oneTumble : insert(TEXTS.manyTumbles, { wyw: count })
+            )
+        }
+    }
+})

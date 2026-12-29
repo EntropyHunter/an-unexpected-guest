@@ -1,0 +1,112 @@
+// A music box on a carton in Dorotka's new room (scene „przeprowadzka”, after supper). Tomek can wind it up: it then plays
+// a recording, quieter across the whole flat, and the ballerina turns. When the spring gives out, she always stops facing the door.
+const DorotkaMusicBox = {
+    SPOT: { x: 3.2, y: 0.4, z: -4.8 },
+    /// The ballerina's turn at which she looks at the room door.
+    TO_DOOR: Math.atan2(2.55 - 3.2, -1.6 + 4.8),
+    playthroughNo: -1,
+    windCount: 0,
+    /// Wound, but the first note isn't heard yet (the recording is being decoded).
+    wound: false,
+    playsUntil: 0,
+    function isPlaying() {
+        return self.wound or Game.time < self.playsUntil
+    },
+    task windUp() {
+        let isPlaying = self.isPlaying()
+        if not isPlaying { SoundPlayer.wants("m_musicBox", 0) }
+        wait for actOut(Talks.wardrobeOnLanding.dorotkaMusicBox, {
+            isPlaying,
+            isFirstTime: not self.windCount,
+            winds: () => {
+                Arms.gesture("reachFor", 0.5, { x: 0.05, y: -0.1, z: -0.46 })
+                for i in 0..3 { play("key", 0.16, { moment: Sound.timeNow + i * 0.4, tempo: 1.5 }) }
+                self.windCount += 1
+                // it turns without sound too
+                if Sound.on {
+                    self.wound = true
+                } else {
+                    self.playsUntil = Game.time + 60
+                }
+            },
+        })
+    },
+    /// Starts playing and hushes the game music for that time. Returns after how many seconds to ask again.
+    function startPlaying(moment, source) {
+        if not self.wound { return 0.3 }
+        if Recordings.doesHave("m_musicBox", 0) and not SoundPlayer.use("m_pozytywka#0") {
+            SoundPlayer.wants("m_musicBox", 0)
+            return 0.3
+        }
+        self.wound = false
+        let afterWinding = moment + 1.6
+        let length =
+            Recordings.doesHave("m_musicBox", 0)
+                ? SoundPlayer.playSound("m_musicBox", {
+                    moment: afterWinding,
+                    exit: source.exit,
+                    variant: 0,
+                    volume: 0.8,
+                })
+                : self.playWaltz(afterWinding)
+        self.playsUntil = Game.time + 1.6 + length
+        Sound.silenceMusic(length)
+        return length + 2
+    },
+    /// Without a recording: the start of Mrs Halinka's waltz, computed on the spot.
+    function playWaltz(moment) {
+        let spot = 0
+        for [note, length] in SoundSources.WALTZ.slice(0, 14) {
+            Sound.musicBox(moment + spot, 72 + note, length * 0.34, 0.07)
+            spot += length * 0.34
+        }
+        return spot
+    },
+    /// Spins the ballerina, and when nothing plays, brings her round to the door.
+    function spinBallerina(ballerina) {
+        if self.playthroughNo != Game.playthroughNo {
+            Object.assign(self, {
+                playthroughNo: Game.playthroughNo,
+                windCount: 0,
+                wound: false,
+                playsUntil: 0,
+            })
+        }
+        let dt = Game.paused ? 0 : Game.dt or 0
+        if Game.time < self.playsUntil {
+            ballerina.ry += dt * 1.1 * clamp((self.playsUntil - Game.time) / 12, 0.25, 1)
+        } else {
+            let toDoor = Math.atan2(
+                Math.sin(self.TO_DOOR - ballerina.ry),
+                Math.cos(self.TO_DOOR - ballerina.ry)
+            )
+            ballerina.ry += toDoor * Math.min(1, dt * 1.5)
+        }
+    },
+}
+
+appendToScene("houseMove", (scene) => {
+    let { x, y, z } = DorotkaMusicBox.SPOT
+    let condition = () => Cabinet.stage() > 1
+    scene.propItem(model("buildMusicBox"), { x, y, z, ry: DorotkaMusicBox.TO_DOOR, condition })
+    scene.propItem(model("buildBallerina"), {
+        x,
+        y: y + 0.058,
+        z,
+        ry: DorotkaMusicBox.TO_DOOR,
+        condition,
+        refresh: (ballerina) => DorotkaMusicBox.spinBallerina(ballerina),
+    })
+    scene.spot("musicBox", () => DorotkaMusicBox.windUp(), { condition, priority: 1 })
+})
+SOURCES.houseMove.push({
+    position: [3.2, 0.5, -4.8],
+    range: 11,
+    volume: 0.5,
+    freshScale: 1,
+    reverbStrength: 0.5,
+    masonry: 2200,
+    constant: 1,
+    condition: () => DorotkaMusicBox.isPlaying(),
+    what: (moment, source) => DorotkaMusicBox.startPlaying(moment, source),
+})

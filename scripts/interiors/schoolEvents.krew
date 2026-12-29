@@ -1,0 +1,895 @@
+// School: what Tomek can do here and what comes of it. The slipper bag, the rope, the attendance roll, the slipper across the floor,
+// the writing on the panes and the last bell. The quest stages are described by School.stage in interiors/school.krew.
+
+// =================== ODDS AND ENDS ===================
+
+/// The janitor's brass bell: handle on top, a ribbon from the end of the school year.
+School.handBell = (geometry) => {
+    geometry.lathe(
+        [
+            { y: 0, radius: 0.062 },
+            { y: 0.012, radius: 0.056 },
+            { y: 0.05, radius: 0.04 },
+            { y: 0.08, radius: 0.03 },
+            { y: 0.092, radius: 0.01 }
+        ],
+        10,
+        "metal",
+        { color: [1.35, 1.02, 0.45] }
+    )
+    geometry.lathe(
+        [
+            { y: 0.088, radius: 0.012 },
+            { y: 0.12, radius: 0.016 },
+            { y: 0.17, radius: 0.012 },
+            { y: 0.185, radius: 0.02 },
+            { y: 0.2, radius: 0.008 }
+        ],
+        7,
+        "wood",
+        { color: [1, 0.7, 0.5] }
+    )
+    geometry.tube([0, 0.05, 0], [0, -0.005, 0], 0.008, "metal", { sides: 5 })
+    geometry.box(0.012, 0.06, -0.01, 0.018, 0.16, 0.012, "wool", { color: [0.8, 0.2, 0.2], pieceSide: 9 })
+}
+/// The writing JE ST EM on three windows. Writing style 1: readable from the classroom, 2: mirrored, readable from outside;
+/// isFromInside: we are looking from the classroom.
+School.lettersOnPanes = (geometry, writingStyle, isFromInside) => [10.5, 13.5, 16.5].forEach((x, i) => {
+    let pieceNumber = writingStyle == 1 ? i : 2 - i
+    let [uLeft, vTop, uRight, vBottom] = front2(pieceNumber).uv
+    let isFlipped = (writingStyle == 2) != (not not isFromInside)
+    let cutout = isFlipped ? [uRight, vTop, uLeft, vBottom] : [uLeft, vTop, uRight, vBottom]
+    let halfWidth = 0.95
+    if isFromInside {
+        geometry.quad(
+            [x + halfWidth, 0, 0],
+            [x - halfWidth, 0, 0],
+            [x - halfWidth, halfWidth * 1.7, 0],
+            [x + halfWidth, halfWidth * 1.7, 0],
+            "sz_exists",
+            {
+                uv: cutout,
+                pieceSide: 9,
+                glowing: 1,
+                color: [0.62, 0.64, 0.7],
+            }
+        )
+    } else {
+        geometry.quad(
+            [x - halfWidth, 0, 0],
+            [x + halfWidth, 0, 0],
+            [x + halfWidth, halfWidth * 1.7, 0],
+            [x - halfWidth, halfWidth * 1.7, 0],
+            "sz_exists",
+            {
+                uv: cutout,
+                pieceSide: 9,
+                glowing: 1,
+                color: [1.3, 1.3, 1.2],
+            }
+        )
+    }
+})
+
+/// The hall, the porter's desk and the dentist's office.
+function spotsInHallAndDentist(scene) {
+    scene.spot("gazetkaScienna", null)
+    scene.spot("godlo", null)
+    scene.spot("jasniejszyProstokat", null)
+    scene.spot("zegarSzkolny", null)
+    scene.spot("pastaDoPodlogi", null)
+    scene.spot("kartkaOdWoznego", null)
+    scene.spot("keyRing", null)
+    scene.spot("dwieHerbaty", null)
+    scene.addInteraction(
+        14.72,
+        1.12,
+        -2.2,
+        Texts.school.stuff.bellOnRibbon,
+        () => School.takeBell(),
+        {
+            range: 1.9,
+            condition: () => not School.carriesBell,
+        }
+    )
+    scene.spot("lezanka", null, { condition: () => School.stage() < 7 })
+    scene.spot("drawing", null, { condition: () => School.stage() == 7 })
+    scene.spot("dzwonekElektryczny", null)
+    // the dentist
+    scene.spot("armchair", null)
+    scene.spot("wiertarkaNaLinke", null)
+    scene.spot("szklankiZFluorem", null)
+}
+
+/// The cloakroom, the biology lab and the gym.
+function spotsInCloakroomAndGym(scene) {
+    scene.addInteraction(
+        26.7,
+        1.1,
+        -2.25,
+        Texts.school.stuff.mySlipperBag,
+        () => School.lookIntoBag(),
+        {
+            range: 1.8,
+            priority: 1,
+            condition: () => School.stage() != 7,
+        }
+    )
+    scene.addInteraction(
+        26.7,
+        1.1,
+        -2.25,
+        Texts.school.stuff.noteOnMyHook,
+        () => School.playOutScene(task () => {
+            wait for actOut(Talks.school.noteOnHook)
+        }),
+        { range: 1.8, condition: () => School.stage() == 7 }
+    )
+    scene.spot("workiNaszejKlasy", null, { condition: () => School.stage() < 7 })
+    scene.spot("workiNaszejKlasy2", null, { condition: () => School.stage() == 7 })
+    scene.spot("obceWorki", null)
+    scene.spot("zguba", null)
+    // biology
+    scene.spot("skeleton", null, {
+        values: () => ({
+            isToSt5: School.stage() >= 5,
+            isSt3Dread: not not (School.stage() >= 3 and School.dreadLevel()),
+        }),
+    })
+    scene.spot("sloje", null)
+    scene.spot("mushrooms", null)
+    // gym
+    scene.spot("sawhorse", null)
+    scene.spot("drabinki", null)
+    scene.addInteraction(
+        7.6,
+        0.75,
+        -5.2,
+        Texts.school.stuff.sandBin,
+        () => School.lookIntoChest(),
+        {
+            range: 1.7,
+        }
+    )
+    scene.ropeSpot = scene.addInteraction(
+        3.4,
+        1.1,
+        -4,
+        Texts.school.stuff.catchRopePrompt,
+        () => School.grabRope(),
+        {
+            range: 1.35,
+            priority: 1,
+            condition: () => School.stage() == 2,
+        }
+    )
+    scene.spot("rope", null)
+}
+
+/// Places where Tomek can do or look at something.
+School.placeInteractions = (scene) => {
+    let floorLevel = School.floorLevel
+    spotsInHallAndDentist(scene)
+    spotsInCloakroomAndGym(scene)
+    // stairs and upper floor
+    scene.spot("fern", null)
+    scene.spot("cache", null)
+    scene.spot("okienkoNaSale", null, {
+        y: floorLevel + 1.5,
+        values: () => ({ isToSt3: School.stage() >= 3 }),
+    })
+    scene.spot("gabinet", null, { y: floorLevel + 1.3 })
+    scene.spot("gazetkaKlasMlodszych", null, { y: floorLevel + 1.6 })
+    scene.spot("krzeslaNaLawkach", null, {
+        y: floorLevel + 1.1,
+        values: () => ({ isToSt3: School.stage() >= 3 }),
+    })
+    scene.spot("wzmacniacz", null, { y: floorLevel + 1 })
+    scene.spot("microphone", null, { y: floorLevel + 1 })
+    scene.addInteraction(
+        20.9,
+        floorLevel + 1.35,
+        -2.8,
+        Texts.school.stuff.redButton,
+        () => School.pushButton(),
+        { range: 1.7 }
+    )
+    // classroom
+    scene.addInteraction(
+        16.6,
+        floorLevel + 1.1,
+        -6.3,
+        () => School.stage() < 3 ? Texts.school.stuff.class1A : Texts.school.stuff.door,
+        () => School.pressHandle(),
+        { range: 1.6, condition: () => School.stage() < 3 }
+    )
+    scene.spot("board", null, {
+        y: floorLevel + 1.6,
+        values: () => ({ isToSt5: School.stage() >= 5 }),
+        condition: () => School.stage() >= 4,
+    })
+    scene.addInteraction(
+        10.35,
+        floorLevel + 0.85,
+        -5.0,
+        Texts.school.stuff.logbook,
+        () => School.readRoll(),
+        {
+            range: 1.7,
+            priority: 1,
+            condition: () => School.stage() >= 4 and School.stage() != 5,
+        }
+    )
+    scene.spot("liczydlo", null, { y: floorLevel + 1 })
+    scene.spot("kapciePodLawkami", null, {
+        y: floorLevel + 0.4,
+        values: () => ({ isToSt5: School.stage() >= 5 }),
+        condition: () => School.stage() < 7,
+    })
+    scene.spot("mokreButy", null, {
+        y: floorLevel + 0.4,
+        condition: () => School.stage() >= 4 and School.stage() < 7,
+    })
+    scene.spot("lessonPlan", null, { y: floorLevel + 1.6 })
+    // the slipper in hand and the bell in hand move together with me
+    scene.toss = scene.addInteraction(
+        0,
+        0,
+        0,
+        () => (
+            School.throwStrength() < 0.3
+                ? Texts.school.stuff.releaseSlipperSoftly
+                : School.throwStrength() < 0.62
+                    ? Texts.school.stuff.releaseSlipperMedium
+                    : Texts.school.stuff.releaseSlipperHard
+        ),
+        () => School.throwSlipper(),
+        {
+            range: 3,
+            priority: 1,
+            condition: () => (
+                School.stage() == 5 and
+                School.slipperInPlay and
+                School.slipperInPlay.phase == "arm" and
+                School.isAtBoard()
+            ),
+        }
+    )
+    scene.ringingSpot = scene.addInteraction(
+        0,
+        0,
+        0,
+        Texts.school.stuff.ringPrompt,
+        () => School.ringBell(),
+        {
+            range: 3,
+            condition: () => not not School.carriesBell,
+        }
+    )
+}
+
+// =================== TALKS AND EVENTS ===================
+/// Plays one little scene at a time and holds the player for that time; the lock is restored also after an error.
+School.playOutScene = task (course) => {
+    if School.isSceneRunning { return }
+    let episode = Game.playthroughNo
+    School.isSceneRunning = 1
+    Game.lock += 1
+    try {
+        wait for course()
+    } catch failure {
+        console.warn("school", failure)
+    } finally {
+        School.isSceneRunning = 0
+        if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+    }
+}
+/// Going out to the yard; Bartek, if he stayed in the classroom, will say one more thing for the road.
+School.goOutside = task () => {
+    let stage = School.stage()
+    if School.isSceneRunning { return }
+    if stage >= 5 and stage < 7 and School.isBartekVisible {
+        School.isSceneRunning = 1
+        let episode = Game.playthroughNo
+        try {
+            wait for actOut(Talks.school.goOutside.bartekStays, { bartekSitsUnderDesk: stage == 5 })
+        } finally {
+            School.isSceneRunning = 0
+        }
+        if episode != Game.playthroughNo { return }
+    }
+    School.carriesBell = 0
+    return goToScene("yard", "school", "door")
+}
+/// My bag in the cloakroom: the left slipper is in it, and right after that the lesson bell rings.
+School.lookIntoBag = () => School.playOutScene(task () => {
+    let stage = School.stage()
+    wait for actOut(Talks.school.lookIntoBag, {
+        bagAlreadyChecked: () => stage > 1,
+        seeksSecondSlipper: () => stage == 2,
+        recordFoundSlipper: () => {
+            School.goToStage(2)
+        },
+        ringsForLessons: () => {
+            School.lessonBell()
+        },
+        isScary: () => School.dreadLevel(),
+        hopsOnOneLeg: () => {
+            School.scheduleJumps(
+                [
+                    [25, -6, 3.2],
+                    [23.8, -6.6, 3.2],
+                    [22.6, -7, 3.2],
+                    [21.4, -7, 3.2],
+                    [20.2, -7, 3.2],
+                    [19, -7, 3.2],
+                    [17.8, -7, 3.2]
+                ],
+                0.36
+            )
+        },
+    })
+})
+/// The electric bell sounds on both floors.
+School.lessonBell = () => {
+    for [x, y] in [[16.1, 2.7], [22, 5.6]] {
+        Incidents.dz(
+            x,
+            y,
+            -6,
+            (when, exit, soundPlayer) => soundPlayer.playBack("sz_doorbell", when, exit, 0.9),
+            34
+        )
+    }
+}
+/// The red button in the radio room: it rings through the whole school, but not as the last bell.
+School.pushButton = () => School.playOutScene(task () => {
+    let stage = School.stage()
+    wait for actOut(Talks.school.pushButton, {
+        bartekNoLongerSits: () => stage > 5,
+        carriesBell: () => School.carriesBell,
+        seeksLastBell: () => stage == 6,
+        ringsForLessons: () => {
+            School.lessonBell()
+        },
+    })
+})
+/// The door of class I a, before it opens: the handle presses back up.
+School.pressHandle = () => School.playOutScene(task () => {
+    wait for actOut(Talks.school.pressHandle, {
+        isScary: () => School.dreadLevel(),
+        alreadyPressedHandle: () => School.shownCaptions.doorHandle,
+        rememberHandle: () => {
+            School.shownCaptions.doorHandle = 1
+        },
+    })
+})
+/// The box in the gym: Bartek sits in it before he moves to the classroom.
+School.lookIntoChest = () => School.playOutScene(task () => {
+    let stage = School.stage()
+    let lookNumber = (School.shownCaptions.sandBin = (School.shownCaptions.sandBin or 0) + 1)
+    wait for actOut(Talks.school.lookIntoChest, {
+        notSeekingSlipper: () => stage != 2,
+        chestAlreadyEmpty: () => stage > 2,
+        isScary: () => School.dreadLevel(),
+        looksFirstTime: () => lookNumber == 1,
+    })
+})
+/// Where the lower end of the rope is now [x, y]; one has to wait until it comes by itself.
+School.ropeEnd = () => {
+    let angle = School.ropeAngle or 0
+    return [3.4 + Math.sin(angle) * 5.2, 5.95 - Math.cos(angle) * 5.2]
+}
+/// Catching the swinging rope; it works only when its end is close to Tomek.
+School.grabRope = () => {
+    if School.isSceneRunning or School.stage() != 2 { return }
+    let [x] = School.ropeEnd()
+    let distanceToTomek = distance(x - Game.player.x, -4 - Game.player.z)
+    if distanceToTomek > 1.05 {
+        School.ropeMisses = (School.ropeMisses or 0) + 1
+        play("ubranie", 0.3)
+        subtitle(Texts.school.grabRope.ropeGotAway[School.ropeMisses % 3], 2.6)
+        return
+    }
+    return School.playOutScene(task () => {
+        School.ropeCaught = 1
+        wait for actOut(Talks.school.grabRope.ropeCaught)
+        if School.dreadLevel() {
+            School.fading = Game.time
+            play("stair_switch", 0.5)
+            wait 1.1
+            Breath.fear = 0.85
+            Incidents.dz(
+                7.7,
+                0.8,
+                -5.2,
+                (when, exit, soundPlayer) => soundPlayer.playBack("skrzyp_drewno", when, exit, 0.8),
+                14
+            )
+            wait 0.9
+            School.scheduleJumps(
+                [
+                    [7.6, -5.8],
+                    [8, -6.6],
+                    [8.6, -7.3],
+                    [9.6, -7.5],
+                    [10.8, -7.5],
+                    [12, -7.5],
+                    [13.4, -7.5],
+                    [14.8, -7.5],
+                    [16.2, -7.5]
+                ],
+                0.3
+            )
+            wait for actOut(Talks.school.grabRope.someonePassesInDark)
+            wait 1.2
+            School.fading = 0
+            play("stair_switch", 0.4)
+        }
+        School.goToStage(3)
+        wait 0.6
+        for i in 0..3 {
+            Incidents.dz(
+                14,
+                3.4,
+                -3,
+                (when, exit, soundPlayer) => {
+                    soundPlayer.playBack("mebel_gora", when + i * 0.7, exit, 0.6, { tempo: 1.2 + i * 0.06 })
+                },
+                22
+            )
+        }
+        wait for actOut(Talks.school.grabRope.chairsUp)
+        if typeof(Director) != "undefined" { Director.changePhase("breath", 25) }
+    })
+}
+/// The first entry into class I a: a shot of the desks and the board.
+School.enterClassroom = () => School.playOutScene(task () => {
+    let floorLevel = School.floorLevel
+    wait for actOut(Talks.school.enterClassroom, {
+        recordClassroomEntry: () => {
+            School.goToStage(4)
+        },
+        hasShots: () => typeof(Shots) != "undefined",
+        showClassroom: task () => Sequences.shot("schoolEvents-showClassroom", {
+            points: {
+                floorLevel: () => [0, floorLevel, 0],
+            },
+            calls: {
+                step1: () => {
+                    if School.dreadLevel() { play("sub", 0.25) }
+                },
+            },
+        }),
+    })
+})
+/// The attendance roll read aloud. Bartek answers for the first three from under the desks, and then the slipper game
+/// begins.
+School.readRoll = () => School.playOutScene(task () => {
+    let stage = School.stage()
+    let floorLevel = School.floorLevel
+    let dreadOn = School.dreadLevel()
+    if stage > 5 {
+        wait for actOut(Talks.school.readRoll.allPresent)
+        return
+    }
+    if stage == 5 {
+        wait for actOut(Talks.school.readRoll.rollAlreadyRead)
+        return
+    }
+    play("paper", 0.4)
+    if wait for ask(Talks.school.readRoll.askWhetherToRead) { return }
+    let answersFromDesk = task (x, z, voicePitch = 1) => {
+        wait for actOut(Talks.school.readRoll.answerFromDesk, {
+            answersUnderDesk: task () => {
+                wait dreadOn ? 0.9 : 0.5
+                Incidents.dz(
+                    x,
+                    floorLevel + 0.4,
+                    z,
+                    (when, exit, person) => person.isChattering(when, exit, 352 * voicePitch, 2, 0.9),
+                    12
+                )
+            },
+        })
+    }
+    wait for actOut(Talks.school.readRoll.numberOne)
+    wait for answersFromDesk(16.6, -5)
+    wait for actOut(Talks.school.readRoll.numberTwo)
+    wait for answersFromDesk(15, -1.3, 0.9)
+    wait for actOut(Talks.school.readRoll.numberThree)
+    wait for answersFromDesk(13.6, -3.2, 1.08)
+    wait for actOut(Talks.school.readRoll.numberFourteen)
+    wait dreadOn ? 1.6 : 0.6
+    if Sound.on { play("syl_d", 0.35, { tempo: 0.8 }) }
+    wait for actOut(Talks.school.readRoll.fourteenAnswers)
+    if dreadOn {
+        Breath.fear = 0.8
+        wait 1.1
+    }
+    Incidents.dz(
+        15.6,
+        floorLevel + 0.3,
+        -3.6,
+        (when, exit, person) => {
+            person.playBack("inhalation", when, exit, 0.5, { tempo: 1.5 })
+            person.isChattering(when + 0.3, exit, 380, 3, 0.7)
+        },
+        12
+    )
+    wait for actOut(Talks.school.readRoll.someoneSnorts)
+    School.goToStage(5)
+    School.setThrow(0)
+    School.isBartekVisible = 1
+    School.slipperInPlay.phase = "not"
+    if typeof(Shots) != "undefined" {
+        wait for Sequences.shot("schoolEvents-answersUnderDesk", {
+            points: {
+                floorLevel: () => [0, floorLevel, 0],
+            },
+        })
+    }
+    wait for actOut(Talks.school.readRoll.slipperDeal)
+    School.slipperInPlay.phase = "arm"
+    wait for actOut(Talks.school.readRoll.howThrowing)
+})
+
+// ---------- slipper across the floor ----------
+/// Sets up the next throw: Bartek sits behind the desk with the given number, and the slipper returns to Tomek's hand.
+School.setThrow = (number) => {
+    let goal = School.SLIPPER_TARGETS[number]
+    let bartek = Game.scene.bartek
+    School.slipperInPlay = {
+        number,
+        phase: "arm",
+        misses: 0,
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 0,
+        ry: 0,
+        moment: Game.time,
+    }
+    Object.assign(bartek, {
+        x: goal.x + 0.35,
+        z: goal.z + (number == 1 ? -0.62 : 0.62),
+        y: School.floorLevel,
+        pose: "crouches",
+        yaw: -PI / 2 + (number == 1 ? -0.3 : 0.3),
+    })
+    bartek.home = bartek.yaw
+}
+/// The strength rises and falls by itself; what counts is the moment of release.
+School.throwStrength = () => (
+    0.5 - 0.5 * Math.cos((Game.time - (School.slipperInPlay ? School.slipperInPlay.moment : 0)) * 1.9)
+)
+School.isAtBoard = () => (
+    Game.player.y > 3 and Game.player.x < 11.75 and Game.player.z > -6 and Game.player.x > 9
+)
+/// Releases the slipper across the floor where Tomek is looking.
+School.throwSlipper = () => {
+    let slipper = School.slipperInPlay
+    let player = Game.player
+    if not slipper or slipper.phase != "arm" or School.isSceneRunning { return }
+    let speed = 1.9 + School.throwStrength() * 4.3
+    Object.assign(slipper, {
+        phase: "isFlying",
+        x: player.x + Math.sin(player.yaw) * 0.35,
+        z: player.z - Math.cos(player.yaw) * 0.35,
+        vx: Math.sin(player.yaw) * speed,
+        vz: -Math.cos(player.yaw) * speed,
+        ry: PI - player.yaw,
+        reboundCount: 0,
+    })
+    play("skrobanie", 0.4, { tempo: 1.4, length: 0.7, decaying: 0.3 })
+}
+/// One frame of the slide: wax friction, desk legs and walls.
+School.slipperFlight = (dt) => {
+    let slipper = School.slipperInPlay
+    let speed = distance(slipper.vx, slipper.vz)
+    if speed < 0.12 { return School.slipperStopped() }
+    let braking = Math.max(0, speed - 1.75 * dt) / speed
+    slipper.vx *= braking
+    slipper.vz *= braking
+    slipper.ry += dt * speed * 0.5 * (slipper.reboundCount ? 2.4 : 0.3)
+    let x = slipper.x + slipper.vx * dt
+    let z = slipper.z + slipper.vz * dt
+    let areDeskLegs =
+        School.DESK_ROWS.some(
+            ([rowStart, rowEnd], rowNumber) => z > rowStart and z < rowEnd and x < (rowNumber ? 17.25 : 15.75)
+        ) and
+        x > 11.65
+    let bounceOff = () => {
+        slipper.reboundCount += 1
+        Incidents.dz(
+            slipper.x,
+            School.floorLevel + 0.1,
+            slipper.z,
+            (when, exit, soundPlayer) => soundPlayer.playBack("step_wood", when, exit, 0.5, { tempo: 1.5 }),
+            10
+        )
+    }
+    if areDeskLegs {
+        let wasBetweenLegs = School.DESK_ROWS.some(
+            ([rowStart, rowEnd]) => slipper.z > rowStart and slipper.z < rowEnd
+        )
+        if wasBetweenLegs {
+            slipper.vx *= -0.3
+        } else {
+            slipper.vz *= -0.45
+        }
+        slipper.vx *= 0.8
+        bounceOff()
+        return
+    }
+    if x > 17.75 or x < 9.3 {
+        slipper.vx *= -0.35
+        bounceOff()
+        return
+    }
+    if z > -0.4 or z < -6 {
+        slipper.vz *= -0.4
+        bounceOff()
+        return
+    }
+    slipper.x = x
+    slipper.z = z
+}
+/// The slipper has stopped: near Bartek it counts as a hit, and after each miss the tolerance grows.
+School.slipperStopped = () => {
+    let slipper = School.slipperInPlay
+    let goal = School.SLIPPER_TARGETS[slipper.number]
+    let tolerance = 0.75 + slipper.misses * 0.25
+    let dx = slipper.x - goal.x
+    slipper.phase = "standing"
+    if Math.abs(slipper.z - goal.z) < 0.75 and Math.abs(dx) < tolerance {
+        School.slipperHit()
+        return
+    }
+    slipper.misses += 1
+    let comments =
+        Math.abs(slipper.z - goal.z) >= 0.75
+            ? Texts.school.slipperStopped.wrongPath
+            : dx < 0
+                ? Texts.school.slipperStopped.tooShort
+                : Texts.school.slipperStopped.tooFar
+    let remark = insert(Texts.school.slipperStopped.voiceUnderDesk, { x: comments[slipper.misses % 2] })
+    subtitle(remark, 3.4)
+    if not AdultVoices.quote(remark) { School.bartekLittleVoice(goal.x, School.floorLevel + 0.4, goal.z, 5) }
+    pause(1.1).then(() => {
+        if School.slipperInPlay == slipper and School.stage() == 5 { School.slipperReturns() }
+    })
+}
+/// Bartek pushes the slipper back to the line.
+School.slipperReturns = () => {
+    let slipper = School.slipperInPlay
+    slipper.phase = "isReturning"
+    slipper.startTime = Game.time
+    slipper.x0 = slipper.x
+    slipper.z0 = slipper.z
+    play("skrobanie", 0.3, { tempo: 1.6, length: 0.6, decaying: 0.3 })
+}
+/// Talk after an accurate throw; after the third one Bartek has a pair of slippers and comes out from under the desk.
+School.slipperHit = () => School.playOutScene(task () => {
+    let slipper = School.slipperInPlay
+    let throwNumber = slipper.number
+    wait for actOut(Talks.school.slipperHit, {
+        afterFirstThrow: () => throwNumber == 0,
+        afterSecondThrow: () => throwNumber == 1,
+        hidesSlipper: () => {
+            School.slipperInPlay.phase = "not"
+        },
+        bartekComesOut: () => School.bartekComesOut(),
+        movesFurther: () => {
+            let nextTarget = School.SLIPPER_TARGETS[throwNumber + 1]
+            slipper.phase = "isReturning"
+            slipper.startTime = Game.time
+            slipper.x0 = slipper.x
+            slipper.z0 = slipper.z
+            play("skrobanie", 0.35, { tempo: 1.5, length: 0.6, decaying: 0.3 })
+            School.crawlTarget = {
+                x: nextTarget.x + 0.35,
+                z: nextTarget.z + (throwNumber + 1 == 1 ? -0.62 : 0.62),
+                targetNumber: throwNumber + 1,
+            }
+        },
+        sitsCloser: () => throwNumber,
+    })
+})
+/// Bartek tells whom he is waiting for, writes JESTEM on the panes and goes down with Tomek for the last bell.
+School.bartekComesOut = task () => {
+    let person = Game.scene.bartek
+    let floorLevel = School.floorLevel
+    wait for actOut(Talks.school.bartekComesOut, {
+        hasShots: () => typeof(Shots) != "undefined",
+        showBartek: task () => Sequences.shot("schoolEvents-showBartek", {
+            points: {
+                floorLevel: () => [0, floorLevel, 0],
+            },
+            calls: {
+                step1: () => {
+                    person.z = -4.05
+                },
+            },
+        }),
+        bartekStandsUp: () => {
+            Object.assign(person, { pose: "standing", x: 12.6, z: -4.14, yaw: -PI / 2, home: -PI / 2 })
+        },
+        standByWindows: () => {
+            School.isBartekVisible = 1
+            Object.assign(person, { x: 13.2, z: -2.3, yaw: -PI / 2, home: -PI / 2, y: floorLevel })
+            Object.assign(Game.player, { x: 11.2, z: -2.3, yaw: 2.6, pitch: 0.05 })
+        },
+        goDownstairs: () => {
+            School.goToStage(6)
+            School.tomekTrack = []
+            School.bartekFollowsMe = 1
+        },
+    })
+}
+/// Bartek when accosted: from under the desk he guards the rules, and later explains what was his doing.
+School.accostBartek = () => {
+    let stage = School.stage()
+    if stage == 5 {
+        return School.playOutScene(task () => {
+            wait for say(
+                "Spod ławki",
+                Texts.school.accostBartek.mustNotApproach[(
+                    School.bartekAccostNumber = (School.bartekAccostNumber or 0) + 1
+                ) %
+                    2]
+            )
+        })
+    }
+    return School.playOutScene(task () => {
+        let talkNumber = (School.bartekAccostNumber = (School.bartekAccostNumber or 0) + 1)
+        wait for dialog(
+            ..(
+                not School.carriesBell
+                    ? Texts.school.accostBartek.beforeTakingBell
+                    : Texts.school.accostBartek.whenHasBell
+            )[talkNumber % (School.carriesBell ? 2 : 4)]
+        )
+    })
+}
+School.accostMum = () => School.playOutScene(task () => {
+    wait for actOut(Talks.school.accostMum)
+})
+
+// ---------- the last bell ----------
+/// Ground floor zones that must hear the last bell: name, lamp number, condition on Tomek's position.
+School.GROUND_FLOOR_ZONES = [
+    ["hallRoom", 1, (player) => player.x < 13.6],
+    ["hall", 2, (player) => player.x > 14.4 and player.x < 21.6],
+    ["szatnia", 3, (player) => player.x > 22.4 and player.x < 31],
+    ["stairs", 4, (player) => player.x > 32]
+]
+/// The hand bell from the janitor's counter; it may be taken only when Bartek needs it.
+School.takeBell = () => {
+    let stage = School.stage()
+    if stage != 6 {
+        return School.playOutScene(task () => {
+            wait for actOut(Talks.school.takeBell, {
+                schoolFinished: () => stage == 7,
+            })
+        })
+    }
+    School.carriesBell = 1
+    School.hitsInZones = {}
+    School.hitCount = 0
+    play("sz_reczny", 0.3, { tempo: 1.05 })
+    receiveThing("sz_dzw", Texts.school.takeBell.bellBadge)
+    subtitle(Texts.school.takeBell.whatToRingAround, 7)
+    refreshSheet(true)
+}
+/// One movement of the hand is one stroke; the third one in a new place lights the lamp.
+School.ringBell = () => {
+    if not School.carriesBell or Game.time - (School.lastHit or 0) < 0.3 { return }
+    School.lastHit = Game.time
+    School.hitCount += 1
+    play("sz_reczny", 0.75, { tempo: School.hitCount % 2 ? 1 : 0.96 })
+    let player = Game.player
+    if player.y > 1 {
+        if not School.shownCaptions.nobodyUpstairs {
+            School.shownCaptions.nobodyUpstairs = 1
+            subtitle(Texts.school.ringBell.nobodyUpstairs, 4)
+            AdultVoices.quote(Texts.school.ringBell.nobodyUpstairs)
+        }
+        return
+    }
+    let zone = School.GROUND_FLOOR_ZONES.find((entry) => entry[2](player))
+    if not zone or School.hitsInZones[zone[0]] >= 3 { return }
+    let strikeCount = (School.hitsInZones[zone[0]] = (School.hitsInZones[zone[0]] or 0) + 1)
+    if strikeCount < 3 { return }
+    play("stair_switch", 0.5)
+    subtitle(Texts.school.ringBell.zoneHeard[zone[0]], 4)
+    refreshSheet(true)
+    if School.GROUND_FLOOR_ZONES.every((entry) => School.hitsInZones[entry[0]] >= 3) {
+        School.ringOutTime = Game.time
+    }
+}
+/// The shovel goes quiet, Bartek's mum appears in the door, and he slides to her across the whole hall.
+School.finalScene = () => School.playOutScene(task () => {
+    let scene = Game.scene
+    let bartek = scene.bartek
+    let mum = scene.mum
+    School.carriesBell = 0
+    School.bartekFollowsMe = 0
+    School.ringOutTime = 0
+    Object.assign(Game.player, { x: 19.7, z: -3.7, y: 0, yaw: PI + 0.52, pitch: -0.06 })
+    Object.assign(bartek, { x: 18, z: -8.2, y: 0, yaw: 0, home: 0, pose: "standing" })
+    wait for actOut(Talks.school.finalScene.wasItLast)
+    School.shovelWentQuiet = 1
+    wait for actOut(Talks.school.finalScene.shovelWentQuiet)
+    wait 0.8
+    for i in 0..4 {
+        Incidents.dz(
+            18,
+            0.2,
+            1.6 - i * 0.4,
+            (when, exit, soundPlayer) => soundPlayer.playBack("step_concrete", when +
+                i * 0.42, exit, 0.8, { tempo: 1.05 }),
+            14
+        )
+    }
+    wait 1.9
+    play("doorHandle", 0.5)
+    let mumEntrance = task (camera) => {
+        if camera { camera.cut([20.3, 1.35, -4.6], [18, 1.1, -0.5], { fov: 0.85 }) }
+        School.doorAjarTarget = 1
+        play("drzwi_otw", 0.7, { tempo: 0.85 })
+        wait for (camera ? camera.stand(0.8) : pause(0.8))
+        Object.assign(mum, { x: 18.3, z: -0.95, yaw: PI, home: PI })
+        School.isMumVisible = 1
+        Incidents.dz(18, 1.3, -1, (when, exit, person) => person.isChattering(when, exit, 228, 2, 1), 14)
+        wait for actOut(Talks.school.finalScene.mumInDoorway)
+        wait for (camera ? camera.stand(1.5) : pause(1.2))
+        if camera { camera.cut([19.5, 0.95, -1.5], [18, 0.8, -8], { fov: 0.85 }) }
+        School.bartekSlide = { time: 0 }
+        if camera {
+            camera.zoom([18.1, 0.8, -2.6], 2.1, 0.95)
+            wait for camera.stand(2.5)
+        }
+    }
+    if typeof(Shots) != "undefined" {
+        wait for Sequences.shot("schoolEvents-schoolFinished", {
+            calls: {
+                step1: () => {
+                    School.doorAjarTarget = 1
+                },
+                step2: () => {
+                    Object.assign(mum, { x: 18.3, z: -0.95, yaw: PI, home: PI })
+                    School.isMumVisible = 1
+                    Incidents.dz(18, 1.3, -1, (when, exit, person) => person.isChattering(when, exit, 228, 2, 1), 14)
+                },
+                step3: () => {
+                    School.bartekSlide = { time: 0 }
+                },
+            },
+        })
+    } else {
+        wait for mumEntrance(null)
+    }
+    School.bartekSlide = null
+    School.isMumVisible = 1
+    School.isJanitorVisible = 1
+    School.doorAjarTarget = 1
+    Object.assign(mum, { x: 18.3, z: -0.95 })
+    Object.assign(bartek, { x: 18.15, z: -1.62, y: 0, yaw: 0.2, home: 0.2, pose: "standing", armPair: none })
+    wait for actOut(Talks.school.finalScene.greetingMum)
+    wait for fadeOut(1, 0.8)
+    play("drzwi_zam", 0.6, { tempo: 0.85 })
+    School.isMumVisible = 0
+    School.isJanitorVisible = 0
+    School.isBartekVisible = 0
+    School.doorAjarTarget = 0
+    School.doorAjarness = 0
+    State.flags.schoolStage = 7
+    State.flags.schoolCompleted = 1
+    save()
+    refreshSheet(true)
+    wait 0.8
+    wait for fadeOut(0, 0.8)
+    if typeof(Director) != "undefined" { Director.changePhase("breath", 60) }
+    wait for actOut(Talks.school.finalScene.afterExit)
+})

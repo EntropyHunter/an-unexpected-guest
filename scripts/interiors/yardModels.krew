@@ -1,0 +1,315 @@
+// Models of props on the estate and in the yards: from milk bottles to the phone booth and the tanker truck.
+// Each method adds solids to the given mesh, in a layout where (0, 0, 0) = the centre of the base on the ground.
+
+{
+    let snowLayer = (
+        geometry,
+        x0,
+        z0,
+        x1,
+        z1,
+        y,
+        thickness = 0.04
+    ) => geometry.box(x0, y, z0, x1, y + thickness, z1, "snow", { meters: 1, pieceSide: 9, skip: "ny" })
+    /// A note stuck to a wall, lifting slightly at the bottom; kat tilts it in the plane of the wall.
+    let stickNotice = (geometry, x, y, z, textureName, number, width, height, angle = 0) => {}
+    let layFlatLitter = (geometry, x, z, number, width, a = 0, y = 0.038) => geometry.at(
+        x,
+        y,
+        z,
+        a,
+        (geometry) => isLying(
+            geometry,
+            -width / 2,
+            -width / 2,
+            width / 2,
+            width / 2,
+            0,
+            "rk_drob",
+            {
+                uv: textureSlice(number),
+                pieceSide: 9,
+            }
+        )
+    )
+    /// Models of estate props. Don't change the names: `placer` takes them as a string, e.g. place('bauble', …).
+    Object.assign(Furnishings, {
+        // ---------- kitchen and dairy ----------
+        /// A few bottles of milk on the doormat, the first of them may already be empty.
+        function milk(geometry, count = 2, emptyCount = 0) {},
+        /// A wire one, for twenty half-litre bottles.
+        function crateM(geometry, count = 12, emptyCount = 0) {},
+        /// Plastic bottle crates, one on another; only the top one is full.
+        function bottleCrate(geometry, crateCount = 2, tint = [0.82, 0.62, 0.16], bottlesCount = 11) {},
+        /// An aluminium milk can.
+        function glassBauble(geometry, tint = [0.78, 0.8, 0.83]) {},
+        /// The origin = the door handle; the sack hangs below it.
+        function breadK() {},
+        /// An enamel bowl with a blue rim, for the cats under the basement window.
+        function bowlK(geometry, tint = [0.92, 0.9, 0.82], insideTint = [0.94, 0.94, 0.9]) {},
+        // ---------- thrown out and wintering ----------
+        function tvWithoutBackK(geometry, tint = [1.15, 0.95, 0.8]) {},
+        /// A toilet bowl: with water at home, with snow and rust at the bins.
+        function toiletBowl(geometry, tint = [0.95, 0.95, 0.92], atHome = 0) {},
+        /// A cast-iron bathtub thrown out onto the snow.
+        function bathtub(geometry) {
+            let material = { color: [0.94, 0.94, 0.9], pieceSide: 9 }
+            let halfLength = 0.8
+            let sections = [
+                [-halfLength, 0.5, 0.24, 0.03],
+                [-halfLength + 0.03, 0.53, 0.3, 0.22],
+                [-halfLength * 0.75, 0.53, 0.33, 0.36],
+                [halfLength * 0.75, 0.53, 0.33, 0.36],
+                [halfLength - 0.03, 0.53, 0.3, 0.24],
+                [halfLength, 0.5, 0.24, 0.03]
+            ]
+            let sectionPoint = (section, i) => {
+                let angle = PI * (1 + i / 8)
+                return [Math.cos(angle) * section[2], section[1] + Math.sin(angle) * section[3], section[0]]
+            }
+            for j in 0..5 {
+                for i in 0..8 {
+                    geometry.quad(
+                        sectionPoint(sections[j], i),
+                        sectionPoint(sections[j], i + 1),
+                        sectionPoint(sections[j + 1], i + 1),
+                        sectionPoint(sections[j + 1], i),
+                        "enamel",
+                        {
+                            color: [0.75, 0.75, 0.72],
+                            pieceSide: 9,
+                            uv: [i / 8, j / 5, (i + 1) / 8, (j + 1) / 5],
+                        }
+                    )
+                }
+            }
+            geometry.box(
+                -0.37,
+                0.53,
+                -halfLength - 0.06,
+                0.37,
+                0.57,
+                halfLength + 0.06,
+                "enamel",
+                {
+                    ..material,
+                    meters: 1.2,
+                    skip: "pyny",
+                }
+            )
+            for [x0, z0, x1, z1] in [
+                [-0.37, -halfLength - 0.06, -0.29, halfLength + 0.06],
+                [0.29, -halfLength - 0.06, 0.37, halfLength + 0.06],
+                [-0.29, -halfLength - 0.06, 0.29, -halfLength + 0.04],
+                [-0.29, halfLength - 0.04, 0.29, halfLength + 0.06]
+            ] {
+                isLying(geometry, x0, z0, x1, z1, 0.572, "enamel", material)
+            }
+            geometry.quad(
+                [-0.29, 0.5, halfLength - 0.04],
+                [0.29, 0.5, halfLength - 0.04],
+                [0.29, 0.47, -halfLength + 0.04],
+                [-0.29, 0.47, -halfLength + 0.04],
+                "snow",
+                { meters: 1, pieceSide: 9 }
+            )
+            for x in [-0.24, 0.24] {
+                for z in [-0.5, 0.5] {
+                    geometry.tube([x, 0.26, z], [x * 1.25, 0.0, z], 0.022, "rdza", { sides: 4 })
+                }
+            }
+            for [x, z, width] in [[0.372, 0.2, 0.16], [0.372, -0.4, 0.1]] {
+                geometry.quad(
+                    [x, 0.4, z],
+                    [x, 0.4, z - width],
+                    [x, 0.55, z - width],
+                    [x, 0.55, z],
+                    "rdza",
+                    {
+                        pieceSide: 9,
+                    }
+                )
+            }
+            snowLayer(geometry, -0.37, -halfLength - 0.06, 0.0, -halfLength + 0.04, 0.573, 0.03)
+            geometry.solid(-0.38, -halfLength - 0.06, 0.38, halfLength + 0.06, 0, 0.6)
+        },
+        /// A sofa bed on the snow: a cracked backrest, a spring sticking out.
+        function sofaBedS(geometry, tint = [0.9, 0.8, 0.7]) {},
+        /// An impeller one: a little barrel on legs, a hose and a lid.
+        function washerW(geometry, tint = [0.92, 0.92, 0.88]) {},
+        /// A cable drum: lying down it serves as a table, standing it waits for anyone who wants to roll it.
+        function drum(geometry, radius = 0.55, width = 0.6, isLyingDown = 1) {},
+        function tyreW(geometry, tint = [0.8, 0.27, 0.2], radius = 0.3) {},
+        /// A fridge put out without its door: the door beside it, so that nobody gets shut in.
+        function fridgeS() {},
+        // ---------- street furniture ----------
+        function plantStandP(geometry, radius = 0.55, randomSeed = 9) {},
+        /// Terrazzo, with a tin liner.
+        function basketL(geometry, isFull = 1) {},
+        /// An advertising column with shreds.
+        function columnO(geometry, height = 2.5) {},
+        /// The caretaker's birch broom.
+        function broomB(geometry, height = 1.35) {},
+        /// A crowbar for chipping ice, with a rag wrapped round the handle.
+        function crowbar(geometry, height = 1.5) {},
+        /// The carp are sold, the scales remain.
+        function washtubL() {},
+        /// What's left of the Christmas trees: needles, cut-off lower branches, trunk discs, string.
+        function christmasTreesR(geometry, randomSeed = 5) {},
+        // ---------- trade ----------
+        /// Binoculars from the bazaar, with a strap.
+        function binoculars(geometry) {
+            let material = { color: [0.1, 0.1, 0.11], sides: 8 }
+            for whichSide in [-1, 1] {
+                cylinder(
+                    geometry,
+                    [whichSide * 0.034, 0.032, -0.05],
+                    [whichSide * 0.044, 0.032, 0.05],
+                    0.02,
+                    "whiteness",
+                    {
+                        ..material,
+                        endRadius: 0.031,
+                    }
+                )
+                cylinder(
+                    geometry,
+                    [whichSide * 0.034, 0.032, -0.075],
+                    [whichSide * 0.034, 0.032, -0.05],
+                    0.017,
+                    "whiteness",
+                    material
+                )
+                cylinder(
+                    geometry,
+                    [whichSide * 0.044, 0.032, 0.05],
+                    [whichSide * 0.044, 0.032, 0.055],
+                    0.026,
+                    "szybaauto",
+                    { sides: 8 }
+                )
+            }
+            geometry.box(-0.03, 0.026, -0.03, 0.03, 0.044, 0.02, "whiteness", {
+                color: [0.13, 0.13, 0.14],
+                pieceSide: 9,
+            })
+            geometry.tube([0.034, 0.03, -0.03], [0.12, 0.004, -0.06], 0.004, "shoes", { sides: 3 })
+            geometry.tube([0.12, 0.004, -0.06], [0.02, 0.004, -0.13], 0.004, "shoes", { sides: 3 })
+        },
+        /// A tin „jaws” stall: a booth on wheels, the flap snaps shut.
+        function jawsStall(geometry, isShopOpen = 0, tint = [0.55, 0.68, 0.6]) {},
+        /// The flap raised like a little roof, with two props.
+        function openJawsFlap() {},
+        /// The flap lowered and padlocked, with a notice.
+        function closedJawsFlap() {},
+        /// Little wheels at the front and bricks propped under the back.
+        function jawsChassis() {},
+        /// A nylon net bag; the origin = the handle in a hand or a nail, it hangs downwards.
+        function orangesS(geometry, count = 7, tint = [1.25, 0.62, 0.12]) {},
+        // ---------- motoring ----------
+        function syrenaCarC(geometry, tint = [0.62, 0.66, 0.6]) {
+            // up on bricks, the wheels are „at the brother-in-law's”
+            geometry.at(0, 0.16, 0, 0, (geometry) => car(geometry, "syrena", { paintwork: tint, snow: 1 }))
+        },
+        /// A maluch under a tarpaulin, bricks on the roof so it doesn't fly away.
+        function maluchP(geometry, tint = [0.85, 0.9, 1.05]) {},
+        /// A car battery, taken indoors for the night.
+        function carBattery() {},
+        /// A car battery riding on a sled.
+        function carBatteryS(geometry) {
+            Props.sled(geometry)
+        },
+        /// For the radiator: front towards +z, y = the bottom of the cardboard.
+        function cardboard(geometry, width = 0.9, height = 0.34) {},
+        // ---------- gas, heat, water ----------
+        /// A gas bottle.
+        function gasBottleG(geometry, tint = [0.3, 0.5, 0.66]) {},
+        /// A two-wheeled cart for a gas bottle.
+        function cartB(geometry, withGasBottle = 1) {},
+        /// A cast-iron manhole cover in a concrete collar. The steam above it is a separate Incidents.releaseSmoke.
+        function manhole(geometry, radius = 0.36) {},
+        /// A gas one, rusty; hangs or stands by a wall, back at z = 0.
+        function crateG() {},
+        /// An above-ground one, leaking: it has its own ice rink at its feet.
+        function hydrantN(geometry, tint = [0.78, 0.2, 0.13]) {},
+        /// A mesh one, for catching foreign channels.
+        function aerial(geometry, height = 1.3) {},
+        /// A cable hanging from (0, 0, 0) to (x, y, z).
+        function cableT(geometry, x, y, z, droop = 0.8, segmentCount) {},
+        // ---------- small and human ----------
+        function snowmanG(geometry, scaling = 1) {},
+        /// A ladder leaning against a wall at z = 0.
+        function ladderD(geometry, height = 3.6, tint = [1.15, 1, 0.78]) {},
+        /// A heap of kerbstones on pallets, one has already fallen off.
+        function kerbs(geometry, layerCount = 4) {},
+        /// A stack of paving slabs.
+        function slabsCh(geometry, count = 7) {},
+        /// A rusty wheelbarrow with frozen sand.
+        function wheelbarrow() {},
+        /// A notice: 0–3 swap, video, maths, television; 4–7 cat, wall unit, cooperative, work; 8–11
+        /// death notices and roraty. Centre at (0, 0), back at z = 0.
+        function paperNote(geometry, number = 0, width = 0.22) {
+            let textureName = ["rk_oglA", "rk_oglB", "rk_klep"][number >> 2]
+            stickNotice(
+                geometry,
+                0,
+                0,
+                0.004,
+                textureName,
+                number % 4,
+                width,
+                width,
+                (((number * 37) % 7) - 3) * 0.02
+            )
+        },
+        /// A wooden board on two tubes, covered all over in notes.
+        function boardK(geometry, noteNumbers = [0, 1, 4, 6, 8, 9], width = 1.1) {},
+        /// The community work board on two tubes.
+        function deed() {},
+        /// A tin plate on a wall or a post: 0 gas, 1 hydrant, 2 respect the greenery, 3 dry bread, 4–5
+        /// Kosmonautów 10 and 8, 6 socks, 7 do not block.
+        function plaque(geometry, number, width = 0.4, smallPostHeight = 0) {},
+        /// A nesting box: back at z = 0, y = the bottom; hang it on a trunk.
+        function boothL(geometry, tint = [1.1, 0.9, 0.65]) {},
+        /// A sled stood on end by a wall (z = 0), a chain to a grating or a pipe on the left.
+        function sledL() {
+            for let i = 1; i <= 7; i += 1 {}
+        },
+        /// A lost one, stuck on a twig; someone picked it up and put it at eye level.
+        function glove(geometry, tint = [0.85, 0.25, 0.22]) {},
+        /// Scattered chewing gum wrappers and silver foil.
+        function wrappers(b, count = 5, radius = 0.6, randomSeed = 3) {
+            let pickRandom = randomDraw(randomSeed * 7 + count)
+            for i in 0..count {
+                let angle = pickRandom() * FULL_TURN
+                let fromCenter = Math.sqrt(pickRandom()) * radius
+                layFlatLitter(
+                    b,
+                    Math.cos(angle) * fromCenter,
+                    Math.sin(angle) * fromCenter,
+                    i % 3 == 2 ? 1 : 0,
+                    0.17 + pickRandom() * 0.06,
+                    pickRandom() * 6,
+                    0.038 + (i % 4) * 0.0012
+                )
+            }
+        },
+        /// A basement window left ajar; back at z = 0, y = the bottom edge.
+        function hatchWindowP(geometry, isShining = 1) {},
+        /// A carpet beater, wicker, in the shape of a pretzel.
+        function carpetBeater(geometry) {
+            geometry.tube([0, 0, 0.03], [0, 0.42, 0.02], 0.013, "wiklina", { sides: 5 })
+            for [x, y, radius] in [[-0.075, 0.52, 0.075], [0.075, 0.52, 0.075], [0, 0.62, 0.085]] {
+                geometry.at(
+                    x,
+                    y,
+                    0.02,
+                    0,
+                    (geometry) => hoop(geometry, 0, 0, 0, radius, 0.009, "wiklina", { os: "z", sides: 9 })
+                )
+            }
+        },
+        /// A bucket of ash with a small shovel and a spilled streak beside it.
+        function ashW() {},
+    })
+}

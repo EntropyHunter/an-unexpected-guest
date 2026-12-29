@@ -1,0 +1,352 @@
+// The trailer with the arcade seen from the yard: a shack on wheels, a sign with running bulbs and smoke from the chimney.
+// At the end the arcade sounds: mr Waldek's tape, squeaking cabinets and what's heard in the yard.
+// The wagon interior is in quests/arcadeInterior.krew.
+
+/// Middle of the wagon in the yard.
+const ARCADE_ENTRANCE = { x: 7.05, z: 79.7 }
+/// Until the power is cut (stage 4) the arcade is open.
+const arcadeOpen = () => State.stage < 4
+
+/// Bulb spots: around the sign (in order, so the light runs), along the roof edge and by the door.
+function layOutSignBulbs(wagonX, wagonZ, halfWidth, bulbs, signFront, signCenter) {
+    for let i = 0; i <= 16; i += 1 {
+        let x = signCenter - 2.02 + i * 0.2525
+        bulbs.push([x, 3.65, signFront], [x, 2.76, signFront])
+    }
+    for y in [2.97, 3.18, 3.39] {
+        bulbs.push([signCenter - 2.05, y, signFront], [signCenter + 2.05, y, signFront])
+    }
+    bulbs.sort(
+        (one, secondOne) => (
+            Math.atan2(one[1] - 3.18, (one[0] - signCenter) * 0.3) -
+            Math.atan2(secondOne[1] - 3.18, (secondOne[0] - signCenter) * 0.3)
+        )
+    )
+    for i in 0..13 {
+        let x = wagonX + 1.15 + i * 0.225
+        bulbs.push([x, 2.56 - Math.sin((i / 12) * PI) * 0.12, wagonZ - halfWidth - 0.16])
+    }
+    for i in 0..10 {
+        bulbs.push([wagonX + 1.3 + (i < 5 ? 0 : 1), 0.95 + (i % 5) * 0.36, wagonZ - halfWidth - 0.06])
+    }
+}
+
+/// Backlit sign board; almost goes dark after the power is cut.
+function placeGlowingSign(scene) {
+    scene.propItem(model("placeGlowingSign"), {
+        large: 1,
+        x: 0,
+        z: 0,
+        glowing: () => {
+            let brightness = arcadeOpen() ? Game.electricity * (0.98 + 0.05 * Math.sin(Game.time * 9)) : 0.16
+            return [brightness, brightness * 0.97, brightness * 0.92]
+        },
+    })
+}
+
+/// The wagon from outside, next to the bazaar: a shack on wheels, a sign with running bulbs, entrance.
+appendToScene("yard", (scene, geometry) => {
+    let { x: wagonX, z: wagonZ } = ARCADE_ENTRANCE
+    let halfWidth = 1.3
+
+    // bulbs: three circuits, running around the sign and along the roof edge
+    let bulbs = []
+    let signFront = wagonZ - halfWidth - 0.2
+    let signCenter = wagonX - 1.75
+    let signDepth = wagonZ - halfWidth - 0.16
+    let bulbColors = [[1.7, 0.5, 0.34], [1.65, 1.2, 0.5], [0.5, 1.35, 0.6]]
+    layOutSignBulbs(wagonX, wagonZ, halfWidth, bulbs, signFront, signCenter)
+    placeGlowingSign(scene, signCenter, signDepth)
+    let circuitBrightness = (circuit) => (
+        arcadeOpen() ? ((Game.time * 2.2 + circuit) % 3 < 1.5 ? 1 : 0.16) * Game.electricity : 0
+    )
+    for circuit in 0..3 {
+        scene.propItem(
+            (geometry) => {
+                bulbs.forEach(([x, y, z], i) => {
+                    if i % 3 == circuit {
+                        geometry.at(
+                            x,
+                            y,
+                            z,
+                            0,
+                            (geometry) => geometry.lathe(
+                                [
+                                    { y: -0.04, radius: 0.012 },
+                                    { y: -0.015, radius: 0.036 },
+                                    { y: 0.015, radius: 0.036 },
+                                    { y: 0.04, radius: 0.012 }
+                                ],
+                                6,
+                                "whiteness",
+                                { color: bulbColors[circuit], glowing: 1, lid: true }
+                            )
+                        )
+                    }
+                })
+            },
+            {
+                large: 1,
+                x: 0,
+                z: 0,
+                glowing: () => {
+                    let brightness = Math.max(0.1, circuitBrightness(circuit))
+                    return [brightness, brightness, brightness]
+                },
+            }
+        )
+    }
+    bulbs.forEach(([x, y, z], i) => {
+        if (i % 2 and i < 40) or i > 55 { return }
+        let circuit = i % 3
+        scene.halo(
+            x,
+            y,
+            z - 0.02,
+            0.42,
+            bulbColors[circuit].map((component) => component * 0.34),
+            () => circuitBrightness(circuit) > 0.5
+        )
+    })
+    scene.halo(wagonX - 1.38, 1.68, wagonZ - halfWidth - 0.1, 1.3, [0.34, 0.1, 0.06], arcadeOpen)
+    scene.spawnPoints.arcadeMachines = [wagonX + 1.8, 0, wagonZ - halfWidth - 1.5, 0.5]
+    scene.addInteraction(
+        wagonX + 1.8,
+        1.5,
+        wagonZ - halfWidth - 0.1,
+        () => (
+            arcadeOpen()
+                ? Texts.arcadeMachines.wagonInYard.arcade
+                : Texts.arcadeMachines.wagonInYard.closedWagon
+        ),
+        task () => {
+            wait for actOut(Talks.arcadeMachines.enterArcade, {
+                isArcadeOpen: () => arcadeOpen(),
+            })
+        },
+        { range: 2.5 }
+    )
+    scene.spot("cable", null, { x: wagonX - 3.6, z: wagonZ + 1.0 })
+})
+
+// Smoke from the wagon chimney, when the player is close.
+{
+    let previousStory = story
+    let untilSmoke = 0
+    story = (dt) => {
+        previousStory(dt)
+        let scene = Game.scene
+        if not scene or scene.id != "yard" or State.stage >= 5 { return }
+        untilSmoke -= dt
+        if untilSmoke > 0 { return }
+        untilSmoke = Sound.randomly(0.4, 0.8)
+        if distance(Game.player.x - ARCADE_ENTRANCE.x, Game.player.z - ARCADE_ENTRANCE.z) < 34 {
+            Incidents.releaseSmoke(ARCADE_ENTRANCE.x + 3.2, 3.8, ARCADE_ENTRANCE.z + 0.55, {
+                sizing: 0.16,
+                increment: 0.6,
+                brightness: 0.07,
+                lifetime: 3,
+                motion: [0.25, 0.5, 0.1],
+            })
+        }
+    }
+}
+// ---------- sound ----------
+SOURCES.arcadeMachines = [
+    { position: [7.12, 0.4, 0.52], range: 4, volume: 0.4, constant: 1, loops: [["fire", 0.7]] },
+    {
+        position: [6.5, 1.1, 2.36],
+        range: 6,
+        volume: 0.32,
+        constant: 1,
+        condition: () => not Machines.playerCabinet,
+        /// Mr Waldek's tape: three pieces, between them tape hiss and the clunk of the lid.
+        function what(moment, source) {
+            let melodies = [
+                {
+                    noteLength: 0.2,
+                    bars: [
+                        [57, 60, 64, 69, 64, 60],
+                        [53, 57, 60, 65, 60, 57],
+                        [55, 59, 62, 67, 62, 59],
+                        [52, 56, 59, 64, 59, 56]
+                    ],
+                    waveType: "square",
+                    bass: [0, 2, 4],
+                },
+                {
+                    noteLength: 0.235,
+                    bars: [
+                        [62, 65, 69, 65, 74, 69],
+                        [58, 62, 65, 62, 70, 65],
+                        [60, 64, 67, 64, 72, 67],
+                        [57, 61, 64, 61, 69, 64],
+                        [55, 58, 62, 58, 67, 62],
+                        [57, 61, 64, 67, 64, 61]
+                    ],
+                    waveType: "triangle",
+                    bass: [0, 3],
+                },
+                {
+                    noteLength: 0.17,
+                    bars: [
+                        [52, 0, 59, 64, 0, 59, 67, 64],
+                        [52, 0, 59, 64, 0, 71, 67, 64],
+                        [48, 0, 55, 60, 0, 55, 64, 60],
+                        [50, 0, 57, 62, 0, 57, 66, 62]
+                    ],
+                    waveType: "square",
+                    bass: [0, 3, 6],
+                }
+            ]
+            if source.melodyNo == none {
+                source.melodyNo = (Math.random() * 3) | 0
+                source.barNo = 0
+            }
+            let melody = melodies[source.melodyNo]
+            let barNo = melody.bars[source.barNo % melody.bars.length]
+            let songPart = source.barNo >> 3
+            if source.barNo >= 24 + source.melodyNo * 4 {
+                source.melodyNo = (source.melodyNo + 1) % 3
+                source.barNo = 0
+                SoundPlayer.playSound("click", { moment: moment + 0.1, exit: source.exit, volume: 0.3 })
+                SoundPlayer.playSound("radio_szum", {
+                    moment: moment + 0.4,
+                    exit: source.exit,
+                    volume: 0.12,
+                    length: 4,
+                    fadeInTime: 0.3,
+                    decaying: 0.6,
+                })
+                SoundPlayer.playSound("click", {
+                    moment: moment + 5,
+                    exit: source.exit,
+                    volume: 0.3,
+                    tempo: 0.9,
+                })
+                return Sound.randomly(6, 14)
+            }
+            barNo.forEach((sound, i) => {
+                if not sound { return }
+                let isPlaying = songPart == 2 and i % 2 ? 0 : 1
+                if isPlaying {
+                    Sound.tone(
+                        moment + i * melody.noteLength,
+                        melody.noteLength * 0.85,
+                        Sound.hz(sound + (songPart == 1 and i > 3 ? 24 : 12)),
+                        melody.waveType == "square" ? 0.045 : 0.09,
+                        melody.waveType,
+                        source.exit
+                    )
+                }
+                if melody.bass.includes(i) {
+                    Sound.tone(
+                        moment + i * melody.noteLength,
+                        melody.noteLength * 0.9,
+                        Sound.hz(sound - 12),
+                        0.09,
+                        "triangle",
+                        source.exit
+                    )
+                }
+            })
+            if songPart {
+                for let i = 1; i < barNo.length; i += 2 {
+                    Sound.noise(
+                        moment + i * melody.noteLength,
+                        0.05,
+                        5200,
+                        0.8,
+                        0.045,
+                        "highpass",
+                        source.exit
+                    )
+                }
+            }
+            source.barNo += 1
+            return barNo.length * melody.noteLength
+        },
+    },
+    {
+        position: [2.8, 1.2, 1.9],
+        range: 6.5,
+        volume: 0.3,
+        constant: 1,
+        condition: () => not Machines.playerCabinet,
+        /// The cabinets beep until Tomek plays himself.
+        function what(moment, source) {
+            let which = Sound.rng("autS", 5)
+            let frequencyHz = [660, 520, 880, 392, 740][which]
+            if which == 3 {
+                for i in 0..5 {
+                    Sound.tone(
+                        moment + i * 0.07,
+                        0.06,
+                        frequencyHz * (1 + i * 0.12),
+                        0.06,
+                        "square",
+                        source.exit
+                    )
+                }
+            } else if which == 1 {
+                Sound.noise(moment, 0.25, 900, 0.8, 0.1, "bandpass", source.exit, 200)
+            } else {
+                Sound.tone(
+                    moment,
+                    0.1,
+                    frequencyHz,
+                    0.06,
+                    "square",
+                    source.exit,
+                    frequencyHz * (which ? 0.5 : 1.6)
+                )
+            }
+            return Sound.randomly(0.18, 1.3)
+        },
+    },
+    {
+        position: [6.6, 1.4, 1.9],
+        range: 5,
+        volume: 0.7,
+        what: [14, 36],
+        noises: [["kaszel_m", 0.5], ["matchstick", 0.5], ["paper", 0.4], ["stuk_metal", 0.3]],
+    },
+    {
+        position: [3.6, 1.2, 1.4],
+        range: 5,
+        volume: 0.6,
+        condition: () => not Machines.playerCabinet,
+        what: [9, 24],
+        noises: [["dzieci_smiech", 0.4], ["stuk_tepy", 0.3]],
+    },
+    { position: [3, 2, 1.2], range: 7, volume: 0.14, constant: 1, loops: [["neon", 0.8]] }
+]
+Sound.PLACE_AMBIENCES.arcadeMachines = { wind: 0.08 }
+Sound.PLACE_REVERBS.arcadeMachines = ["room", 0.25]
+SoundSources.PAUSE.arcadeMachines = [3, 8]
+
+SOURCES.yard.push({
+    position: [ARCADE_ENTRANCE.x, 1.5, ARCADE_ENTRANCE.z - 1.4],
+    range: 15,
+    volume: 0.3,
+    freshScale: 1,
+    masonry: 1100,
+    constant: 1,
+    condition: arcadeOpen,
+    /// Beeps from the arcade, heard through the wagon wall.
+    function what(moment, source) {
+        let which = Sound.rng("autP", 4)
+        let frequencyHz = [660, 392, 880, 523][which]
+        for i in 0..(3 + which) {
+            Sound.tone(
+                moment + i * 0.09,
+                0.08,
+                frequencyHz * (1 + i * (which % 2 ? 0.12 : -0.08)),
+                0.07,
+                "square",
+                source.exit
+            )
+        }
+        return Sound.randomly(0.6, 2.6)
+    },
+})

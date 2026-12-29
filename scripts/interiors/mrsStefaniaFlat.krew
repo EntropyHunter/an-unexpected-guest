@@ -1,0 +1,733 @@
+// Mrs Stefania's flat no. 35 (scene "stefania"): walls, furnishings, Mrs Stefania herself and the sounds of this flat and
+// of stairwell II. Hallway x 0–4.4, z 0–1.6; kitchen x 0–2.5, z 1.6–4.8; room x 2.5–7.2, z 1.6–5.8.
+
+/// Mrs Stefania's flat: hallway, kitchen and big room.
+scene("stefania", (scene, geometry) => {
+    let height = 2.5
+    let place = placer(geometry)
+    geometry.fineness = 0.8
+    scene.beams = 0
+    scene.tint = [1.16, 1.04, 0.93]
+    setGloom(scene, 0.42, [5, 21], [0.02, 0.013, 0.008], [0.45, 1.45])
+    scene.lists = { x: 5.86, y: 0.62, z: 2.16 }
+    scene.table = { x: 4.75, y: 0.775, z: 3.55 }
+    StefaniaBlock.buildHallway(scene, geometry, place)
+    StefaniaBlock.buildKitchen(scene, geometry, place, height)
+    StefaniaBlock.buildRoom(scene, geometry, place)
+    StefaniaBlock.seatMrsStefania(scene)
+    StefaniaBlock.flatInteractions(scene)
+    scene.spawnPoints.door = [0.7, 0, 0.8, PI / 2]
+    StefaniaBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+})
+
+/// Sconce, the only light in the hallway.
+function hangMrsStefaniaSconce(scene) {
+    scene.halo(2.02, 1.8, 0.2, 0.55, [0.3, 0.19, 0.07])
+}
+
+/// Hallway: phone with numbers, sconce, coat rack with the postal coat and doors to the other rooms.
+StefaniaBlock.buildHallway = (scene, geometry, place) => {
+    hangMrsStefaniaSconce(scene, geometry)
+}
+
+/// Stool and an enamel lamp over the table.
+function hangMrsStefaniaKitchenLamp(scene) {
+    scene.halo(1.82, 1.68, 4.05, 0.55, [0.36, 0.26, 0.1])
+}
+
+/// Stove with a pot on a low flame, sink, cabinet, bread bin and coffee mill.
+function placeMrsStefaniaStoveAndSink(scene) {
+    scene.halo(0.44, 0.87, 2.48, 0.3, [0.05, 0.13, 0.3])
+}
+
+/// A kitchen for one person: one serving of uszka and barszcz in a jar.
+StefaniaBlock.buildKitchen = (scene, geometry, place, height) => {
+    placeMrsStefaniaStoveAndSink(scene, geometry, place)
+    hangMrsStefaniaKitchenLamp(scene, geometry, height)
+}
+
+/// Telegram on the table and two chairs: hers and the other one, pushed in neatly.
+function placeTelegramAndChairs(scene, geometry, tableX, tableZ) {
+    scene.propItem(model("placeTelegramAndChairs"), {
+        x: tableX - 0.36,
+        y: 0.777,
+        z: tableZ - 0.24,
+        ry: 0.35,
+        condition: () => not (State.stuff and State.stuff.janeksTelegram),
+    })
+}
+
+/// Letters from Malmö tied with a red ribbon and a little lamp over the dresser.
+function layRibbonedLetters(scene) {
+    scene.propItem(model(
+        "layRibbonedLetters"
+    ), {
+        ..scene.lists,
+        y: 0.551,
+        ry: 0.18,
+        condition: () => not (State.stuff and State.stuff.lettersFromMalmo),
+        highlight: 0,
+    })
+    scene.halo(6.62, 1.56, 1.8, 0.45, [0.3, 0.18, 0.07])
+}
+
+/// Sewing machine and a wall of photos from the post office; a lighter rectangle is left from something that hung here.
+function hangPostOfficePhotos(scene) {
+    scene.halo(2.8, 1.02, 5.2, 0.3, [0.3, 0.2, 0.08])
+    scene.halo(2.64, 1.92, 2.9, 0.3, [0.3, 0.2, 0.08])
+}
+
+/// Armchair with a cat that is a cushion, and a standard lamp.
+function placeArmchairWithCat(scene) {
+    scene.halo(6.88, 1.45, 5.4, 0.8, [0.26, 0.16, 0.06])
+}
+
+/// Dresser with a drawer pulled out, on top a stamp under a magnifying glass, an alarm clock and a photo.
+function placeMrsStefaniaDresser(scene) {
+    scene.propItem(model("placeMrsStefaniaDresser"), { x: 5.66, y: 0.858, z: 1.95, ry: 0.2 })
+    scene.propItem(model("placeMrsStefaniaDresser-2"), {
+        x: 5.66,
+        y: 0.9,
+        z: 1.95,
+        ry: 0.2,
+        scaling: 0.72,
+    })
+}
+
+/// Shelves with books and a tea set that isn't used, on them a radio and a photo.
+function placeRadioShelves(scene) {
+    scene.halo(6.78, 1.86, 3.0, 0.24, [0.3, 0.2, 0.06])
+}
+
+/// Candlelight, the lever of the telegraph key and the glass dome that Tomek lifts for the time of tapping.
+function placeKeyAndDome(scene, tableX, tableZ) {
+    scene.halo(tableX - 0.16, 0.985, tableZ - 0.02, 0.34, [0.55, 0.34, 0.12], 0)
+    // key lever
+    scene.propItem(model("placeKeyAndDome"), {
+        x: tableX + 0.52,
+        y: 0.812,
+        z: tableZ - 0.18,
+        ry: -0.5,
+        refresh: (keepsake, t, dt) => {
+            scene.pressTime = Math.max(0, (scene.pressTime or 0) - dt)
+            keepsake.rx = scene.pressTime > 0 ? 0.1 : -0.02
+        },
+    })
+    scene.propItem(model("placeKeyAndDome-2"), {
+        x: tableX + 0.52,
+        y: 0.777,
+        z: tableZ - 0.18,
+        transparentOnes: 1,
+        transparency: 0.16,
+        condition: () => not scene.domeRemoved,
+    })
+    scene.propItem(model("placeKeyAndDome-3"), {
+        x: tableX + 0.52,
+        y: 0.772,
+        z: tableZ - 0.18,
+    })
+}
+
+/// The window seen from outside: candle, pink lamp, cacti, the dark estate beyond the pane.
+function buildMrsStefaniaWindow(scene) {
+    scene.halo(5.32, 0.98, 5.66, 0.3, [0.5, 0.3, 0.1])
+    scene.halo(4.32, 0.99, 5.6, 0.55, [0.42, 0.13, 0.18])
+}
+
+/// Big room: warm islands of light and darkness between them.
+StefaniaBlock.buildRoom = (scene, geometry, place) => {
+    let { x: tableX, z: tableZ } = scene.table
+    placeKeyAndDome(scene, tableX, tableZ)
+    placeTelegramAndChairs(scene, geometry, tableX, tableZ)
+
+    buildMrsStefaniaWindow(scene, geometry)
+    placeMrsStefaniaDresser(scene, geometry)
+    layRibbonedLetters(scene, geometry)
+    placeRadioShelves(scene, geometry)
+    placeArmchairWithCat(scene, geometry, place)
+    hangPostOfficePhotos(scene, geometry)
+}
+
+/// Hands on the table; one moves slightly.
+function restHandsOnTable(person, moment, isChattering) {
+    if not isChattering {
+        person.armPair = [
+            [-0.95, -0.75, 0.12],
+            [-0.95 + Math.sin(moment * 0.7) * 0.04, -0.75, -0.12]
+        ]
+    }
+}
+
+/// After the first talk Tomek knows Mrs Stefania; only then does she return to the chair.
+function meetMrsStefaniaAfterTalk(interaction) {
+    interaction.action = task () => {
+        wait for Actions.stefania()
+        if not State.flags.metStefania {
+            State.flags.metStefania = 1
+            save()
+        }
+    }
+}
+
+/// Mrs Stefania sits at the table, gets up to the door when someone comes in, and after the talk returns to the chair.
+StefaniaBlock.seatMrsStefania = (scene) => {
+    let { x: tableX, z: tableZ } = scene.table
+    let chair = [tableX + 0.02, tableZ + 0.66]
+    let atDoor = [4.32, 2.3]
+    let person = scene.addCharacter("bk_stefania", chair[0], 0, chair[1], PI, {
+        name: "Pani Stefania",
+        pose: "sits",
+        action: () => Actions.stefania(),
+    })
+    let previousUpdate = person.update.bind(person)
+    let interaction = scene.items[scene.items.length - 1]
+    StefaniaBlock.dressMrsStefania(person)
+    let phase = "sits"
+    let moment = 0
+    // going round the table from the east, so she doesn't walk through the tablecloth
+    let wayToDoor = [[5.72, 4.45], [5.8, 2.95], atDoor]
+    let wayToChair = [wayToDoor[1], wayToDoor[0], [chair[0] + 0.5, chair[1] + 0.12]]
+    let pathStep = 0
+    let waitsAtDoor = () => {
+        let player = Game.player
+        return (
+            player.z < 1.9 or
+            (not State.flags.metStefania and distance(player.x - atDoor[0], player.z - atDoor[1]) < 1.7)
+        )
+    }
+    person.update = (dt, looker) => {
+        previousUpdate(dt, looker)
+        moment += dt
+        let isChattering = person.talk > 0
+        person.armPair = none
+        interaction.y = person.y + person.headHeight() - 0.15
+        interaction.x = person.x
+        interaction.z = person.z
+        person.small = phase == "sits" ? 0 : 1
+        if phase == "sits" {
+            person.pose = "sits"
+            person.x = chair[0]
+            person.z = chair[1]
+            person.yaw = (person.home = PI)
+            restHandsOnTable(person, moment, isChattering)
+            if not Game.lock and not State.flags.metStefania and moment > 1.1 {
+                phase = "getsUp"
+                moment = 0
+                pathStep = 0
+            }
+        } else if phase == "getsUp" {
+            person.pose = moment < 0.5 ? "crouches" : "standing"
+            person.home = (person.yaw = PI)
+            if moment > 0.3 {
+                person.x = chair[0] + 0.42
+                person.z = chair[1] + 0.12
+            }
+            if moment > 0.75 {
+                phase = "isWalking"
+                pathStep = 0
+            }
+        } else if phase == "isWalking" {
+            if Game.lock and isChattering {
+                person.pose = "standing"
+                return
+            }
+            if stride(person, wayToDoor[pathStep][0], wayToDoor[pathStep][1], 0.95, dt) and
+                ++pathStep >= wayToDoor.length {
+                phase = "standing"
+                moment = 0
+                person.pose = "standing"
+                person.home = Math.atan2(3.5 - person.x, 1.2 - person.z)
+            }
+        } else if phase == "standing" {
+            person.pose = "standing"
+            person.small = 0
+            person.home = Math.atan2(looker.x - person.x, looker.z - person.z)
+            if not Game.lock and
+                not isChattering and
+                moment > 2 and
+                State.flags.metStefania and
+                not waitsAtDoor() {
+                phase = "isReturning"
+                pathStep = 0
+            }
+        } else {
+            if Game.lock and isChattering {
+                person.pose = "standing"
+                return
+            }
+            if stride(person, wayToChair[pathStep][0], wayToChair[pathStep][1], 0.85, dt) and
+                ++pathStep >= wayToChair.length {
+                phase = "sits"
+                moment = 0
+            }
+        }
+    }
+    meetMrsStefaniaAfterTalk(interaction)
+}
+
+StefaniaBlock.flatInteractions = (scene) => {
+    let { x: tableX, z: tableZ } = scene.table
+    scene.addInteraction(
+        0.14,
+        1.2,
+        0.8,
+        Texts.mrsStefaniaBlock.flatInteractions.exit,
+        () => goToScene("stairwellK", "floorNo", "door"),
+        { range: 1.6 }
+    )
+    scene.spot("phone", null)
+    scene.spot("phoneNumbers", null)
+    scene.spot("plaszczZPoczty", null)
+    scene.spot("sypialnia", null)
+    scene.spot("bathroom", null)
+    scene.spot("barszcz", null)
+    scene.spot("uszka", null)
+    scene.spot("kuchenka", null)
+    scene.spot("calendar", null)
+    scene.spot("plate", null, { x: tableX, z: tableZ + 0.25 })
+    scene.spot("drugiTalerz", null, { x: tableX, z: tableZ - 0.26 })
+    scene.spot("medal", null, { x: tableX + 0.3, z: tableZ + 0.22 })
+    // the telegraph key taps out in turns S (three short) and J, the first letter of Janek's name
+    scene.addInteraction(
+        tableX + 0.52,
+        0.85,
+        tableZ - 0.18,
+        Texts.mrsStefaniaBlock.flatInteractions.telegraphKey,
+        task () => {
+            let LETTER_J = [0.09, 0.3, 0.3, 0.3]
+            let whichTime = (scene.timesTapped = (scene.timesTapped or 0) + 1)
+            Game.lock += 1
+            scene.domeRemoved = true
+            wait 0.35
+            for tapLength in whichTime % 2 ? [0.09, 0.09, 0.09] : LETTER_J {
+                scene.pressTime = tapLength
+                if Pr.recipes.telegraph {
+                    play("telegraph", 0.5, { length: Math.max(0.12, tapLength + 0.06) })
+                } else {
+                    Sound.click()
+                }
+                if Sound.on { Sound.tone(Sound.context.currentTime + 0.01, tapLength, 720, 0.05, "sine") }
+                wait tapLength + 0.13
+            }
+            wait 0.3
+            scene.domeRemoved = false
+            Game.lock -= 1
+            wait for say(
+                "",
+                Texts.mrsStefaniaBlock.flatInteractions.keyTapping[whichTime < 3
+                    ? whichTime - 1
+                    : 2 - (whichTime % 2)]
+            )
+        },
+        { range: 1.5, priority: 1 }
+    )
+    scene.spot("blankiet", null, {
+        x: tableX - 0.36,
+        z: tableZ - 0.24,
+        condition: () => not (State.stuff and State.stuff.janeksTelegram),
+    })
+    scene.look(5.86, 0.68, 2.25, Texts.mrsStefaniaBlock.flatInteractions.drawer, [], { range: 1.6 })
+    {
+        let interaction = scene.items[scene.items.length - 1]
+        let whichTime = 0
+        interaction.action = () => say(
+            "",
+            State.stuff and State.stuff.lettersFromMalmo
+                ? Texts.mrsStefaniaBlock.flatInteractions.drawerWithoutLetters
+                : Texts.mrsStefaniaBlock.flatInteractions.lettersInDrawer[whichTime++ % 2]
+        )
+    }
+    scene.spot("znaczekPodLupa", null)
+    scene.spot("alarmClock", null)
+    scene.spot("radio", null)
+    scene.spot("bookshelf", null)
+    scene.spot("zdjeciaZPoczty", null)
+    scene.spot("windowPane", null)
+    scene.spot("kaktusy", null)
+    scene.spot("cat", null)
+    scene.spot("sewingMachine", null)
+    scene.spot("galazki", null)
+}
+
+// =================== SOUNDS ===================
+
+// bedtime cartoon through the wall, a quarrel about the Christmas tree and an accordion that can't get past the third bar
+Object.assign(HOUSEHOLD, {
+    /// Bedtime cartoon: a recording of the evening cartoon or a talking voice, sometimes a child's laugh.
+    function bk_cartoon(moment, source, sources) {
+        let lasts = 0
+        if Pr.recipes.bedtimeCartoon and Math.random() < 0.7 {
+            let recordingLength = Sound.randomly(8, 14)
+            SoundPlayer.playSound("bedtimeCartoon", {
+                moment,
+                exit: source.exit,
+                volume: 0.9,
+                length: recordingLength,
+                fadeInTime: 0.3,
+                decaying: 0.6,
+            })
+            lasts = recordingLength
+        } else {
+            lasts =
+                sources.isChattering(moment, source.exit, 250, 9, 0.5) +
+                0.3 +
+                sources.isChattering(moment + 2.4, source.exit, 120, 7, 0.5) +
+                1
+        }
+        if Math.random() < 0.6 {
+            SoundPlayer.playSound("dzieci_smiech", {
+                moment: moment + lasts + 0.2,
+                exit: source.exit,
+                volume: 0.5,
+            })
+        }
+        return lasts + 1.4
+    },
+    /// Quarrel about the Christmas tree: voices, knocking and something that rustles and falls.
+    function bk_tree(moment, source, sources) {
+        let lasts = sources.isChattering(moment, source.exit, 212, 9, 1) + 0.2
+        lasts +=
+            sources.burst(moment + lasts, source.exit, [
+                "stuk_tepy",
+                0.8,
+                { timesCount: [2, 4], from: [0.4, 0.7], tempo: [0.7, 0.9] }
+            ]) +
+            0.3
+        lasts += sources.isChattering(moment + lasts, source.exit, 112, 5, 1) + 0.3
+        if Math.random() < 0.5 {
+            SoundPlayer.playSound(has(Pr.recipes, "hay") ? "hay" : "ubranie", {
+                moment: moment + lasts,
+                exit: source.exit,
+                volume: 1,
+                tempo: 0.7,
+            })
+            lasts +=
+                SoundPlayer.playSound("stuk_tepy", {
+                    moment: moment + lasts + 0.5,
+                    exit: source.exit,
+                    volume: 1.1,
+                    tempo: 0.5,
+                }) +
+                1.4
+        }
+        return lasts
+    },
+    /// The accordion tries a carol, mostly breaks off after a few notes with a wrong one and starts again.
+    function bk_accordion(moment, source, sources) {
+        let melody = sources.SILENT_NIGHT
+        let noteCount = [5, 5, 6, 9, 5][(source.attemptNo = ((source.attemptNo or 0) + 1) % 5)]
+        let lasts = sources.playMelody(
+            moment,
+            source.exit,
+            melody.slice(0, noteCount),
+            0.58,
+            60,
+            0.5,
+            "harm",
+            [0, -1]
+        )
+        if noteCount < 9 {
+            SoundPlayer.note("harm", moment +
+                lasts, 63, 0.26, 0.5, source.exit, { fadeInTime: 0.03, decaying: 0.07 })
+            lasts += 0.5
+        }
+        return lasts + Sound.randomly(1.2, 2.6)
+    },
+})
+{
+    let isOnEighth = (listener) => listener.x > 20
+    let offset = (listener) => isOnEighth(listener) ? 40 : 0
+    /// Sound sources on the stairwell: lift, fluorescent tubes, wind, rubbish chute and life behind doors 33, 34, 35 and 36.
+    SOURCES.stairwellK = [
+        {
+            key: "lift",
+            livePosition: (listener) => [offset(listener) + 1.7, 1.4, 7.7],
+            range: 15,
+            freshScale: 1,
+            volume: 0.75,
+            reverbStrength: 1.4,
+            /// Lift noises on a signal from the game: door, clap, floor threshold, stopping and riding for the given number of seconds.
+            function whenHit(moment, source, sources, noise, seconds = 3) {
+                let playSound = (recording, options) => SoundPlayer.playSound(recording, {
+                    moment,
+                    exit: source.exit,
+                    ..options,
+                })
+                if noise == "door" {
+                    playSound("doorHandle", { volume: 0.6, tempo: 0.7 })
+                    playSound("drzwi_otw", { moment: moment + 0.1, volume: 0.5, tempo: 0.72 })
+                } else if noise == "klap" {
+                    playSound(Pr.recipes.lift_flap ? "lift_flap" : "drzwi_zam", { volume: 0.9, tempo: 0.9 })
+                } else if noise == "prg" {
+                    playSound("stuk_metal", { volume: 0.16, tempo: Sound.randomly(0.55, 0.7) })
+                } else if noise == "staje" {
+                    playSound("winda_staje", { volume: 0.9 })
+                    playSound("skrzyp_metal", { moment: moment + 0.25, volume: 0.5, tempo: 0.6 })
+                } else {
+                    playSound("winda_rusza", { volume: 0.85 })
+                    playSound("winda_jazda", {
+                        moment: moment + 0.6,
+                        volume: 0.7,
+                        length: Math.max(1, seconds - 1.2),
+                        fadeInTime: 0.5,
+                        decaying: 0.4,
+                    })
+                    if noise == "drives" and seconds < 6 {
+                        playSound("winda_staje", { moment: moment + seconds - 0.5, volume: 0.8 })
+                    }
+                }
+            },
+            function what(moment, source) {
+                SoundPlayer.playSound(
+                    Math.random() < 0.3 and Pr.recipes.lift_chain ? "lift_chain" : "skrzyp_metal",
+                    {
+                        moment,
+                        exit: source.exit,
+                        volume: 0.3,
+                        tempo: Sound.randomly(0.5, 0.7),
+                    }
+                )
+                return Sound.randomly(15, 38)
+            },
+        },
+        {
+            position: [2.9, 2.4, 4.3],
+            range: 6,
+            volume: 0.24,
+            freshScale: 1,
+            loops: [["fluorescentTube", 1]],
+            what: [9, 14],
+            noises: [["zarowka_trzask", 0.5]],
+        },
+        {
+            livePosition: (listener) => [clamp(listener.x, 42.6, 51.6), 2.4, 6.1],
+            range: 5,
+            volume: 0.16,
+            freshScale: 1,
+            mainsPowered: 1,
+            loops: [["fluorescentTube", 1, { tempo: 0.92 }]],
+        },
+        {
+            position: [2.5, 1.2, 0.1],
+            range: 6,
+            volume: 0.5,
+            freshScale: 1,
+            reverbStrength: 1.2,
+            loops: [["wind_gap", 1, { tempo: 0.8 }]],
+        },
+        {
+            position: [53.9, 1.6, 6.1],
+            range: 9,
+            volume: 0.4,
+            freshScale: 1,
+            reverbStrength: 1.3,
+            loops: [["wind_whistle", 1, { tempo: 0.8 }]],
+        },
+        {
+            livePosition: (listener) => isOnEighth(listener) ? [38.95, -0.4, 1.4] : [3.35, 1, 7.3],
+            range: 8,
+            volume: 0.7,
+            freshScale: 1,
+            masonry: 900,
+            reverbStrength: 1.6,
+            what: [22, 55],
+            noises: [
+                ["zsyp_lomot", 0.9],
+                (moment, source, sources) => sources.burst(moment, source.exit, [
+                    "stuk_metal",
+                    0.5,
+                    { timesCount: [3, 6], from: [0.2, 0.5], tempo: [0.6, 1] }
+                ]),
+                ["rury_bulgot", 0.5]
+            ],
+        },
+        {
+            livePosition: (listener) => [offset(listener) + 6, 2.4, 5],
+            range: 12,
+            volume: 0.35,
+            freshScale: 1,
+            masonry: 700,
+            reverbStrength: 1.5,
+            what: [26, 60],
+            noises: [
+                ["drzwi_zam", 0.6, { tempo: [0.7, 0.9] }],
+                ["kroki_nad", 0.8],
+                ["pipe_tapping", 0.6],
+                ["kaszel_m", 0.4]
+            ],
+        },
+        apartment(
+            44.4,
+            0,
+            4.5,
+            ["bk_cartoon", "bk_cartoon", "kids", "bk_cartoon"],
+            { nr: 33, masonry: 900, range: 5 }
+        ),
+        apartment(
+            47.2,
+            0,
+            7.7,
+            ["bk_tree", "quarrel", "bk_tree", "silence", "talkScene"],
+            {
+                nr: 34,
+                masonry: 850,
+                range: 4.8,
+            }
+        ),
+        apartment(
+            52.5,
+            0,
+            7.7,
+            ["bk_accordion"],
+            { nr: 36, masonry: 1000, range: 5.6, volume: 0.9, intermission: 2 }
+        ),
+        {
+            position: [52.2, 1.2, 4.3],
+            range: 3.6,
+            volume: 0.5,
+            freshScale: 1,
+            masonry: 800,
+            reverbStrength: 0.8,
+            loops: [["radio_szum", 0.5]],
+            function what(moment, source, sources) {
+                return (
+                    sources.playMelody(moment, source.exit, sources.WALTZ, 0.5, 60, 0.3, "fort") +
+                    Sound.randomly(5, 12)
+                )
+            },
+        }
+    ]
+    /// Sound sources in the flat: alarm clock, radio with an announcement and someone's telegraph key, pot, tap in
+    /// the bathroom, wind.
+    SOURCES.stefania = [
+        {
+            position: [6.16, 0.95, 1.9],
+            range: 4,
+            volume: 0.4,
+            freshScale: 1,
+            constant: 1,
+            function what(moment, source) {
+                source.isTick = not source.isTick
+                SoundPlayer.playSound("zegar_tik", {
+                    moment,
+                    exit: source.exit,
+                    volume: 0.4,
+                    variant: source.isTick ? 2 : 3,
+                    tempo: 1.3,
+                })
+                return 0.4
+            },
+        },
+        {
+            position: [6.85, 1.85, 3.0],
+            range: 6,
+            volume: 0.45,
+            freshScale: 1,
+            loops: [["radio_szum", 0.3]],
+            function what(moment, source, sources) {
+                // waltz, announcement, and between stations someone's key (the letter J)
+                let broadcast = (source.broadcastNo = ((source.broadcastNo or 0) + 1) % 4)
+                if broadcast ==
+                    1 {
+                    return sources.isChattering(moment, source.exit, 118, 14, 0.35) + Sound.randomly(1, 3)
+                }
+                if broadcast == 3 {
+                    let lasts = 0
+                    for tapLength in [0.1, 0.3, 0.3, 0.3] {
+                        Sound.tone(moment + lasts, tapLength, 690, 0.018, "sine", source.exit)
+                        lasts += tapLength + 0.12
+                    }
+                    return lasts + Sound.randomly(4, 9)
+                }
+                return (
+                    sources.playMelody(
+                        moment,
+                        source.exit,
+                        broadcast ? sources.WALTZ : sources.SILENT_NIGHT,
+                        0.52,
+                        60,
+                        0.26,
+                        "fort",
+                        [0, -1]
+                    ) +
+                    Sound.randomly(2, 6)
+                )
+            },
+        },
+        {
+            position: [0.44, 1, 2.48],
+            range: 4,
+            volume: 0.34,
+            freshScale: 1,
+            loops: [["pot", 1, { tempo: 1.1 }]],
+        },
+        {
+            position: [1.12, 1, -0.4],
+            range: 4,
+            volume: 0.5,
+            freshScale: 1,
+            masonry: 900,
+            constant: 1,
+            function what(moment, source) {
+                SoundPlayer.playSound("droplet", {
+                    moment,
+                    exit: source.exit,
+                    volume: 0.5,
+                    tempo: Sound.randomly(0.95, 1.08),
+                })
+                return 4
+            },
+        },
+        {
+            position: [4.85, 1.5, 5.8],
+            range: 5,
+            volume: 0.26,
+            freshScale: 1,
+            reverbStrength: 1,
+            loops: [["wind_gap", 1, { tempo: 0.82 }]],
+        },
+        {
+            position: [2.1, 0.5, 2.2],
+            range: 3.4,
+            volume: 0.22,
+            freshScale: 1,
+            loops: [["fridge", 1, { tempo: 0.95 }]],
+            cycle: [[18, 30], [16, 30]],
+        },
+        {
+            position: [4.4, 2.7, 3.2],
+            range: 8,
+            volume: 0.4,
+            freshScale: 1,
+            masonry: 520,
+            reverbStrength: 1,
+            what: [20, 48],
+            noises: [
+                ["kroki_nad", 0.8],
+                ["pipe_tapping", 0.6],
+                (moment, source, sources) => HOUSEHOLD.steps(moment, source, sources),
+                ["laughter_wall", 0.5]
+            ],
+        },
+        {
+            livePosition: (listener) => [listener.x < 3 ? 1 : 5, 0.2, listener.x < 3 ? 0.8 : 3.5],
+            range: 4,
+            volume: 0.35,
+            freshScale: 1,
+            what: [16, 40],
+            noises: [["skrzyp_drewno", 0.5]],
+        }
+    ]
+    Object.assign(SoundSources.PAUSE, { stairwellK: [2, 6], stefania: [4, 9] })
+    Object.assign(SoundSources.power, { stairwellK: 2.2, stefania: 2 })
+    Object.assign(Sound.PLACE_AMBIENCES, {
+        stairwellK: { stairwell_amb: 0.34, wind: [0.1, 520] },
+        stefania: { home_amb: 0.22, wind: [0.04, 380] },
+    })
+    Object.assign(Sound.PLACE_REVERBS, { stairwellK: ["stairwell", 0.6], stefania: ["room", 0.2] })
+    Object.assign(Sound.PLACE_PRELOADS, {
+        stairwellK: ["step_tiles", "step_concrete", "lift_flap", "stair_switch", "click"],
+        stefania: ["step_wood", "step_lino", "telegraph"],
+    })
+}
