@@ -85,39 +85,16 @@ const SledRun = {
             )
         }
     },
-    /// How much the snow raises the ride's sled: measured at its middle, as when drawing (showSled).
-    function eyeRaise(sled) {
-        let x = sled.x + Math.sin(sled.angle) * 0.12
-        let z = sled.z - Math.cos(sled.angle) * 0.12
-        return Sled.liftOnSnow(x, sled.y + 0.02, z)
-    },
-    /// Tomek's eyes are rigidly tied to the sled: together with it they tilt on the slope and rise on a drift, so his legs
-    /// always stay at the bottom of the picture.
-    function driveRunCamera(dt, sled) {
-        let camera = Game.camera
-        let slope = Math.atan(terrainSlope(sled.x, sled.z, sled.angle))
-        let rate = Math.min(1, sled.speed / 9)
-        self.slope += (slope - self.slope) * Math.min(1, dt * 7)
-        let cosine = Math.cos(self.slope)
-        let sine = Math.sin(self.slope)
-        // the eyes relative to the middle of the sled: 0,4 m behind it and 0,82 m above it, turned together with the boards
-        let forward = -0.4 * cosine - 0.82 * sine
-        let upward = -0.4 * sine + 0.82 * cosine
-        camera.x = sled.x + Math.sin(sled.angle) * (0.12 + forward)
-        camera.z = sled.z - Math.cos(sled.angle) * (0.12 + forward)
-        let eyeHeight =
-            sled.y +
-            0.02 +
-            self.eyeRaise(sled) +
-            upward -
-            self.jolt * 0.16 +
-            (Math.sin(Game.time * 47) * 0.008 + Math.sin(Game.time * 31) * 0.008) * rate
-        camera.y += (eyeHeight - camera.y) * Math.min(1, dt * 24)
-        camera.yaw = sled.angle
-        camera.pitch += (slope * 0.72 - 0.13 - camera.pitch) * Math.min(1, dt * 7)
-        camera.fov = 1.12 + rate * 0.16
-        camera.roll = self.tiltSideways
-        self.showSled(1, self.slope)
+    /// What the engine needs to show a moment of the ride.
+    function view() {
+        return {
+            game: Game,
+            data: SledRunData,
+            height: terrainHeight,
+            slope: terrainSlope,
+            sled: Sled,
+            model: Game.scene.sledsSelf,
+        }
     },
     /// One frame of the ride: steering, braking with the heels, jumps, snow from under the runners and the camera.
     function step(dt) {
@@ -133,13 +110,18 @@ const SledRun = {
         let isBraking = pianoKey("KeyS") or pianoKey("ArrowDown") or leftThumb.dy > 0.5 ? 1 : 0
         self.mouseSteer *= Math.exp(-dt * 2.6)
         let steer = clamp(keySteer + self.mouseSteer, -1, 1)
+        let ride = SledRunData.downhill
         self.tiltSideways +=
-            (steer * 0.16 * Math.min(1, sled.speed / 4) - self.tiltSideways) * Math.min(1, dt * 6)
+            (steer * ride.lean * Math.min(1, sled.speed / ride.leanFullSpeed) - self.tiltSideways) *
+            Math.min(1, dt * ride.leanRate)
         if self.phase == "start" {
             sled.speed = 0
-            if self.moment > (self.options.fromHere ? 0.05 : 0.7) {
+            if self.moment > (self.options.fromHere ? ride.startWaitRunning : ride.startWait) {
                 self.phase = "dolly"
-                sled.speed = self.options.fromHere ? Math.max(1.2, self.options.fromHere.speed) : 1.7
+                sled.speed =
+                    self.options.fromHere
+                        ? Math.max(ride.leastRunningSpeed, self.options.fromHere.speed)
+                        : ride.startSpeed
                 self.moment = 0
                 play("skrobanie", 0.5, { tempo: 0.8 })
                 let setUpRival = self.options.rival
@@ -148,57 +130,36 @@ const SledRun = {
         } else {
             let landingForce = SledPhysics.step(sled, dt, steer)
             self.fastest = Math.max(self.fastest, sled.speed)
-            if isBraking { sled.speed = Math.max(0, sled.speed - dt * 5.5) }
+            if isBraking { sled.speed = Math.max(0, sled.speed - dt * ride.brake) }
             if sled.y > terrainHeight(sled.x, sled.z) + 0.1 { self.airTime += dt }
             self.landAfterJump(sled, landingForce)
             if not self.finishTime and
                 not self.options.fromHere and
-                (self.direction > 0 ? sled.z < 22 : sled.z > 89) {
+                (
+                    self.direction > 0
+                        ? sled.z < ride.finishTowardsTracks
+                        : sled.z > ride.finishTowardsAllotments
+                ) {
                 self.finishTime = self.moment
                 if self.options.finishLine { self.options.finishLine(self.finishTime) }
             }
             self.tomekRunnerSpray(dt, sled, isBraking, steer)
             let ranInto = self.whatWasHit(sled)
             if ranInto or
-                (sled.speed < 0.3 and self.moment > 1.6) or
-                self.moment > 40 { return self.end(ranInto) }
+                (sled.speed < ride.stopSpeed and self.moment > ride.stopAfter) or
+                self.moment > ride.longest { return self.end(ranInto) }
         }
         if self.rival { self.rival.step(dt) }
-        self.runnerVolume =
-            Math.min(0.8, sled.speed * 0.075) * (sled.y > terrainHeight(sled.x, sled.z) + 0.08 ? 0.15 : 1) +
-            isBraking * 0.15
-        self.runnerTempo = 0.7 + Math.min(sled.speed, 10) * 0.06
-        self.jolt = Math.max(0, self.jolt - dt * 3)
-        self.driveRunCamera(dt, sled)
+        Ride.watch(self, self.view(), dt, isBraking)
     },
-    function showSled(isVisible, slope = 0) {
-        let keepsake = Game.scene.sledsSelf
-        let sled = self.sled
-        if not keepsake { return }
-        keepsake.visible = isVisible
-        if isVisible {
-            Object.assign(keepsake, {
-                x: sled.x + Math.sin(sled.angle) * 0.12,
-                y: sled.y + 0.02,
-                z: sled.z - Math.cos(sled.angle) * 0.12,
-                ry: PI - sled.angle,
-                rx: -slope,
-                rz: self.tiltSideways * 0.8,
-            })
-        }
+    /// Takes the sled out from under Tomek; while he rides, `Ride.watch` puts it there.
+    function hideSled() {
+        if Game.scene.sledsSelf { Game.scene.sledsSelf.visible = 0 }
     },
     /// Returns the name of the obstacle or of the child Tomek has run into; 0 when the way is clear.
     function whatWasHit(sled) {
-        let scene = Game.scene
-        let radius = 0.3
-        for obstacle in scene.builder.obstacles {
-            if obstacle.y1 < sled.y + 0.15 or obstacle.y0 > sled.y + 0.9 { continue }
-            let nearestX = clamp(sled.x, obstacle.x0, obstacle.x1)
-            let nearestZ = clamp(sled.z, obstacle.z0, obstacle.z1)
-            if distance(sled.x - nearestX, sled.z - nearestZ) < radius {
-                return obstacle.z1 < 7 and obstacle.x0 > 2 and obstacle.x1 < 14.5 ? "hay" : "tree"
-            }
-        }
+        let ranInto = Ride.bumps(sled, Game.scene.builder.obstacles, SledRunData.hit)
+        if ranInto { return ranInto }
         for sledder in KidsOnHill.sledders {
             if sledder.situation != "not" and
                 distance(sled.x - sledder.descent.x, sled.z - sledder.descent.z) < 0.75 and
@@ -240,18 +201,23 @@ const SledRun = {
                 }
             )
             // in a spill Tomek falls off the sled: from snow level the boards and legs would block the whole picture
-            self.showSled(0)
+            self.hideSled()
             let heightBefore = camera.y
+            let lift = Sled.liftOnSnow(
+                sled.x + Math.sin(sled.angle) * 0.12,
+                sled.y + 0.02,
+                sled.z - Math.cos(sled.angle) * 0.12
+            )
             for i in 0..14 {
                 camera.roll = (i / 14) * 1.1
-                camera.y = lerp(heightBefore, sled.y + self.eyeRaise(sled) + 0.3, i / 14)
+                camera.y = lerp(heightBefore, sled.y + lift + 0.3, i / 14)
                 wait 0.022
             }
             wait 0.35
         } else {
             wait 0.35
         }
-        self.showSled(0)
+        self.hideSled()
         let x = sled.x
         let z = sled.z
         Object.assign(player, { x, z, y: terrainHeight(x, z), yaw: sled.angle, pitch: -0.05 })

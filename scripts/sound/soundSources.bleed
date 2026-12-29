@@ -499,21 +499,6 @@ const SoundSources = {
             self.renew(timeNow, scene, self.listener())
         }
         self.conduct(timeNow, scene)
-        // a broken bulb: a crackle exactly when it dims
-        if scene.broken and scene.flickeringLamps {
-            for bulb in scene.broken {
-                let shimmer = scene.flickeringLamps[bulb[3] - 1]
-                if not shimmer { continue }
-                let brightness = shimmer.brightness
-                if bulb.previousBrightness != none and
-                    bulb.previousBrightness - brightness > 0.3 and
-                    timeNow > (bulb.nextCrackle or 0) {
-                    bulb.nextCrackle = timeNow + Sound.randomly(0.25, 2.2)
-                    self.where("zarowka_trzask", bulb, 0.42, 8, { tempo: Sound.randomly(0.85, 1.25) })
-                }
-                bulb.previousBrightness = brightness
-            }
-        }
     },
 }
 
@@ -532,17 +517,27 @@ const near = (points, y) => (listener) => {
     }
     return [nearest[0], y, nearest[1]]
 }
-/// A source behind a flat door on the given floor.
-const fromBehindDoor = (x, doorFloor, z, options) => ({
-    position: [x, doorFloor * 2.8 + 1.2, z],
-    range: 5,
-    volume: 1,
-    masonry: 760,
-    reverbStrength: 0.8,
-    behindDoor: 1,
-    freshScale: 1,
-    ..options,
-})
+/// A source whose place, loudness, reach and recordings stand in the file of its scene ("sounds"); `more` adds what only
+/// a script can say: the conditions of the story and what the source does.
+const placed = (sceneId, name, more) => Object.assign(
+    JSON.parse(JSON.stringify(Scenes[sceneId].sounds[name])),
+    more or {}
+)
+/// A source behind a flat door: `door` of the description is [x, floor, z].
+const fromBehindDoor = (flat, options) => {
+    let { door, program, machine, ..own } = flat
+    return {
+        position: [door[0], door[1] * 2.8 + 1.2, door[2]],
+        range: 5,
+        volume: 1,
+        masonry: 760,
+        reverbStrength: 0.8,
+        behindDoor: 1,
+        freshScale: 1,
+        ..own,
+        ..options,
+    }
+}
 // What is heard behind the door. Each flat has its own programme and does various things in turn. The function plays and returns how long it
 // lasts. The noise name goes to source.noiseNow; by it Tomek tells what he heard (Texts.soundSources).
 const HOUSEHOLD = {
@@ -1010,27 +1005,27 @@ const MACHINES = {
 }
 // The flat does various things from its programme one by one (a list of names from HOUSEHOLD), never the same one twice in a
 // row
-const apartment = (x, doorFloor, z, program, options = {}) => fromBehindDoor(x, doorFloor, z, {
-    prg: program,
-    ..options,
+const apartment = (flat, more = {}) => fromBehindDoor(flat, {
+    prg: flat.program,
+    ..more,
     function what(moment, source, sources) {
         let noise = source.currentNoise
         let i = 9
-        while i-- and noise == source.currentNoise { noise = program[(Math.random() * program.length) | 0] }
+        while i-- and noise == source.currentNoise { noise = flat.program[(Math.random() * flat.program.length) | 0] }
         source.currentNoise = noise
         let lastingTime = HOUSEHOLD[noise](moment, source, sources)
-        return lastingTime + (noise == "silence" ? 0 : Sound.randomly(0.6, options.intermission or 3))
+        return lastingTime + (noise == "silence" ? 0 : Sound.randomly(0.6, flat.intermission or 3))
     },
 })
 /// A machine that runs behind the door long and without breaks: a washing machine or a vacuum cleaner.
-const appliance = (x, doorFloor, z, machineName, options = {}) => fromBehindDoor(x, doorFloor, z, {
-    currentNoise: machineName,
-    appliance: machineName,
+const appliance = (flat, more = {}) => fromBehindDoor(flat, {
+    currentNoise: flat.machine,
+    appliance: flat.machine,
     constant: 1,
-    game: MACHINES[machineName].game,
-    loops: MACHINES[machineName].loops.map((looping) => looping.slice()),
-    what: MACHINES[machineName].what,
-    ..options,
+    game: MACHINES[flat.machine].game,
+    loops: MACHINES[flat.machine].loops.map((looping) => looping.slice()),
+    what: MACHINES[flat.machine].what,
+    ..more,
 })
 /// What Tomek says when he puts his ear to the door, separately for each noise from HOUSEHOLD.
 const AUDIBLE = Texts.soundSources.overheard.whatIsHeard

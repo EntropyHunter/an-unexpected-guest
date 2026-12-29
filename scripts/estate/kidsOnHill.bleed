@@ -4,46 +4,15 @@
 const SledPhysics = {
     /// One step of sled motion: slope, friction, drag, steering and flight. Returns the force of impact on landing.
     function step(sled, dt, steer, options = {}) {
-        let groundBefore = terrainHeight(sled.x, sled.z)
-        let dx = Math.sin(sled.angle)
-        let dz = -Math.cos(sled.angle)
-        let isAirborne = sled.y > groundBefore + 0.06
-        let forwardSlope = -terrainSlope(sled.x, sled.z, sled.angle)
-        let sideSlopeDrop = -terrainSlope(sled.x, sled.z, sled.angle + PI / 2)
-        let landingForce = 0
-        if not isAirborne {
-            let flop = sled.z < 24 or sled.z > 88
-            let friction = (flop ? 1.15 : 0.34) * (options.frictionMultiplier or 1)
-            sled.speed +=
-                (
-                    (9.4 * forwardSlope) / Math.sqrt(1 + forwardSlope * forwardSlope) -
-                        (sled.speed > 0.02 ? friction : 0) -
-                        0.0105 * sled.speed * sled.speed -
-                        Math.abs(steer) * sled.speed * 0.2
-                ) *
-                dt
-            sled.angle +=
-                (steer * 1.05 + clamp(sideSlopeDrop * 0.75, -0.5, 0.5) * Math.min(1, sled.speed / 3)) * dt
-        }
-        if sled.speed < 0 { sled.speed = 0 }
-        let slopeCosine = Math.cos(Math.atan(forwardSlope))
-        let newX = sled.x + dx * sled.speed * slopeCosine * dt
-        let newZ = sled.z + dz * sled.speed * slopeCosine * dt
-        let groundAfter = terrainHeight(newX, newZ)
-        sled.x = newX
-        sled.z = newZ
-        let verticalFromTerrain = (groundAfter - groundBefore) / dt
-        let verticalInAir = sled.vy - 9.8 * dt
-        let newHeight = sled.y + verticalInAir * dt
-        if newHeight <= groundAfter + 0.004 {
-            if isAirborne { landingForce = Math.max(0, verticalFromTerrain - verticalInAir) }
-            sled.y = groundAfter
-            sled.vy = verticalFromTerrain
-        } else {
-            sled.y = newHeight
-            sled.vy = verticalInAir
-        }
-        return landingForce
+        return Ride.slide(
+            sled,
+            dt,
+            steer,
+            options.frictionMultiplier or 1,
+            terrainHeight,
+            terrainSlope,
+            SledRunData.slide
+        )
     },
 }
 /// A little cloud of snow behind a speeding sled, when Tomek is near.
