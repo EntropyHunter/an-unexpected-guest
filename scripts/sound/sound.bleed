@@ -69,15 +69,9 @@ const Sound = {
         compressor.connect(self.ceiling(context))
         self.exit = busLine(self.volume * 1.6, compressor)
         let whiteNoise = (self.white = context.createBuffer(1, context.sampleRate * 3, context.sampleRate))
-        let samples = whiteNoise.getChannelData(0)
-        for let i = 0; i < samples.length; i += 1 { samples[i] = Math.random() - 0.5 }
+        Samples.hiss(whiteNoise.getChannelData(0), 0.5)
         let brownNoise = (self.brown = context.createBuffer(1, context.sampleRate * 4, context.sampleRate))
-        let brownSamples = brownNoise.getChannelData(0)
-        let previousOne = 0
-        for let i = 0; i < brownSamples.length; i += 1 {
-            previousOne = (previousOne + 0.02 * (Math.random() * 2 - 1)) / 1.02
-            brownSamples[i] = previousOne * 3.2
-        }
+        Samples.rumble(brownNoise.getChannelData(0), 3.2)
         // buses: effects = Tomek and what he does; voiceBus = talk; worldBus = the world around; bg = place ambience;
         // musicBus and trackBus = music and its current track; tensionBus = tension; toReverb = how much of this goes
         // to the place reverb; reverbConvolver = the convolution that computes this reverb
@@ -132,81 +126,12 @@ const Sound = {
         self.volume = volume
         if self.on { self.exit.gain.setTargetAtTime(volume * 1.6, self.context.currentTime, 0.05) }
     },
-    // room response: separate early reflections, then a fading, ever darker tail
+    /// The answer of a room (`data/rooms.json`) in both ears: separate early reflections, then a fading, ever darker tail.
     function computeReverb(kind) {
-        let [lastingTime, brightness, darkening, lowAmount, reflections, tailStart] =
-            {
-                // time, brightness at the start, how fast it darkens, how much low end to cut, reflections [s, strength], when the tail starts
-                room: [0.42, 0.55, 5, 0.02, [[0.006, 0.8], [0.011, 0.7], [0.017, 0.6], [0.026, 0.4]], 0.004],
-                stairwell: [
-                    2.1,
-                    0.5,
-                    1.5,
-                    0.012,
-                    [[0.012, 1], [0.023, 0.9], [0.036, 0.8], [0.049, 0.75], [0.062, 0.6], [0.093, 0.5]],
-                    0.015
-                ],
-                basement: [
-                    1.15,
-                    0.3,
-                    2.4,
-                    0.006,
-                    [[0.009, 1.1], [0.019, 0.8], [0.031, 0.8], [0.044, 0.5]],
-                    0.01
-                ],
-                tunnel: [
-                    2.7,
-                    0.36,
-                    1.1,
-                    0.008,
-                    [[0.02, 1.1], [0.041, 1], [0.062, 0.9], [0.083, 0.8], [0.104, 0.7], [0.21, 0.5]],
-                    0.02
-                ],
-                hallName: [1.25, 0.42, 2, 0.015, [[0.014, 0.9], [0.027, 0.7], [0.042, 0.6]], 0.012],
-                outdoors: [
-                    1.5,
-                    0.2,
-                    2.2,
-                    0.02,
-                    [[0.094, 1.5], [0.171, 1.15], [0.262, 0.8], [0.39, 0.45]],
-                    0.09
-                ],
-                hallRoom: [2.6, 0.4, 1.5, 0.012, [[0.019, 0.5], [0.037, 0.4]], 0.02],
-            }[kind] or
-            [1, 0.4, 2, 0.01, [], 0.01]
-        let context = self.context
-        let samplesPerSec = context.sampleRate
-        let sampleBuffer = context.createBuffer(2, Math.floor(samplesPerSec * lastingTime), samplesPerSec)
-        let attenuation = kind == "outdoors" ? 0.22 : 1
-        for channel in 0..2 {
-            let samples = sampleBuffer.getChannelData(channel)
-            let smoothedOne = 0
-            let lowOnly = 0
-            for let i = 0; i < samples.length; i += 1 {
-                let secondNo = i / samplesPerSec
-                if secondNo < tailStart { continue }
-                let lets_through = 0.05 + brightness * Math.exp(-secondNo * darkening)
-                smoothedOne += (Math.random() * 2 - 1 - smoothedOne) * lets_through
-                lowOnly += (smoothedOne - lowOnly) * lowAmount
-                samples[i] =
-                    ((smoothedOne - lowOnly) / Math.sqrt(lets_through)) *
-                    Math.exp((-6.9 * secondNo) / lastingTime) *
-                    Math.min(1, (secondNo - tailStart) / 0.02) *
-                    0.5 *
-                    attenuation
-            }
-            reflections.forEach(([secondNo, strength], whichOnes) => {
-                let spot = Math.floor(
-                    secondNo * (1 + (channel ? 0.013 : 0) * (whichOnes % 2 ? 1 : -1)) * samplesPerSec
-                )
-                let sampleCount = Math.floor(samplesPerSec * (kind == "outdoors" ? 0.012 : 0.0025))
-                let sample = 0
-                for let i = 0; i < sampleCount and spot + i < samples.length; i += 1 {
-                    sample += (Math.random() * 2 - 1 - sample) * (kind == "outdoors" ? 0.22 : 0.6)
-                    samples[spot + i] += sample * strength * 1.6 * (1 - i / sampleCount)
-                }
-            })
-        }
+        let room = RoomData[kind] or RoomData.any
+        let rate = self.context.sampleRate
+        let sampleBuffer = self.context.createBuffer(2, Math.floor(rate * room.lasts), rate)
+        for ear in 0..2 { Samples.roomResponse(sampleBuffer.getChannelData(ear), rate, room, ear) }
         return sampleBuffer
     },
     /// Changes the reverb to another room; the old one fades first, so it doesn't click.
@@ -578,49 +503,8 @@ const Sound = {
         let timeNow = context.currentTime
         self.isChurch = isChurch
         if isChurch and not self.churchConvolver {
-            let samplesPerSec = context.sampleRate
-            let lastingTime = 5.8
-            let sampleBuffer = context.createBuffer(2, Math.floor(samplesPerSec * lastingTime), samplesPerSec)
-            for channel in 0..2 {
-                let samples = sampleBuffer.getChannelData(channel)
-                let smoothedOne = 0
-                let lowOnly = 0
-                for let i = 0; i < samples.length; i += 1 {
-                    let secondNo = i / samplesPerSec
-                    let lets_through = 0.07 + 0.5 * Math.exp(-secondNo * 1.15)
-                    smoothedOne += (Math.random() * 2 - 1 - smoothedOne) * lets_through
-                    lowOnly += (smoothedOne - lowOnly) * 0.004
-                    samples[i] =
-                        (
-                            (
-                                (smoothedOne - lowOnly) *
-                                    Math.exp((-6.9 * secondNo) / 5.4) *
-                                    Math.min(1, secondNo / 0.11)
-                            ) /
-                                Math.sqrt(lets_through)
-                        ) *
-                        0.5
-                }
-                for [secondNo, strength, echoDuration] in [
-                    [0.021, 1.5, 0.003],
-                    [0.043, 1.2, 0.004],
-                    [0.074, 1.3, 0.005],
-                    [0.112, 1, 0.007],
-                    [0.34, 2.2, 0.016],
-                    [0.69, 1.5, 0.024],
-                    [1.05, 1, 0.034]
-                ] {
-                    let spot = Math.floor((secondNo + (channel ? 0.0035 : 0)) * samplesPerSec)
-                    let sampleCount = Math.floor(echoDuration * samplesPerSec)
-                    let sample = 0
-                    for let i = 0; i < sampleCount and spot + i < samples.length; i += 1 {
-                        sample += (Math.random() * 2 - 1 - sample) * (secondNo > 0.3 ? 0.3 : 0.6)
-                        samples[spot + i] += sample * strength * (1 - i / sampleCount)
-                    }
-                }
-            }
             self.churchConvolver = context.createConvolver()
-            self.churchConvolver.buffer = sampleBuffer
+            self.churchConvolver.buffer = self.computeReverb("church")
             self.churchInput = context.createGain()
             self.churchInput.gain.value = 0
             self.toReverb.connect(self.churchInput)

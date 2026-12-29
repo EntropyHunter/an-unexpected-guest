@@ -171,14 +171,12 @@ const Mouth = {
         }
         return (self.mouthMeshes[key] = Graphics.mesh(bakeModel(vertices)))
     },
-    /// Lays the patch on the head of the person who is speaking; far away it's not worth it.
+    /// How far from the eye the engine still asks for a mouth: usually, and for whoever moves their lips without a voice.
+    /// Farther away it's not worth it.
+    reach: 12,
+    reachOfMute: 24,
+    /// Lays the patch on the head of the person who is speaking.
     function paint(person, appearance, matrix, lightTop, lightBottom) {
-        let eye = Graphics.eye
-        if person.ghost or
-            not eye or
-            distance(person.x - eye[0], person.z - eye[2]) > (person.mute > Game.time ? 24 : 12) {
-            return
-        }
         let shape = self.personShape(person)
         if shape < 0 { return }
         let patch = self.patchMesh(appearance.face, shape, appearance.headScale or 1.04)
@@ -284,19 +282,8 @@ const Mouth = {
         let samples = sampleBuffer.getChannelData(0)
         let windowLength = Math.round(sampleBuffer.sampleRate * 0.04)
         let firstSample = Math.round((sampleBuffer.from or 0) * sampleBuffer.sampleRate)
-        let volumes = []
-        let loudest = 0
-        for let i = firstSample; i < samples.length; i += windowLength {
-            let sumOfSquares = 0
-            let sampleCount = 0
-            for let j = i; j < i + windowLength and j < samples.length; j += 4 {
-                sumOfSquares += samples[j] * samples[j]
-                sampleCount += 1
-            }
-            let volume = Math.sqrt(sumOfSquares / (sampleCount or 1))
-            volumes.push(volume)
-            if volume > loudest { loudest = volume }
-        }
+        let volumes = Samples.loudness(samples, firstSample, windowLength, 4)
+        let loudest = Math.max(0, ..volumes)
         return (recording.envelope = volumes.map((volume) => volume / (loudest or 1)))
     },
     /// Mouth shape for a line: opening from the recording volume or the typing tempo, shape from the letter.

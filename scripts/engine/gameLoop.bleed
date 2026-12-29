@@ -26,7 +26,7 @@ const Game = (
         tempo: 1,
     }
 )
-beingsKit.game = Game
+Object.assign(beingsKit, { game: Game, mouths: Mouth, thingMatrix })
 /// gl is volume, cz look sensitivity; also car (lines move on by themselves), dread (strength of scares, 0-2)
 /// and uj (camera shots in talks). These names go into browser storage.
 const Settings = { volume: 0.8, sensitivity: 1 }
@@ -183,7 +183,7 @@ function speakLine(who, content, person) {
         (
             () => {
                 person.talk = 0.25
-                person.looksAtTomek = 3
+                person.looksAtPlayer = 3
             }
         )
     return AdultVoices.speak(who, content, moveMouth) or Mumbling.speak(who, content, moveMouth)
@@ -243,7 +243,7 @@ function say(who, content, choice) {
             Game.afterTalk = performance.now()
             if person {
                 person.talk = 0
-                person.looksAtTomek = 1.6
+                person.looksAtPlayer = 1.6
             }
             if say.finishUp == end { say.finishUp = null }
             returnChoice(result)
@@ -317,7 +317,7 @@ function say(who, content, choice) {
                 }
                 if person {
                     person.talk = 0.25
-                    person.looksAtTomek = 3
+                    person.looksAtPlayer = 3
                 }
                 letterCount = expectedLetterCount
                 textField.textContent = content.slice(0, letterCount)
@@ -1034,11 +1034,11 @@ function drawSceneBuilding(scene, surroundTint, lampsTint, range) {
     }
 }
 
+/// The proportions of the window.
+let aspect = innerWidth / innerHeight
+addEventListener("resize", () => { aspect = innerWidth / innerHeight })
 /// The image is deliberately small, about 250 rows, and only the browser stretches it to full screen.
 function pickResolution() {
-    let windowWidth = innerWidth
-    let windowHeight = innerHeight
-    let aspect = windowWidth / windowHeight
     let imageHeight = aspect < 1 ? Math.round(clamp(230 / aspect, 300, 460)) : 252
     let imageWidth = Math.round(imageHeight * aspect)
     Graphics.resize(Math.min(imageWidth, 640), imageHeight)
@@ -1133,6 +1133,11 @@ function prepareGlows(scene, surroundings, whiteness, range) {
     return glowLook
 }
 
+/// People and animals; gives back apparitions, which are drawn see-through at the end.
+function drawCharacters(characters, frameLook, whiteness) {
+    return Beings.drawAll(characters, frameLook, whiteness, beingsKit)
+}
+
 /// The whole image frame: camera, scene, things, people, shadows, glows and Tomek's hands, exactly in this order.
 function paint() {
     let scene = Game.scene
@@ -1188,7 +1193,7 @@ function paint() {
     let visibleOnes = Draw.present(scene.props, [])
     drawSceneThings(frameLook, visibleOnes)
     // people and animals; apparitions come back, to be drawn see-through at the end
-    let apparitions = Beings.drawAll(scene.characters, frameLook, whiteness, beingsKit)
+    let apparitions = drawCharacters(scene.characters, frameLook, whiteness)
     Graphics.driftedOnes(1)
     if scene.tracks {
         Tracks.paint(scene, surroundTint, lampsTint, range)

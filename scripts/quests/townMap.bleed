@@ -388,23 +388,28 @@ const TomekMap = {
         let area = self.AREAS[whichScene]
         let quadrantSide = self.QUADRANT_SIDE
         let { columns, rows, uncovered: quadrants } = self.quadrants(whichScene)
-        let fresh = quadrants.split("")
-        let newCount = 0
-        for j in 0..rows {
-            for i in 0..columns {
-                if fresh[j * columns + i] == "0" and
+        let added = []
+        let [west, north] = area.boundaries
+        let firstOf = (place, start) => Math.max(0, Math.floor((place - radius - start) / quadrantSide))
+        let endOf = (place, start, count) => Math.min(count, Math.ceil((place + radius - start) / quadrantSide))
+        for j in firstOf(z, north)..endOf(z, north, rows) {
+            for i in firstOf(x, west)..endOf(x, west, columns) {
+                if quadrants[j * columns + i] == "0" and
                     distance(
-                        area.boundaries[0] + (i + 0.5) * quadrantSide - x,
-                        area.boundaries[1] + (j + 0.5) * quadrantSide - z
+                        west + (i + 0.5) * quadrantSide - x,
+                        north + (j + 0.5) * quadrantSide - z
                     ) <
                         radius {
-                    fresh[j * columns + i] = "1"
-                    newCount += 1
+                    added.push(j * columns + i)
                 }
             }
         }
-        if newCount { State.flags.uncoveredMap[whichScene] = fresh.join("") }
-        return newCount
+        if added.length {
+            let fresh = quadrants.split("")
+            for place in added { fresh[place] = "1" }
+            State.flags.uncoveredMap[whichScene] = fresh.join("")
+        }
+        return added.length
     },
     /// Whether Tomek has been in this quadrant.
     function hasBeen(whichScene, x, z) {

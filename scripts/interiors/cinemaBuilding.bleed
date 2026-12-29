@@ -37,7 +37,7 @@ function watchNeonSwitchOff(scene, projection, neonX, neonZ, neonY) {
                 if projection.neonGoesOut and projection.fading >= 0 and not Game.paused {
                     let previously = projection.fading
                     projection.fading += (dt or 0) * (Game.tempo or 1)
-                    for snapMoment in [0.5, 1.3, 2.1, 2.9] {
+                    for { goesOutAt: snapMoment } in NeonData.letters {
                         if previously < snapMoment and projection.fading >= snapMoment {
                             Director.game("zarowka_trzask", neonX, neonY, neonZ, 0.9, {}, 40)
                         }
@@ -46,6 +46,7 @@ function watchNeonSwitchOff(scene, projection, neonX, neonZ, neonY) {
                         Director.game("fluorescent_start", neonX, neonY, neonZ, 1, { tempo: 0.8 }, 40)
                     }
                 }
+                projection.tuneNeon()
             },
         }
     )
@@ -131,37 +132,31 @@ function clearCinemaPlot(scene, geometry, originX, originZ, cinemaWidth, hallEnd
     let snowTexture = TEXTURE_INDEX.snow
     /// Removes from the mesh the triangles of felled trees and everything that would stick out of the cinema floor. Each triangle is 39 numbers:
     /// three times thirteen.
-    geometry.cutTriangles((vertices, i) => {
-        let throwOut = false
+    let area = [originX - 7, originZ - 7, originX + hallEnd + 7, originZ + cinemaWidth + 7]
+    geometry.cutTriangles(area, (vertices, i) => {
         let x = (vertices[i] + vertices[i + 13] + vertices[i + 26]) / 3
+        let y = (vertices[i + 1] + vertices[i + 14] + vertices[i + 27]) / 3
         let z = (vertices[i + 2] + vertices[i + 15] + vertices[i + 28]) / 3
-        if x > originX - 7 and
-            x < originX + hallEnd + 7 and
-            z > originZ - 7 and
-            z < originZ + cinemaWidth + 7 {
-            let y = (vertices[i + 1] + vertices[i + 14] + vertices[i + 27]) / 3
-            let texture = vertices[i + 5]
-            if treeTextures.has(texture) {
-                let nearest = 1e9
-                let toCut = 0
-                for [trees, cutOut] in [[treesBeside, 0], [treesToCut, 1]] {
-                    for [treeX, fromTree] in trees {
-                        let distanceSquared = (treeX - x) ** 2 + (fromTree - z) ** 2
-                        if distanceSquared < nearest {
-                            nearest = distanceSquared
-                            toCut = cutOut
-                        }
+        let texture = vertices[i + 5]
+        let isInside = y > 0.1 and inCinemaOutline(x, z, -0.05) and z > originZ
+        if isInside { return true }
+        if treeTextures.has(texture) {
+            let nearest = 1e9
+            let toCut = 0
+            for [trees, cutOut] in [[treesBeside, 0], [treesToCut, 1]] {
+                for [treeX, fromTree] in trees {
+                    let distanceSquared = (treeX - x) ** 2 + (fromTree - z) ** 2
+                    if distanceSquared < nearest {
+                        nearest = distanceSquared
+                        toCut = cutOut
                     }
                 }
-                throwOut = toCut == 1 and nearest < 20
-            } else if texture == snowTexture and
-                treesToCut.some(([treeX, fromTree]) => (treeX - x) ** 2 + (fromTree - z) ** 2 < 0.4) and
-                Math.abs(vertices[i + 10]) < 0.999 {
-                throwOut = true
             }
-            if not throwOut and y > 0.1 and inCinemaOutline(x, z, -0.05) and z > originZ { throwOut = true }
+            return toCut == 1 and nearest < 20
         }
-        return throwOut
+        return texture == snowTexture and
+            treesToCut.some(([treeX, fromTree]) => (treeX - x) ** 2 + (fromTree - z) ** 2 < 0.4) and
+            Math.abs(vertices[i + 10]) < 0.999
     })
     for [listing, shouldRemove] in [
         [
@@ -193,95 +188,44 @@ function clearCinemaPlot(scene, geometry, originX, originZ, cinemaWidth, hallEnd
     }
 }
 
-/// Neon: five letters, each lit separately, and a red glow on the snow.
-function hangZorzaNeon(scene, geometry, projection, neonX, neonZ, neonY) {
-    let letterStrokes = {
-        Z: [[[-0.42, 0.7], [0.42, 0.7]], [[0.42, 0.7], [-0.42, -0.7]], [[-0.42, -0.7], [0.42, -0.7]]],
-        R: [
-            [[-0.4, -0.7], [-0.4, 0.7]],
-            [[-0.4, 0.7], [0.15, 0.7]],
-            [[0.15, 0.7], [0.4, 0.52]],
-            [[0.4, 0.52], [0.4, 0.22]],
-            [[0.4, 0.22], [0.15, 0.02]],
-            [[0.15, 0.02], [-0.4, 0.02]],
-            [[0.05, 0.02], [0.42, -0.7]]
-        ],
-        A: [[[-0.48, -0.7], [0, 0.74]], [[0, 0.74], [0.48, -0.7]], [[-0.28, -0.2], [0.28, -0.2]]],
-        O: Array.from(
-            { length: 14 },
-            (_, i) => [
-                i,
-                i + 1
-            ].map((k) => [Math.cos((k / 14) * FULL_TURN) * 0.5, Math.sin((k / 14) * FULL_TURN) * 0.72])
-        ),
+/// Neon: letters lit separately, with their glows, and a red light on the snow. What it looks like is in `data/neon.json`.
+function hangZorzaNeon(scene, projection, neonX, neonZ, neonY) {
+    let tubes = Object.assign({}, NeonData.tubes)
+    for [sign, ring] in Object.entries(NeonData.rings) {
+        let onRing = (k) => [
+            Math.cos((k / ring.pieces) * FULL_TURN) * ring.width,
+            Math.sin((k / ring.pieces) * FULL_TURN) * ring.height
+        ]
+        tubes[sign] = Array.from({ length: ring.pieces }, (_, i) => [onRing(i), onRing(i + 1)])
     }
-    let letterTints = [[2, 0.5, 0.36], [2, 0.5, 0.36], [2, 0.62, 0.3], [2, 0.5, 0.36], [2, 0.5, 0.36]]
-    "ZORZA".split("").forEach((letter, i) => {
-        let z = neonZ + (i - 2) * 1.62
+    let bulbs = NeonData.letters.map(() => ({ power: 0 }))
+    projection.neonBulbs = bulbs
+    projection.neonState = null
+    projection.tuneNeon()
+    NeonData.letters.forEach((letter, i) => {
+        let z = neonZ + (i - (NeonData.letters.length - 1) / 2) * NeonData.spacing
         let x = neonX - 0.16
         scene.propItem(
             (geometry) => {
-                for [startPoint, end] in letterStrokes[letter] {
+                for [startPoint, end] in tubes[letter.sign] {
                     geometry.tube(
                         [startPoint[0], startPoint[1], 0.05],
                         [end[0], end[1], 0.05],
-                        0.042,
+                        NeonData.tubeWidth,
                         "whiteness",
-                        {
-                            sides: 5,
-                            glowing: 2,
-                            color: [1, 1, 1],
-                            pieceSide: 9,
-                        }
+                        { sides: 5, glowing: 2, color: [1, 1, 1], pieceSide: 9 }
                     )
                 }
             },
-            {
-                x,
-                y: neonY,
-                z,
-                ry: -PI / 2,
-                large: 1,
-                glowing: () => {
-                    let brightness = projection.letterBrightness(i)
-                    return letterTints[i].map((component) => 0.1 + component * brightness)
-                },
-            }
+            { x, y: neonY, z, ry: -PI / 2, large: 1, glowing: { base: 0.1, tint: letter.tint, follows: bulbs[i] } }
         )
-        for [dy, sizing] in [[0.25, 2.6], [-0.35, 2.6]] {
-            scene.halos.push({
-                x: x - 0.1,
-                y: neonY + dy,
-                z,
-                sizing,
-                w: 1,
-                prop color {
-                    let brightness = projection.letterBrightness(i) * 0.3
-                    return [brightness * 1.1, brightness * 0.26, brightness * 0.16]
-                },
-            })
+        for glow in NeonData.glows {
+            scene.halos.push(Object.assign({ x: x + glow.dx, y: neonY + glow.dy, z, w: 1, follows: bulbs[i] }, glow))
         }
-        scene.halos.push({
-            x: x - 0.3,
-            y: neonY,
-            z,
-            sizing: 3.4,
-            w: 1,
-            alwaysOn: 1,
-            prop color {
-                let playerDistance = distance(Game.player.x - x, Game.player.z - z)
-                let brightness =
-                    projection.letterBrightness(i) * 0.16 * clamp((playerDistance - 14) / 10, 0, 1)
-                return [brightness * 1.1, brightness * 0.28, brightness * 0.18]
-            },
-        })
     })
-    let neonBrightness = () => {
-        let sum = 0
-        for i in 0..5 { sum += projection.letterBrightness(i) }
-        return sum / 4
-    }
-    scene.lamp("cinemaNeon").power = neonBrightness
+    let onSnow = scene.lamp("cinemaNeon")
+    onSnow.follows = bulbs
+    onSnow.power = NeonData.onSnow
 }
 
 // ---------- building ----------
@@ -301,7 +245,7 @@ appendToScene("north", (scene, geometry) => {
     let [neonX, neonZ] = fromCinemaToEstate(pavilionEnd - 0.02, 5.1)
     let neonY = 6.05
     scene.cinemaNeon = { x: neonX, y: neonY, z: neonZ }
-    hangZorzaNeon(scene, geometry, projection, neonX, neonZ, neonY)
+    hangZorzaNeon(scene, projection, neonX, neonZ, neonY)
     lightOutsideCinema(scene, originX, originZ, projection, cinemaWidth)
     blackOutCinemaPanes(scene, originX, originZ, projection)
     watchNeonSwitchOff(scene, projection, neonX, neonZ, neonY)

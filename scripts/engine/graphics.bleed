@@ -6,35 +6,14 @@
 const PI = Math.PI
 const FULL_TURN = PI * 2
 /// Clamps a value to the from–to range.
-const clamp = (value, minimum, maximum) => value < minimum ? minimum : value > maximum ? maximum : value
-const lerp = (startPoint, end, progress) => startPoint + (end - startPoint) * progress
-const mixColors = (colorA, colorB, progress) => [
-    lerp(colorA[0], colorB[0], progress),
-    lerp(colorA[1], colorB[1], progress),
-    lerp(colorA[2], colorB[2], progress)
-]
-/// Smooth transition from 0 to 1 as x goes from the first number to the second.
-const smoothStep = (from, upToCount, x) => {
-    let progress = clamp((x - from) / (upToCount - from), 0, 1)
-    return progress * progress * (3 - 2 * progress)
-}
-const dotProduct = (first, second) => first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
-const crossProduct = (first, second) => [
-    first[1] * second[2] - first[2] * second[1],
-    first[2] * second[0] - first[0] * second[2],
-    first[0] * second[1] - first[1] * second[0]
-]
+const clamp = Math.clamp
+const lerp = Math.lerp
+const mixColors = Math.mix
+const smoothStep = Math.smoothStep
+const crossProduct = Math.cross
 const distance = Math.hypot
 /// Seeded randomness: the same seed always gives the same sequence of numbers 0–1.
-function randomDraw(randomSeed) {
-    return () => {
-        randomSeed |= 0
-        randomSeed = (randomSeed + 0x6d2b79f5) | 0
-        let result = Math.imul(randomSeed ^ (randomSeed >>> 15), 1 | randomSeed)
-        result = (result + Math.imul(result ^ (result >>> 7), 61 | result)) ^ result
-        return ((result ^ (result >>> 14)) >>> 0) / 4294967296
-    }
-}
+const randomDraw = Math.randomFrom
 
 // ---------- matrices (column-major) ----------
 const Matrix = {
@@ -231,27 +210,12 @@ for methodName in ["at", "box", "lathe", "tube", "cross"] {
     }
 }
 
-/// Removes from the mesh the triangles pointed out by shouldDiscard(vertices, start) and fixes the thing registry so that it still points at
-/// the right pieces.
-Mesh.prototype.cutTriangles = function (shouldDiscard) {
+/// Removes from the mesh the triangles pointed out by shouldDiscard(vertices, start), which is asked about those lying in the area
+/// [x0, z0, x1, z1], and fixes the thing registry so that it still points at the right pieces.
+Mesh.prototype.cutTriangles = function (area, shouldDiscard) {
     let TRIANGLE = FLOATS_PER_VERTEX * 3
-    let cutOut = (vertices) => {
-        let newSlots = []
-        let writePos = 0
-        for let i = 0; i < vertices.length; i += TRIANGLE {
-            newSlots.push(writePos)
-            if shouldDiscard(vertices, i) { continue }
-            if writePos != i {
-                for k in 0..TRIANGLE { vertices[writePos + k] = vertices[i + k] }
-            }
-            writePos += TRIANGLE
-        }
-        newSlots.push(writePos)
-        vertices.length = writePos
-        return newSlots
-    }
-    cutOut(self.transparentOnes)
-    let newSlots = cutOut(self.vertices)
+    Geo.cut(self.transparentOnes, area, shouldDiscard)
+    let newSlots = Geo.cut(self.vertices, area, shouldDiscard)
     let fixUp = (stuff) => stuff.filter((thing) => {
         thing.startPoint = newSlots[thing.startPoint / TRIANGLE]
         thing.end = newSlots[thing.end / TRIANGLE]

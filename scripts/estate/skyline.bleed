@@ -503,17 +503,6 @@ const Horizon = {
         placePowerPlant(geometry)
         return Graphics.mesh(bakeModel(geometry.vertices))
     },
-    /// The tops of the chimneys and cooling tower: that's where the smoke comes from.
-    CHIMNEYS: [[0.93 * 350, 32, 0.37 * 350], [0.955 * 350, 26, 0.297 * 350], [0.885 * 350, 15, 0.466 * 350]],
-    // car lights on other streets, two white or two red dots: from where, to where, speed, delay
-    CAR_ROUTES: [
-        [-150, -78, 330, -78, 9, 0],
-        [330, -83, -150, -83, 8, 40],
-        [-330, 48, -112, 48, 8, 10],
-        [440, 102, 326, 102, 9, 25],
-        [336, -160, 336, 125, 10, 5],
-        [-148, 125, -148, -165, 9, 60]
-    ],
     /// Cars drive their routes in a loop; near the player and in the real part of the scene they are not visible.
     function drawCars(scene) {
         if not self.carLightModels {
@@ -528,85 +517,42 @@ const Horizon = {
                 }).geometry
             )
         }
-        for [x0, z0, x1, z1, speed, lag] in self.CAR_ROUTES {
-            let routeLength = distance(x1 - x0, z1 - z0)
-            let travelled = (Game.time * speed + lag * 11) % (routeLength + 220)
-            if travelled > routeLength { continue }
-            let x = lerp(x0, x1, travelled / routeLength)
-            let z = lerp(z0, z1, travelled / routeLength)
-            let sceneId = scene.id
-            if (sceneId == "north" and x > -106 and x < 106) or
-                distance(x - Graphics.eye[0], z - Graphics.eye[2]) < 48 {
-                continue
-            }
-            let angle = Math.atan2(x1 - x0, z1 - z0)
-            let isApproaching = (Graphics.eye[0] - x) * (x1 - x0) + (Graphics.eye[2] - z) * (z1 - z0) > 0
-            Graphics.draw(
-                self.carLightModels[isApproaching ? 0 : 1],
-                Matrix.multiply(Matrix.offset(x, 0, z), Matrix.rotationY(angle)),
-                [1, 1, 1],
-                [1, 1, 1]
-            )
-        }
+        let [front, rear] = self.carLightModels
+        let { cars, carsHiddenWithin, carsHiddenIn } = SkylineData
+        Draw.travellers(cars, front, rear, Game.time, carsHiddenWithin, carsHiddenIn[scene.id])
     },
     /// Red warning lights on the chimneys and smoke drifting with the wind.
-    function drawSmokeAndChimneys(eye, night, bright) {
+    function drawSmokeAndChimneys(eye) {
         if not self.afterglow {
             self.afterglow = buildGlowQuad("halo")
             self.smokePuff = buildGlowQuad("smoke")
         }
-        let { X: toRight, upward, forward: aheadward } = Graphics
-        /// A square always facing the player: a light or a puff of smoke.
-        let lightPatch = (x, y, z, magnitude, color, model) => Graphics.draw(
-            model,
-            [
-                toRight[0] * magnitude,
-                toRight[1] * magnitude,
-                toRight[2] * magnitude,
-                0,
-                upward[0] * magnitude,
-                upward[1] * magnitude,
-                upward[2] * magnitude,
-                0,
-                -aheadward[0],
-                -aheadward[1],
-                -aheadward[2],
-                0,
-                eye[0] + x,
-                y,
-                eye[2] + z,
-                1
-            ],
-            bright,
-            color
-        )
-        self.CHIMNEYS.forEach(([x, y, z], i) => {
-            if i < 2 and Math.sin(Game.time * 2.2 + i * 1.9) > -0.1 {
-                lightPatch(x * 0.98, y, z * 0.98, 4.4, [0.9, 0.1, 0.06], self.afterglow)
+        let { chimneys, light, smoke } = SkylineData
+        let density = 0.085 - 0.035 * Game.night
+        for i in 0..chimneys.length {
+            let chimney = chimneys[i]
+            let [x, y, z] = chimney.at
+            if chimney.light and Math.sin(Game.time * 2.2 + i * 1.9) > -0.1 {
+                Draw.sprite(self.afterglow, eye[0] + x * 0.98, y, eye[2] + z * 0.98, light.size, light.color)
             }
-            for k in 0..6 {
-                let rising = (Game.time * 0.022 + k / 6 + i * 0.13) % 1
-                let density = (0.05 + 0.035 * (1 - night)) * Math.sin(rising * PI) * (i == 2 ? 1.2 : 1)
-                lightPatch(
-                    x * 0.985 - rising * 34,
-                    y + rising * 17 + (i == 2 ? 3 : 1),
-                    z * 0.985 + rising * 26,
-                    6 + rising * 20,
-                    [density * 1.25, density * 1.05, density],
-                    self.smokePuff
-                )
-            }
-        })
+            Draw.stream(
+                smoke,
+                self.smokePuff,
+                eye[0] + x * 0.985,
+                y + chimney.lift,
+                eye[2] + z * 0.985,
+                Game.time + (i * 0.13) / smoke.tempo,
+                density * chimney.smoke
+            )
+        }
     },
     /// Draws the whole background: first the distance without fog, then the smoke and lights on the chimneys, and last the other blocks and cars.
     function paint(scene, steadyLight, lampLight, surroundings) {
         if not surroundings.silhouetteSharpness { return }
         let eye = Graphics.eye
         let sceneId = scene.id
-        let night = Game.night
         let model = self.models[sceneId] or (self.models[sceneId] = self.buildEstates(scene))
         let distanceModel = self.distanceModel or (self.distanceModel = self.buildDistance())
-        let bright = [1, 1, 1]
         let offset = Matrix.offset(eye[0], 0, eye[2])
         Graphics.nofog(1)
         // the power plant has its own electricity, so the distance never goes completely dark
@@ -615,17 +561,17 @@ const Horizon = {
         let cityGlow = surroundings.glow
         // the silhouette is hazy: a touch darker than the sky, not cut out with a knife
         let silhouetteTint = [
-            0.05,
-            0.055,
-            0.075
-        ].map((component, i) => ((fog[i] + cityGlow[i] * 0.95) * 0.86) / component)
+            ((fog[0] + cityGlow[0] * 0.95) * 0.86) / 0.05,
+            ((fog[1] + cityGlow[1] * 0.95) * 0.86) / 0.055,
+            ((fog[2] + cityGlow[2] * 0.95) * 0.86) / 0.075
+        ]
         Graphics.draw(distanceModel, offset, silhouetteTint, [
             windowBrightness,
             windowBrightness,
             windowBrightness
         ])
         Graphics.blend(2)
-        self.drawSmokeAndChimneys(eye, night, bright)
+        self.drawSmokeAndChimneys(eye)
         Graphics.blend(0)
         Graphics.nofog(0)
         Graphics.draw(model, null, steadyLight, [

@@ -13,7 +13,6 @@ const AdultVoices = {
     waiting: {},
     beingDecoded: new Map(),
     game: null,
-    triedInBackground: new Set(),
     /// A hash of the text (FNV-1a), the same as in narzedzia/sprawdz.js.
     function id(text) {
         let hash = 2166136261
@@ -26,6 +25,7 @@ const AdultVoices = {
     },
     /// Reads from the packs who has a voice (a folder per person) and which file every clip is.
     function registry() {
+        self.untried = null
         for entry in packIndex("sounds/voices") {
             let folder = entry.name.slice(0, entry.name.lastIndexOf("/"))
             self.personFiles[entry.who] = folder
@@ -61,12 +61,12 @@ const AdultVoices = {
             Object.values(self.fileState).includes(1) {
             return
         }
-        let file = Object.values(
-            self.personFiles
-        ).find((sought) => not self.fileState[sought] and not self.triedInBackground.has(sought))
-        if file {
-            self.triedInBackground.add(file)
+        if not self.untried { self.untried = [..new Set(Object.values(self.personFiles))].reverse() }
+        while self.untried.length {
+            let file = self.untried.pop()
+            if self.fileState[file] { continue }
             setTimeout(() => self.loadFile(file), 60)
+            return
         }
     },
     // when the file is already there: at once, without asking every so often
@@ -131,17 +131,10 @@ const AdultVoices = {
         let samples = sampleBuffer.getChannelData(0)
         let perSecond = sampleBuffer.sampleRate
         let searchLimit = Math.min(samples.length, (perSecond * 0.8) | 0)
-        let silence = 0
-        while silence < searchLimit and Math.abs(samples[silence]) < 0.012 { silence += 1 }
+        let silence = Samples.firstLouder(samples, 0.012, 0, searchLimit)
         if silence == searchLimit { return 0 }
-        let step = (perSecond * 0.01) | 0
-        let volumes = []
-        for let from = silence; from + step <= samples.length; from += step {
-            let sum = 0
-            for let i = from; i < from + step; i += 1 { sum += samples[i] * samples[i] }
-            volumes.push(Math.sqrt(sum / step))
-        }
-        let prg = 0.1 * volumes.reduce((a, b) => Math.max(a, b), 0)
+        let volumes = Samples.loudness(samples, silence, (perSecond * 0.01) | 0, 1)
+        let prg = 0.1 * Math.max(0, ..volumes)
         let breath = Math.max(0, volumes.findIndex((volume) => volume > prg)) * 0.01
         return Math.max(0, silence / perSecond - 0.012 + Math.max(0, breath - 0.12))
     },

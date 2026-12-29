@@ -4,183 +4,54 @@
 // For other files: Weather.request({ fog|snowCover|wind: 0…1, count: seconds }), Weather.state, Weather.windPower (wind at
 // this moment), Weather.gust (0…1), Weather.opening(x, z) (how much it blows at this spot).
 
-/// Blurs the shelter map, so the wind boundary isn't angular.
-function smoothShelter(columnCount, lineTotal, opening) {
-    let smoothed = opening.slice()
-    for j in 1..(lineTotal - 1) {
-        for i in 1..(columnCount - 1) {
-            let cellArea = j * columnCount + i
-            smoothed[cellArea] =
-                (
-                    opening[cellArea] * 2 +
-                        opening[cellArea - 1] +
-                        opening[cellArea + 1] +
-                        opening[cellArea - columnCount] +
-                        opening[cellArea + columnCount] +
-                        (
-                            opening[cellArea - columnCount - 1] +
-                                opening[cellArea - columnCount + 1] +
-                                opening[cellArea + columnCount - 1] +
-                                opening[cellArea + columnCount + 1]
-                        ) *
-                            0.5
-                ) /
-                8
-        }
-    }
-    return smoothed
-}
-
 // Scene map from above: grate = { x0, z0, x1, z1, side, columnCount, lineTotal, fieldCount } says how fields lie on the scene.
 
 /// From scene floors: ground height in every field and whether snow lies there.
-function layGround({ x0, z0, side, columnCount, lineTotal, fieldCount }, floors, isHill) {
-    let ground = new Float32Array(fieldCount)
-    let snowCovered = new Uint8Array(fieldCount).fill(1)
-    for floorPanel in floors.slice().sort(
-        (one, secondOne) => Math.max(one.y, one.y2) - Math.max(secondOne.y, secondOne.y2)
-    ) {
-        if Math.min(floorPanel.y, floorPanel.y2) > 9 { continue }
-        let isSnow = floorPanel.surface == "snow" or floorPanel.surface == "packed" ? 1 : 0
-        for let j = Math.max(
-            0,
-            Math.ceil((floorPanel.z0 - z0) / side - 0.5)
-        ); j <= Math.min(lineTotal - 1, (floorPanel.z1 - z0) / side - 0.5); j += 1 {
-            for let i = Math.max(
-                0,
-                Math.ceil((floorPanel.x0 - x0) / side - 0.5)
-            ); i <= Math.min(columnCount - 1, (floorPanel.x1 - x0) / side - 0.5); i += 1 {
-                let progress =
-                    floorPanel.ax == "z"
-                        ? (z0 + (j + 0.5) * side - floorPanel.z0) / (floorPanel.z1 - floorPanel.z0)
-                        : (x0 + (i + 0.5) * side - floorPanel.x0) / (floorPanel.x1 - floorPanel.x0)
-                let y = lerp(floorPanel.y, floorPanel.y2, progress)
-                let cellArea = j * columnCount + i
-                if y > 9 { continue }
-                ground[cellArea] = Math.max(y, 0)
-                snowCovered[cellArea] = isSnow
-            }
-        }
-    }
+function layGround(grate, floors, isHill) {
+    let { x0, z0, side, columnCount, lineTotal } = grate
+    let { heights, marked } = Field.floors(grate, floors, 9, ["snow", "packed"])
     // a hill is ground, not a roof
     if isHill {
         for j in 0..lineTotal {
             for i in 0..columnCount {
-                ground[j * columnCount + i] = Math.max(
-                    ground[j * columnCount + i],
+                heights[j * columnCount + i] = Math.max(
+                    heights[j * columnCount + i],
                     terrainHeight(x0 + (i + 0.5) * side, z0 + (j + 0.5) * side)
                 )
             }
         }
     }
-    return { ground, snowCovered }
+    return { ground: heights, snowCovered: marked }
 }
 
-/// From scene triangles: roof height in every field, 0 where there's sky overhead.
-function layRoofs({ x0, z0, side, columnCount, lineTotal, fieldCount }, vertices, ground) {
-    let roofs = new Float32Array(fieldCount)
-    let numberCount = vertices.length
-    // a triangle is 39 numbers: three vertices of 13, at the start of each x, y, z
-    for let triangle = 0; triangle + 38 < numberCount; triangle += 39 {
-        let heightA = vertices[triangle + 1]
-        let heightB = vertices[triangle + 14]
-        let heightC = vertices[triangle + 27]
-        if heightA + heightB + heightC < 3.3 { continue }
-        let firstX = vertices[triangle]
-        let firstZ = vertices[triangle + 2]
-        let secondX = vertices[triangle + 13]
-        let secondZ = vertices[triangle + 15]
-        let thirdX = vertices[triangle + 26]
-        let thirdZ = vertices[triangle + 28]
-        let doubleArea = (secondX - firstX) * (thirdZ - firstZ) - (secondZ - firstZ) * (thirdX - firstX)
-        if Math.abs(doubleArea) < 0.05 { continue }
-        let nx = (heightB - heightA) * (thirdZ - firstZ) - (secondZ - firstZ) * (heightC - heightA)
-        let nz = (secondX - firstX) * (heightC - heightA) - (heightB - heightA) * (thirdX - firstX)
-        if Math.abs(doubleArea) < distance(nx, nz) * 0.7 { continue }
-        for let j = Math.max(
-            0,
-            Math.ceil((Math.min(firstZ, secondZ, thirdZ) - z0) / side - 0.5)
-        ); j <= Math.min(lineTotal - 1, (Math.max(firstZ, secondZ, thirdZ) - z0) / side - 0.5); j += 1 {
-            for let i = Math.max(
-                0,
-                Math.ceil((Math.min(firstX, secondX, thirdX) - x0) / side - 0.5)
-            ); i <= Math.min(columnCount - 1, (Math.max(firstX, secondX, thirdX) - x0) / side - 0.5); i += 1 {
-                let x = x0 + (i + 0.5) * side
-                let z = z0 + (j + 0.5) * side
-                let shareB =
-                    ((x - firstX) * (thirdZ - firstZ) - (z - firstZ) * (thirdX - firstX)) / doubleArea
-                let shareC =
-                    ((secondX - firstX) * (z - firstZ) - (secondZ - firstZ) * (x - firstX)) / doubleArea
-                if shareB < -0.01 or shareC < -0.01 or shareB + shareC > 1.01 { continue }
-                let cellArea = j * columnCount + i
-                let y = heightA + (heightB - heightA) * shareB + (heightC - heightA) * shareC
-                if y > ground[cellArea] + 0.9 and y > roofs[cellArea] { roofs[cellArea] = y }
-            }
-        }
-    }
-    for let cellArea = columnCount; cellArea < fieldCount - columnCount; cellArea += 1 {
-        if roofs[cellArea] and
-            not roofs[cellArea - 1] and
-            not roofs[cellArea + 1] and
-            not roofs[cellArea - columnCount] and
-            not roofs[cellArea + columnCount] {
-            roofs[cellArea] = 0
-        }
-    }
-    return roofs
-}
-
-/// How much it blows in every field (0…1): I walk upwind and look whether something tall stands closer than its shadow reaches.
-function computeShelter({ side, columnCount, lineTotal, fieldCount }, roofs, ground, windDirection) {
-    let opening = new Float32Array(fieldCount).fill(1)
-    let windX = windDirection.x
-    let windZ = windDirection.z
-    for j in 0..lineTotal {
-        for i in 0..columnCount {
-            let cellArea = j * columnCount + i
-            let shadow = 0
-            for step in 1..15 {
-                let metres = step * 1.1
-                let column = Math.round(i - (windX * metres) / side)
-                let row = Math.round(j - (windZ * metres) / side)
-                if column < 0 or row < 0 or column >= columnCount or row >= lineTotal { break }
-                let overhead = roofs[row * columnCount + column] - ground[cellArea] - 1
-                if overhead > 0 { shadow = Math.max(shadow, clamp((overhead / metres) * 1.6 - 0.35, 0, 1)) }
-            }
-            opening[cellArea] = 1 - shadow
-        }
-    }
-    for course in 0..2 { opening = smoothShelter(columnCount, lineTotal, opening) }
+/// How much it blows in every field (0…1): around tall things there is a lee, with soft edges.
+function computeShelter(grate, roofs, ground, windDirection) {
+    let opening = Field.openness(grate, roofs, ground, windDirection, 1.1, 14)
+    for course in 0..2 { opening = Field.blur(opening, grate.columnCount) }
     return opening
 }
 
 /// Edges that snow blows off: roofs, shelters, cars and drifts; separately those a snow cap can slide off.
-function findEdges({ x0, z0, x1, z1, side, columnCount, lineTotal }, fields, windDirection, isDrifts) {
+function findEdges(grate, fields, windDirection, isDrifts) {
+    let { x0, z0, x1, z1, side, columnCount } = grate
     let { roofs, ground, opening, forGpu } = fields
     let edges = []
     let snowCaps = []
     let randomFn = randomDraw((x0 * 7 + z0) | 0)
-    let sidesList = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-    for j in 1..(lineTotal - 1) {
-        for i in 1..(columnCount - 1) {
-            let cellArea = j * columnCount + i
-            let height = roofs[cellArea]
-            if height < 1.1 { continue }
-            for [sideways, inward] in sidesList {
-                if roofs[cellArea + sideways + inward * columnCount] > height - 0.7 { continue }
-                let windAlignment = sideways * windDirection.x + inward * windDirection.z
-                let edgeX = x0 + (i + 0.5 + sideways * 0.5) * side
-                let edgeZ = z0 + (j + 0.5 + inward * 0.5) * side
-                if windAlignment > 0.3 and randomFn() < (height < 2.4 ? 0.5 : 0.3) {
-                    edges.push(edgeX, height, edgeZ, height > 9 ? 1.5 : height > 2.4 ? 0.9 : 0.55)
-                }
-                if height > 9 and
-                    height < 20 and
-                    roofs[cellArea + sideways * 3 + inward * 3 * columnCount] < 1 and
-                    randomFn() < 0.3 {
-                    snowCaps.push([edgeX + sideways * 0.35, height, edgeZ + inward * 0.35, sideways, inward])
-                }
-            }
+    let found = Field.edges(grate, roofs, 1.1, 0.7)
+    for let k = 0; k < found.length; k += 6 {
+        let height = found[k + 3]
+        let sideways = found[k + 4]
+        let inward = found[k + 5]
+        let windAlignment = sideways * windDirection.x + inward * windDirection.z
+        if windAlignment > 0.3 and randomFn() < (height < 2.4 ? 0.5 : 0.3) {
+            edges.push(found[k + 1], height, found[k + 2], height > 9 ? 1.5 : height > 2.4 ? 0.9 : 0.55)
+        }
+        if height > 9 and
+            height < 20 and
+            roofs[found[k] + sideways * 3 + inward * 3 * columnCount] < 1 and
+            randomFn() < 0.3 {
+            snowCaps.push([found[k + 1] + sideways * 0.35, height, found[k + 2] + inward * 0.35, sideways, inward])
         }
     }
     // blows off drifts too
@@ -293,29 +164,16 @@ const Weather = {
         let columnCount = Math.ceil((x1 - x0) / side)
         let lineTotal = Math.ceil((z1 - z0) / side)
         let fieldCount = columnCount * lineTotal
-        let grate = { x0, z0, x1, z1, side, columnCount, lineTotal, fieldCount }
+        let grate = { x0, z0, x1, z1, side, columnCount, lineTotal, fieldCount, columns: columnCount, rows: lineTotal }
         let wind = self.mainDirection
         let { ground, snowCovered } = layGround(grate, structure.floors, scene.id == "beyondTracks")
-        let roofs = layRoofs(grate, structure.vertices, ground)
+        let roofs = Field.overhead(grate, structure.vertices, ground, 0.9, 1.1)
         let opening = computeShelter(grate, roofs, ground, wind)
-        let forGpu = new Float32Array(fieldCount * 4)
-        let withSnow = new Float32Array(fieldCount)
-        for j in 0..lineTotal {
-            for i in 0..columnCount {
-                let cellArea = j * columnCount + i
-                let level =
-                    ground[cellArea] +
-                    (
-                        scene.deepSnow
-                            ? Snowdrifts.depth(x0 + (i + 0.5) * side, z0 + (j + 0.5) * side, scene)
-                            : 0
-                    )
-                forGpu[cellArea * 4] = roofs[cellArea]
-                forGpu[cellArea * 4 + 1] = (withSnow[cellArea] = level)
-                forGpu[cellArea * 4 + 2] = roofs[cellArea] > 0 ? 0 : snowCovered[cellArea]
-                forGpu[cellArea * 4 + 3] = opening[cellArea]
-            }
-        }
+        let withSnow = scene.deepSnow
+            ? Field.sum(ground, Field.resample(scene.dpt, Snowdrifts.nodeSquares(scene.deepSnow), grate))
+            : ground
+        // for the graphics card: roof, ground with snow, whether snow lies, how much it blows
+        let forGpu = Field.weave([roofs, withSnow, Field.masked(snowCovered, roofs), opening])
         let fields = { roofs, ground, opening, forGpu }
         let { edges, snowCaps } = findEdges(grate, fields, wind, scene.deepSnow)
         self.maps[scene.id] = {

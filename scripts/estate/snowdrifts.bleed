@@ -14,7 +14,7 @@ const SLOPE_WIDTH = 3
 
 /// Ground from scene floors: pavements and platforms are walked on. In zatorze it also takes the terrain height at every node.
 function detectSurface(scene, geometry, grille, terrain, groundKind, terrainLevel) {
-    let { x0, z0, bucketSide, columnCount, rowCount, positionX, positionZ } = grille
+    let { columnCount, rowCount, positionX, positionZ } = grille
     if terrain {
         for j in 0..rowCount {
             for i in 0..columnCount {
@@ -26,72 +26,28 @@ function detectSurface(scene, geometry, grille, terrain, groundKind, terrainLeve
         }
         return
     }
-    for floorPanel in geometry.floors {
-        let isDriftFree = floorPanel.surface != "snow" or Math.max(floorPanel.y, floorPanel.y2) > 0.12
-        if not isDriftFree or Math.min(floorPanel.y, floorPanel.y2) > 2.5 { continue }
-        let columnFrom = Math.max(0, Math.ceil((floorPanel.x0 - x0) / bucketSide - 0.45))
-        let columnTo = Math.min(columnCount - 1, Math.floor((floorPanel.x1 - x0) / bucketSide + 0.45))
-        let rowFrom = Math.max(0, Math.ceil((floorPanel.z0 - z0) / bucketSide - 0.45))
-        let rowTo = Math.min(rowCount - 1, Math.floor((floorPanel.z1 - z0) / bucketSide + 0.45))
-        for let j = rowFrom; j <= rowTo; j += 1 {
-            for let i = columnFrom; i <= columnTo; i += 1 { groundKind[j * columnCount + i] = WALKED_SPOT }
-        }
-    }
-}
-
-/// Sled tracks, the cap race and the rink are to stay without drifts.
-function flattenDriftFreeSpots(settings, grille, groundKind) {
-    let { columnCount, rowCount, positionX, positionZ } = grille
-    for [areaX0, areaZ0, areaX1, areaZ1] in settings.excluded {
-        for j in 0..rowCount {
-            for i in 0..columnCount {
-                let x = positionX(i)
-                let z = positionZ(j)
-                if x > areaX0 and x < areaX1 and z > areaZ0 and z < areaZ1 {
-                    groundKind[j * columnCount + i] = WALKED_SPOT
-                }
-            }
-        }
-    }
+    let walkedOn = geometry.floors.filter((floorPanel) => (
+        (floorPanel.surface != "snow" or Math.max(floorPanel.y, floorPanel.y2) > 0.12) and
+            Math.min(floorPanel.y, floorPanel.y2) <= 2.5
+    ))
+    Field.paint(groundKind, grille.squares, walkedOn, WALKED_SPOT, grille.bucketSide * 0.45)
 }
 
 /// Thick obstacles occupy nodes (the path goes around them), and for long and tall ones computes how far it is to the wall.
 function markObstacles(geometry, grille, groundKind, distanceFromWall) {
-    let { x0, z0, bucketSide, columnCount, rowCount, positionX, positionZ } = grille
-    /// Calls the action for nodes under an obstacle enlarged by a margin (negative narrows it).
-    let nodesUnder = (obstacle, reserve, activity) => {
-        let columnTo = Math.min(columnCount - 1, (obstacle.x1 + reserve - x0) / bucketSide)
-        let rowTo = Math.min(rowCount - 1, (obstacle.z1 + reserve - z0) / bucketSide)
-        for let j = Math.max(0, Math.ceil((obstacle.z0 - reserve - z0) / bucketSide)); j <= rowTo; j += 1 {
-            for let i = Math.max(
-                0,
-                Math.ceil((obstacle.x0 - reserve - x0) / bucketSide)
-            ); i <= columnTo; i += 1 {
-                activity(j * columnCount + i, positionX(i), positionZ(j))
-            }
-        }
-    }
-    for obstacle in geometry.obstacles {
-        if obstacle.y0 > 1 or obstacle.y1 < 0.5 { continue }
-        let lengthX = obstacle.x1 - obstacle.x0
-        let lengthZ = obstacle.z1 - obstacle.z0
-        if Math.min(lengthX, lengthZ) > 1.4 {
-            nodesUnder(obstacle, -0.35, (knot) => {
-                if not obstacle.isBoundary {
-                    groundKind[knot] = SOLID_INSIDE
-                } else if groundKind[knot] != SOLID_INSIDE { groundKind[knot] = OUT_OF_BOUNDS }
-            })
-        }
-        if obstacle.y1 > 1.2 and Math.max(lengthX, lengthZ) > 2 {
-            nodesUnder(obstacle, 2, (knot, x, z) => {
-                let toWall = distance(
-                    Math.max(obstacle.x0 - x, 0, x - obstacle.x1),
-                    Math.max(obstacle.z0 - z, 0, z - obstacle.z1)
-                )
-                if toWall < distanceFromWall[knot] { distanceFromWall[knot] = toWall }
-            })
-        }
-    }
+    let inTheWay = geometry.obstacles.filter((obstacle) => obstacle.y0 <= 1 and obstacle.y1 >= 0.5)
+    let thickOnes = inTheWay.filter(
+        (obstacle) => Math.min(obstacle.x1 - obstacle.x0, obstacle.z1 - obstacle.z0) > 1.4
+    )
+    let boundaries = thickOnes.filter((obstacle) => obstacle.isBoundary)
+    let solids = thickOnes.filter((obstacle) => not obstacle.isBoundary)
+    Field.paint(groundKind, grille.squares, boundaries, OUT_OF_BOUNDS, -0.35)
+    Field.paint(groundKind, grille.squares, solids, SOLID_INSIDE, -0.35)
+    let walls = inTheWay.filter(
+        (obstacle) => obstacle.y1 > 1.2 and
+            Math.max(obstacle.x1 - obstacle.x0, obstacle.z1 - obstacle.z0) > 2
+    )
+    Field.nearAreas(distanceFromWall, grille.squares, walls, 2)
 }
 
 /// Roads from scene settings count like pavement.
@@ -178,42 +134,6 @@ function treadPaths(pathTargets, grille, groundKind, distanceFromPavement, dista
     }
 }
 
-/// Turns an array of zeros and 99s into distances from the nearest zero: two passes over the grid, down and back.
-function floodDistances(grille, distances) {
-    let { bucketSide, columnCount, rowCount } = grille
-    let diagonally = bucketSide * 1.414
-    for j in 0..rowCount {
-        for i in 0..columnCount {
-            let knot = j * columnCount + i
-            let nearest = distances[knot]
-            if i { nearest = Math.min(nearest, distances[knot - 1] + bucketSide) }
-            if j {
-                nearest = Math.min(nearest, distances[knot - columnCount] + bucketSide)
-                if i { nearest = Math.min(nearest, distances[knot - columnCount - 1] + diagonally) }
-                if i <
-                    columnCount -
-                        1 { nearest = Math.min(nearest, distances[knot - columnCount + 1] + diagonally) }
-            }
-            distances[knot] = nearest
-        }
-    }
-    for let j = rowCount - 1; j >= 0; j -= 1 {
-        for let i = columnCount - 1; i >= 0; i -= 1 {
-            let knot = j * columnCount + i
-            let nearest = distances[knot]
-            if i < columnCount - 1 { nearest = Math.min(nearest, distances[knot + 1] + bucketSide) }
-            if j < rowCount - 1 {
-                nearest = Math.min(nearest, distances[knot + columnCount] + bucketSide)
-                if i <
-                    columnCount -
-                        1 { nearest = Math.min(nearest, distances[knot + columnCount + 1] + diagonally) }
-                if i { nearest = Math.min(nearest, distances[knot + columnCount - 1] + diagonally) }
-            }
-            distances[knot] = nearest
-        }
-    }
-}
-
 const Snowdrifts = {
     GRID_CELL_SIZE: 1.2,
     IMPASSABLE_DEPTH: 0.84,
@@ -234,24 +154,10 @@ const Snowdrifts = {
             paths: [[0, 1, 0, 14], [0, 14, -14, 30], [-14, 30, -16, 96], [-16, 96, 15, 114]],
         },
     },
-    /// Smooth 0–1 noise for snow unevenness.
-    function noiseFill(x, z, patchSize) {
-        let nodeRandom = (i, j) => {
-            let ratio = Math.sin(i * 127.1 + j * 311.7) * 43758.5453
-            return ratio - Math.floor(ratio)
-        }
-        let noiseColumn = x / patchSize
-        let noiseRow = z / patchSize
-        let i = Math.floor(noiseColumn)
-        let j = Math.floor(noiseRow)
-        let smoothOut = (t) => t * t * (3 - 2 * t)
-        let progressX = smoothOut(noiseColumn - i)
-        let progressZ = smoothOut(noiseRow - j)
-        return lerp(
-            lerp(nodeRandom(i, j), nodeRandom(i + 1, j), progressX),
-            lerp(nodeRandom(i, j + 1), nodeRandom(i + 1, j + 1), progressX),
-            progressZ
-        )
+    /// The grid as the engine's `Field` sees it: a square around every node.
+    function nodeSquares([x0, z0, columns, rows]) {
+        let side = self.GRID_CELL_SIZE
+        return { x0: x0 - side / 2, z0: z0 - side / 2, side, columns, rows }
     },
     /// Scene grid: dimensions and converting column and row numbers to metres.
     function makeGrid([x0, z0, x1, z1]) {
@@ -267,6 +173,7 @@ const Snowdrifts = {
             columnCount,
             rowCount,
             nodeCount: columnCount * rowCount,
+            squares: self.nodeSquares([x0, z0, columnCount, rowCount]),
             positionX: (i) => x0 + i * bucketSide,
             positionZ: (j) => z0 + j * bucketSide,
             /// Number of the node nearest a point; -1 outside the grid.
@@ -290,7 +197,9 @@ const Snowdrifts = {
         let groundKind = new Uint8Array(nodeCount)
         let distanceFromWall = new Float32Array(nodeCount).fill(99)
         detectSurface(scene, geometry, grille, terrain, groundKind, terrainLevel)
-        flattenDriftFreeSpots(settings, grille, groundKind)
+        // sled tracks, the cap race and the rink are to stay without drifts
+        let excluded = settings.excluded.map(([x0, z0, x1, z1]) => ({ x0, z0, x1, z1 }))
+        Field.paint(groundKind, grille.squares, excluded, WALKED_SPOT, -0.001)
         markObstacles(geometry, grille, groundKind, distanceFromWall)
 
         let distanceFromPavement = new Float32Array(nodeCount).fill(99)
@@ -298,7 +207,7 @@ const Snowdrifts = {
             if groundKind[knot] == WALKED_SPOT { distanceFromPavement[knot] = 0 }
         }
         if settings.paths { markTroddenPaths(settings, grille, distanceFromPavement) }
-        floodDistances(grille, distanceFromPavement)
+        Field.distances(distanceFromPavement, grille.columnCount, grille.bucketSide)
 
         let distanceFromPath = new Float32Array(nodeCount).fill(99)
         for knot in 0..nodeCount {
@@ -306,7 +215,7 @@ const Snowdrifts = {
         }
         let pathTargets = collectPathTargets(scene, grille, terrain, terrainLevel)
         treadPaths(pathTargets, grille, groundKind, distanceFromPavement, distanceFromPath)
-        floodDistances(grille, distanceFromPath)
+        Field.distances(distanceFromPath, grille.columnCount, grille.bucketSide)
 
         scene.dpt = self.computeDepths(grille, terrain, groundKind, {
             distanceFromPavement,
@@ -333,7 +242,7 @@ const Snowdrifts = {
                 let z = grille.positionZ(j)
                 let toPavement = distanceFromPavement[knot]
                 let toPath = distanceFromPath[knot]
-                let unevenness = self.noiseFill(x, z, 9) * 0.65 + self.noiseFill(x + 40, z, 3.4) * 0.35
+                let unevenness = Field.noise(x, z, 9) * 0.65 + Field.noise(x + 40, z, 3.4) * 0.35
                 let distanceFromRim = Math.min(x - x0, x1 - x, z - z0, z1 - z)
                 let depth =
                     smoothStep(0.3, 4.5, toPavement) * (0.1 + 0.3 * unevenness) +
@@ -342,7 +251,7 @@ const Snowdrifts = {
                 depth +=
                     smoothStep(2, 0.3, distanceFromWall[knot]) *
                     smoothStep(0.8, 3, toPavement) *
-                    (0.1 + 0.3 * self.noiseFill(x, z + 90, 5))
+                    (0.1 + 0.3 * Field.noise(x, z + 90, 5))
                 // fields nobody walks on, and the map edge
                 depth +=
                     smoothStep(8.5, 14, toPath) * 0.62 +
@@ -358,52 +267,29 @@ const Snowdrifts = {
     /// Snow mesh over the ground; by a path the edge hides under it. Around the grid there's one more row, in which
     /// the snow drops to the ground. On flat scenes terrainLevel is null.
     function laySurface(geometry, grille, depths, terrainLevel, groundKind) {
-        let { columnCount, rowCount } = grille
-        /// A node from the extra row is described by its nearest neighbor in the grid.
-        let vertex = (i, j) => {
-            let column = clamp(i, 0, columnCount - 1)
-            let rowNo = clamp(j, 0, rowCount - 1)
-            let knot = rowNo * columnCount + column
-            let depth = i == column and j == rowNo ? depths[knot] : 0
-            return {
-                x: grille.positionX(column) + (i - column) * SLOPE_WIDTH,
-                y: (terrainLevel ? terrainLevel[knot] : 0) + (depth < 0.035 ? -0.04 : depth),
-                z: grille.positionZ(rowNo) + (j - rowNo) * SLOPE_WIDTH,
-                depth,
-                kind: groundKind[knot],
-            }
+        let BARE = 1
+        let SOLID = 2
+        let heights = new Float32Array(grille.nodeCount)
+        let ground = new Float32Array(grille.nodeCount)
+        let marks = new Uint8Array(grille.nodeCount)
+        for knot in 0..grille.nodeCount {
+            let level = terrainLevel ? terrainLevel[knot] : 0
+            let depth = depths[knot]
+            ground[knot] = level - 0.04
+            heights[knot] = depth < 0.035 ? level - 0.04 : level + depth
+            marks[knot] = (depth < 0.05 ? BARE : 0) + (groundKind[knot] == SOLID_INSIDE ? SOLID : 0)
         }
-        for let j = -1; j < rowCount; j += 1 {
-            for let i = -1; i < columnCount; i += 1 {
-                let corners = [vertex(i, j + 1), vertex(i + 1, j + 1), vertex(i + 1, j), vertex(i, j)]
-                if corners.every((corner) => corner.depth < 0.05) or
-                    corners.every((corner) => corner.kind == SOLID_INSIDE) { continue }
-                geometry.quad(..corners.map((corner) => [corner.x, corner.y, corner.z]), "snow", {
-                    pieceSide: 9,
-                    uv: [corners[3].x / 5, corners[3].z / 5, corners[1].x / 5, corners[1].z / 5],
-                    flipNormal: 0,
-                })
-            }
-        }
+        let { x0, z0, bucketSide, columnCount, rowCount } = grille
+        let grid = { x0, z0, side: bucketSide, columns: columnCount, rows: rowCount }
+        Geo.sheet(geometry, grid, heights, marks, TEXTURE_INDEX.snow, {
+            pieceSide: 9,
+            meters: 5,
+            skirt: { width: SLOPE_WIDTH, heights: ground, mark: BARE },
+        })
     },
     /// Snow depth under a point; zero in scenes without drifts.
     function depth(x, z, scene = Game.scene) {
-        let grille = scene.deepSnow
-        if not grille { return 0 }
-        let exactColumn = (x - grille[0]) / self.GRID_CELL_SIZE
-        let exactRow = (z - grille[1]) / self.GRID_CELL_SIZE
-        let i = Math.floor(exactColumn)
-        let j = Math.floor(exactRow)
-        if i < 0 or j < 0 or i >= grille[2] - 1 or j >= grille[3] - 1 { return 0 }
-        let depths = scene.dpt
-        let knot = j * grille[2] + i
-        let fractionX = exactColumn - i
-        let fractionZ = exactRow - j
-        return (
-            (depths[knot] * (1 - fractionX) + depths[knot + 1] * fractionX) * (1 - fractionZ) +
-            (depths[knot + grille[2]] * (1 - fractionX) + depths[knot + grille[2] + 1] * fractionX) *
-                fractionZ
-        )
+        return World.snowDepth(scene, x, z)
     },
     /// What part of the speed Tomek keeps in snow (0.38–1).
     function tempo(position) {

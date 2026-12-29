@@ -147,12 +147,13 @@ void main(){${DEPTH_GLSL}float a;if(vS<.5){float r=length(vU);a=max(0.,1.-r);a=a
                     afterglow.y > 12 {
                     continue
                 }
+                let brightness = afterglow.follows ? World.brightness(afterglow, Game.time) : 1
                 lamps.push({
                     x: afterglow.x,
                     y: afterglow.y,
                     z: afterglow.z,
                     scaling: sizing / 3.4,
-                    tint: afterglow.color,
+                    tint: afterglow.color.map((v) => v * brightness),
                     lampIndex: afterglow.lampIndex or 0,
                 })
             }
@@ -179,9 +180,12 @@ void main(){${DEPTH_GLSL}float a;if(vS<.5){float r=length(vU);a=max(0.,1.-r);a=a
                     : null
             townMap.gpuData = null
         },
-        /// What all the programs need: camera, wind, scene map, lamps.
+        /// What all the programs need: camera, wind, scene map, lamps. Put together once a frame.
         function common(townMap) {
-            return {
+            if self.commonAt == Game.frameNumber and self.commonMap == townMap { return self.commonValues }
+            self.commonAt = Game.frameNumber
+            self.commonMap = townMap
+            self.commonValues = {
                 uVP: Graphics.viewMatrix,
                 uEye: Graphics.eye,
                 uFd: Graphics.forward,
@@ -202,6 +206,7 @@ void main(){${DEPTH_GLSL}float a;if(vS<.5){float r=length(vU);a=max(0.,1.-r);a=a
                 uMp: townMap.texture,
                 uKi: [self.mainDirection.x, self.mainDirection.z, 0, 0],
             }
+            return self.commonValues
         },
         /// Snow blown off the edges of roofs and cars.
         function drawPlumes(townMap, flurry) {

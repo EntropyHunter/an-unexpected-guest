@@ -91,40 +91,16 @@ function isBigThing(piece, vertices) {
 /// Glues together touching pieces as long as together they aren't bigger than one thing: legs with a tabletop, post with its sign.
 /// A finished thing that stands on the ground by itself doesn't stick to its neighbour.
 function mergeAdjacent(largestSide, picked, isStanding) {
-    let groups = []
-    for piece in picked {
-        let outline = piece.outline
-        if outline.glowingShare > 0.6 { continue }
-        let isSeparate = piece.methodName == "at" and outline[4] - outline[1] > 0.3 and isStanding(outline)
-        let group = null
-        for let i = groups.length - 1; i >= Math.max(0, groups.length - 6) and not isSeparate; i -= 1 {
-            let neighbor = groups[i].outline
-            if outline[0] < neighbor[3] + 0.04 and
-                outline[3] > neighbor[0] - 0.04 and
-                outline[1] < neighbor[4] + 0.04 and
-                outline[4] > neighbor[1] - 0.04 and
-                outline[2] < neighbor[5] + 0.04 and
-                outline[5] > neighbor[2] - 0.04 and
-                Math.max(
-                    Math.max(neighbor[3], outline[3]) - Math.min(neighbor[0], outline[0]),
-                    Math.max(neighbor[5], outline[5]) - Math.min(neighbor[2], outline[2])
-                ) <=
-                    largestSide {
-                group = groups[i]
-                break
-            }
-        }
-        if not group {
-            groups.push({ outline: outline.slice(), pieces: [piece] })
-        } else {
-            group.pieces.push(piece)
-            for whichAxis in 0..3 {
-                group.outline[whichAxis] = Math.min(group.outline[whichAxis], outline[whichAxis])
-                group.outline[whichAxis + 3] = Math.max(group.outline[whichAxis + 3], outline[whichAxis + 3])
-            }
-        }
-    }
-    return groups
+    let pieces = picked.filter((piece) => not (piece.outline.glowingShare > 0.6))
+    let boxes = pieces.map((piece) => piece.outline)
+    let isSeparate = pieces.map(
+        (piece) => piece.methodName == "at" and
+            piece.outline[4] - piece.outline[1] > 0.3 and
+            isStanding(piece.outline)
+    )
+    return Geo.touching(boxes, isSeparate, largestSide, 0.04).map(
+        ({ box, members }) => ({ outline: box, pieces: members.map((which) => pieces[which]) })
+    )
 }
 
 /// Things that stand where Tomek doesn't walk, e.g. poles on an embankment: the ground is then sought in the mesh itself,
@@ -340,7 +316,7 @@ const LampShadows = {
     /// Shot under the street lamp in which two shadows go from the same feet: his and some adult's.
     function castTwoShadows(scene) {
         let setting = TomekShadow.secondShadow
-        let tomek = scene.shotTomek
+        let tomek = scene.shotPlayer
         if not setting or not tomek or not Shade.isNear(tomek) { return }
         let player = Game.player
         let dad =
