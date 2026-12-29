@@ -1,0 +1,744 @@
+// East part of the "podworko" scene: garages with people inside, the hideout behind the garages, the back of the high-rise, the old boiler house
+// and the bus terminus, beyond which there is only a field. The building blocks come from estate/estateEast.bleed. At the end of the file two
+// visions: a passenger in the back row and knocking inside the padlocked garage.
+
+/// The next line from the list, after the last one the first again. The counter sits in a field of the given object.
+const nextFromList = (targetObject, meterBox, dialogueLines) => {
+    targetObject[meterBox] = (targetObject[meterBox] or 0) + 1
+    return dialogueLines[(targetObject[meterBox] - 1) % dialogueLines.length]
+}
+
+/// Sled, barrow and shovel by the coal heap, and on it a snowman made of coal.
+function setToysOnHeap(geometry) {
+    geometry.at(93.4, 0, 61.7, 2.4, (sledMesh) => Props.sled(sledMesh))
+}
+
+/// Garage 11: nobody knows whose.
+function padlockGarage(scene, geometry, northGarage) {
+    let spot = northGarage(11)
+    scene.padlock = { x: spot[0] + 1.47, z: spot[1] }
+    scene.look(
+        spot[0] + 1.47,
+        1,
+        spot[1] + 0.1,
+        Texts.estateEast.garagesAndTerminus.padlockedGarage,
+        () => (
+            scene.padlockAlreadyRattled
+                ? Texts.estateEast.garagesAndTerminus.padlockAfterRattle
+                : Texts.estateEast.garagesAndTerminus.frostedPadlock
+        ),
+        { range: 1.9 }
+    )
+}
+
+/// Street lamps, trees and parked cars.
+function setEastLampsTreesCars(scene, geometry) {
+    setStreetlamp(scene, geometry, [
+        [64, 12.6, 1, "r"],
+        [82, 12.7, -1],
+        [99.6, 13, -1, "x"],
+        [57.2, 20.6, 1],
+        [77.6, 28.6, -1, "m"],
+        [98.4, 24, -1],
+        [66, 41.6, 1, "r"],
+        [90, 41.4, -1],
+        [104.6, 42, -1, "x"],
+        [62.4, 70, 1, "r"],
+        [77.4, 63, -1],
+        [103.4, 57, -1, "r"],
+        [70, 97.6, 1],
+        [94, 97.8, -1, "r"],
+        [68, 106.6, 1],
+        [101.4, 118, -1, "r"],
+        [77, 131.4, 1, "m"]
+    ])
+    for [kind, x, z, angle, color] in [
+        ["fiat", 63, 7.3, 0, [0.78, 0.72, 0.5]],
+        ["maluch", 72, 7.4, PI, [0.8, 0.3, 0.2]],
+        ["wolga", 81, 7.2, 0, [0.16, 0.17, 0.2]],
+        ["polonez", 91, 7.4, PI, [0.55, 0.62, 0.5]],
+        ["trabant", 100, 7.3, 0, [0.6, 0.72, 0.72]],
+        ["syrena", 70, 47.1, PI / 2, [0.8, 0.74, 0.6]],
+        ["maluch", 86, 47.2, -PI / 2, [0.4, 0.52, 0.72]],
+        ["fiat", 97, 47.1, PI / 2, [0.86, 0.86, 0.84]]
+    ] {
+        geometry.at(x, 0.02, z, angle, (geometry) => {
+            car(geometry, kind, { paintwork: color, snow: 1 })
+        })
+    }
+}
+
+/// Sled on the table, gas cylinders and rods.
+function insertWelderWorkshop(geometry, spot) {
+    geometry.at(spot[0], 0, spot[1], 0, (geometry) => {
+        geometry.at(0.5, 0, -1.0, 0.5, (sledMesh) => Props.sled(sledMesh))
+    })
+}
+
+/// Garage 9: a motorbike that doesn't run.
+function furnishMotorcyclistGarage(scene, geometry, isDaytime, northGarage, lightBulb) {
+    let spot = northGarage(9)
+    lightBulb(spot)
+    let motorcyclist = scene.addCharacter("motorbike", spot[0] + 0.75, 0.01, spot[1] - 1.55, 1.7, {
+        name: "Motocyklista",
+        pose: "crouches",
+        condition: isDaytime,
+        brightness: 1.1,
+        action: inTurn(Talks.estateEast.garagePeople.motorcyclist),
+    })
+    motorcyclist.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            let ragMotion = Math.sin(Game.time * 6)
+            motorcyclist.armPair =
+                motorcyclist.talk > 0 ? none : [[-1.2 + ragMotion * 0.16, -0.4], [-0.5, -0.9]]
+        }
+    )(motorcyclist.update.bind(motorcyclist))
+}
+
+/// South garage 5: closed, a smell of yeast comes from the pipe.
+function furnishZeneksGarage(scene, geometry, southGarage, inGarage) {
+    let spot = southGarage(5)
+    let [x, y, z] = inGarage(spot, 2.4, 2.3, 0.12)
+    // invisible object that puffs a little cloud out of the pipe every 1,1 seconds
+    scene.propItem(
+        () => {},
+        {
+            x,
+            y,
+            z,
+            large: 1,
+            refresh: (fumes) => {
+                fumes.countdown = (fumes.countdown or 0) - Game.dt
+                if fumes.countdown < 0 {
+                    fumes.countdown = 1.1
+                    Incidents.releaseSmoke(x, y, z, {
+                        sizing: 0.1,
+                        increment: 0.8,
+                        brightness: 0.06,
+                        lifetime: 2.6,
+                        motion: [0.05, 0.4, -0.12],
+                        color: [0.85, 0.85, 0.9],
+                    })
+                }
+            },
+        }
+    )
+    scene.look(
+        ..inGarage(spot, 1.47, 1.2, 0.1),
+        Texts.estateEast.garagesAndTerminus.zeneksGarage,
+        Texts.estateEast.garagesAndTerminus.smellFromZeneksGarage,
+        { range: 2 }
+    )
+}
+
+/// Rings, carpet frame, rubbish bin with a cat and paths.
+function furnishHighRiseRear(scene, geometry, place) {
+    addPettableCat(
+        scene,
+        "ginger",
+        "smietnikE",
+        63.3,
+        0.02,
+        84.4,
+        1.2,
+        "sits",
+        Texts.estateEast.garagesAndTerminus.cat,
+        Texts.estateEast.garagesAndTerminus.catOnAsh
+    )
+    geometry.at(73.4, 0, 75, PI / 2, (benchMesh) => Props.bench(benchMesh))
+    place("basketU", 73.4, 0, 76.6, 0)
+}
+
+/// Three rows of garages and tin sheds. Returns functions giving the positions of the garages.
+function buildGarageColony() {
+    let northGarage = (i) => [58 + 3 * i, 19, 0]
+    let southGarage = (i) => [58 + 3 * i + 2.94, 29, PI]
+    /// Converts a point inside a garage into yard coordinates; the south garages are turned by half a turn.
+    let inGarage = (spot, x, y, z) => spot[2] ? [spot[0] - x, y, spot[1] - z] : [spot[0] + x, y, spot[1] + z]
+    return { northGarage, southGarage, inGarage }
+}
+
+/// South garage 2: mushrooms on shelves.
+function furnishTadeksMushroomFarm(scene, geometry, isDaytime, southGarage, inGarage) {
+    let spot = southGarage(2)
+    scene.halo(..inGarage(spot, 1.47, 1.95, -3), 0.6, [0.3, 0.16, 0.36], () => 1, 1)
+    let tadek = scene.addCharacter("tadek", ..inGarage(spot, 1.45, 0.01, -2.6), PI, {
+        name: "Pan Tadek",
+        condition: isDaytime,
+        brightness: 1,
+        action: task () => {
+            wait for actOut(Talks.estateEast.garagePeople.tadekAndMushrooms, {
+                tadekChatsUp: () => say(
+                    "Pan Tadek",
+                    nextFromList(tadek, "chatUpNo", Texts.estateEast.garagesAndTerminus.tadekChatsUp)
+                ),
+            })
+        },
+    })
+    tadek.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            tadek.tiltIt = tadek.talk > 0 ? none : 0.18
+        }
+    )(tadek.update.bind(tadek))
+}
+
+/// Garage 5: band rehearsal behind a closed gate, only light in the cracks is visible.
+function furnishBandGarage(scene, geometry, isDaytime, northGarage) {
+    let spot = northGarage(5)
+    scene.streetBand = { x: spot[0] + 1.47, z: spot[1] }
+    scene.propItem(model("furnishBandGarage"), {
+        add: 1,
+        x: spot[0] + 1.5,
+        z: spot[1],
+        condition: isDaytime,
+        glowing: () => {
+            let brightness = Game.electricity * (0.42 + 0.12 * Math.sin(Game.time * 5.1))
+            return [brightness, brightness * 0.62, brightness * 0.3]
+        },
+    })
+    scene.addInteraction(
+        spot[0] + 1.47,
+        1.1,
+        spot[1] + 0.2,
+        Texts.estateEast.garagesAndTerminus.knockOnGarage,
+        task () => {
+            if Sound.knockKnock { Sound.knockKnock() }
+            scene.bandQuietUntil = Game.time + 9
+            wait 0.8
+            let garageNoises = Texts.estateEast.garagesAndTerminus.bandNoises
+            scene.timesKnocked = (scene.timesKnocked or 0) + 1
+            wait for say("", garageNoises[(scene.timesKnocked - 1) % 3])
+        },
+        { range: 1.8, condition: isDaytime }
+    )
+}
+
+/// Children's hideout: tar paper roof, two crates and a candle.
+function buildHideoutBehindGarages(scene, geometry, isDaytime) {
+    let hideoutX = 73
+    let hideoutZ = 12.7
+    scene.addLamp(hideoutX, 0.75, hideoutZ + 0.55, [1.2, 0.75, 0.32], 3, 1.3, { withShadows: 0 })
+    scene.halo(hideoutX, 0.5, hideoutZ + 0.55, 0.5, [0.5, 0.32, 0.12], () => 1, 1)
+    let iza = scene.addCharacter("hideoutI", hideoutX + 0.9, 0.02, hideoutZ + 0.72, PI + 0.3, {
+        name: "Iza",
+        pose: "sits",
+        condition: isDaytime,
+        action: () => Actions.hideout(),
+    })
+    let wojtek = scene.addCharacter("hideoutM", hideoutX - 0.9, 0.02, hideoutZ + 0.68, PI - 0.3, {
+        name: "Wojtek",
+        pose: "sits",
+        condition: isDaytime,
+        action: () => Actions.hideout(),
+    })
+    iza.small = (wojtek.small = 1)
+}
+
+/// Garage 1: a maluch on stands and legs asking for a size thirteen.
+function furnishMaluchGarage(scene, geometry, isDaytime, northGarage, lightBulb) {
+    let spot = northGarage(1)
+    lightBulb(spot)
+    geometry.at(spot[0], 0, spot[1], 0, (geometry) => {
+        geometry.at(1.62, 0.16, -2.6, PI, (maluchMesh) => {
+            car(maluchMesh, "maluch", { paintwork: [0.86, 0.72, 0.3], snow: 0 })
+        })
+    })
+    scene.propItem(model("furnishMaluchGarage"), {
+        x: spot[0] + 1.62,
+        y: 0.05,
+        z: spot[1] - 0.78,
+        condition: isDaytime,
+        refresh: (legsPair, t) => {
+            legsPair.rz = Math.sin(t * 0.9) > 0.8 ? Math.sin(t * 9) * 0.05 : 0
+            legsPair.z = spot[1] - 0.78 + (Math.sin(t * 0.23) > 0.9 ? 0.06 : 0)
+        },
+    })
+    scene.addInteraction(
+        spot[0] + 1.62,
+        0.6,
+        spot[1] - 0.3,
+        Texts.estateEast.garagesAndTerminus.legsUnderMaluch,
+        task () => {
+            wait for actOut(Talks.estateEast.passesThirteenUnderMaluch, {
+                speaksFromUnderMaluch: () => say(
+                    "Pan spod malucha",
+                    nextFromList(
+                        scene,
+                        "ileTrzynastek",
+                        Texts.estateEast.garagesAndTerminus.manUnderMaluchSpeaks
+                    )
+                ),
+                tapsWithKey: () => {
+                    Incidents.dz(
+                        spot[0] + 1.4,
+                        0.3,
+                        spot[1] - 1,
+                        (start, exit, sounds) => sounds.playBack("stuk_metal", start, exit, 0.6, {
+                            tempo: 1.35,
+                        }),
+                        12
+                    )
+                },
+            })
+        },
+        { range: 2, condition: isDaytime }
+    )
+}
+
+/// Stoker by the gauges, a warm pipe and the door inside; boilerX and boilerZ convert boiler room metres to the yard.
+function setStokerAndBoilerEntrance(scene, place, boilerX, boilerZ) {
+    scene.halo(boilerX(2.7), 2.7, boilerZ(-1.6), 0.9, [0.5, 0.36, 0.16])
+    let stoker = scene.addCharacter("stoker", boilerX(2.8), 0.02, boilerZ(-2.3), PI, {
+        name: "Palacz",
+        brightness: 1.1,
+        condition: () => State.stage < 5.4 and State.stage != 2.5,
+        action: task () => {
+            wait for actOut(Talks.estateEast.garagePeople.stokerAtPipe, {
+                stokerChatsUp: () => say(
+                    "Palacz",
+                    nextFromList(stoker, "chatUpNo", Texts.estateEast.garagesAndTerminus.stokerChatsUp)
+                ),
+            })
+        },
+    })
+    stoker.home = (stoker.yaw = PI)
+    stoker.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            if stoker.talk > 0 {
+                stoker.armPair = (stoker.tiltIt = none)
+                return
+            }
+            // in turns taps a gauge, puts an ear to it and rests
+            let phase = (Game.time * 0.07) % 1
+            stoker.armPair =
+                phase < 0.3
+                    ? [
+                        [-1.5 - Math.sin(Game.time * 5) * 0.05, -0.35],
+                        [0, -0.1]
+                    ]
+                    : phase < 0.42
+                        ? [[-1.1, -1.5], [0, -0.1]]
+                        : none
+            stoker.tiltIt = phase < 0.3 ? 0.1 : 0
+        }
+    )(stoker.update.bind(stoker))
+    scene.addInteraction(
+        boilerX(1.4),
+        0.8,
+        boilerZ(-2.6),
+        Texts.estateEast.garagesAndTerminus.warmHands,
+        task () => {
+            subtitle(
+                nextFromList(scene, "ileRazyOgrzalRece", Texts.estateEast.garagesAndTerminus.atWarmPipe),
+                4.5
+            )
+        },
+        { range: 1.7 }
+    )
+    scene.addInteraction(
+        boilerX(15.25),
+        1.1,
+        boilerZ(0.12),
+        Texts.estateEast.garagesAndTerminus.heatExchangeRoom,
+        () => Actions.toBoilerHouse(),
+        { range: 1.6 }
+    )
+    scene.spawnPoints.boilerHouse = [boilerX(15.25), 0, boilerZ(1.15), 0]
+    scene.halo(boilerX(14.575), 2.12, boilerZ(0.32), 0.4, [0.4, 0.28, 0.12])
+    scene.spot("signboard", null, { x: boilerX(15.9), z: boilerZ(0.3) })
+}
+
+/// Garage 7: cards by the stove.
+function furnishCardPlayersGarage(scene, geometry, isDaytime, northGarage, lightBulb) {
+    let spot = northGarage(7)
+    lightBulb(spot)
+    scene.addLamp(spot[0] + 0.7, 0.6, spot[1] - 3.6, [1.2, 0.5, 0.16], 3.4, 1.5, { withShadows: 0 })
+    scene.halo(spot[0] + 0.7, 0.42, spot[1] - 3.35, 0.7, [0.5, 0.2, 0.06], () => 1, 1)
+    let henio = scene.addCharacter("heniek", spot[0] + 0.82, 0.01, spot[1] - 2.25, PI / 2, {
+        name: "Pan Henio",
+        pose: "sits",
+        condition: isDaytime,
+        brightness: 1.05,
+        action: inTurn(Talks.estateEast.garagePeople.henioAtCards),
+    })
+    let roman = scene.addCharacter("roman", spot[0] + 2.35, 0.01, spot[1] - 2.25, -PI / 2, {
+        name: "Pan Roman",
+        pose: "sits",
+        condition: isDaytime,
+        brightness: 1.05,
+        action: inTurn(Talks.estateEast.garagePeople.romanAtCards),
+    })
+    henio.options.dy = 0.03
+    for [cardPlayer, phaseShift] in [[henio, 0], [roman, 2]] {
+        cardPlayer.update = (
+            (previousUpdate) => (dt, player) => {
+                previousUpdate(dt, player)
+                let phase = (Game.time * 0.35 + phaseShift) % 4
+                cardPlayer.armPair =
+                    cardPlayer.talk > 0
+                        ? none
+                        : [
+                            [-0.95, -0.95],
+                            [phase < 0.5 ? -1.35 : -0.95, phase < 0.5 ? -0.35 : -0.95]
+                        ]
+            }
+        )(cardPlayer.update.bind(cardPlayer))
+    }
+    scene.addInteraction(
+        spot[0] + 1.6,
+        0.8,
+        spot[1] - 1.75,
+        Texts.estateEast.garagesAndTerminus.cards,
+        task () => actOut(Talks.estateEast.garagePeople.thirdCardsOnTable),
+        { range: 1.5, condition: isDaytime }
+    )
+}
+
+/// Bluish glow of the arc on the ground and wall, and sparks.
+function addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness) {
+    scene.halo(weldX, weldY + 0.1, weldZ, 2.6, [0.42, 0.55, 0.95], () => arcBrightness() > 0.35, 1)
+    scene.propItem(model("addWeldingLightAndSparks"), {
+        add: 1,
+        glowing: () => {
+            let brightness = arcBrightness()
+            return [0.28 * brightness, 0.42 * brightness, 0.8 * brightness]
+        },
+        x: weldX,
+        z: weldZ,
+    })
+    scene.propItem(model("addWeldingLightAndSparks-2"), {
+        x: weldX,
+        y: weldY,
+        z: weldZ,
+        refresh: (sparks, time) => {
+            sparks.condition = () => arcBrightness() > 0.5
+            sparks.ry = Math.floor(time * 14) * 1.7
+            sparks.scaling = 0.6 + ((time * 7) % 1) * 0.8
+        },
+    })
+}
+
+/// Two cars joined by cables and a man who is short of a third hand.
+function setUpJumpStart(scene, geometry, isDaytime) {
+    geometry.at(80.4, 0.02, 25.6, PI / 2, (geometry) => {
+        car(geometry, "fiat", { paintwork: [0.9, 0.87, 0.78], snow: 1 })
+    })
+    geometry.at(85.5, 0.02, 25.4, -PI / 2, (geometry) => {
+        car(geometry, "syrena", { paintwork: [0.62, 0.3, 0.28], snow: 0, on: 1 })
+    })
+    for z in [24.9, 25.9] { scene.halo(83.45, 0.66, z, 0.9, [0.5, 0.44, 0.28], () => 1, 1) }
+    let manWithCables = scene.person("manWithCables", {
+        condition: isDaytime,
+        action: task () => {
+            if State.flags.helpedWithCables {
+                wait for say(
+                    "Pan z kablami",
+                    nextFromList(manWithCables, "chatUpNo", Texts.estateEast.garagesAndTerminus.fiatIsRunning)
+                )
+                return
+            }
+            let refused = wait for ask(Talks.estateEast.garagePeople.asksToHoldTorch)
+            if refused { return }
+            Game.lock += 1
+            let jumpStartSound = (attempt, startedUp) => Incidents.dz(
+                80.6,
+                0.6,
+                25.6,
+                (start, exit, sounds) => sounds.playBack(startedUp
+                    ? "maluch_zapal"
+                    : "maluch_start", start, exit, 1.1, {
+                    tempo: 0.85 - attempt * 0.03,
+                }),
+                40
+            )
+            wait for actOut(Talks.estateEast.garagePeople.holdsTorch)
+            jumpStartSound(0)
+            wait for actOut(Talks.estateEast.garagePeople.torchHigher)
+            jumpStartSound(1)
+            wait 1.7
+            jumpStartSound(2, 1)
+            for i in 0..6 {
+                Incidents.releaseSmoke(78.2, 0.3, 25.6, {
+                    sizing: 0.25,
+                    increment: 1.2,
+                    brightness: 0.1,
+                    lifetime: 2.6,
+                    motion: [-0.7, 0.3, Sound.randomly(-0.3, 0.3)],
+                    color: [0.7, 0.7, 0.75],
+                })
+            }
+            wait for actOut(Talks.estateEast.garagePeople.fiatStarted)
+            refreshSheet()
+            save()
+        },
+    })
+    manWithCables.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            manWithCables.tiltIt = manWithCables.talk > 0 ? none : 0.3
+            manWithCables.armPair = manWithCables.talk > 0 ? none : [[-0.9, -0.4], [-1.0, -0.3]]
+        }
+    )(manWithCables.update.bind(manWithCables))
+}
+
+/// South garage 8: TV repair.
+function furnishTvRepair(scene, geometry, isDaytime, pickRandom, inGarage, spot) {
+    for [x, y] in [[1.6, 0.63], [1.05, 1.25]] {
+        scene.propItem(
+            (structure) => structure.at(
+                ..inGarage(spot, x, y, -4.4 + (y > 1 ? -0.02 : 0)),
+                PI,
+                (geometry) => geometry.quad(
+                    [-0.25, 0.11, 0.285],
+                    [0.11, 0.11, 0.285],
+                    [0.11, 0.47, 0.285],
+                    [-0.25, 0.47, 0.285],
+                    "oknoTV",
+                    {
+                        glowing: 1,
+                        pieceSide: 9,
+                    }
+                )
+            ),
+            {
+                add: 1,
+                x: spot[0] - x,
+                z: spot[1] + 4.4,
+                glowing: () => {
+                    // the upper TV shows snow with no cable, so with no power either
+                    let brightness =
+                        (y > 1 ? 1 : Game.electricity) *
+                        (
+                            0.42 +
+                                0.3 *
+                                    Math.abs(Math.sin(Game.time * 13 + x) * Math.sin(Game.time * 5.7 + y * 3))
+                        )
+                    return [brightness * 0.75, brightness * 0.88, brightness]
+                },
+            }
+        )
+    }
+    let tvRepairer = scene.addCharacter("telly", ..inGarage(spot, 1.35, 0.01, -2.3), PI - 0.9, {
+        name: "Pan od telewizorów",
+        condition: isDaytime,
+        brightness: 1.1,
+        action: inTurn(Talks.estateEast.garagePeople.tvMan),
+    })
+    tvRepairer.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            tvRepairer.armPair =
+                tvRepairer.talk > 0
+                    ? none
+                    : [
+                        [-1.1, -0.55],
+                        [-1.0 + Math.sin(Game.time * 4) * 0.05, -0.6]
+                    ]
+            tvRepairer.tiltIt = tvRepairer.talk > 0 ? none : 0.2
+        }
+    )(tvRepairer.update.bind(tvRepairer))
+    scene.addInteraction(
+        ..inGarage(spot, 1.05, 1.5, -3.8),
+        Texts.estateEast.garagesAndTerminus.tvOnTop,
+        task () => say(
+            "",
+            nextFromList(scene, "ileRazyTelewizor", Texts.estateEast.garagesAndTerminus.unpluggedTv)
+        ),
+        { range: 1.8 }
+    )
+}
+
+/// Terminus: traffic island, shelter, dispatch office, buses and a driver waiting to leave.
+function buildBusTerminus(scene, geometry, place, isDaytime) {
+    place("basketU", 77.6, 0, 107.4, 0)
+    let driver = scene.person("kierowcaAutobusu", {
+        condition: isDaytime,
+        action: inTurn(Talks.estateEast.garagePeople.terminusDriver),
+    })
+    driver.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            driver.armPair =
+                driver.talk > 0
+                    ? none
+                    : [
+                        [-0.15, -0.1],
+                        [-1.05 + (Game.time % 7 < 1.4 ? -0.7 : 0), -1.5]
+                    ]
+        }
+    )(driver.update.bind(driver))
+    scene.busPassenger = scene.propItem(model(
+        "buildBusTerminus"
+    ), { x: 77.36, y: 1.6, z: 112.35, ry: -PI / 2 })
+    scene.busPassenger.condition = () => scene.busPassenger.visible
+}
+
+/// Garage 3: the welder makes a sled out of a camp bed frame.
+function furnishWelderGarage(scene, geometry, isDaytime, northGarage, lightBulb) {
+    let spot = northGarage(3)
+    let weldX = spot[0] + 1.35
+    let weldY = 0.74
+    let weldZ = spot[1] - 1.55
+    /// The welding arc burns for a bit more than half of every 6,4 seconds and flickers unevenly.
+    let arcBrightness = () => {
+        let phase = (Game.time % 6.4) / 6.4
+        return (
+            isDaytime() and phase < 0.55
+                ? (0.45 + 0.55 * Math.abs(Math.sin(Game.time * 23) * Math.sin(Game.time * 9.7))) *
+                    Game.electricity
+                : 0
+        )
+    }
+    scene.weldFlash = arcBrightness
+    scene.weldP = [weldX, weldY + 0.35, weldZ + 0.1]
+    lightBulb(spot, [1, 0.7, 0.38], 1.2, 1.8, -3.6)
+    insertWelderWorkshop(geometry, spot)
+    addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness)
+    let welder = scene.addCharacter("welder", spot[0] + 1.35, 0.01, spot[1] - 2.35, 0, {
+        name: "Spawacz",
+        condition: isDaytime,
+        brightness: 1,
+        action: inTurn(Talks.estateEast.garagePeople.welderMakesSled),
+    })
+    welder.update = (
+        (previousUpdate) => (dt, player) => {
+            previousUpdate(dt, player)
+            welder.armPair =
+                welder.talk > 0
+                    ? none
+                    : [
+                        [-1.0, -0.35, -0.1],
+                        [-1.05 + Math.sin(Game.time * 3) * 0.03, -0.3, -0.12]
+                    ]
+            welder.tiltIt = welder.talk > 0 ? none : 0.32
+        }
+    )(welder.update.bind(welder))
+}
+
+/// Boiler house building, light in the gate, the stoker and the way inside.
+function buildBoilerHouseOutside(scene, geometry, place) {
+    let boilerHouseX = 80
+    let boilerHouseZ = 66
+    let width = 18
+    /// The boiler house stands with its back to the yard axis, so its own x and z have to be flipped.
+    let boilerX = (x) => boilerHouseX + width - x
+    let boilerZ = (z) => boilerHouseZ - z
+    setStokerAndBoilerEntrance(scene, place, boilerX, boilerZ)
+}
+
+appendToScene("yard", (scene, geometry) => {
+    let place = placer(geometry)
+    let isDaytime = () => State.stage < 4
+    let layPaving = surfaceLaying(geometry)
+    let pickRandom = randomDraw(307)
+    setEastLampsTreesCars(scene, geometry, pickRandom)
+
+    // garage colony
+    let { northGarage, southGarage, inGarage } = buildGarageColony(geometry, layPaving)
+    /// Bulb under the garage ceiling together with its glow.
+    let lightBulb = (spot, tint = [1, 0.74, 0.42], power = 1.9, y = 1.8, z = -2.2, range = 4.6) => {
+        scene.halo(..inGarage(spot, 1.47, y + 0.08, z), 0.75, tint.map((v) => v * 0.4), () => 1, 1)
+    }
+    /// The light that falls on the snow from an open gate.
+    let lightDriveway = (
+        spot,
+        tint,
+        power = 0.8
+    ) => scene.addLamp(..inGarage(
+        spot,
+        1.47,
+        1.4,
+        1.6
+    ), tint, 4.6, power, { mainsPowered: 1, withShadows: 0, withoutBeam: 1 })
+    furnishMaluchGarage(scene, geometry, isDaytime, northGarage, lightBulb, lightDriveway)
+    furnishWelderGarage(scene, geometry, isDaytime, northGarage, lightBulb)
+    furnishBandGarage(scene, geometry, isDaytime, northGarage)
+    furnishCardPlayersGarage(scene, geometry, isDaytime, northGarage, lightBulb, lightDriveway)
+    furnishMotorcyclistGarage(scene, geometry, isDaytime, northGarage, lightBulb, lightDriveway)
+    furnishTadeksMushroomFarm(scene, geometry, isDaytime, southGarage, inGarage, lightDriveway)
+    furnishZeneksGarage(scene, geometry, southGarage, inGarage)
+    let tvGarage = southGarage(8)
+    scene.addLamp(
+        ..inGarage(tvGarage, 1.4, 1.1, -3.2),
+        [0.5, 0.65, 1],
+        4.4,
+        1.6,
+        { mainsPowered: 1, withShadows: 0 }
+    )
+    furnishTvRepair(scene, geometry, isDaytime, pickRandom, inGarage, tvGarage)
+    padlockGarage(scene, geometry, northGarage)
+    setUpJumpStart(scene, geometry, isDaytime)
+
+    buildHideoutBehindGarages(scene, geometry, isDaytime)
+
+    furnishHighRiseRear(scene, geometry, place, layPaving)
+
+    // old coke boiler house, shut down in 1980; in front an MPEC exchanger room
+    buildBoilerHouseOutside(scene, geometry, place)
+    setToysOnHeap(geometry, place)
+
+    buildBusTerminus(scene, geometry, place, isDaytime, layPaving, pickRandom)
+})
+
+/// Council at the hideout: Iza and Wojtek take turns speaking.
+Actions.hideout = task () => {
+    wait for actOut(Talks.estateEast.hideoutPassword, {
+        hideoutCouncil: () => say(
+            Texts.estateEast.hideoutCouncil.whoSpeaks[(
+                Actions.hideout.lineNumber = (Actions.hideout.lineNumber or 0) + 1
+            ) %
+                4],
+            Texts.estateEast.hideoutCouncil.whatTheySay[Actions.hideout.lineNumber % 4]
+        ),
+    })
+}
+
+// eastern visions: a passenger in the back row and knocking inside the padlocked garage
+APPARITIONS.push("passenger", "padlock")
+APPARITION_SPOTS.yard.push("passenger", "padlock")
+/// Adds two eastern ones to the visions, and passes the rest to the previous version of the function.
+wrap glimpseSomewhere(kind) {
+    if kind != "passenger" and kind != "padlock" { return next(kind) }
+    if not mayShow(kind) { return }
+    let scene = Game.scene
+    let player = Game.player
+    if kind == "passenger" {
+        let distanceFromBus = distance(player.x - 77.3, player.z - 112.3)
+        if distanceFromBus < 7 or
+            distanceFromBus > 24 or
+            player.x > 76 or
+            angleTo(77.3, 112.3) > 0.7 { return }
+        scene.busPassenger.visible = 1
+        glimpse = {
+            id: kind,
+            time: 0,
+            isEnd: (time) => {
+                let visionEnd =
+                    time > 3.2 or
+                    angleTo(77.3, 112.3) > 0.9 or
+                    distance(player.x - 77.3, player.z - 112.3) < 5
+                if visionEnd { scene.busPassenger.visible = 0 }
+                return visionEnd
+            },
+        }
+    } else {
+        let padlock = scene.padlock
+        let distanceFromPadlock = distance(player.x - padlock.x, player.z - padlock.z)
+        if distanceFromPadlock < 3 or distanceFromPadlock > 12 { return }
+        scene.padlockAlreadyRattled = 1
+        Incidents.dz(
+            padlock.x,
+            1.1,
+            padlock.z - 0.3,
+            (start, exit, sounds) => {
+                for lag in [0, 0.5, 1] { sounds.playBack("padlock", start + lag, exit, 0.8) }
+            },
+            18
+        )
+        glimpse = { id: kind, time: 0, isEnd: (time) => time > 3 }
+    }
+    useUp(kind)
+}

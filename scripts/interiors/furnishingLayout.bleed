@@ -1,0 +1,129 @@
+// Placing equipment from the Furnishings library (interiors/furnishings.bleed): flat number 11, Mrs Halinka, stairwell, basement,
+// drying room, shop and yard. Nothing should repeat at every step. The most important is the placer function.
+
+/// Gives a function that places the equipment of the given name from the Furnishings library; further arguments go to that
+/// equipment.
+const placer = (geometry) => (
+    furnishingName,
+    x,
+    y,
+    z,
+    rotation,
+    ..settings
+) => geometry.at(
+    x,
+    y,
+    z,
+    rotation or 0,
+    (furnishingMesh) => Furnishings[furnishingName](furnishingMesh, ..settings)
+)
+
+/// Tomek and grandpa's room: toys, desk, accordion on a suitcase.
+function furnishTomekRoom(geometry, place) {
+    place("toyCars", 6.75, 0.8, 3.37, 0)
+}
+
+/// Living room: record player with speakers, flowers, lamp; parcels on the floor appear only from the third game stage.
+function furnishLivingRoom(scene) {
+    scene.propItem(model("furnishLivingRoom"), { x: 1.02, y: 0, z: 6.72, condition: () => State.stage >= 3 })
+}
+
+// ---------- flat no. 11 ----------
+appendToScene("house", (scene, geometry) => {
+    let place = placer(geometry)
+    furnishLivingRoom(scene, geometry, place)
+    furnishTomekRoom(geometry, place)
+})
+
+// ---------- Mrs Halinka ----------
+appendToScene("halina", (scene, geometry) => {
+    scene.look(
+        3.3,
+        0.9,
+        4.2,
+        Texts.furnishingLayout.mrsHalinkaFlat.sewingMachine,
+        Texts.furnishingLayout.mrsHalinkaFlat.sewingMachineDescription,
+        { range: 1.5 }
+    )
+})
+
+// ---------- stairwell ----------
+appendToScene("stairwell", (scene, geometry) => {})
+
+// ---------- basement ----------
+/// What stands in the twelve cellars: the description when Tomek looks in, and a function that puts the things in.
+const STORAGE_CELLS = [
+    [
+        Texts.furnishingLayout.thingsInStorage.bikeAndSkis,
+        (geometry) => {
+            geometry.at(0.62, 0, -0.55, 0.5, (b) => Props.sled(b))
+        }
+    ],
+    [Texts.furnishingLayout.thingsInStorage.coal, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.cabbageAndWine, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.suitcasesAndTv, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.washtubAndWasher, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.vinegarBottles, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.workbench, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.pramHorseAndTeddy, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.typewriter, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.armchairAndRadio, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.aquariumAndCage, (geometry) => {}],
+    [Texts.furnishingLayout.thingsInStorage.maluchInParts, (geometry) => {}]
+]
+
+appendToScene("basement", (scene, geometry) => {
+    [[5, 0], [6.4, 1], [10.6, 0]].forEach(([z, flipped], rowNumber) => {
+        for i in 0..4 {
+            let storageNumber = rowNumber * 4 + i
+            let x = 2.6 + i * 2
+            let [description, fillStorage] = STORAGE_CELLS[storageNumber]
+            geometry.at(x, 0, z, flipped ? PI : 0, fillStorage)
+            let lampZ = z + (flipped ? 1 : -1) * 1.05
+            let hasBulb = [2, 4, 7, 9].includes(storageNumber)
+            if hasBulb {
+                scene.halo(x, 1.85, lampZ, 0.4, [0.4, 0.27, 0.11], () => scene.lampBrightness > 0.1)
+            }
+            scene.look(
+                x,
+                1.0,
+                z + (flipped ? -0.08 : 0.08),
+                insert(Texts.furnishingLayout.basement.storageNo, { x: storageNumber + 1 }),
+                [description],
+                {
+                    range: 1.45,
+                }
+            )
+        }
+    })
+})
+
+// ---------- drying room ----------
+appendToScene("dryingRoom", (scene, geometry) => {})
+
+// ---------- shop ----------
+appendToScene("shop", (scene, geometry) => {
+    scene.propItem(model("furnishingLayout"), {
+        x: 10.42,
+        y: 0.265,
+        z: 3.68,
+        refresh: (thing, moment) => {
+            thing.ry = moment * 0.22
+        },
+    })
+})
+
+// ---------- yard ----------
+appendToScene("yard", (scene, geometry) => {
+    let place = placer(geometry)
+    geometry.at(-3, 0, 4.6, 0, (b) => Props.bench(b))
+    place("basketU", -4.45, 0, 17.4, 0)
+    place("basketU", -23.4, 0, 21.4, 0)
+    // second street: parked cars dusted with snow
+    let park = (kind, x, z, rotation, tint, halfLength) => geometry.at(x, 0.02, z, rotation, (carMesh) => {
+        car(carMesh, kind, { paintwork: tint, snow: 1 })
+    })
+    park("syrena", 9.2, 47.1, PI / 2, [0.5, 0.62, 0.68], 2)
+    park("trabant", -7.2, 46.8, -PI / 2, [0.85, 0.8, 0.62], 1.75)
+    park("fiat", -19, 47, PI / 2, [0.7, 0.7, 0.66], 2.1)
+})

@@ -1,0 +1,1366 @@
+// First day of Christmas: the same estate, only in sunshine (State.stage = 7). The light in the game is baked into
+// vertices for dusk, so for morning I bake it a second time and put the old one aside. Who gets here after the carp:
+// wakes up, goes out, walks in the sun, and ends at the table or on the roof of the high-rise.
+// Here are textures, light and scene switching; story/morningFlow.bleed is the course of events, and
+// story/morningPeople.bleed people and things.
+
+// what's seen from the flat by day
+texture("morn_window")
+// a pane that reflects the sky
+texture("morn_glass")
+// horizon: fields, forest, chimneys of another estate
+texture("por_dal")
+texture("por_wstep")
+texture("por_drzwi")
+overcoat("por_plecak", "#2f4f9a", {
+    stripes: [[0, 34, "#d8a22a"], [34, 5, "#16254a"], [92, 6, "#c8402f"]],
+    grain: 16,
+})
+Object.assign(PEOPLE, {
+    caretaker: {
+        face: "gMagiel",
+        coat: "kufajka",
+        legs: "rajstopy",
+        skirt: 0.5,
+        isWoman: 1,
+        hat: "chusta",
+        hatColor: "#b8483a",
+        sleeve: "#4a5244",
+        shoe: "#3a2f28",
+        stature: 0.92,
+        girth: 1.14,
+    },
+    dadD: { face: "gTata", coat: "sweterL", legs: "dzins", sleeve: "#5a4a3a", stature: 1.03 },
+    mietekD: { ..PEOPLE.mietek, hat: none },
+})
+Object.assign(FACES, { Dozorczyni: "caretaker" })
+Object.assign(VOICE_PITCH, { Dozorczyni: 188 })
+
+const WHITE = [1, 1, 1]
+/// Where and how turned a thing stands: matrix for the graphics card.
+const thingMatrix = (thing) => {
+    let result = Matrix.multiply(
+        Matrix.offset(thing.x, thing.y, thing.z),
+        Matrix.rotationY(thing.ry + (thing.spinning ? Game.time * thing.spinning : 0))
+    )
+    if thing.rx { result = Matrix.multiply(result, Matrix.rotationX(thing.rx)) }
+    if thing.rz { result = Matrix.multiply(result, Matrix.rotationZ(thing.rz)) }
+    if thing.scaling {
+        result = Matrix.multiply(result, Matrix.scaling(thing.scaling, thing.scaling, thing.scaling))
+    }
+    if thing.sx { result = Matrix.multiply(result, Matrix.scaling(thing.sx, thing.sy or 1, 1)) }
+    return result
+}
+
+/// Frozen pond beyond the tracks.
+function layPond(geometry) {
+    geometry.at(-36, 0.16, 186, 0, (geometry) => {
+        let sides = 18
+        for i in 0..sides {
+            let pondShore = (angle, ratio) => [Math.cos(angle) * 24 * ratio, 0, Math.sin(angle) * 10 * ratio]
+            let startPoint = (i / sides) * FULL_TURN
+            let end = ((i + 1) / sides) * FULL_TURN
+            geometry.quad(
+                pondShore(startPoint, 1),
+                pondShore(end, 1),
+                [0, 0, 0],
+                [0, 0, 0],
+                "whiteness",
+                {
+                    color: [0.62, 0.76, 0.92],
+                    flipNormal: 1,
+                    pieceSide: 99,
+                }
+            )
+        }
+    })
+}
+
+/// High voltage pylons and the wires between them.
+function placeHighVoltagePylons(geometry) {
+    let PYLONS = [[-190, 158], [-120, 166], [-50, 170], [20, 166], [92, 160], [165, 150]]
+    PYLONS.forEach(([x, z], i) => {
+        geometry.at(x, 0, z, 0, (geometry) => {
+            let options = { color: [0.5, 0.56, 0.66], sides: 3 }
+            for [sideX, sideZ] in [[-2.4, -1], [2.4, -1], [2.4, 1], [-2.4, 1]] {
+                geometry.tube([sideX, 0, sideZ * 2.4], [sideX * 0.16, 24, sideZ * 0.3], 0.16, "metal", options)
+            }
+            for y in [15, 19, 23] { geometry.tube([-4.6, y, 0], [4.6, y, 0], 0.16, "metal", options) }
+        })
+        if i {
+            for y in [14.6, 18.6, 22.6] {
+                for shoulderArm in [-4.4, 4.4] {
+                    let [priorX, priorZ] = PYLONS[i - 1]
+                    Props.metalWire(
+                        geometry,
+                        [priorX + shoulderArm, y, priorZ],
+                        [x + shoulderArm, y, z],
+                        {
+                            droop: 4,
+                            segmentCount: 14,
+                            radius: 0.09,
+                            texture: "metal",
+                            color: [0.4, 0.46, 0.56],
+                        }
+                    )
+                }
+            }
+        }
+    })
+}
+
+/// Cylinder with a picture of the horizon around the estate, always at the same distance from Tomek.
+function layYardHorizon() {
+    let horizonMesh = new Mesh()
+    horizonMesh.fineness = 99
+    let sides = 12
+    let radius = 238
+    for i in 0..sides {
+        let startPoint = (i / sides) * FULL_TURN
+        let end = ((i + 1) / sides) * FULL_TURN
+        let cutout = i % 2 ? [0, 0, 1, 1] : [1, 0, 0, 1]
+        horizonMesh.quad(
+            [Math.cos(startPoint) * radius, -24, Math.sin(startPoint) * radius],
+            [Math.cos(end) * radius, -24, Math.sin(end) * radius],
+            [Math.cos(end) * radius, 24, Math.sin(end) * radius],
+            [Math.cos(startPoint) * radius, 24, Math.sin(startPoint) * radius],
+            "por_dal",
+            { uv: cutout, glowing: 1 }
+        )
+    }
+    return horizonMesh
+}
+
+/// By day the panes reflect the sky, and lamps in windows don't shine.
+function switchWindowsToDay(vertices) {
+    let glowingWindows = new Set(
+        [
+            "oknoS1",
+            "oknoS2",
+            "oknoS3",
+            "oknoTV",
+            "oknoCh",
+            "classRef1",
+            "okkotl"
+        ].map((title) => TEXTURE_INDEX[title]).filter((number) => number != none)
+    )
+    let darkWindows = new Set([TEXTURE_INDEX.paneC, TEXTURE_INDEX.paneC2])
+    // two dark windows out of five, chosen by place: both triangles of a window have the same corner
+    let reflectsSky = (triangleStart) => {
+        let minX = 1e9
+        let minY = 1e9
+        let minZ = 1e9
+        for k in 0..3 {
+            let j = triangleStart + k * FLOATS_PER_VERTEX
+            minX = Math.min(minX, vertices[j])
+            minY = Math.min(minY, vertices[j + 1])
+            minZ = Math.min(minZ, vertices[j + 2])
+        }
+        return (
+            (Math.round(minX * 10) * 7 + Math.round(minY * 10) * 13 + Math.round(minZ * 10) * 5 + 90000) % 5 <
+            2
+        )
+    }
+    for let i = 0; i < vertices.length; i += FLOATS_PER_VERTEX * 3 {
+        let texture = vertices[i + 5]
+        let isSky = glowingWindows.has(texture) or (darkWindows.has(texture) and reflectsSky(i))
+        // the strip of roofing felt under the roof blisters in the sun, so it's concrete
+        let roofingStrip = texture == TEXTURE_INDEX.tarPaper and Math.abs(vertices[i + 10]) < 0.3
+        for k in 0..3 {
+            let j = i + k * FLOATS_PER_VERTEX
+            if vertices[j + 12] { vertices[j + 12] = 0 }
+            if roofingStrip {
+                vertices[j + 5] = TEXTURE_INDEX.concrete
+                vertices[j + 6] *= 0.66
+                vertices[j + 7] *= 0.64
+                vertices[j + 8] *= 0.62
+            }
+            if isSky {
+                vertices[j + 5] = TEXTURE_INDEX.morn_glass
+                if glowingWindows.has(texture) { vertices[j + 6] = (vertices[j + 7] = (vertices[j + 8] = 1)) }
+            }
+        }
+    }
+}
+
+/// Splits triangles into those lying flat on the ground and all the rest.
+function splitGround(vertices) {
+    let PER_TRIANGLE = FLOATS_PER_VERTEX * 3
+    let triangleCount = vertices.length / PER_TRIANGLE
+    let onGround = new Uint8Array(triangleCount)
+    let groundCount = 0
+    for i in 0..triangleCount {
+        let first = i * PER_TRIANGLE
+        if vertices[first + 10] > 0.9 and
+            vertices[first + 1] < 0.075 and
+            vertices[first + FLOATS_PER_VERTEX + 1] < 0.075 and
+            vertices[first + FLOATS_PER_VERTEX * 2 + 1] < 0.075 {
+            onGround[i] = 1
+            groundCount += 1
+        }
+    }
+    let earth = new Float32Array(groundCount * PER_TRIANGLE)
+    let rest = new Float32Array((triangleCount - groundCount) * PER_TRIANGLE)
+    let groundOffset = 0
+    let restOffset = 0
+    for i in 0..triangleCount {
+        let triangle = vertices.subarray(i * PER_TRIANGLE, (i + 1) * PER_TRIANGLE)
+        if onGround[i] {
+            earth.set(triangle, groundOffset)
+            groundOffset += PER_TRIANGLE
+        } else {
+            rest.set(triangle, restOffset)
+            restOffset += PER_TRIANGLE
+        }
+    }
+    return { earth, rest }
+}
+
+/// The village the estate is only just catching up with.
+function placeVillage(geometry) {
+    for [x, z, rotation, scaling] in [
+        [70, 182, 0.3, 1],
+        [84, 188, -0.2, 1.1],
+        [100, 180, 0.1, 0.9],
+        [58, 194, 0.5, 1],
+        [-104, 196, 0.2, 1],
+        [-118, 190, -0.3, 0.9]
+    ] {
+        geometry.at(
+            x,
+            0,
+            z,
+            rotation,
+            (geometry) => {
+                geometry.box(-4, 0, -3, 4, 3, 3, "bielone", { color: [1, 0.95, 0.84], pieceSide: 9 })
+                geometry.quad(
+                    [-4.4, 2.9, 3.5],
+                    [4.4, 2.9, 3.5],
+                    [4.4, 5.6, 0],
+                    [-4.4, 5.6, 0],
+                    "snow",
+                    { pieceSide: 9 }
+                )
+                geometry.quad(
+                    [4.4, 2.9, -3.5],
+                    [-4.4, 2.9, -3.5],
+                    [-4.4, 5.6, 0],
+                    [4.4, 5.6, 0],
+                    "snow",
+                    { pieceSide: 9 }
+                )
+                for whichSide in [-1, 1] {
+                    geometry.quad(
+                        [whichSide * 4, 3, 3 * whichSide],
+                        [whichSide * 4, 3, -3 * whichSide],
+                        [whichSide * 4, 5.5, 0],
+                        [whichSide * 4, 5.5, 0],
+                        "brick",
+                        { pieceSide: 9 }
+                    )
+                }
+                geometry.box(1, 4.6, -0.4, 1.8, 6.8, 0.4, "brick", { pieceSide: 9 })
+            },
+            scaling
+        )
+    }
+}
+
+/// Morning: daylight, shadows on snow, wake-up, dinner and roof.
+const Morning = {
+    /// Direction toward the sun.
+    sunDirection: [-0.52, 0.38, 0.72],
+    /// Vertices of every scene, before light fell on them. From them I bake the day.
+    raw: {},
+    /// Whether it's morning (1) or night (0) outside.
+    on: 0,
+    /// Night fields of the scenes switched to day; they come back in disable.
+    nightFields: {},
+    /// Interiors already baked in daylight.
+    bakedInteriors: {},
+    /// Tint of snow in shadow.
+    shadowTint: [0.19, 0.31, 0.6],
+    /// How strongly shadow darkens the ground.
+    power: 0.58,
+    /// People who walk to church and back.
+    passersby: [],
+    /// People and things that are in the yard only in the morning.
+    characters: [],
+    items: [],
+    /// What things in a given scene say in the morning instead of the evening lines.
+    thingChanges: {},
+    /// Whether the story has reached the first day of Christmas.
+    day: () => State.stage == 7,
+    // ==================== LIGHT ====================
+    /// Which texture pixels are solid: 0 when all of it is solid. Thanks to this a fence's shadow has holes.
+    function mask(texture) {
+        let masks = (self.masks = self.masks or {})
+        if masks[texture] != none { return masks[texture] }
+        let result = 0
+        try {
+            if covering(texture) < 1 {
+                let pixels = textureCanvases[texture].getContext("2d").getImageData(0, 0, 128, 128).data
+                result = new Uint8Array(16384)
+                for i in 0..16384 { result[i] = pixels[i * 4 + 3] > 90 ? 1 : 0 }
+            }
+        } catch {
+            result = 0
+        }
+        return (masks[texture] = result)
+    },
+    /// Casts every triangle's shadow onto the ground along the sun's rays and writes it in a map, 8 pixels per metre.
+    function toss(vertices, townMap) {
+        let { x0, z0, nx, nz, pixelsPerMetre: perMetre, y0 } = townMap
+        let shaded = new Uint8Array(nx * nz)
+        let sunshine = self.sunDirection
+        let offsetX = sunshine[0] / sunshine[1]
+        let offsetZ = sunshine[2] / sunshine[1]
+        let amount = vertices.length
+        let prg = townMap.prg or 0.13
+        for let i = 0; i < amount; i += FLOATS_PER_VERTEX * 3 {
+            let first = i
+            let second = i + FLOATS_PER_VERTEX
+            let third = second + FLOATS_PER_VERTEX
+            let firstY = vertices[first + 1] - y0
+            let secondY = vertices[second + 1] - y0
+            let thirdY = vertices[third + 1] - y0
+            if (firstY < prg and secondY < prg and thirdY < prg) or
+                firstY < -0.3 or
+                secondY < -0.3 or
+                thirdY < -0.3 {
+                continue
+            }
+            let firstX = (vertices[first] - offsetX * firstY - x0) * perMetre
+            let firstZ = (vertices[first + 2] - offsetZ * firstY - z0) * perMetre
+            let secondX = (vertices[second] - offsetX * secondY - x0) * perMetre
+            let secondZ = (vertices[second + 2] - offsetZ * secondY - z0) * perMetre
+            let thirdX = (vertices[third] - offsetX * thirdY - x0) * perMetre
+            let thirdZ = (vertices[third + 2] - offsetZ * thirdY - z0) * perMetre
+            let fromLeft = Math.max(0, Math.floor(Math.min(firstX, secondX, thirdX)))
+            let toRight = Math.min(nx - 1, Math.ceil(Math.max(firstX, secondX, thirdX)))
+            let fromBack = Math.max(0, Math.floor(Math.min(firstZ, secondZ, thirdZ)))
+            let forward = Math.min(nz - 1, Math.ceil(Math.max(firstZ, secondZ, thirdZ)))
+            if fromLeft > toRight or fromBack > forward { continue }
+            let doubleArea = (secondX - firstX) * (thirdZ - firstZ) - (thirdX - firstX) * (secondZ - firstZ)
+            let longestSide = Math.max(
+                distance(secondX - firstX, secondZ - firstZ),
+                distance(thirdX - firstX, thirdZ - firstZ),
+                distance(thirdX - secondX, thirdZ - secondZ)
+            )
+            let mask = self.mask(vertices[first + 5])
+            // wire and pipe: at least a stroke
+            if Math.abs(doubleArea) < longestSide * 0.9 {
+                if mask or longestSide < 0.7 { continue }
+                let brink =
+                    [
+                        [firstX, firstZ, secondX, secondZ],
+                        [secondX, secondZ, thirdX, thirdZ]
+                    ].sort(
+                        (firstOne, secondOne) => (
+                            distance(secondOne[2] - secondOne[0], secondOne[3] - secondOne[1]) -
+                            distance(firstOne[2] - firstOne[0], firstOne[3] - firstOne[1])
+                        )
+                    )[0]
+                let steps = Math.ceil(distance(brink[2] - brink[0], brink[3] - brink[1])) or 1
+                for let j = 0; j <= steps; j += 1 {
+                    let x = Math.floor(lerp(brink[0], brink[2], j / steps))
+                    let z = Math.floor(lerp(brink[1], brink[3], j / steps))
+                    if x >= 0 and z >= 0 and x < nx and z < nz { shaded[x + nx * z] = 1 }
+                }
+                continue
+            }
+            let firstU = vertices[first + 3]
+            let firstV = vertices[first + 4]
+            let secondDu = vertices[second + 3] - firstU
+            let secondDv = vertices[second + 4] - firstV
+            let thirdDu = vertices[third + 3] - firstU
+            let thirdDv = vertices[third + 4] - firstV
+            let inverseArea = 1 / doubleArea
+            let secondIncrement = (thirdZ - firstZ) * inverseArea
+            let thirdIncrement = -(secondZ - firstZ) * inverseArea
+            for let z = fromBack; z <= forward; z += 1 {
+                let secondShare =
+                    ((fromLeft + 0.5 - firstX) * (thirdZ - firstZ) - (thirdX - firstX) * (z + 0.5 - firstZ)) *
+                    inverseArea
+                let thirdShare =
+                    (
+                        (secondX - firstX) * (z + 0.5 - firstZ) -
+                            (fromLeft + 0.5 - firstX) * (secondZ - firstZ)
+                    ) *
+                    inverseArea
+                let j = fromLeft + nx * z
+                for let x = fromLeft; x <=
+                    toRight; (x += 1; secondShare += secondIncrement; thirdShare += thirdIncrement; j += 1) {
+                    if secondShare < 0 or thirdShare < 0 or secondShare + thirdShare > 1 or shaded[j] {
+                        continue
+                    }
+                    if mask {
+                        let pixelU = firstU + secondShare * secondDu + thirdShare * thirdDu
+                        let pixelV = firstV + secondShare * secondDv + thirdShare * thirdDv
+                        if not mask[(((pixelU - Math.floor(pixelU)) * 128) & 127) +
+                            128 * (((pixelV - Math.floor(pixelV)) * 128) & 127)] {
+                            continue
+                        }
+                    }
+                    shaded[j] = 1
+                }
+            }
+        }
+        townMap.shaded = shaded
+        return townMap
+    },
+    /// Cuts maps into tiles: one own texture array and mesh only where there really is shadow.
+    function wallTiles(maps) {
+        let paintings = []
+        let geometry = new Mesh()
+        let TILE = 128
+        let SUBDIVISION = 8
+        let pixelArea = TILE / SUBDIVISION
+        for { x0, z0, nx, nz, pixelsPerMetre: perMetre, y0, shaded, dy } in maps {
+            let tileSide = TILE / perMetre
+            let y = y0 + dy
+            for let j = 0; j < nz / TILE; j += 1 {
+                for let i = 0; i < nx / TILE; i += 1 {
+                    let image = new Uint8Array(TILE * TILE * 4).fill(255)
+                    let takenFields = new Uint8Array(SUBDIVISION * SUBDIVISION)
+                    let exists = 0
+                    for z in 0..TILE {
+                        for x in 0..TILE {
+                            let shadow = shaded[i * TILE + x + nx * (j * TILE + z)]
+                            image[(x + TILE * z) * 4 + 3] = shadow ? 255 : 0
+                            if shadow {
+                                exists = 1
+                                takenFields[((x / pixelArea) | 0) + SUBDIVISION * ((z / pixelArea) | 0)] = 1
+                            }
+                        }
+                    }
+                    if not exists or paintings.length > 250 { continue }
+                    let layer = paintings.length
+                    paintings.push(image)
+                    for row in 0..SUBDIVISION {
+                        for column in 0..SUBDIVISION {
+                            if takenFields[column + SUBDIVISION * row] {
+                                let leftOne = x0 + i * tileSide + (column * tileSide) / SUBDIVISION
+                                let rear = z0 + j * tileSide + (row * tileSide) / SUBDIVISION
+                                let fieldSide = tileSide / SUBDIVISION
+                                let cellU = column / SUBDIVISION
+                                let cellV = row / SUBDIVISION
+                                let ratio = 1 / SUBDIVISION
+                                let cellCorner = (x, z) => [
+                                    leftOne + x * fieldSide,
+                                    y,
+                                    rear + z * fieldSide,
+                                    cellU + x * ratio,
+                                    cellV + z * ratio,
+                                    layer,
+                                    1,
+                                    1,
+                                    1,
+                                    0,
+                                    1,
+                                    0,
+                                    1
+                                ]
+                                let leftFront = cellCorner(0, 1)
+                                let rightFront = cellCorner(1, 1)
+                                let rightBack = cellCorner(1, 0)
+                                let leftBack = cellCorner(0, 0)
+                                geometry.vertices.push(
+                                    ..leftFront,
+                                    ..rightFront,
+                                    ..rightBack,
+                                    ..leftFront,
+                                    ..rightBack,
+                                    ..leftBack
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return { textureSet: Draw.pictures(paintings, TILE), geometry: Graphics.mesh(bakeModel(geometry.vertices)) }
+    },
+    ambientLight: {
+        lightFromAbove: [0.56, 0.72, 1.04],
+        lightFromBelow: [0.6, 0.66, 0.8],
+        direction: { facing: [-0.52, 0.38, 0.72], tint: [1.55, 1.2, 0.76] },
+    },
+    /// Each district has its own set: meshes, shadows, distant view.
+    districtSets: {},
+    /// Takes a district's ready set; 0 when it has yet to be baked.
+    function use(district) {
+        let bundle = self.districtSets[district]
+        if not bundle { return 0 }
+        self.meshPieces = bundle.meshPieces
+        self.shadowMap = bundle.shadowMap
+        self.shadowOnGround = bundle.shadowOnGround
+        self.distantView = bundle.distantView
+        return 1
+    },
+    /// Shadow maps of each district: ground and roofs the sun falls on.
+    MAPS: {
+        yard: () => [
+            { x0: -114, z0: -3, nx: 1920, nz: 1280, pixelsPerMetre: 8, y0: 0, dy: 0.072 },
+            { x0: -40, z0: -12, nx: 640, nz: 768, pixelsPerMetre: 8, y0: 16.01, dy: 0.03 },
+            { x0: -76, z0: -56, nx: 256, nz: 1280, pixelsPerMetre: 8, y0: 32.8, dy: 0.03 },
+            { x0: 46, z0: 50, nx: 256, nz: 768, pixelsPerMetre: 16, y0: 32.8, dy: 0.03, prg: 0.05 }
+        ],
+    },
+    /// The whole estate in daylight: the ground separately, because its shadows are drawn by the map, and the rest by ordinary baking.
+    function bake(district = "yard") {
+        if self.use(district) { return }
+        let scene = SceneList[district].build()
+        let raw = self.raw[district]
+        let vertices = new Float32Array(raw)
+        switchWindowsToDay(vertices)
+        let { earth, rest } = splitGround(vertices)
+        let lightCells = scene.lightCells
+        let cellsWithoutRoad = Object.create(lightCells, { path: { value: () => 1 } })
+        let options = { isOutdoors: 1, ambientStrength: 0.8, core: scene.core, range: 1.7 }
+        let groundPieces = Graphics.pieces(
+            bakeLight(earth, [], self.ambientLight, [], { ..options, lightCells: cellsWithoutRoad })
+        )
+        let restPieces = Graphics.pieces(
+            bakeLight(rest, [], self.ambientLight, scene.builder.occluders, { ..options, lightCells })
+        )
+        self.meshPieces = groundPieces.concat(restPieces)
+        let maps = self.MAPS[district]()
+        for townMap in maps { self.toss(vertices, townMap) }
+        self.shadowOnGround = maps[0]
+        self.shadowMap = self.wallTiles(maps)
+        self.distantView = (self.FAR_VIEWS[district] or self.viewFromYard).call(self)
+        self.districtSets[district] = {
+            meshPieces: self.meshPieces,
+            shadowMap: self.shadowMap,
+            shadowOnGround: self.shadowOnGround,
+            distantView: self.distantView,
+        }
+    },
+    /// Distant views of districts other than the yard; they're added in their files.
+    FAR_VIEWS: {},
+    /// Gives back graphics card memory when the morning is over.
+    function slowDown() {
+        for district in Object.keys(self.districtSets ?? {}) {
+            let bundle = self.districtSets[district]
+            for piece in bundle.meshPieces { Draw.dropMesh(piece.geometry) }
+            Draw.dropMesh(bundle.shadowMap.geometry)
+            Draw.dropTexture(bundle.shadowMap.textureSet)
+            for viewPart in bundle.distantView { Draw.dropMesh(viewPart.geometry) }
+        }
+        self.districtSets = {}
+        self.meshPieces = (self.shadowMap = (self.distantView = (self.shadowOnGround = null)))
+        for interior in Object.keys(self.bakedInteriors ?? {}) {
+            Draw.dropMesh(self.bakedInteriors[interior].mesh)
+            Draw.dropMesh(self.bakedInteriors[interior].glossMesh)
+        }
+        self.bakedInteriors = {}
+    },
+    /// What couldn't be seen at night: fields beyond the tracks, forest, pond, pylons and horizon
+    function viewFromYard() {
+        let geometry = new Mesh()
+        let pickRandom = randomDraw(91)
+        geometry.fineness = 26
+        let logs = (
+            x0,
+            z0,
+            x1,
+            z1,
+            y,
+            texture,
+            shade,
+            meters = 6
+        ) => geometry.quad(
+            [x0, y, z1],
+            [x1, y, z1],
+            [x1, y, z0],
+            [x0, y, z0],
+            texture,
+            { meters, color: shade }
+        )
+        let SNOW = [1.02, 0.98, 0.93]
+        logs(-330, 200, 330, 360, 0, "snow", SNOW)
+        logs(-330, -190, 330, -30, 0, "snow", SNOW)
+        logs(-330, -30, -200, 200, 0, "snow", SNOW)
+        logs(200, -30, 330, 200, 0, "snow", SNOW)
+        // ploughed fields show through the snow
+        for [x, z, width, depth, shade] in [
+            [-120, 176, 60, 22, [0.9, 0.86, 0.74]],
+            [40, 172, 46, 18, [0.82, 0.8, 0.72]],
+            [130, 190, 70, 30, [0.95, 0.9, 0.8]],
+            [-40, 226, 90, 26, [0.84, 0.84, 0.8]],
+            [-170, 60, 40, 70, [0.9, 0.88, 0.82]],
+            [160, 60, 50, 80, [0.88, 0.86, 0.8]]
+        ] {
+            logs(x - width / 2, z - depth / 2, x + width / 2, z + depth / 2, 0.1, "snow2", shade, 9)
+        }
+        layPond(geometry)
+        let plantForest = (x0, z0, x1, z1, treeCount, height) => {
+            for i in 0..treeCount {
+                let x = lerp(x0, x1, (i + pickRandom() * 0.8) / treeCount)
+                let z = lerp(z0, z1, (i + pickRandom() * 0.8) / treeCount) + (pickRandom() - 0.5) * 9
+                let treeHeight = height * (0.7 + pickRandom() * 0.6)
+                geometry.at(x, 0, z, pickRandom() * 3, (geometry) => {
+                    geometry.lathe(
+                        [
+                            { y: treeHeight * 0.1, radius: treeHeight * 0.3 },
+                            { y: treeHeight * 0.55, radius: treeHeight * 0.17 },
+                            { y: treeHeight, radius: 0.02 }
+                        ],
+                        5,
+                        "christmasTree",
+                        { color: [0.62, 0.8, 0.86], repeatsU: 2 }
+                    )
+                    if pickRandom() < 0.7 {
+                        geometry.lathe(
+                            [
+                                { y: treeHeight * 0.56, radius: treeHeight * 0.172 },
+                                { y: treeHeight + 0.1, radius: 0.03 }
+                            ],
+                            5,
+                            "snow",
+                            { color: [1, 0.98, 0.95] }
+                        )
+                    }
+                })
+            }
+        }
+        plantForest(-190, 214, -90, 232, 46, 11)
+        plantForest(-20, 236, 120, 214, 54, 12)
+        plantForest(150, 150, 190, 90, 30, 11)
+        ColoniaBMorning.distantBlocks(geometry, "yard")
+        for i in 0..16 { plantForest(-75 + i * 9, 162 + i * 0.6, -74 + i * 9, 162 + i * 0.6, 1, 4.4) }
+        placeVillage(geometry)
+        placeHighVoltagePylons(geometry)
+        let horizonMesh = layYardHorizon()
+        let baked = bakeLight(geometry.vertices, [], self.ambientLight, [], { ambientStrength: 0.8 })
+        return [
+            { geometry: Graphics.mesh(baked) },
+            { geometry: Graphics.mesh(bakeModel(horizonMesh.vertices)), sky: 1 }
+        ]
+    },
+    /// First the horizon, which travels along with Tomek, then fields, forest and distant blocks.
+    function background() {
+        let eyes = Graphics.eye
+        Graphics.nofog(1)
+        Draw.background(true)
+        Graphics.draw(
+            self.distantView[1].geometry,
+            Matrix.offset(eyes[0], eyes[1] - 0.4, eyes[2]),
+            WHITE,
+            WHITE
+        )
+        Draw.background(false)
+        Graphics.nofog(0)
+        Graphics.draw(self.distantView[0].geometry, null, WHITE, WHITE)
+    },
+    /// Whether this spot on the ground lies in shadow; 1 also when there's no map yet.
+    function inShadow(x, z) {
+        let townMap = self.shadowOnGround
+        if not townMap { return 1 }
+        let i = Math.floor((x - townMap.x0) * townMap.pixelsPerMetre)
+        let j = Math.floor((z - townMap.z0) * townMap.pixelsPerMetre)
+        return i < 0 or j < 0 or i >= townMap.nx or j >= townMap.nz ? 0 : townMap.shaded[i + townMap.nx * j]
+    },
+    // every point gets darker exactly once, however many shadows fall on it
+    function shadows() {
+        let scene = Game.scene
+        let sunshine = self.sunDirection
+        let surroundings = Graphics.surroundings
+        let eyes = Graphics.eye
+        Draw.dimOnce(self.power)
+        Draw.firstTextures(self.shadowMap.textureSet)
+        Graphics.draw(self.shadowMap.geometry, null, self.shadowTint, self.shadowTint)
+        Draw.firstTextures(null)
+        // people, animals and moving things: the same solid, just flattened onto the snow
+        let offsetX = sunshine[0] / sunshine[1]
+        let offsetZ = sunshine[2] / sunshine[1]
+        let flattenMatrix = (y) => [
+            1,
+            0,
+            0,
+            0,
+            -offsetX,
+            0,
+            -offsetZ,
+            0,
+            0,
+            0,
+            1,
+            0,
+            offsetX * y,
+            y + 0.078,
+            offsetZ * y,
+            1
+        ]
+        let usualDraw = Graphics.draw
+        let fogTint = (distanceTo) => mixColors(
+            self.shadowTint,
+            surroundings.fogTint,
+            Math.pow(
+                clamp((distanceTo - surroundings.fog[0]) / (surroundings.fog[1] - surroundings.fog[0]), 0, 1),
+                surroundings.fogDensity or 2
+            )
+        )
+        let enableFlattening = (tint, y) => {
+            Draw.air({ ..surroundings, fogTint: tint, zenithTint: tint, glow: ZERO3, fog: [-9e3, -8e3] })
+            let ontoGround = flattenMatrix(y)
+            Graphics.draw = function (geometry, position) {
+                usualDraw.call(
+                    Graphics,
+                    geometry,
+                    Matrix.multiply(ontoGround, position or IDENTITY),
+                    WHITE,
+                    WHITE
+                )
+            }
+        }
+        let howFar = (torsoBody) => {
+            let dx = torsoBody.x - eyes[0]
+            let dz = torsoBody.z - eyes[2]
+            let distanceTo = distance(dx, dz)
+            return (
+                distanceTo < 70 and dx * Graphics.forward[0] + dz * Graphics.forward[2] > -9 ? distanceTo : 0
+            )
+        }
+        try {
+            for person in scene.characters {
+                if (person.ghost and not person.spectreWithShadow) or
+                    (person.condition and not person.condition()) or
+                    person.visible == 0 {
+                    continue
+                }
+                let distanceTo = howFar(person)
+                if not distanceTo { continue }
+                enableFlattening(
+                    fogTint(distanceTo),
+                    person.options and person.options.sy != none ? person.options.sy : person.y
+                )
+                person.draw(WHITE, WHITE)
+            }
+            for thing in scene.props {
+                if not thing.castsShadow or (thing.condition and not thing.condition()) { continue }
+                let distanceTo = howFar(thing)
+                if not distanceTo { continue }
+                enableFlattening(fogTint(distanceTo), thing.shadowHeight or 0)
+                Graphics.draw(thing.geometry, thingMatrix(thing))
+            }
+        } finally {
+            Graphics.draw = usualDraw
+        }
+        Draw.air(surroundings)
+    },
+
+    // ==================== INTERIORS ====================
+    /// Daylight of interiors. A window is [axis, where the wall, from, to, bottom, top].
+    interiorSpecs: {
+        house: {
+            windows: [["z", 7.2, 1.4, 3.4, 0.9, 2.2], ["z", 7.2, 5.45, 6.85, 0.9, 2.2]],
+            ambientLight: {
+                lightFromAbove: [0.92, 0.95, 1.06],
+                lightFromBelow: [0.72, 0.69, 0.68],
+                sunTint: [2.3, 1.85, 1.2],
+            },
+            lamps: () => [
+                [2.4, 1.7, 6.5, [0.72, 0.84, 1.05], 5, 1.1],
+                [6.15, 1.7, 6.5, [0.72, 0.84, 1.05], 4.4, 1.1],
+                [1.35, 1.6, 0.5, [0.62, 0.78, 1.1], 4.6, 1.5],
+                [3.4, 0.35, 4.9, [1, 0.82, 0.55], 4.6, 1.1],
+                [7.0, 0.75, 5.0, [1, 0.82, 0.55], 3.6, 1],
+                [5, 1.9, 2.3, [0.95, 0.86, 0.72], 5, 0.95],
+                [6.5, 2.25, 2.0, [0.95, 0.86, 0.72], 3.6, 0.6],
+                [3.7, 2.1, 0.8, [0.8, 0.85, 0.9], 3.4, 0.8]
+            ].map((lamp) => ({
+                x: lamp[0],
+                y: lamp[1],
+                z: lamp[2],
+                color: lamp[3],
+                range: lamp[4],
+                intensity: lamp[5],
+                withShadows: lamp[2] < 1 and lamp[0] > 3 ? 0 : 1,
+                bounceCount: 0,
+            })),
+            fog: [9, 60],
+            fogTint: [0.5, 0.53, 0.58],
+            tint: [1.08, 1.05, 1],
+        },
+        stairwell: {
+            windows: [
+                0,
+                1,
+                2,
+                3
+            ].map((floorNo) => ["z", 5.9, 0.65, 1.95, floorNo * 2.8 + 2.35, floorNo * 2.8 + 3.45]),
+            ambientLight: {
+                lightFromAbove: [0.74, 0.78, 0.86],
+                lightFromBelow: [0.52, 0.54, 0.58],
+                sunTint: [2, 1.6, 1.02],
+            },
+            lamps: (scene) => scene.lights.filter((lamp) => lamp.mainsPowered).concat(
+                [0, 1, 2, 3].flatMap(
+                    (floorNo) => [
+                        {
+                            x: 1.3,
+                            y: floorNo * 2.8 + 2.9,
+                            z: 5.3,
+                            color: [0.8, 0.92, 1.1],
+                            range: 5.4,
+                            intensity: 1.5,
+                            bounceCount: 0,
+                        },
+                        {
+                            x: 1.7,
+                            y: floorNo * 2.8 + 1.8,
+                            z: 3.6,
+                            color: [1, 0.84, 0.6],
+                            range: 3.6,
+                            intensity: 0.7,
+                            withShadows: 0,
+                            bounceCount: 0,
+                        }
+                    ]
+                ).concat([
+                    {
+                        x: 1.3,
+                        y: 0.1,
+                        z: 5.2,
+                        color: [0.8, 0.92, 1.1],
+                        range: 5.6,
+                        intensity: 1.5,
+                        bounceCount: 0,
+                    },
+                    {
+                        x: 1.3,
+                        y: 1.7,
+                        z: 1.3,
+                        color: [0.84, 0.92, 1.05],
+                        range: 4.6,
+                        intensity: 0.9,
+                        withShadows: 0,
+                        bounceCount: 0,
+                    }
+                ])
+            ),
+            fog: [5, 30],
+            fogTint: [0.24, 0.26, 0.3],
+            tint: [1.04, 1.04, 0.98],
+        },
+        highRise: {
+            windows: [["x", 34, 3.8, 5.2, 0.9, 2.2]],
+            ambientLight: {
+                lightFromAbove: [0.5, 0.51, 0.54],
+                lightFromBelow: [0.34, 0.34, 0.36],
+                sunTint: [2.2, 1.75, 1.1],
+            },
+            lamps: (scene) => scene.lights.filter((lamp) => lamp.mainsPowered).concat([
+                {
+                    x: 34.8,
+                    y: 1.6,
+                    z: 4.5,
+                    color: [0.9, 0.95, 1.05],
+                    range: 7,
+                    intensity: 1.5,
+                    bounceCount: 0,
+                },
+                {
+                    x: 37,
+                    y: 0.4,
+                    z: 4,
+                    color: [1, 0.84, 0.6],
+                    range: 4,
+                    intensity: 0.8,
+                    withShadows: 0,
+                    bounceCount: 0,
+                },
+                {
+                    x: 2.5,
+                    y: 1.6,
+                    z: 0.5,
+                    color: [0.85, 0.92, 1.05],
+                    range: 4.6,
+                    intensity: 1,
+                    withShadows: 0,
+                    bounceCount: 0,
+                }
+            ]),
+            fog: [6, 34],
+            fogTint: [0.2, 0.21, 0.23],
+            tint: [1.03, 1.04, 0.98],
+        },
+    },
+    /// Triangles the sun falls on are divided more finely, so the patch on the floor has an edge.
+    function finely(vertices, windows, longestSide = 0.17) {
+        let sunshine = self.sunDirection
+        let result = []
+        /// Backs from a point toward the sun to the wall with the window: where it comes out on it and how far that was.
+        let backToWindow = (windowPane, x, y, z) => {
+            let [wall, whereWall] = windowPane
+            let path = wall == "z" ? (whereWall - z) / sunshine[2] : (whereWall - x) / sunshine[0]
+            return [
+                wall == "z" ? x + sunshine[0] * path : z + sunshine[2] * path,
+                y + sunshine[1] * path,
+                path
+            ]
+        }
+        let isSunlit = (triangle) => windows.some((windowPane) => {
+            let tracks = triangle.map((vertex) => backToWindow(windowPane, vertex[0], vertex[1], vertex[2]))
+            if tracks.every((trace) => trace[2] < 0.02) { return 0 }
+            let horizontally = tracks.map((p) => p[0])
+            let vertically = tracks.map((p) => p[1])
+            let reserve = 0.12
+            return (
+                Math.max(..horizontally) > windowPane[2] - reserve and
+                Math.min(..horizontally) < windowPane[3] + reserve and
+                Math.max(..vertically) > windowPane[4] - reserve and
+                Math.min(..vertically) < windowPane[5] + reserve
+            )
+        })
+        let cutTriangle = (triangle) => {
+            let sides = [0, 1, 2].map((i) => {
+                let oneNumber = triangle[i]
+                let second = triangle[(i + 1) % 3]
+                return distance(oneNumber[0] - second[0], oneNumber[1] - second[1], oneNumber[2] - second[2])
+            })
+            let whichSide = sides.indexOf(Math.max(..sides))
+            if sides[whichSide] < longestSide or not isSunlit(triangle) {
+                result.push(..triangle[0], ..triangle[1], ..triangle[2])
+                return
+            }
+            let startPoint = triangle[whichSide]
+            let end = triangle[(whichSide + 1) % 3]
+            let opposite = triangle[(whichSide + 2) % 3]
+            let center = startPoint.map((value, i) => (value + end[i]) / 2)
+            cutTriangle([startPoint, center, opposite])
+            cutTriangle([center, end, opposite])
+        }
+        for let i = 0; i < vertices.length; i += FLOATS_PER_VERTEX * 3 {
+            let towardSun =
+                vertices[i + 9] * sunshine[0] +
+                vertices[i + 10] * sunshine[1] +
+                vertices[i + 11] * sunshine[2]
+            let triangle = [
+                0,
+                1,
+                2
+            ].map(
+                (which) => Array.from(
+                    vertices.subarray(
+                        i + which * FLOATS_PER_VERTEX,
+                        i + which * FLOATS_PER_VERTEX + FLOATS_PER_VERTEX
+                    )
+                )
+            )
+            if towardSun > 0.02 and not vertices[i + 12] {
+                cutTriangle(triangle)
+            } else {
+                result.push(..triangle[0], ..triangle[1], ..triangle[2])
+            }
+        }
+        return new Float32Array(result)
+    },
+    /// Bakes a flat, stairwell or high-rise in daylight; each only once.
+    function interior(sceneId) {
+        let scene = SceneList[sceneId].build()
+        let description = self.interiorSpecs[sceneId]
+        if self.bakedInteriors[sceneId] { return self.bakedInteriors[sceneId] }
+        let forDay = (raw) => {
+            let vertices = new Float32Array(raw)
+            for let i = 0; i < vertices.length; i += FLOATS_PER_VERTEX {
+                if vertices[i + 5] == TEXTURE_INDEX.hatch {
+                    vertices[i + 5] = TEXTURE_INDEX.morn_window
+                    vertices[i + 12] = 1
+                    vertices[i + 6] = (vertices[i + 7] = (vertices[i + 8] = 1.05))
+                } else if vertices[i + 12] > 0 and
+                    (sceneId == "house" or vertices[i + 12] < 2) { vertices[i + 12] = 0 }
+            }
+            return vertices
+        }
+        let vertices = self.finely(forDay(self.raw[sceneId]), description.windows)
+        let light = {
+            lightFromAbove: description.ambientLight.lightFromAbove,
+            lightFromBelow: description.ambientLight.lightFromBelow,
+            direction: { facing: self.sunDirection, tint: description.ambientLight.sunTint },
+        }
+        let lamps = description.lamps(scene)
+        let lightCells = new LightCells(vertices, 0.11, 0)
+        let options = { ambientStrength: scene.ambientStrength, core: scene.core, range: 0.95, lightCells }
+        let mesh = Graphics.mesh(bakeLight(vertices, lamps, light, scene.builder.occluders, options))
+        let rawGloss = self.raw[sceneId + "b"]
+        let glossMesh =
+            rawGloss and rawGloss.length
+                ? Graphics.mesh(
+                    bakeLight(forDay(rawGloss), lamps, light, scene.builder.occluders, {
+                        ambientStrength: scene.ambientStrength,
+                    })
+                )
+                : null
+        return (
+            self.bakedInteriors[sceneId] = {
+                mesh,
+                glossMesh,
+                lights: lamps,
+                ambientLight: {
+                    ..light,
+                    direction: {
+                        facing: self.sunDirection,
+                        tint: description.ambientLight.sunTint.map((component) => component * 0.34),
+                    },
+                },
+                fog: description.fog,
+                fogTint: description.fogTint,
+                tint: description.tint,
+            }
+        )
+    },
+    /// Shaft of light in the air; it breaks off at the wall.
+    function post(scene, x, y, z, width, height, wall, floorPanel = 0, strength = 1) {
+        let sunshine = self.sunDirection
+        let topPath = ((y + height / 2 - floorPanel) / sunshine[1]) * 0.92
+        let bottomPath = (y - height / 2 - floorPanel) / sunshine[1]
+        let thing = scene.propItem(
+            (geometry) => {
+                for fraction in [-0.42, -0.21, 0, 0.21, 0.42] {
+                    let stripX = wall == "z" ? x + fraction * width : x
+                    let stripZ = wall == "z" ? z : z + fraction * width
+                    let point = (brim, path) => [
+                        stripX - sunshine[0] * path,
+                        y + (brim * height) / 2 - sunshine[1] * path,
+                        stripZ - sunshine[2] * path
+                    ]
+                    geometry.quad(
+                        point(-1, 0),
+                        point(-1, bottomPath),
+                        point(1, topPath),
+                        point(1, 0),
+                        "radius",
+                        {
+                            glowing: 1,
+                            pieceSide: 9,
+                        }
+                    )
+                }
+            },
+            {
+                add: 1,
+                glowing: () => [0.15 * strength, 0.125 * strength, 0.085 * strength],
+                condition: () => not not self.nightFields[scene.id],
+            }
+        )
+        thing.isFromMorning = 1
+        return thing
+    },
+
+    // ==================== SWITCHING ====================
+    /// Swaps a thing's condition for the morning. The old one comes back in disable.
+    function unlock(thing, newCondition) {
+        self.changedConditions.push([thing, thing.condition])
+        thing.condition = newCondition
+    },
+    /// Mrs Lucyna with Szarik are in the yard in the morning too.
+    function leaveLucynaAndSzarik(scene, daytime) {
+        for person in scene.characters {
+            if person.id == "lucyna" or
+                (
+                    person.leash and
+                        person.condition and
+                        scene.characters.some((otherOne) => otherOne.id == "lucyna") and
+                        person.coatColor == "szarik"
+                ) or
+                person.id == "szarik" {
+                self.unlock(person, () => true)
+                if person is Person { daytime.characters.push(person) }
+            }
+        }
+    },
+    /// Switches a scene to day: puts day fields in place of the night ones, and puts the night ones aside.
+    function turnOn(sceneId) {
+        if self.nightFields[sceneId] {
+            self.use(sceneId)
+            return
+        }
+        let scene = SceneList[sceneId].build()
+        let nightly = {}
+        let daytime
+        self.changedConditions = self.changedConditions or []
+        if sceneId == "yard" {
+            self.bake()
+            daytime = {
+                meshPieces: self.meshPieces,
+                glossMesh: null,
+                ambientLight: self.ambientLight,
+                lights: [],
+                halos: self.halo(),
+                flickeringLamps: null,
+                characters: self.animal(scene).concat(self.characters),
+                items: self.registry(scene, sceneId).concat(self.items),
+            }
+            self.leaveLucynaAndSzarik(scene, daytime)
+            if FlatWindows.endAll { FlatWindows.endAll() }
+            Incidents.clearAll()
+            self.on = 1
+        } else if self.divide and self.divide[sceneId] {
+            daytime = self.divide[sceneId](scene)
+        } else if self.interiorSpecs[sceneId] {
+            daytime = {
+                ..self.interior(sceneId),
+                halos: [],
+                items: self.registry(scene, sceneId).concat(self[sceneId + "I"] or []),
+                characters: scene.characters.filter(
+                    (person) => not (person is Person)
+                ).concat(self[sceneId + "N"] or []),
+            }
+            for thing in scene.props {
+                if thing.add and not thing.isFromMorning { self.unlock(thing, () => false) }
+            }
+            if sceneId == "house" {
+                // window already closed
+                for thing in scene.props {
+                    if thing.y > 0.91 and
+                        thing.y < 0.93 and
+                        Math.abs(thing.z - 7.12) < 0.02 { self.unlock(thing, () => false) }
+                }
+            }
+        } else {
+            return
+        }
+        for cellArea in Object.keys(daytime ?? {}) {
+            nightly[cellArea] = scene[cellArea]
+            scene[cellArea] = daytime[cellArea]
+        }
+        self.nightFields[sceneId] = nightly
+        for thing in scene.props { thing.rememberedLight = null }
+        if scene.puffs {
+            for halo in scene.puffs {
+                if not scene.halos.includes(halo) { scene.halos.push(halo) }
+            }
+        }
+        if scene.glows {
+            for halo in scene.glows {
+                if not scene.halos.includes(halo) { scene.halos.push(halo) }
+            }
+        }
+    },
+    /// Gives all scenes back their night light and people.
+    function switchOff() {
+        self.camera = null
+        if self.tomekCharacter { self.tomekCharacter.visible = 0 }
+        self.cleanUp()
+        for [thing, condition] in (self.changedConditions or []).reverse() { thing.condition = condition }
+        self.changedConditions = []
+        for sceneId in Object.keys(self.nightFields ?? {}) {
+            let scene = SceneList[sceneId]
+            let nightly = self.nightFields[sceneId]
+            for listing in [scene.puffs, scene.glows] {
+                if listing {
+                    for halo in listing {
+                        if not nightly.halos.includes(halo) { nightly.halos.push(halo) }
+                    }
+                }
+            }
+            Object.assign(scene, nightly)
+            for cellArea in Object.keys(nightly ?? {}) {
+                if nightly[cellArea] == none { delete scene[cellArea] }
+            }
+            for thing in scene.props { thing.rememberedLight = null }
+        }
+        self.nightFields = {}
+        if self.on {
+            self.on = 0
+            Game.forcedPower = none
+            if element("titleCard").style.cssText { element("titleCard").style.cssText = "" }
+        }
+        self.slowDown()
+        self.who(0)
+    },
+    /// Whether an outdoor scene in daylight is visible right now.
+    function exists() {
+        return (
+            self.on and
+            not not Game.scene and
+            not not self.nightFields[Game.scene.id] and
+            not not self.districtSets[Game.scene.id]
+        )
+    },
+    /// Animals and other characters that aren't people: they stay in the morning too.
+    function animal(scene) {
+        return scene.characters.filter((person) => not (person is Person))
+    },
+    /// List of a scene's things for the day: those from thingChanges say something else or (0) vanish.
+    function registry(scene, sceneId) {
+        let changes = self.thingChanges[sceneId] or {}
+        let alwaysAvailable = sceneId == "yard" ? Texts.morning.thingRegistry.alwaysAvailable : []
+        return scene.items
+            .filter((thing) => not (thing.character is Person) or alwaysAvailable.includes(thing.label))
+            .map((thing) => {
+                let caption
+                try {
+                    caption = typeof(thing.label) == "function" ? thing.label() : thing.label
+                } catch {
+                    caption = ""
+                }
+                for key in Object.keys(changes ?? {}) {
+                    let [title, where] = key.split("@")
+                    if title != caption or (where != none and Math.abs(thing.x - where) > 0.6) { continue }
+                    let dialogueLines = changes[key]
+                    if dialogueLines == 0 { return null }
+                    let daytime = Object.create(thing)
+                    let number = 0
+                    if typeof(dialogueLines) != "function" and
+                        not alwaysAvailable.includes(caption) { daytime.lookOnly = 1 }
+                    daytime.condition = alwaysAvailable.includes(caption) ? none : thing.condition
+                    daytime.action =
+                        typeof(dialogueLines) == "function"
+                            ? () => dialogueLines(thing)
+                            : task () => {
+                                let line = dialogueLines[number++ % dialogueLines.length]
+                                wait for actOut(Talks.morning.thingRegistry, {
+                                    line: () => line,
+                                })
+                            }
+                    daytime.label = dialogueLines.label or caption
+                    return daytime
+                }
+                return thing
+            })
+            .filter(Boolean)
+    },
+    /// Sun, plane trail, chimney smoke and sparkles on the snow.
+    function halo() {
+        let hallName = []
+        let sunshine = self.sunDirection
+        let addSun = (sizing, tint) => hallName.push({
+            x: sunshine[0] * 210,
+            y: sunshine[1] * 210,
+            z: sunshine[2] * 210,
+            sizing,
+            color: tint,
+        })
+        addSun(15, [1, 1, 0.95])
+        addSun(15, [1, 0.95, 0.8])
+        addSun(44, [0.5, 0.42, 0.28])
+        addSun(120, [0.3, 0.25, 0.17])
+        addSun(250, [0.14, 0.12, 0.09])
+        // plane trail: someone flies on
+        let puffCount = 46
+        for i in 0..puffCount {
+            let puff = { smoke: 1, x: 0, y: 118, z: 0, sizing: 5, color: [0, 0, 0] }
+            Object.defineProperty(puff, "condition", {
+                value: () => {
+                    let path = ((Game.time * 1.7) % 620) - 60
+                    let spot = path - i * 3.4
+                    if spot < -40 or spot > 330 { return false }
+                    puff.x = -165 + spot
+                    puff.z = 150 - spot * 0.28
+                    let age = i / puffCount
+                    puff.sizing = 5.5 + age * 8
+                    let brightness =
+                        Math.min(1, i / 2 + 0.25) *
+                        (1 - age) *
+                        0.3 *
+                        clamp((spot + 40) / 30, 0, 1) *
+                        clamp((330 - spot) / 40, 0, 1)
+                    puff.color = [brightness, brightness, brightness]
+                    return true
+                },
+            })
+            hallName.push(puff)
+        }
+        // chimney smoke, straight up
+        for [x, y, z, radius, height, strength] in [[-91.2, 5.9, 123.3, 0.45, 20, 0.24]] {
+            for i in 0..13 {
+                let puff = { smoke: 1, w: 1, x, y, z, sizing: radius, color: [0, 0, 0] }
+                Object.defineProperty(puff, "condition", {
+                    value: () => {
+                        let age = (i / 13 + Game.time * 0.021) % 1
+                        puff.y = Math.min(59.5, y + age * height)
+                        puff.x = x + Math.sin(age * 5 + Game.time * 0.1) * age * 0.9
+                        puff.z = z + age * age * 1.2
+                        puff.sizing = radius * (2.6 + age * 6)
+                        let brightness =
+                            strength * 0.62 * Math.sin((Math.min(1, age * 9) * PI) / 2) * (1 - age)
+                        puff.color = [brightness, brightness, brightness * 1.02]
+                        return true
+                    },
+                })
+                hallName.push(puff)
+            }
+        }
+        // snow sparkles: for a moment, here and there, only in the sun
+        self.snowSparkles = []
+        for i in 0..46 {
+            let spark = { w: 1, x: 0, y: -9, z: 0, sizing: 0.05, color: [0, 0, 0], time: 0, lifetime: -1 }
+            spark.condition = () => spark.visible
+            hallName.push(spark)
+            self.snowSparkles.push(spark)
+        }
+        return hallName
+    },
+    /// Snow sparkles in front of Tomek: each spark glows a moment and moves elsewhere.
+    function sparks(dt) {
+        let player = Game.player
+        let roof = player.y > 30
+        for spark in self.snowSparkles or [] {
+            spark.time += dt
+            if spark.time > spark.lifetime {
+                spark.visible = 0
+                if Math.random() > 0.5 { continue }
+                let direction = player.yaw + Sound.randomly(-0.75, 0.75)
+                let distanceTo = 1.6 + Math.pow(Math.random(), 1.6) * 17
+                spark.x = player.x + Math.sin(direction) * distanceTo
+                spark.z = player.z - Math.cos(direction) * distanceTo
+                spark.time = 0
+                spark.lifetime = Sound.randomly(0.12, 0.5)
+                if roof {
+                    if spark.x < 48.5 or spark.x > 59 or spark.z < 52.4 or spark.z > 93.6 { continue }
+                    spark.y = 32.83
+                } else if Game.scene.id != "yard" {
+                    if player.y > 1 or
+                        not self.noSparkles or
+                        self.inShadow(spark.x, spark.z) or
+                        self.noSparkles(spark.x, spark.z) {
+                        continue
+                    }
+                    spark.y = 0.1
+                } else {
+                    if player.y > 1 or
+                        self.inShadow(spark.x, spark.z) or
+                        Math.abs(spark.x) > 100 or
+                        spark.z < 1 or
+                        spark.z > 138 or
+                        (spark.z > 5.2 and spark.z < 11.4) or
+                        (spark.z > 44.8 and spark.z < 51.2) {
+                        continue
+                    }
+                    spark.y = 0.1
+                }
+                spark.visible = 1
+                spark.strength = Sound.randomly(0.5, 1)
+                spark.normalSize = 0.018 + distanceTo * 0.0055
+            }
+            if not spark.visible { continue }
+            let brightness = Math.sin((spark.time / spark.lifetime) * PI) * spark.strength
+            spark.sizing = spark.normalSize * (1 + brightness)
+            spark.color = [brightness, brightness, brightness * 0.95]
+        }
+    },
+}
+// At the start of a frame paints the distant view, and before the first transparent thing the shadows on the snow.
+{
+    let previousStart = Graphics.begin
+    let previousBlending = Graphics.blend
+    let shadowsToPaint = 0
+    Graphics.begin = function (..args) {
+        shadowsToPaint = Morning.exists() ? 1 : 0
+        let result = previousStart.apply(self, args)
+        if shadowsToPaint { Morning.background() }
+        return result
+    }
+    Graphics.blend = function (currentMode, transparency) {
+        if shadowsToPaint and currentMode == 1 {
+            shadowsToPaint = 0
+            Morning.shadows()
+            return previousBlending.call(self, 1, 0.16)
+        }
+        return previousBlending.call(self, currentMode, transparency)
+    }
+}

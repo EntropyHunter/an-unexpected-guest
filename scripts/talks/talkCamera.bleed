@@ -1,0 +1,1568 @@
+// Camera in talks. A talk of two is seen through Tomek's eyes. The camera goes outside only when at least two
+// people talk next to Tomek, or for a line that has the mark „wazna” in payload/talks. It doesn't show Tomek's face
+// (exception: cemetery in SHOT_PLAN): it stands behind his back or looks at the talker. Nothing here touches
+// Game.camera or locks: the shot exists only while the frame is drawn, so the story, scripts and saves don't know
+// about it. If a camera can't be placed somewhere (cramped, door gap, counter), Tomek's eyes remain.
+// The switch is in pause. The second part of the file is SHOT_PLAN: cuts written out for specific lines in scenes with their own
+// camera.
+
+/// Picks a shot for each line and substitutes the camera while the frame is drawn.
+const TalkCamera = {
+    talkScene: null,
+    dialogueTexts: null,
+    previousEnd: -9,
+    linesInRow: 0,
+    /// Who besides Tomek speaks in this talk and stands nearby.
+    talkers: new Set(),
+    /// Scene and name pairs for which it is already known that nobody like that is on the scene.
+    faceless: new Set(),
+    isOn: () => Settings.uj != 0,
+    /// When a talk may be shown from the side; scenes with their own camera are excluded.
+    function slowly() {
+        return (
+            self.isOn() and
+            not Game.menu and
+            not Game.camera and
+            not Shots.z and
+            not Game.descent and
+            not Game.race and
+            Game.scene and
+            Game.scene.id != "dream" and
+            Game.scene.id != "cinema" and
+            Game.brightness > 0.6 and
+            not document.body.classList.contains("frameShot")
+        )
+    },
+    /// Looks on the scene for a person of this name, within talking range and on the same floor.
+    function person(speaker) {
+        let scene = Game.scene
+        let player = Game.player
+        if not speaker or speaker == "Tomek" { return null }
+        if not FACES[speaker] and not self.faceless.has(scene.id + speaker) {
+            let activity = scene.items.find(
+                (i) => (
+                    i.character is Person and
+                    (
+                        i.character.options.name == speaker or
+                            (typeof(i.label) == "function" ? 0 : i.label) == speaker
+                    )
+                )
+            )
+            // gets a portrait in the box while at it
+            if activity {
+                FACES[speaker] = activity.character.id
+            } else {
+                self.faceless.add(scene.id + speaker)
+            }
+        }
+        let characterId = FACES[speaker]
+        if not characterId { return null }
+        return (
+            scene.characters.find(
+                (person) => (
+                    person is Person and
+                    not person.ghost and
+                    person.visible != 0 and
+                    (person.options.name == speaker or person.id == characterId) and
+                    (not person.condition or person.condition()) and
+                    Math.abs(person.y - player.y) < 1.1 and
+                    distance(person.x - player.x, person.z - player.z) < (self.talkScene ? 6.2 : 4.6) and
+                    distance(person.x - player.x, person.z - player.z) > 0.5
+                )
+            ) or
+            null
+        )
+    },
+    /// Where the talker's head is; a seated one is lower and leaning a bit.
+    function headPart(person) {
+        let offsetX = Math.sin(person.yaw) * (person.pose == "sits" ? 0.06 : 0.02)
+        let offsetZ = Math.cos(person.yaw) * (person.pose == "sits" ? 0.06 : 0.02)
+        return [
+            person.x + offsetX,
+            person.y +
+                (person.options.dy or 0) +
+                person.headHeight() +
+                (person.pose == "sits" or person.pose == "crouches" ? 0.11 : -0.02),
+            person.z + offsetZ
+        ]
+    },
+    /// Where Tomek's head is.
+    function tomek() {
+        let player = Game.player
+        return [player.x, player.y + 1.14, player.z]
+    },
+    /// Whether the camera fits here and whether it sees the target. The person given as beyond doesn't block.
+    function freeOnes(camera, goal, posture) {
+        let scene = Game.scene
+        let talker = self.talkScene and self.talkScene.talker
+        let obstacles =
+            talker
+                ? scene.builder.obstacles.filter(
+                    (obstacle) => (
+                        not (
+                            talker.x > obstacle.x0 and
+                                talker.x < obstacle.x1 and
+                                talker.z > obstacle.z0 and
+                                talker.z < obstacle.z1
+                        ) or
+                        (
+                            camera[0] > obstacle.x0 - 0.12 and
+                                camera[0] < obstacle.x1 + 0.12 and
+                                camera[2] > obstacle.z0 - 0.12 and
+                                camera[2] < obstacle.z1 + 0.12
+                        )
+                    )
+                )
+                : scene.builder.obstacles
+        let occluders = scene.builder.occluders
+        if isOccluded(camera[0], camera[1], camera[2], goal[0], goal[1], goal[2], occluders) { return 0 }
+        for glassPane in scene.builder.glazing or [] {
+            for let i = 0; i <= 24; i += 1 {
+                let progress = i / 24
+                let x = lerp(camera[0], goal[0], progress)
+                let y = lerp(camera[1], goal[1], progress)
+                let z = lerp(camera[2], goal[2], progress)
+                if x > glassPane[0] - 0.1 and
+                    x < glassPane[3] + 0.1 and
+                    y > glassPane[1] - 0.1 and
+                    y < glassPane[4] + 0.1 and
+                    z > glassPane[2] - 0.1 and
+                    z < glassPane[5] + 0.1 {
+                    return 0
+                }
+            }
+        }
+        for [dx, dz] in [[0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2]] {
+            if isOccluded(
+                camera[0],
+                camera[1],
+                camera[2],
+                camera[0] + dx,
+                camera[1],
+                camera[2] + dz,
+                occluders
+            ) { return 0 }
+        }
+        if not scene.isOutdoors {
+            let floorPanel = scene.floorY(camera[0], camera[2], Game.player.y + 0.5)
+            if not floorPanel or floorPanel.y > camera[1] - 0.5 { return 0 }
+        }
+        let targetDistance = distance(goal[0] - camera[0], goal[1] - camera[1], goal[2] - camera[2])
+        let stepCount = Math.max(3, Math.ceil(targetDistance / 0.12))
+        for let i = 0; i < stepCount - Math.ceil((0.32 / targetDistance) * stepCount); i += 1 {
+            let progress = i / stepCount
+            let x = lerp(camera[0], goal[0], progress)
+            let y = lerp(camera[1], goal[1], progress)
+            let z = lerp(camera[2], goal[2], progress)
+            let margin = i ? 0.02 : 0.16
+            if obstacles.some(
+                (obstacle) => (
+                    x > obstacle.x0 - margin and
+                    x < obstacle.x1 + margin and
+                    z > obstacle.z0 - margin and
+                    z < obstacle.z1 + margin and
+                    y > obstacle.y0 - 0.04 and
+                    y < obstacle.y1 + 0.06
+                )
+            ) {
+                return 0
+            }
+        }
+        for person in scene.characters {
+            if person == posture or
+                person == scene.shotTomek or
+                person.ghost or
+                person.visible == 0 or
+                (person.condition and not person.condition()) or
+                Math.abs(person.y - Game.player.y) > 1.6 {
+                continue
+            }
+            let directionX = goal[0] - camera[0]
+            let directionZ = goal[2] - camera[2]
+            let progress = clamp(
+                ((person.x - camera[0]) * directionX + (person.z - camera[2]) * directionZ) /
+                    (directionX * directionX + directionZ * directionZ or 1),
+                0,
+                0.85
+            )
+            if distance(
+                camera[0] + directionX * progress - person.x,
+                camera[2] + directionZ * progress - person.z
+            ) <
+                (progress < 0.02 ? 0.42 : 0.3) {
+                return 0
+            }
+        }
+        return 1
+    },
+    // Ways of placing the camera. Each returns [from, at, field of view]; direction is [dx, dz, distance] from Tomek
+    // to the talker, and side is 1 or -1.
+    METHODS: {
+        function fromBehind(talker, talkerHead, tomekHead, direction, whichSide) {
+            let spacing = direction[2]
+            return [
+                [
+                    tomekHead[0] - direction[0] * 0.62 - direction[1] * 0.36 * whichSide,
+                    tomekHead[1] + 0.3,
+                    tomekHead[2] - direction[1] * 0.62 + direction[0] * 0.36 * whichSide
+                ],
+                [talkerHead[0], talkerHead[1] - 0.04, talkerHead[2]],
+                clamp(1.02 - spacing * 0.1, 0.62, 0.95)
+            ]
+        },
+        function facePortrait(person, talkerHead, tomekHead, direction, whichSide) {
+            let cameraAngle = person.yaw + person.headTurn + whichSide * 0.4
+            let radius = 1.02
+            return [
+                [
+                    talkerHead[0] + Math.sin(cameraAngle) * radius,
+                    talkerHead[1] + 0.02,
+                    talkerHead[2] + Math.cos(cameraAngle) * radius
+                ],
+                [talkerHead[0], talkerHead[1] - 0.015, talkerHead[2]],
+                0.58
+            ]
+        },
+        function face2(person, talkerHead, tomekHead, direction, whichSide) {
+            let cameraAngle = person.yaw + person.headTurn - whichSide * 0.62
+            let radius = 1.15
+            return [
+                [
+                    talkerHead[0] + Math.sin(cameraAngle) * radius,
+                    talkerHead[1] - 0.1,
+                    talkerHead[2] + Math.cos(cameraAngle) * radius
+                ],
+                [talkerHead[0], talkerHead[1] - 0.02, talkerHead[2]],
+                0.6
+            ]
+        },
+        function twoKids(talker, talkerHead, tomekHead, direction, whichSide) {
+            let spacing = direction[2]
+            let offset = spacing * 0.5 + 0.9
+            let backwards = spacing / 2 + 0.45
+            let x = (talkerHead[0] + tomekHead[0]) / 2
+            let z = (talkerHead[2] + tomekHead[2]) / 2
+            return [
+                [
+                    x - direction[1] * offset * whichSide - direction[0] * backwards,
+                    Game.player.y + 1.35,
+                    z + direction[0] * offset * whichSide - direction[1] * backwards
+                ],
+                [x, (talkerHead[1] + tomekHead[1]) / 2 - 0.14, z],
+                0.86
+            ]
+        },
+        function widely(talker, talkerHead, tomekHead, direction, whichSide) {
+            let spacing = direction[2]
+            let offset = spacing * 0.6 + 1.9
+            let backwards = spacing / 2 + 1.4
+            let x = (talkerHead[0] + tomekHead[0]) / 2
+            let z = (talkerHead[2] + tomekHead[2]) / 2
+            return [
+                [
+                    x - direction[1] * offset * whichSide - direction[0] * backwards,
+                    Game.player.y + 2.15,
+                    z + direction[0] * offset * whichSide - direction[1] * backwards
+                ],
+                [x, Game.player.y + 0.95, z],
+                0.84
+            ]
+        },
+        function armPair(talker, talkerHead, tomekHead, direction, whichSide) {
+            let cameraAngle = talker.yaw + whichSide * 0.5
+            let y = talkerHead[1] - 0.56
+            return [
+                [
+                    talkerHead[0] + Math.sin(cameraAngle) * 1.0,
+                    y + 0.3,
+                    talkerHead[2] + Math.cos(cameraAngle) * 1.0
+                ],
+                [talkerHead[0] + Math.sin(talker.yaw) * 0.22, y, talkerHead[2] + Math.cos(talker.yaw) * 0.22],
+                0.62
+            ]
+        },
+        // ticket window, counter, stall: the talker sits inside, so closer is only from Tomek's place
+        function shopCounter(talker, talkerHead, tomekHead, direction) {
+            let spacing = direction[2]
+            let swing = clamp(spacing - 1.25, 0, 0.5)
+            return [
+                [
+                    tomekHead[0] + direction[0] * swing,
+                    tomekHead[1] + (self.CAMERA_HEIGHT[talker.id] or 0.16),
+                    tomekHead[2] + direction[1] * swing
+                ],
+                [talkerHead[0], talkerHead[1] - 0.05, talkerHead[2]],
+                clamp(1.02 - (spacing - swing) * 0.22, 0.5, 0.85)
+            ]
+        },
+        function eye(talker, talkerHead, tomekHead, direction) {
+            return [
+                [tomekHead[0], tomekHead[1] + (self.CAMERA_HEIGHT[talker.id] or 0.1), tomekHead[2]],
+                [talkerHead[0], talkerHead[1] - 0.05, talkerHead[2]],
+                clamp(1.02 - direction[2] * 0.2, 0.5, 0.8)
+            ]
+        },
+        // how much higher than Tomek's head the camera should be: the cashier sits behind a high counter
+        CAMERA_HEIGHT: { sj_cashier: 0.5 },
+    },
+    /// Whether Tomek would be seen from the front from this place.
+    function isTomekFaceVisible(camera, goal, fieldOfView, tomekHead, direction) {
+        let fromTomek = [camera[0] - tomekHead[0], camera[2] - tomekHead[2]]
+        let distanceTo = distance(..fromTomek)
+        let looks = [goal[0] - camera[0], goal[2] - camera[2]]
+        if distanceTo < 0.42 or
+            fromTomek[0] * direction[0] + fromTomek[1] * direction[1] < distanceTo * 0.1 { return false }
+        let cosine = -(fromTomek[0] * looks[0] + fromTomek[1] * looks[1]) / (distanceTo * distance(..looks))
+        return cosine > Math.cos(fieldOfView)
+    },
+    /// Sets the camera the chosen way, first on the same side as so far. Returns null when nothing fits.
+    function frameShot(method, talker) {
+        let talkScene = self.talkScene
+        let tomekHead = self.tomek()
+        let talkerHead = self.headPart(talker)
+        let spacing = distance(talkerHead[0] - tomekHead[0], talkerHead[2] - tomekHead[2]) or 1
+        let direction = [
+            (talkerHead[0] - tomekHead[0]) / spacing,
+            (talkerHead[2] - tomekHead[2]) / spacing,
+            spacing
+        ]
+        for whichSide in talkScene.whichSide ? [talkScene.whichSide, -talkScene.whichSide] : [1, -1] {
+            let [
+                camera,
+                goal,
+                fieldOfView
+            ] = self.METHODS[method](talker, talkerHead, tomekHead, direction, whichSide)
+            if talkScene.whichSide and
+                whichSide != talkScene.whichSide and
+                method != "facePortrait" and
+                method != "face2" and
+                method != "armPair" {
+                continue
+            }
+            if self.isTomekFaceVisible(camera, goal, fieldOfView, tomekHead, direction) { continue }
+            let bothInFrame = method == "twoKids" or method == "widely"
+            if (
+                method == "eye"
+                    ? not isOccluded(
+                        camera[0],
+                        camera[1],
+                        camera[2],
+                        goal[0],
+                        goal[1],
+                        goal[2],
+                        Game.scene.builder.occluders
+                    )
+                    : self.freeOnes(camera, goal, talker)
+            ) and
+                (
+                    not bothInFrame or
+                        (
+                            self.freeOnes(camera, talkerHead, talker) and
+                                self.freeOnes(camera, tomekHead, talker)
+                        )
+                ) {
+                if not talkScene.whichSide { talkScene.whichSide = whichSide }
+                return { method, whereFrom: camera, goal, fieldOfView }
+            }
+        }
+        return null
+    },
+    /// Queue of ways to show this line, from the best: depends on who speaks, how long and what was just
+    /// before.
+    function choose(speaker, text, number, dialogueLines, withQuestion) {
+        let talkScene = self.talkScene
+        let talker = talkScene.talker
+        let lastOne = dialogueLines and number == dialogueLines.length - 1
+        let shortShot = text.length < 46
+        let previousMethod = talkScene.shot ? talkScene.shot.method : ""
+        let ways
+        if withQuestion {
+            ways = ["fromBehind", "twoKids", "facePortrait"]
+        } else if speaker == "Tomek" {
+            ways = ["fromBehind", "twoKids", "widely"]
+        } else if self.isValid(dialogueLines, number) {
+            ways = ["facePortrait", "face2", "fromBehind"]
+        } else if not speaker {
+            // narration about hands shows hands, about the talker the talker, about silence and leaving the whole place
+            if regex(r"ręk|ręc|dłon|trzyma|wyjmuje|wyciąga|podaje|kieszen|kładzie|palc|liczy|zawija", "i").test(
+                text
+            ) {
+                ways = ["armPair", "twoKids"]
+            } else if talker.options.name and text.startsWith(talker.options.name) {
+                ways = ["face2", "twoKids", "fromBehind"]
+            } else if lastOne or
+                regex(r"odchodzi|idzie|cisz|milcz|nikt|śnieg|okn|dalek|patrzy na", "i").test(text) {
+                ways = ["widely", "twoKids"]
+            } else {
+                ways = number % 2 ? ["twoKids", "fromBehind"] : [previousMethod or "twoKids", "twoKids"]
+            }
+        } else if not number {
+            ways = ["fromBehind", "twoKids", "facePortrait"]
+        } else if shortShot and previousMethod != "facePortrait" {
+            ways = ["facePortrait", "face2", "fromBehind"]
+        } else {
+            ways =
+                previousMethod == "fromBehind"
+                    ? ["face2", "facePortrait", "fromBehind"]
+                    : ["fromBehind", "facePortrait", "twoKids"]
+        }
+        return [
+            ..ways,
+            ..[
+                "face2",
+                "facePortrait",
+                "twoKids",
+                "fromBehind"
+            ].filter((method) => not ways.includes(method)),
+            "shopCounter",
+            "eye"
+        ]
+    },
+    /// Whether this line has the mark „wazna” in payload/talks.
+    isValid: (dialogueLines, number) => Boolean(
+        dialogueLines and dialogueLines[number] and dialogueLines[number][2]
+    ),
+    /// The camera is due to an important line and to a talk in which at least two people are with Tomek.
+    function shouldShow(speaker, dialogueLines, number, continuation) {
+        if not continuation { self.talkers.clear() }
+        for [who] in dialogueLines or [[speaker]] {
+            let person = self.person(who)
+            if person { self.talkers.add(person) }
+        }
+        return self.isValid(dialogueLines, number) or self.talkers.size > 1
+    },
+    /// Called on every line: starts showing the talk, changes the shot or ends it.
+    function line(speaker, text, withQuestion) {
+        let dialogueLines = self.dialogueTexts
+        let number =
+            dialogueLines
+                ? dialogueLines.findIndex((line, nr) => nr >= self.lineNumber and line[1] == text)
+                : 0
+        if dialogueLines and number >= 0 { self.lineNumber = number }
+        let timeNow = performance.now()
+        let continuation = timeNow - self.previousEnd < 900
+        self.linesInRow = continuation ? self.linesInRow + 1 : 0
+        let talker = self.person(speaker)
+        if self.talkScene and self.talkScene.playthroughNo != Game.playthroughNo { self.talkScene = null }
+        if not self.shouldShow(speaker, dialogueLines, number, continuation) {
+            // after an important sentence we return to Tomek's eyes
+            if self.talkScene { Object.assign(self.talkScene, { speaks: 0, ending: -9999 }) }
+            return
+        }
+        if not self.talkScene {
+            if not self.slowly() { return }
+            let tooShort =
+                dialogueLines
+                    ? dialogueLines.length < 3 and not self.linesInRow
+                    : not withQuestion and self.linesInRow < 1
+            if tooShort and not self.isValid(dialogueLines, number) { return }
+            if not talker and dialogueLines {
+                for line in dialogueLines {
+                    if (talker = self.person(line[0])) { break }
+                }
+            }
+            if not talker { return }
+            self.talkScene = {
+                talker,
+                playthroughNo: Game.playthroughNo,
+                scene: Game.scene,
+                shot: null,
+                passage: 0,
+                shotTime: 0,
+                whichSide: 0,
+            }
+        }
+        let talkScene = self.talkScene
+        if talker and talker != talkScene.talker {
+            talkScene.talker = talker
+            talkScene.whichSide = 0
+        }
+        if not self.slowly() or
+            not (talkScene.talker.visible != 0) or
+            (talkScene.talker.condition and not talkScene.talker.condition()) {
+            self.tidyUp()
+            return
+        }
+        if distance(talkScene.talker.x - Game.player.x, talkScene.talker.z - Game.player.z) > 6.6 {
+            self.tidyUp()
+            return
+        }
+        talkScene.speaks = 1
+        talkScene.ending = 0
+        let shot = null
+        let ways = self.choose(
+            speaker,
+            text or "",
+            Math.max(0, number) or self.linesInRow,
+            dialogueLines,
+            withQuestion
+        )
+        let previousMethod = talkScene.shot and talkScene.shot.method
+        let canStay =
+            previousMethod and
+            talkScene.who == speaker and
+            (text or "").length < 60 and
+            talkScene.sameCount < 2 and
+            not self.walkedOff(talkScene)
+        if ways[0] == previousMethod and
+            not withQuestion and
+            ways[0] != "facePortrait" and
+            not self.walkedOff(talkScene) {
+            shot = talkScene.shot
+        }
+        for method in canStay and not withQuestion
+            ? ways
+            : [
+                ..ways.filter((method) => method != previousMethod),
+                ..ways.filter((method) => method == previousMethod)
+            ] {
+            if shot { break }
+            shot = self.frameShot(method, talkScene.talker)
+        }
+        talkScene.sameCount = shot and shot.method == previousMethod ? (talkScene.sameCount or 0) + 1 : 0
+        talkScene.who = speaker
+        if not shot {
+            if talkScene.shot and speaker != "Tomek" { return }
+            self.tidyUp()
+            return
+        }
+        if shot != talkScene.shot {
+            self.rememberTalkerPlace(talkScene)
+            if not talkScene.shot { talkScene.passage = shot.method == "fromBehind" ? 0 : 1 }
+            talkScene.shot = shot
+            talkScene.shotTime = 0
+        }
+        talkScene.tomekSpeakingTime = speaker == "Tomek" and text ? 0.4 + text.length * 0.05 : 0
+    },
+    function rememberTalkerPlace(talkScene) {
+        talkScene.talkerX = talkScene.talker.x
+        talkScene.talkerZ = talkScene.talker.z
+        talkScene.talkerRotation = talkScene.talker.yaw + talkScene.talker.headTurn
+    },
+    /// Whether the talker moved or turned away since the camera was last set.
+    function walkedOff(talkScene) {
+        let { talker, shot } = talkScene
+        let onFace = shot and shot.method.startsWith("facePortrait")
+        return (
+            distance(talker.x - talkScene.talkerX, talker.z - talkScene.talkerZ) > 0.3 or
+            (onFace and Math.cos(talker.yaw + talker.headTurn - talkScene.talkerRotation) < 0.5)
+        )
+    },
+    /// The line has ended. The shot stays a moment more, because another may follow.
+    function end() {
+        let talkScene = self.talkScene
+        self.previousEnd = performance.now()
+        if talkScene {
+            talkScene.speaks = 0
+            talkScene.ending = performance.now()
+        }
+    },
+    // Before drawing the frame returns the camera to substitute (or null); also minds the smooth entry and return.
+    function frame() {
+        let talkScene = self.talkScene
+        if not talkScene { return null }
+        let scene = Game.scene
+        let player = Game.player
+        let dt = Math.min(0.05, Game.dt or 0.016)
+        if talkScene.shot and
+            (
+                self.walkedOff(talkScene) or
+                    talkScene.talker.visible == 0 or
+                    (talkScene.talker.condition and not talkScene.talker.condition())
+            ) {
+            let newShot =
+                talkScene.talker.visible == 0 or
+                    (talkScene.talker.condition and not talkScene.talker.condition())
+                    ? null
+                    : self.frameShot(talkScene.shot.method, talkScene.talker) or
+                        self.frameShot("twoKids", talkScene.talker) or
+                        self.frameShot("shopCounter", talkScene.talker)
+            if not newShot or distance(talkScene.talker.x - player.x, talkScene.talker.z - player.z) > 5 {
+                self.tidyUp()
+                return null
+            }
+            talkScene.shot = newShot
+            self.rememberTalkerPlace(talkScene)
+        }
+        if talkScene.playthroughNo != Game.playthroughNo or
+            talkScene.scene != scene or
+            Game.menu or
+            Game.camera or
+            Shots.z or
+            not self.isOn() {
+            self.tidyUp()
+            return null
+        }
+        if not talkScene.speaks and performance.now() - talkScene.ending > (Game.lock ? 420 : 130) {
+            if talkScene.shot.method == "fromBehind" and
+                not talkScene.isReturning { talkScene.isReturning = 1 }
+            if not talkScene.isReturning {
+                self.tidyUp()
+                return null
+            }
+        } else {
+            talkScene.isReturning = 0
+        }
+        if not Game.paused {
+            talkScene.shotTime += dt
+            talkScene.passage =
+                talkScene.isReturning
+                    ? talkScene.passage - dt / 0.42
+                    : Math.min(1, talkScene.passage + dt / 0.75)
+            if talkScene.isReturning and talkScene.passage <= 0 {
+                self.tidyUp()
+                return null
+            }
+        }
+        let shot = talkScene.shot
+        let slideIn = Math.min(talkScene.shotTime, 14) * 0.0075
+        let spot = shot.whereFrom.map((whereFrom, i) => lerp(whereFrom, shot.goal[i], slideIn))
+        let direction = Shots.angle(spot, shot.goal)
+        let camera = {
+            x: spot[0],
+            y: spot[1],
+            z: spot[2],
+            yaw: direction.yaw,
+            pitch: direction.pitch,
+            fov: shot.fieldOfView,
+            roll: 0,
+        }
+        if talkScene.passage < 1 {
+            let smoothly = talkScene.passage * talkScene.passage * (3 - 2 * talkScene.passage)
+            let tomekEyes = [player.x, player.y + 1.22, player.z]
+            let eyeDirection = Shots.angle(
+                [0, 0, 0],
+                [Math.sin(direction.yaw), 0, -Math.cos(direction.yaw)],
+                player.yaw
+            )
+            camera.x = lerp(tomekEyes[0], camera.x, smoothly)
+            camera.y = lerp(tomekEyes[1], camera.y, smoothly)
+            camera.z = lerp(tomekEyes[2], camera.z, smoothly)
+            camera.yaw = lerp(player.yaw, eyeDirection.yaw, smoothly)
+            camera.pitch = lerp(player.pitch, camera.pitch, smoothly)
+            camera.fov = lerp(1.1, camera.fov, smoothly)
+        }
+        let tomek =
+            talkScene.tomekCharacter or
+            (
+                talkScene.tomekCharacter =
+                    scene.shotTomek or
+                    (
+                        scene.shotTomek = scene.addCharacter(scene.isOutdoors
+                            ? "tomek"
+                            : "tomekD", player.x, player.y, player.z, 0, {
+                            look: false,
+                            condition: () => not not scene.shotTomek.visible,
+                        })
+                    )
+            )
+        let talker = talkScene.talker
+        let angleToTalker = Math.atan2(talker.x - player.x, talker.z - player.z)
+        tomek.visible = distance(camera.x - player.x, camera.z - player.z) > 0.42 ? 1 : 0
+        Object.assign(tomek, {
+            x: player.x,
+            y: player.y,
+            z: player.z,
+            yaw: angleToTalker,
+            home: angleToTalker,
+            pose: "standing",
+        })
+        tomek.headTilt +=
+            (clamp(-(self.headPart(talker)[1] - player.y - 1.2) * 0.5, -0.4, 0.3) - tomek.headTilt) * 0.1
+        if talkScene.tomekSpeakingTime > 0 and not Game.paused {
+            talkScene.tomekSpeakingTime -= dt
+            tomek.talk = 0.2
+        }
+        return camera
+    },
+    /// End of showing the talk from the side: Tomek's character vanishes from frame.
+    function tidyUp() {
+        let talkScene = self.talkScene
+        if talkScene and talkScene.tomekCharacter { talkScene.tomekCharacter.visible = 0 }
+        self.talkScene = null
+    },
+}
+
+// Hook into the game: hiding hints for the shot, every line, frame drawing and the checkbox in pause.
+{
+    afterLoad(() => {
+        wrap say(speaker, text, choice, ..args) {
+            try {
+                TalkCamera.line(speaker, text, choice)
+            } catch failure {
+                console.error(failure)
+                TalkCamera.talkScene = null
+            }
+            let pending = next(speaker, text, choice, ..args)
+            pending.then(() => TalkCamera.end())
+            return pending
+        }
+        wrap paint(..args) {
+            let camera = null
+            try {
+                camera = TalkCamera.frame()
+            } catch failure {
+                console.error(failure)
+                TalkCamera.talkScene = null
+            }
+            TalkCamera.planStep()
+            if document.body.classList.contains("talking") !=
+                (not not camera) { document.body.classList.toggle("talking", not not camera) }
+            if not camera { return next(..args) }
+            let player = Game.player
+            let rotation = player.yaw
+            let tilting = player.pitch
+            Game.camera = camera
+            try {
+                return next(..args)
+            } finally {
+                if Game.camera == camera { Game.camera = null }
+                player.yaw = rotation
+                player.pitch = tilting
+            }
+        }
+        let autoCell = element("autoAdvance")
+        if autoCell {
+            let label = document.createElement("label")
+            label.className = "bird"
+            label.innerHTML = "<input id=\"takes\" type=\"checkbox\"> " + Texts.screens.paused.cameraShots
+            autoCell.closest("label").after(label)
+            let shotsField = element("takes")
+            shotsField.checked = Settings.uj != 0
+            shotsField.onchange = () => {
+                Settings.uj = shotsField.checked ? 1 : 0
+                saveSettings()
+            }
+        }
+    })
+}
+
+// close-up of the slippers by the door, once per game
+SHOTS.slippers = {
+    scene: "stairwell",
+    stages: [5, 6.9],
+    condition: (scene, player) => (
+        State.flags.parcelStage == 3 and
+        Math.abs(player.y - 5.6) < 0.5 and
+        distance(player.x - 1.52, player.z - 0.4) < 3 and
+        angleTo(1.52, 0.4) < 1.1 and
+        Shots.canBeSeen(1.52, 5.8, 0.5)
+    ),
+    show: () => Sequences.shot("talkCamera-show"),
+}
+
+// ==================== SHOTS WRITTEN OUT PER LINE ====================
+// Scenes that have their own camera (Game.camera) get cuts at specific sentences. The key is the beginning of the line:
+// changing the text requires changing the key. Shot fields:
+//   scene, condition – where and when this cut may be shown;
+//   whereFrom, goal, fieldOfView – camera setting; computeShot(gracz) – the same, computed only at the moment of the cut;
+//   slideIn – speed of closing in on the target in metres per second;
+//   tomekCharacter – [x, y, z, rotation, pose, hands]: Tomek visible in frame;
+//   afterCut – what is to happen then; hold – don't give the camera back after the dialogue;
+//   eyes – this is Tomek's gaze, not a cut (read by talks/longDistanceCall.bleed).
+TalkCamera.SHOT_PLAN = {}
+TalkCamera.shotFromPlan = null
+/// The shot written for this line or a close-up of the speaker; the camera state before the cut is remembered.
+TalkCamera.fromPlan = function (speaker, text) {
+    if not self.isOn() or not Game.camera or Shots.z {
+        self.shotFromPlan = null
+        return
+    }
+    let key = Object.keys(self.SHOT_PLAN).find((startPoint) => text and text.startsWith(startPoint))
+    let entry = key and self.SHOT_PLAN[key]
+    let shot =
+        entry and entry.computeShot
+            ? { ..entry, ..entry.computeShot(Game.player) }
+            : entry or self.speakerCloseUp(speaker)
+    let ongoingOnes = self.shotFromPlan
+    if ongoingOnes and ongoingOnes.camera != Game.camera { self.shotFromPlan = null }
+    if not shot or shot.scene != Game.scene.id or (shot.condition and not shot.condition()) {
+        self.returnCamera()
+        return
+    }
+    let camera = Game.camera
+    let direction = Shots.angle(shot.whereFrom, shot.goal)
+    if not self.shotFromPlan {
+        self.shotFromPlan = {
+            camera,
+            hideout: {
+                x: camera.x,
+                y: camera.y,
+                z: camera.z,
+                yaw: camera.yaw,
+                pitch: camera.pitch,
+                fov: camera.fov,
+                herring: camera.herring,
+            },
+        }
+    }
+    Object.assign(self.shotFromPlan, { shot, time: 0 })
+    Object.assign(camera, {
+        x: shot.whereFrom[0],
+        y: shot.whereFrom[1],
+        z: shot.whereFrom[2],
+        yaw: direction.yaw,
+        pitch: direction.pitch,
+        fov: shot.fieldOfView or 0.8,
+        herring: null,
+    })
+    self.showTomek(shot.tomekCharacter)
+    if shot.afterCut { shot.afterCut() }
+}
+/// Crowded scenes at one table: whoever speaks is seen up close, always from the side Tomek looks from.
+TalkCamera.CROWDED_SCENES = [
+    () => typeof(Cabinet) != "undefined" and Cabinet.game,
+    () => typeof(Construction) != "undefined" and Construction.isVisitOn
+]
+/// Whether the face seen from this place hides behind an object: a wardrobe blocks, a counter and bench don't.
+TalkCamera.behindObject = function (spot, headPart) {
+    let obstacles = Game.scene.builder.obstacles.filter(
+        (obstacle) => (
+            obstacle.y1 > headPart[1] - 0.28 and
+            obstacle.y0 < headPart[1] and
+            not (
+                headPart[0] > obstacle.x0 and
+                    headPart[0] < obstacle.x1 and
+                    headPart[2] > obstacle.z0 and
+                    headPart[2] < obstacle.z1
+            )
+        )
+    )
+    for let i = 0; i <= 14; i += 1 {
+        let progress = i / 16
+        let x = lerp(spot[0], headPart[0], progress)
+        let z = lerp(spot[2], headPart[2], progress)
+        let margin = i ? 0.03 : 0.14
+        if obstacles.some(
+            (obstacle) => (
+                x > obstacle.x0 - margin and
+                x < obstacle.x1 + margin and
+                z > obstacle.z0 - margin and
+                z < obstacle.z1 + margin
+            )
+        ) {
+            return 1
+        }
+    }
+    return 0
+}
+/// Close-up of the speaker in crowded scenes: tries several angles until nobody and nothing covers the face.
+TalkCamera.speakerCloseUp = function (speaker) {
+    if not speaker or
+        speaker == "Tomek" or
+        not self.CROWDED_SCENES.some((isOngoing) => isOngoing()) { return null }
+    let scene = Game.scene
+    let baseOne =
+        self.shotFromPlan and self.shotFromPlan.camera == Game.camera
+            ? self.shotFromPlan.hideout
+            : Game.camera
+    let characterId = FACES[speaker]
+    let person = scene.characters.find(
+        (person) => (
+            person is Person and
+            not person.ghost and
+            person.visible != 0 and
+            (person.options.name == speaker or person.id == characterId) and
+            (not person.condition or person.condition()) and
+            distance(person.x - baseOne.x, person.z - baseOne.z) < 9 and
+            Math.abs(person.y - baseOne.y) < 2.6
+        )
+    )
+    if not person { return null }
+    let headPart = self.headPart(person)
+    let headTurn = person.yaw + person.headTurn
+    let angleToCamera = Math.atan2(baseOne.x - headPart[0], baseOne.z - headPart[2])
+    let difference = ((angleToCamera - headTurn + PI * 5) % FULL_TURN) - PI
+    let cameraDistance = distance(baseOne.x - headPart[0], baseOne.z - headPart[2])
+    if cameraDistance < 1.35 { return null }
+    for [deviation, radius] in [
+        [clamp(difference, -0.95, 0.95), 1.2],
+        [clamp(difference, -0.4, 0.4), 1.1],
+        [clamp(difference, -0.7, 0.7), 0.95],
+        [clamp(difference, -1.25, 1.25), 1.5],
+        [clamp(difference, -0.6, 0.6), 1.8],
+        [-clamp(difference, -0.6, 0.6), 1.1]
+    ] {
+        let placeAngle = headTurn + deviation
+        let spot = [
+            headPart[0] + Math.sin(placeAngle) * radius,
+            headPart[1] + 0.05,
+            headPart[2] + Math.cos(placeAngle) * radius
+        ]
+        let occluders = scene.builder.occluders
+        let isVisible =
+            not self.behindObject(spot, headPart) and
+            not isOccluded(spot[0], spot[1], spot[2], headPart[0], headPart[1], headPart[2], occluders) and
+            not [
+                [0.16, 0],
+                [-0.16, 0],
+                [0, 0.16],
+                [0, -0.16]
+            ].some(
+                (
+                    [dx, dz]
+                ) => isOccluded(spot[0], spot[1], spot[2], spot[0] + dx, spot[1], spot[2] + dz, occluders)
+            ) and
+            not scene.characters.some((otherOne) => {
+                if otherOne == person or
+                    otherOne == scene.shotTomek or
+                    otherOne.ghost or
+                    otherOne.visible == 0 or
+                    (otherOne.condition and not otherOne.condition()) or
+                    Math.abs(otherOne.y - person.y) > 1 {
+                    return 0
+                }
+                let directionX = headPart[0] - spot[0]
+                let directionZ = headPart[2] - spot[2]
+                let length = distance(directionX, directionZ)
+                let dx = otherOne.x - spot[0]
+                let dz = otherOne.z - spot[2]
+                let inward = (dx * directionX + dz * directionZ) / length
+                if inward > 0.05 and
+                    inward < Math.min(1.05, length - 0.2) and
+                    Math.abs(dx * directionZ - dz * directionX) / length < inward * 0.55 + 0.1 {
+                    return 1
+                }
+                // a stranger's face right by the camera
+                let progress = clamp(
+                    (dx * directionX + dz * directionZ) / (directionX * directionX + directionZ * directionZ),
+                    0,
+                    0.8
+                )
+                return (
+                    distance(
+                        spot[0] + directionX * progress - otherOne.x,
+                        spot[2] + directionZ * progress - otherOne.z
+                    ) <
+                    (progress < 0.03 ? 0.34 : 0.24)
+                )
+            })
+        if isVisible {
+            return {
+                scene: scene.id,
+                whereFrom: spot,
+                goal: [headPart[0], headPart[1] - 0.02, headPart[2]],
+                fieldOfView: 0.68,
+            }
+        }
+    }
+    return null
+}
+/// Puts Tomek's character in frame or hides it.
+TalkCamera.showTomek = function (setting) {
+    let scene = Game.scene
+    if not setting {
+        if scene.shotTomek and self.tomekInFrame { scene.shotTomek.visible = 0 }
+        self.tomekInFrame = 0
+        return
+    }
+    let tomek =
+        scene.shotTomek or
+        (
+            scene.shotTomek = scene.addCharacter(scene.isOutdoors ? "tomek" : "tomekD", 0, 0, 0, 0, {
+                look: false,
+                condition: () => not not scene.shotTomek.visible,
+            })
+        )
+    Object.assign(tomek, {
+        x: setting[0],
+        y: setting[1],
+        z: setting[2],
+        yaw: setting[3],
+        home: setting[3],
+        pose: setting[4] or "standing",
+        armPair: setting[5],
+        visible: 1,
+    })
+    self.tomekInFrame = 1
+}
+/// Gives the scene back the camera from before the cut.
+TalkCamera.returnCamera = function (dialogEnd) {
+    let ongoingOnes = self.shotFromPlan
+    if not ongoingOnes or (dialogEnd and ongoingOnes.shot and ongoingOnes.shot.keepHold) { return }
+    self.showTomek(null)
+    self.shotFromPlan = null
+    if Game.camera == ongoingOnes.camera { Object.assign(Game.camera, ongoingOnes.hideout) }
+}
+/// Slow zoom during the shot.
+TalkCamera.planStep = function () {
+    let ongoingOnes = self.shotFromPlan
+    if not ongoingOnes { return }
+    if Game.camera != ongoingOnes.camera or not Game.camera {
+        self.showTomek(null)
+        self.shotFromPlan = null
+        return
+    }
+    if Game.paused { return }
+    let shot = ongoingOnes.shot
+    ongoingOnes.time += Math.min(0.05, Game.dt or 0.016)
+    let path = Math.min(ongoingOnes.time, 9) * (shot.slideIn == none ? 0.02 : shot.slideIn)
+    let targetDistance =
+        distance(
+            shot.goal[0] - shot.whereFrom[0],
+            shot.goal[1] - shot.whereFrom[1],
+            shot.goal[2] - shot.whereFrom[2]
+        ) or
+        1
+    for [i, coordinate] in [[0, "x"], [1, "y"], [2, "z"]] {
+        Game.camera[coordinate] =
+            shot.whereFrom[i] + ((shot.goal[i] - shot.whereFrom[i]) / targetDistance) * path
+    }
+}
+
+// The plan itself: one Object.assign per story scene, and at the end things added to home for the sake of a frame.
+{
+    let jankaFace = [6.75, 1.52, 2.3]
+    let mumFace = [6.2, 1.44, 2.6]
+    let jankaShot = { scene: "house", whereFrom: [5.92, 1.5, 1.92], goal: jankaFace, fieldOfView: 0.6 }
+    let mumShot = { scene: "house", whereFrom: [6.74, 1.42, 1.9], goal: mumFace, fieldOfView: 0.7 }
+    let receiverShot = {
+        scene: "house",
+        whereFrom: [6.86, 1.3, 2.62],
+        goal: [7.33, 1.17, 1.62],
+        fieldOfView: 0.7,
+        slideIn: 0.03,
+    }
+    let tomekAtTable = [1.85, 0, 5.78, PI, "sits", [[-0.85, -0.95, -0.1], [-0.85, -0.95, 0.1]]]
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Siadamy do rosołu": {
+            scene: "house",
+            whereFrom: [4.12, 1.62, 6.5],
+            goal: [2.2, 0.8, 5.0],
+            fieldOfView: 0.86,
+            tomekCharacter: tomekAtTable,
+        },
+        "Domofon. Trzy razy": {
+            scene: "house",
+            whereFrom: [4.0, 1.22, 2.34],
+            goal: [7.5, 1.28, 2.3],
+            fieldOfView: 0.66,
+            slideIn: 0.07,
+        },
+        "Przecież on nie jest": {
+            scene: "house",
+            whereFrom: [2.42, 1.2, 5.5],
+            goal: [1.85, 1.14, 4.4],
+            fieldOfView: 0.56,
+        },
+        "Wszyscy patrzymy na przedpokój": receiverShot,
+        "Mama wstaje. Nie zdejmuje": {
+            scene: "house",
+            whereFrom: [3.0, 0.26, 2.42],
+            goal: [6.9, 0.62, 2.28],
+            fieldOfView: 0.84,
+            slideIn: 0,
+            afterCut: () => {
+                let scene = Game.scene
+                let person = Morning.houseN[0]
+                let episode = Game.playthroughNo
+                let startPoint = Game.time
+                scene.slipperInHallway = 1
+                Object.assign(person, { x: 3.9, z: 2.3, pose: "isWalking" })
+                (
+                    task () => {
+                        let shot = TalkCamera.shotFromPlan.shot
+                        while episode == Game.playthroughNo and
+                            TalkCamera.shotFromPlan and
+                            TalkCamera.shotFromPlan.shot == shot and
+                            Game.time - startPoint < 6 and
+                            not stride(person, 6.7, 2.3, 1.55, 0.033) {
+                            wait 0.033
+                        }
+                        if episode == Game.playthroughNo and
+                            person.pose == "isWalking" { person.pose = "standing" }
+                    }
+                )()
+            },
+        },
+        "Nikt nie położył palca": {
+            scene: "house",
+            whereFrom: [3.95, 1.5, 6.3],
+            goal: [2.3, 0.78, 4.85],
+            fieldOfView: 0.72,
+            tomekCharacter: tomekAtTable,
+            keepHold: 1,
+        },
+        "Haniu.": jankaShot,
+        "Na szybie w kasie wisiała": jankaShot,
+        "No to przyszedłem i tak": jankaShot,
+        "A tato?": jankaShot,
+        "W drzwiach stoi pan z torbą.": {
+            scene: "house",
+            whereFrom: [4.3, 1.12, 1.95],
+            goal: [6.75, 0.78, 2.38],
+            fieldOfView: 0.95,
+            slideIn: 0.04,
+        },
+        "Mama trzyma go za rękaw": {
+            scene: "house",
+            whereFrom: [5.4, 1.5, 1.82],
+            goal: [6.52, 1.18, 2.46],
+            fieldOfView: 0.86,
+            slideIn: 0.03,
+        },
+        "Nikt nic nie mówi. W dużym pokoju": {
+            scene: "house",
+            whereFrom: [1.72, 1.5, 4.3],
+            goal: [1.72, 1.66, 3.02],
+            fieldOfView: 0.9,
+        },
+        "Od pociągu szedłem.": jankaShot,
+        "Na kolanie ma mokrą plamę.": {
+            scene: "house",
+            whereFrom: [5.95, 0.98, 1.98],
+            goal: [6.75, 0.4, 2.3],
+            fieldOfView: 0.62,
+        },
+        "On wtedy stał za drzwiami": mumShot,
+        "Wiem. Wstrzymał oddech": jankaShot,
+        "Domofon nie jest podłączony": {
+            ..receiverShot,
+            whereFrom: [7.14, 1.36, 2.5],
+            goal: [7.33, 1.24, 1.62],
+            fieldOfView: 0.78,
+        },
+    })
+    // platform after departure: a boy, tracks and nothing; shots measured from where Tomek stands
+    let measuredFromTomek = (options, computeShot) => ({
+        scene: "railStation",
+        ..options,
+        computeShot: (player) => {
+            let shifted = (point) => [player.x + point[0], player.y + point[1], player.z + point[2]]
+            let result = computeShot()
+            return {
+                whereFrom: shifted(result.whereFrom),
+                goal: shifted(result.goal),
+                tomekCharacter: [player.x, player.y, player.z, result.tomekTurn or 0, "standing"],
+            }
+        },
+    })
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Drzwi otworzyły się wszystkie naraz": measuredFromTomek(
+            { fieldOfView: 0.8, slideIn: 0.04 },
+            () => ({
+                whereFrom: [5.2, 1.9, -3.1],
+                goal: [-3.4, 0.7, 1.2],
+            })
+        ),
+        "W ostatnim oknie ktoś": measuredFromTomek(
+            { fieldOfView: 0.7, slideIn: 0.05 },
+            () => ({
+                whereFrom: [1.8, 1.4, 0.95],
+                goal: [-9, 1.1, 0.75],
+                tomekTurn: -PI / 2,
+            })
+        ),
+        "Halo?": measuredFromTomek(
+            { fieldOfView: 0.6 },
+            () => ({
+                whereFrom: [1.55, 1.55, -1.5],
+                goal: [-1.7, 0.62, 1.5],
+                tomekTurn: -0.9,
+            })
+        ),
+        "Pojechał. Na torach zrobiło się": measuredFromTomek(
+            { fieldOfView: 0.8, slideIn: -0.12 },
+            () => ({
+                whereFrom: [-6.5, 3.6, 8.5],
+                goal: [0.4, 0.9, -0.6],
+            })
+        ),
+    })
+    // ordinary dinner: whoever speaks is in frame, and at the end the table alone
+    let dadShot = { scene: "house", whereFrom: [2.42, 1.2, 5.5], goal: [1.85, 1.14, 4.4], fieldOfView: 0.56 }
+    let mumAtDinner = {
+        scene: "house",
+        whereFrom: [2.02, 1.24, 5.42],
+        goal: [2.75, 1.1, 4.4],
+        fieldOfView: 0.62,
+    }
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Buty zdjęte? To jedz.": mumAtDinner,
+        "Rosół jest na cztery osoby": mumAtDinner,
+        "Krzesło się dostawi, panie": mumAtDinner,
+        "Nie przy jedzeniu.": mumAtDinner,
+        "W Hamburgu rosół": dadShot,
+        "A propos ryb.": dadShot,
+        "Ja tylko na rosół.": {
+            scene: "house",
+            whereFrom: [2.2, 1.24, 5.32],
+            goal: [3.5, 1.1, 5.05],
+            fieldOfView: 0.6,
+        },
+        "Zjadł dwa talerze": {
+            scene: "house",
+            whereFrom: [4.12, 1.62, 6.5],
+            goal: [2.2, 0.8, 5.0],
+            fieldOfView: 0.86,
+            tomekCharacter: tomekAtTable,
+        },
+        "Czwarte krzesło": {
+            scene: "house",
+            whereFrom: [4.05, 1.55, 6.6],
+            goal: [2.6, 0.52, 5.4],
+            fieldOfView: 0.92,
+            tomekCharacter: tomekAtTable,
+            slideIn: 0.05,
+        },
+        "Słońce idzie po obrusie": {
+            scene: "house",
+            whereFrom: [1.3, 1.16, 5.95],
+            goal: [2.5, 0.86, 4.95],
+            fieldOfView: 0.94,
+            slideIn: 0.05,
+            keepHold: 1,
+        },
+    })
+    // Wigilia supper
+    let mumAtWigiliaSupper = {
+        scene: "house",
+        whereFrom: [2.05, 1.2, 5.45],
+        goal: [2.75, 1.1, 4.4],
+        fieldOfView: 0.62,
+        slideIn: 0.03,
+    }
+    let overShoulderAtSupper = {
+        scene: "house",
+        whereFrom: [1.72, 1.5, 6.55],
+        goal: [2.5, 0.92, 4.7],
+        fieldOfView: 0.7,
+        tomekCharacter: tomekAtTable,
+        slideIn: 0.03,
+    }
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Siadamy. Mama, ja i dwa": {
+            scene: "house",
+            whereFrom: [4.12, 1.6, 6.5],
+            goal: [2.2, 0.8, 5.0],
+            fieldOfView: 0.86,
+            tomekCharacter: tomekAtTable,
+            slideIn: 0.05,
+        },
+        "No to... zdrowia": mumAtWigiliaSupper,
+        "Skąd ty miałeś pieniądze?": mumAtWigiliaSupper,
+        "Mama odkłada łyżkę.": mumAtWigiliaSupper,
+        "To idź razem z krzesłem.": mumAtWigiliaSupper,
+        "Otwórz.": mumAtWigiliaSupper,
+        "Mamo. To od Mikołaja.": overShoulderAtSupper,
+        "Z butelek.": overShoulderAtSupper,
+        "Nie wolno wstawać.": overShoulderAtSupper,
+        "Opłatek jest cienki": {
+            scene: "house",
+            whereFrom: [2.0, 1.2, 5.72],
+            goal: [2.2, 0.78, 5.2],
+            fieldOfView: 0.56,
+            slideIn: 0.04,
+        },
+        "Na talerzyku leży jeszcze": {
+            scene: "house",
+            whereFrom: [1.92, 1.1, 5.5],
+            goal: [2.2, 0.78, 5.2],
+            fieldOfView: 0.5,
+            slideIn: 0.04,
+        },
+        "Mama rozwija gazetę": {
+            scene: "house",
+            whereFrom: [2.12, 1.12, 5.18],
+            goal: [2.5, 0.84, 4.72],
+            fieldOfView: 0.58,
+            slideIn: 0.04,
+            afterCut: () => {
+                Game.scene.figurineOnTable = 1
+            },
+        },
+        "Mama śmieje się, a potem": {
+            scene: "house",
+            whereFrom: [1.72, 1.5, 6.55],
+            goal: [2.5, 0.92, 4.7],
+            fieldOfView: 0.7,
+            tomekCharacter: tomekAtTable,
+            slideIn: 0.05,
+        },
+        "Patrzymy na siebie. Nikt nie": {
+            scene: "house",
+            whereFrom: [4.12, 1.6, 6.5],
+            goal: [2.2, 0.8, 5.0],
+            fieldOfView: 0.8,
+            tomekCharacter: tomekAtTable,
+        },
+        "Mama patrzy na drzwi.": {
+            scene: "house",
+            whereFrom: [1.72, 1.5, 6.55],
+            goal: [2.5, 0.92, 4.7],
+            fieldOfView: 0.7,
+            tomekCharacter: tomekAtTable,
+        },
+    })
+    // night talk: we look where Tomek looks
+    let windowAtNight = {
+        scene: "house",
+        whereFrom: [2.4, 1.3, 5.5],
+        goal: [2.4, 1.52, 7.2],
+        fieldOfView: 0.8,
+        slideIn: 0.05,
+    }
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Na zegarze w pokoju jest po": {
+            scene: "house",
+            whereFrom: [1.72, 1.5, 4.4],
+            goal: [1.5, 1.66, 3.02],
+            fieldOfView: 0.7,
+            slideIn: 0.04,
+        },
+        "Patrzę w dół. Gumolit": {
+            scene: "house",
+            whereFrom: [6.72, 1.2, 2.32],
+            goal: [6.45, 0, 2.3],
+            fieldOfView: 0.8,
+            slideIn: 0,
+            eyes: 1,
+        },
+        "Jesionka dziadka wisi": {
+            scene: "house",
+            whereFrom: [6.72, 1.2, 2.4],
+            goal: [5.72, 1.4, 1.67],
+            fieldOfView: 0.7,
+            slideIn: 0.02,
+            eyes: 1,
+        },
+        "Trzask. Nie wiem, co u nich": windowAtNight,
+        "Zimno ci tam?": windowAtNight,
+        "Wesołych świąt, tato. My zjemy": {
+            scene: "house",
+            whereFrom: [1.6, 1.3, 6.2],
+            goal: [2.75, 0.8, 5.25],
+            fieldOfView: 0.66,
+            slideIn: 0.04,
+        },
+    })
+    // breakfast after Wigilia: who asks, who denies and whom nobody will believe
+    let mumAtBreakfast = {
+        scene: "house",
+        whereFrom: [2.12, 1.3, 5.3],
+        goal: [2.75, 1.42, 3.98],
+        fieldOfView: 0.62,
+        slideIn: 0.02,
+    }
+    let dadAtBreakfast = {
+        scene: "house",
+        whereFrom: [2.46, 1.22, 5.62],
+        goal: [1.85, 1.16, 4.4],
+        fieldOfView: 0.64,
+        slideIn: 0.02,
+    }
+    let overShoulderAtBreakfast = {
+        scene: "house",
+        whereFrom: [1.72, 1.55, 6.62],
+        goal: [2.5, 1.12, 4.7],
+        fieldOfView: 0.9,
+        slideIn: 0.02,
+        tomekCharacter: tomekAtTable,
+    }
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Kto wypił kompot z czwartego": {
+            scene: "house",
+            whereFrom: [2.35, 1.08, 5.95],
+            goal: [2.98, 0.84, 5.4],
+            fieldOfView: 0.5,
+            slideIn: 0.03,
+        },
+        "Nie ja.": dadAtBreakfast,
+        "Ja też nie.": overShoulderAtBreakfast,
+        "O brakującego papierosa mama": mumAtBreakfast,
+        "Mama wyciera czwarty talerz": {
+            scene: "house",
+            whereFrom: [2.3, 1.45, 5.55],
+            goal: [2.75, 1.24, 4.1],
+            fieldOfView: 0.86,
+            slideIn: 0.03,
+        },
+        "A pociąg? Miał być": overShoulderAtBreakfast,
+        "Byłem na stacji. Nie": dadAtBreakfast,
+        "Kartka wisi. Trafi.": mumAtBreakfast,
+        "Idę odkopać malucha.": dadAtBreakfast,
+        "A ty na dwór, póki": mumAtBreakfast,
+        "I czapkę!": {
+            scene: "house",
+            whereFrom: [4.12, 1.62, 6.5],
+            goal: [2.2, 0.8, 5.0],
+            fieldOfView: 0.86,
+            tomekCharacter: tomekAtTable,
+            keepHold: 1,
+        },
+    })
+    // church pew
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Stawał przy filarze.": {
+            scene: "church",
+            whereFrom: [6.1, 2.05, 15.6],
+            goal: [5.0, 1.1, 21.2],
+            fieldOfView: 0.7,
+            slideIn: 0.1,
+        },
+    })
+    // black Volga: once the window from the pavement side, once over the boy's shoulder
+    let wolga = () => SceneList.yard.wolga
+    /// Which way of the world the car faces (1 = east) and on which side of it Tomek is (1 = from the yard).
+    let volgaDirection = () => Math.sign(Math.sin(wolga().ry))
+    let volgaGlass = {
+        scene: "yard",
+        fieldOfView: 0.5,
+        slideIn: 0.05,
+        afterCut: () => {
+            let glassPane = SceneList.yard.volgaGlass
+            let car = wolga()
+            Object.assign(glassPane, { x: car.x, z: car.z, ry: car.ry })
+        },
+        computeShot: () => ({
+            whereFrom: [wolga().x + 0.9 * volgaDirection(), 1.36, wolga().z - 2.3 * volgaDirection()],
+            goal: [wolga().x + 0.42 * volgaDirection(), 1.17, wolga().z - 0.85 * volgaDirection()],
+        }),
+    }
+    let overTomekShoulder = {
+        scene: "yard",
+        fieldOfView: 0.8,
+        slideIn: 0.04,
+        computeShot: (player) => ({
+            whereFrom: [player.x + 0.75, 1.75, player.z - 1.35 * volgaDirection()],
+            goal: [wolga().x + 0.3 * volgaDirection(), 1.05, wolga().z - 0.6 * volgaDirection()],
+            tomekCharacter: [player.x, player.y, player.z, volgaDirection() < 0 ? PI : 0, "standing"],
+        }),
+    }
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "Szyba zjeżdża do połowy.": volgaGlass,
+        "Chłopcze. Która godzina?": overTomekShoulder,
+        "Za kwadrans piąta. Dziękuję.": volgaGlass,
+        "Przez chwilę nic.": overTomekShoulder,
+        "Dawno tego nie słyszałem.": volgaGlass,
+        "Patrzymy na siebie. To znaczy": overTomekShoulder,
+        "No nic. Wesołych": volgaGlass,
+    })
+    // window half lowered on the driver's side: blackness, a bit of the ivory steering wheel and a glove
+    appendToScene("yard", (scene) => {
+        scene.volgaGlass = scene.propItem(model(
+            "talkCamera"
+        ), {
+            x: 0,
+            z: 0,
+            condition: () => not not (TalkCamera.shotFromPlan and scene.wolga.visible and scene.volgaGlass.x),
+        })
+    })
+    // grave: three people seen from grandpa's side
+    let tomekAtGrave = [-11.3, 0, -28.1, PI]
+    /// Parents step closer to the grave so as to fit in frame.
+    let bringParentsCloser = () => {
+        for person in Game.scene.characters {
+            if person.id == "mumP" {
+                person.x = -12.25
+                person.z = -28.15
+            } else if person.id == "dadP" {
+                person.x = -10.4
+                person.z = -28.1
+            }
+        }
+    }
+    Object.assign(TalkCamera.SHOT_PLAN, {
+        "No. Jesteśmy, tato.": {
+            scene: "cemetery",
+            whereFrom: [-9.4, 1.7, -32.3],
+            goal: [-11.4, 0.9, -28.4],
+            fieldOfView: 0.8,
+            tomekCharacter: tomekAtGrave,
+            afterCut: bringParentsCloser,
+        },
+        "Śnieg na dziadku jest nowy": {
+            scene: "cemetery",
+            whereFrom: [-13.0, 0.62, -28.9],
+            goal: [-11.2, 0.1, -30.6],
+            fieldOfView: 0.8,
+        },
+        "A skąd to wszystko?": {
+            scene: "cemetery",
+            whereFrom: [-11.5, 1.35, -29.7],
+            goal: [-12.25, 1.38, -28.15],
+            fieldOfView: 0.56,
+        },
+        "Ktoś był przed nami.": {
+            scene: "cemetery",
+            whereFrom: [-11.2, 1.4, -29.6],
+            goal: [-10.4, 1.5, -28.1],
+            fieldOfView: 0.56,
+        },
+        "Dużo ktosiów.": {
+            scene: "cemetery",
+            whereFrom: [-11.55, 1.0, -29.5],
+            goal: [-11.3, 1.12, -28.1],
+            fieldOfView: 0.56,
+            tomekCharacter: tomekAtGrave,
+        },
+        "Stoimy. Nikt nic nie mówi": {
+            scene: "cemetery",
+            whereFrom: [-11.3, 4.3, -23.9],
+            goal: [-11.3, 0.3, -30.4],
+            fieldOfView: 0.8,
+            slideIn: -0.09,
+            tomekCharacter: tomekAtGrave,
+        },
+    })
+    /// Intercom handset by the door: two wires and nothing further.
+    function hangHandsetWithoutIntercom(scene) {
+        scene.propItem(model("hangHandsetWithoutIntercom"), { x: 7.33, y: 1.4, z: 1.645 })
+    }
+
+    /// Two bowls of borscht with uszka, two empty plates, opłatek on hay, and then the shepherdess on newspaper. Before one sits down,
+    /// four stand empty; after the supper only the fourth stays for the night.
+    function setWigiliaTable(scene) {
+        let tableSet = () => not not scene.laidTable
+        // light is computed at the attachment point
+        scene.propItem(model("setWigiliaTable"), { x: 2.3, y: 0.775, z: 5.05, condition: tableSet })
+        scene.propItem(model(
+            "setWigiliaTable-2"
+        ), {
+            x: 2.3,
+            y: 0.775,
+            z: 5.05,
+            condition: () => State.stage >= 3 and State.stage <= 5 and not scene.laidTable,
+        })
+        scene.propItem(model("setWigiliaTable-3"), {
+            x: 2.3,
+            y: 0.775,
+            z: 5.05,
+            condition: () => State.stage >= 3 and State.stage < 7 and not scene.laidTable,
+        })
+        scene.propItem(model("setWigiliaTable-4"), { x: 2.18, y: 0.775, z: 5.225, condition: tableSet })
+        scene.propItem(model(
+            "setWigiliaTable-5"
+        ), {
+            x: 2.215,
+            y: 0.81,
+            z: 5.26,
+            condition: () => tableSet() and not not State.stuff.oplatekFromWalczak,
+        })
+        scene.propItem(model(
+            "setWigiliaTable-6"
+        ), {
+            x: 2.5,
+            y: 0.776,
+            z: 4.72,
+            ry: 0.5,
+            condition: () => tableSet() and not not scene.figurineOnTable,
+        })
+    }
+
+    appendToScene("house", (scene) => {
+        hangHandsetWithoutIntercom(scene)
+        setWigiliaTable(scene)
+        scene.propItem(model("placeAuntTrudasThings"), {
+            x: 4.25,
+            y: 0.004,
+            z: 2.12,
+            ry: 2.2,
+            condition: () => not not scene.slipperInHallway,
+        })
+    })
+    wrap TalkCamera.line(speaker, text, ..args) {
+        self.fromPlan(speaker, text)
+        return next(speaker, text, ..args)
+    }
+}

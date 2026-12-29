@@ -1,0 +1,1293 @@
+// Tomek up close, the Arms object: hands when reaching for something, legs when looking down, snowballs and breath steam.
+
+overcoat("kurtkaT", "#3d5a7c", { quilted: 1, scarf: "#b0352a", stripes: [[70, 9, "#d8c79a"]] })
+overcoat("sweterT", "#7a4a2f", {
+    stripes: [[34, 7, "#d8c79a"], [48, 7, "#3f5a4a"], [62, 7, "#d8c79a"]],
+    grain: 40,
+})
+Object.assign(PEOPLE, {
+    tomek: {
+        face: "gJacek",
+        coat: "kurtkaT",
+        legs: "dzins",
+        skirt: 0.16,
+        sleeve: "#3d5a7c",
+        stature: 0.78,
+        shoe: "#c9ccd4",
+    },
+    tomekD: {
+        face: "gJacek",
+        coat: "sweterT",
+        legs: "dzins",
+        skirt: 0.08,
+        sleeve: "#7a4a2f",
+        stature: 0.78,
+        shoe: "#7a2f2a",
+    },
+})
+
+/// A solid of cross-sections along -z: fingers, hand, sleeve.
+function solidFromSections(geometry, sections, sideCount, textureName, options = {}) {
+    let point = (section, i) => {
+        let angle = (i / sideCount) * FULL_TURN
+        return [
+            (section.x or 0) + Math.cos(angle) * section.rx,
+            (section.y or 0) + Math.sin(angle) * (section.ry or section.rx),
+            section.z
+        ]
+    }
+    for let k = 0; k + 1 < sections.length; k += 1 {
+        for i in 0..sideCount {
+            let tint = (
+                options.color or [1, 1, 1]
+            ).map((v) => v * (0.84 + 0.16 * Math.sin(((i + 0.5) / sideCount) * FULL_TURN)))
+            geometry.quad(
+                point(sections[k], i),
+                point(sections[k], i + 1),
+                point(sections[k + 1], i + 1),
+                point(sections[k + 1], i),
+                textureName,
+                { color: tint, pieceSide: 9, repeats: [0.3, 0.4] }
+            )
+        }
+    }
+    let last = sections[sections.length - 1]
+    let tip = [last.x or 0, last.y or 0, last.z - (options.tip or 0)]
+    for i in 0..sideCount {
+        geometry.quad(
+            point(last, i),
+            point(last, i + 1),
+            tip,
+            tip,
+            textureName,
+            {
+                color: options.color,
+                pieceSide: 9,
+                repeats: [0.2, 0.2],
+            }
+        )
+    }
+}
+
+/// Sleeve to the elbow; outdoors a seam and the glove cuff are added.
+function sculptSleeve(tint, isForOutdoors, geometry) {
+    solidFromSections(
+        geometry,
+        [
+            { z: 0.62, rx: 0.085, ry: 0.08, y: -0.05 },
+            { z: 0.3, rx: 0.066, ry: 0.062, y: -0.012 },
+            { z: 0.06, rx: 0.05, ry: 0.046 },
+            { z: 0.045, rx: 0.042, ry: 0.038 }
+        ],
+        8,
+        "sleeveTexture",
+        { color: tint }
+    )
+    if isForOutdoors {
+        geometry.tube(
+            [0.02, 0.048, 0.06],
+            [0.045, 0.06, 0.5],
+            0.003,
+            "whiteness",
+            { sides: 3, color: [0.5, 0.46, 0.4] }
+        )
+        solidFromSections(
+            geometry,
+            [{ z: 0.07, rx: 0.053, ry: 0.049 }, { z: 0.05, rx: 0.053, ry: 0.049 }],
+            8,
+            "wool",
+            { color: [0.32, 0.45, 0.62] }
+        )
+    }
+}
+
+/// Mitten with one finger; bend curls it into a fist.
+function sculptGlove(bend, geometry) {
+    let woolTint = [0.72, 0.26, 0.22]
+    let cuffTint = [0.95, 0.88, 0.74]
+    solidFromSections(
+        geometry,
+        [
+            { z: 0.02, rx: 0.033, ry: 0.026 },
+            { z: -0.02, rx: 0.042, ry: 0.025 },
+            { z: -0.07, rx: 0.046, ry: 0.025, y: -bend * 0.006 },
+            { z: -0.115 + bend * 0.02, rx: 0.043, ry: 0.023, y: -bend * 0.026 },
+            { z: -0.142 + bend * 0.045, rx: 0.028, ry: 0.017, y: -bend * 0.05 }
+        ],
+        8,
+        "wool",
+        { color: woolTint, tip: 0.008 }
+    )
+    geometry.at(
+        -0.034,
+        -0.002,
+        -0.03,
+        0.8,
+        (geometry) => solidFromSections(
+            geometry,
+            [{ z: 0.012, rx: 0.017 }, { z: -0.03, rx: 0.018 }, { z: -0.052, rx: 0.011 }],
+            6,
+            "wool",
+            { color: woolTint, tip: 0.006 }
+        )
+    )
+    for z in [0.02, 0.036] {
+        solidFromSections(
+            geometry,
+            [{ z: z + 0.016, rx: 0.035, ry: 0.029 }, { z, rx: 0.036, ry: 0.03 }],
+            8,
+            "wool",
+            { color: z > 0.03 ? cuffTint : woolTint }
+        )
+    }
+    solidFromSections(
+        geometry,
+        [{ z: -0.052, rx: 0.0475, ry: 0.0265 }, { z: -0.062, rx: 0.0475, ry: 0.0265 }],
+        8,
+        "wool",
+        { color: cuffTint }
+    )
+}
+
+/// Calf with a winter boot or a slipper at home.
+function sculptCalf(indoors, appearance, bootTint, bootTexture, geometry) {
+    geometry.lathe(
+        [
+            { y: -0.4, radius: 0.044 },
+            { y: -0.16, radius: 0.054 },
+            { y: 0, radius: 0.057 },
+            { y: 0.045, radius: 0.032 }
+        ],
+        8,
+        appearance.legs,
+        { repeatsV: 0.5, lid: true }
+    )
+    geometry.at(0, -0.395, 0, PI, (geometry) => {
+        solidFromSections(
+            geometry,
+            [
+                { z: 0.075, rx: 0.028, ry: 0.022, y: -0.012 },
+                { z: 0.06, rx: 0.05, ry: 0.044 },
+                { z: -0.02, rx: 0.054, ry: 0.052, y: 0.006 },
+                { z: -0.09, rx: 0.061, ry: 0.04, y: -0.006 },
+                { z: -0.15, rx: 0.056, ry: 0.032, y: -0.013 },
+                { z: -0.188, rx: 0.036, ry: 0.021, y: -0.021 }
+            ],
+            9,
+            bootTexture,
+            { color: bootTint, tip: 0.008 }
+        )
+        if not indoors {
+            for z in [-0.052, -0.074, -0.096] {
+                geometry.box(
+                    -0.028,
+                    0.028 + (z + 0.045) * 0.25,
+                    z - 0.005,
+                    0.028,
+                    0.036 + (z + 0.045) * 0.25,
+                    z + 0.005,
+                    "whiteness",
+                    { color: [0.75, 0.3, 0.25], pieceSide: 9 }
+                )
+            }
+        }
+    })
+    geometry.box(-0.056, -0.448, -0.075, 0.056, -0.425, 0.172, "shoes", {
+        color: indoors ? [1.4, 1.2, 1] : [1.1, 1, 0.95],
+        pieceSide: 9,
+    })
+    geometry.lathe(
+        [{ y: -0.36, radius: 0.058 }, { y: -0.315, radius: 0.063 }, { y: -0.3, radius: 0.05 }],
+        8,
+        "wool",
+        { lid: true, color: indoors ? [0.5, 0.5, 0.52] : [0.92, 0.88, 0.78] }
+    )
+}
+
+/// Forearm with a hand or glove, hanging along the body.
+function sculptForearm(indoors, appearance, geometry) {
+    let oneSleeveTint = colorFromHex(appearance.sleeve)
+    let woolTint = [0.72, 0.26, 0.22]
+    geometry.lathe(
+        [{ y: -0.25, radius: 0.041 }, { y: 0.01, radius: 0.047 }],
+        7,
+        "sleeveTexture",
+        { color: oneSleeveTint, lid: true }
+    )
+    if indoors {
+        geometry.lathe(
+            [
+                { y: -0.35, rx: 0.014, rz: 0.024 },
+                { y: -0.335, rx: 0.022, rz: 0.036 },
+                { y: -0.29, rx: 0.026, rz: 0.043 },
+                { y: -0.24, radius: 0.029 }
+            ],
+            7,
+            "leather"
+        )
+    } else {
+        geometry.lathe(
+            [
+                { y: -0.36, rx: 0.014, rz: 0.026 },
+                { y: -0.345, rx: 0.027, rz: 0.043 },
+                { y: -0.29, rx: 0.032, rz: 0.05 },
+                { y: -0.255, radius: 0.037 }
+            ],
+            7,
+            "wool",
+            { color: woolTint }
+        )
+        geometry.lathe(
+            [{ y: -0.265, radius: 0.043 }, { y: -0.235, radius: 0.045 }],
+            7,
+            "wool",
+            { color: woolTint.map((v) => v * 0.8) }
+        )
+    }
+    geometry.at(
+        0,
+        -0.275,
+        0.036,
+        0,
+        (geometry) => geometry.lathe(
+            [
+                { y: -0.045, radius: 0.008, offsetZ: 0.016 },
+                { y: -0.02, radius: 0.014, offsetZ: 0.012 },
+                { y: 0.012, radius: 0.013 }
+            ],
+            5,
+            indoors ? "leather" : "wool",
+            indoors ? {} : { color: woolTint }
+        )
+    )
+}
+
+const Arms = {
+    /// Tilt and lowering of the head when slipping, falling and on the sled.
+    tiltSideways: 0,
+    lower: 0,
+    /// The motion the hands are doing right now: { kind, time, duration, … }; started by playSound().
+    action: null,
+    torchVisibility: 0,
+    /// How much Tomek sways while walking (0…1,25).
+    amplitude: 0,
+    untilHandBlow: 40,
+    lastThrowTime: 0,
+    /// Snowballs and the patches from them; reused in turn.
+    balls: [],
+    stains: [],
+    untilBreathCloud: 2,
+    feetTurn: 0,
+    shuffling: 0,
+    torsoTwist: 0,
+    isShiftingFeet: 0,
+    readyMeshes: null,
+    /// Which hands (1 right, -1 left) are already drawn in this frame; each can be only once, see palm().
+    drawnHands: new Set(),
+    /// Meshes of hands (open, clenched), gloves, sleeves and things held in the hand; made once.
+    function meshes() {
+        if self.readyMeshes { return self.readyMeshes }
+        let skinTint = [1.0, 0.93, 0.88]
+        let addFinger = (geometry, x, z, length, thickness, bend) => {
+            // bend: how much the finger bends at the joints
+            let pond = [x, 0, z]
+            let angle = 0
+            for whichPhalanx in 0..3 {
+                angle += bend * (whichPhalanx ? 1 : 0.55)
+                let phalanxLength = length * [0.44, 0.32, 0.28][whichPhalanx]
+                let nextJoint = [
+                    pond[0],
+                    pond[1] - Math.sin(angle) * phalanxLength,
+                    pond[2] - Math.cos(angle) * phalanxLength
+                ]
+                geometry.tube(pond, nextJoint, thickness * (1 - whichPhalanx * 0.1), "leather", {
+                    sides: 5,
+                    color: skinTint.map((v) => v * (1 - whichPhalanx * 0.02)),
+                })
+                if whichPhalanx == 2 {
+                    geometry.box(
+                        nextJoint[0] - thickness * 0.7,
+                        nextJoint[1] + thickness * 0.25,
+                        nextJoint[2] - 0.002,
+                        nextJoint[0] + thickness * 0.7,
+                        nextJoint[1] + thickness * 0.95,
+                        nextJoint[2] + thickness * 1.4,
+                        "whiteness",
+                        { color: [1.0, 0.84, 0.78], pieceSide: 9 }
+                    )
+                }
+                pond = nextJoint
+            }
+        }
+        let buildHand = (bend) => meshFrom((geometry) => {
+            solidFromSections(
+                geometry,
+                [
+                    { z: 0.03, rx: 0.024, ry: 0.018 },
+                    { z: 0, rx: 0.029, ry: 0.018 },
+                    { z: -0.03, rx: 0.036, ry: 0.017 },
+                    { z: -0.062, rx: 0.037, ry: 0.014 },
+                    { z: -0.076, rx: 0.034, ry: 0.011 }
+                ],
+                8,
+                "leather",
+                { color: skinTint }
+            )
+            [
+                [-0.028, 0.058],
+                [-0.0095, 0.066],
+                [0.0095, 0.062],
+                [0.027, 0.049]
+            ].forEach(
+                (
+                    [x, l],
+                    i
+                ) => addFinger(
+                    geometry,
+                    x,
+                    -0.068 - (i == 1 or i == 2 ? 0.004 : 0),
+                    l,
+                    0.0088,
+                    bend * (1 + i * 0.08)
+                )
+            )
+            geometry.at(
+                -0.028,
+                -0.004,
+                -0.022,
+                0.75,
+                (geometry) => addFinger(geometry, 0, 0, 0.056, 0.0105, bend * 0.45)
+            )
+        }).geometry
+        let buildGlove = (bend) => meshFrom((geometry) => {
+            sculptGlove(bend, geometry)
+        }).geometry
+        let buildSleeve = (tint, isForOutdoors) => meshFrom((geometry) => {
+            sculptSleeve(tint, isForOutdoors, geometry)
+        }).geometry
+        // open and clenched hand ("opening", "grip"); the same with the letter „l” in front are gloves, see palm()
+        return (
+            self.readyMeshes = {
+                openHand: buildHand(0.16),
+                gripHand: buildHand(0.95),
+                lopenHand: buildGlove(0),
+                lgripHand: buildGlove(1),
+                jacketSleeve: buildSleeve(colorFromHex("#3d5a7c"), 1),
+                sweaterSleeve: buildSleeve(colorFromHex("#7a4a2f")),
+                sphere: meshFrom(model("meshes")).geometry,
+                torchInHand: meshFrom(model("meshes-2")).geometry,
+                torchGlass: meshFrom(model("meshes-3")).geometry,
+                bottleCap: meshFrom(model("meshes-4")).geometry,
+                blot: meshFrom(model("meshes-5")).geometry,
+            }
+        )
+    },
+    /// Whether Tomek is wearing a jacket and gloves here.
+    function cold() {
+        let scene = Game.scene
+        return (
+            scene and
+            (
+                scene.isOutdoors or
+                    scene.id == "basement" or
+                    scene.id == "dryingRoom" or
+                    scene.id == "church" or
+                    scene.id == "tunnel"
+            )
+        )
+    },
+    /// Starts a hand motion; details depend on the kind of motion.
+    function gesture(type, lastingTime, details) {
+        self.action = { type, time: 0, lastingTime, ..details }
+    },
+    /// Which arm motion suits a spot: “push” a door, “reachFor” something, or neither. The arm moves only where Tomek
+    /// touches something; the list of captions is in data/armMotion.json, and a star at the end stands for the rest of a caption.
+    function motionFor(goal, label) {
+        if goal.character or goal.lookOnly or not label { return null }
+        let fits = (caption) => (
+            caption.endsWith("*") ? label.startsWith(caption.slice(0, -1)) : label == caption
+        )
+        return ["shove", "reachFor"].find((motion) => ArmMotion[motion].some(fits)) or null
+    },
+    /// Reaches for what we're looking at, if there's a reason to; a door gets pushed, and a cap gets inspected up close.
+    function reachFor(goal) {
+        if not goal { return }
+        let label = typeof(goal.label) == "function" ? goal.label() : goal.label
+        let motion = self.motionFor(goal, label)
+        if not motion { return }
+        let eye = Graphics.eye
+        let toThing = [goal.x - eye[0], goal.y - eye[1], goal.z - eye[2]]
+        let throwAt = (os) => toThing[0] * os[0] + toThing[1] * os[1] + toThing[2] * os[2]
+        let distanceTo = distance(toThing[0], toThing[1], toThing[2]) or 1
+        self.gesture(motion, motion == "shove" ? 0.75 : 0.62, {
+            x: clamp((throwAt(Graphics.X) / distanceTo) * 0.5, -0.16, 0.2),
+            y: clamp((throwAt(Graphics.upward) / distanceTo) * 0.5, -0.22, 0.16) - 0.02,
+            z: -clamp(distanceTo * 0.55, 0.34, 0.52),
+            isCap: label == "Kapsel",
+        })
+        if self.action.isCap { self.action.lastingTime = 1.5 }
+    },
+    /// Starts making a snowball, and the arm motion throws it by itself afterwards.
+    function snowball() {
+        let scene = Game.scene
+        if Game.lock or Game.menu or Game.paused or not scene or Game.camera { return }
+        if not scene.isOutdoors {
+            if Game.time - (self.labelTime or -99) > 20 {
+                self.labelTime = Game.time
+                subtitle(Texts.tomekHands.snowball.noSnow, 2.5)
+            }
+            return
+        }
+        if (self.action and self.action.type == "toss") or Game.time - self.lastThrowTime < 0.5 { return }
+        self.lastThrowTime = Game.time
+        self.gesture("toss", 0.95, {})
+        if Sound.on { play("step_snow", 0.3, { moment: Sound.timeNow, tempo: 1.35 }) }
+    },
+    /// Moves a thing to the given scene. scene.propItem() adds it only where it was made, and snowballs fly everywhere.
+    function moveToScene(thing, scene) {
+        if thing.scene == scene { return }
+        if thing.scene {
+            let number = thing.scene.props.indexOf(thing)
+            if number >= 0 { thing.scene.props.splice(number, 1) }
+            scene.props.push(thing)
+        }
+        thing.scene = scene
+    },
+    /// Releases a snowball from a given spot at a given speed; whoThrew is empty when Tomek throws.
+    function throwIt(whereFrom, speed, whoThrew) {
+        let scene = Game.scene
+        let snowball = self.balls.find((sphere) => not sphere.visible)
+        if not snowball {
+            snowball = scene.propItem(() => {}, { large: 1 })
+            snowball.condition = () => snowball.visible
+            snowball.geometry = self.meshes().sphere
+            self.balls.push(snowball)
+        }
+        self.moveToScene(snowball, scene)
+        Object.assign(snowball, {
+            visible: 1,
+            x: whereFrom[0],
+            y: whereFrom[1],
+            z: whereFrom[2],
+            momentum: speed.slice(),
+            who: whoThrew,
+            lifeCount: 0,
+            spinning: 9,
+            rememberedLight: null,
+        })
+        return snowball
+    },
+    /// Leaves a snow mark on a wall; after sixteen the oldest one moves to the new spot.
+    function blot(x, y, z, rotation, tilting) {
+        let scene = Game.scene
+        let trace = self.stains.length < 16 ? null : self.stains.shift()
+        if not trace {
+            trace = scene.propItem(() => {}, {})
+            trace.geometry = self.meshes().blot
+        }
+        self.moveToScene(trace, scene)
+        Object.assign(trace, {
+            x,
+            y,
+            z,
+            ry: rotation,
+            rx: tilting or 0,
+            rz: Math.random() * 6,
+            scaling: Sound.randomly(0.8, 1.35),
+            rememberedLight: null,
+        })
+        self.stains.push(trace)
+    },
+    /// The snowball smashes: sound, dust and a stain on the wall, if it's known which way it faces.
+    function hitTarget(snowball, intoWhat, nx, nz) {
+        snowball.visible = 0
+        let spot = [snowball.x, snowball.y, snowball.z]
+        Incidents.dz(..spot, (moment, exit, sounds) => {
+            sounds.playBack("sniezka_traf", moment, exit, 0.9)
+            if intoWhat == "glassPane" { sounds.playBack("puk_szyba", moment + 0.01, exit, 0.9) }
+        })
+        Incidents.scatterParticles(..spot, 7, { momentum: 1.1, gravity: 6, scaling: 0.5 })
+        if nx !=
+            none { self.blot(snowball.x + nx * 0.02, snowball.y, snowball.z + nz * 0.02, Math.atan2(nx, nz)) }
+    },
+    /// Checks the walls and pushes the snowball out to the side it flew in from.
+    function stopSnowballAtWall(snowball, scene) {
+        for obstacle in scene.builder.obstacles {
+            if snowball.x > obstacle.x0 and
+                snowball.x < obstacle.x1 and
+                snowball.z > obstacle.z0 and
+                snowball.z < obstacle.z1 and
+                snowball.y > obstacle.y0 and
+                snowball.y < obstacle.y1 {
+                let nearestWall =
+                    [
+                        [snowball.x - obstacle.x0, -1, 0],
+                        [obstacle.x1 - snowball.x, 1, 0],
+                        [snowball.z - obstacle.z0, 0, -1],
+                        [obstacle.z1 - snowball.z, 0, 1]
+                    ].sort((a, b) => a[0] - b[0])[0]
+                snowball.x += nearestWall[1] * nearestWall[0]
+                snowball.z += nearestWall[2] * nearestWall[0]
+                let big =
+                    Math.min(obstacle.x1 - obstacle.x0, obstacle.z1 - obstacle.z0) > 2 or
+                    (obstacle.y1 > 90 and Math.max(obstacle.x1 - obstacle.x0, obstacle.z1 - obstacle.z0) > 5)
+                if big or obstacle.y1 < 90 {
+                    self.hitTarget(snowball, 0, big ? nearestWall[1] : none, nearestWall[2])
+                    break
+                }
+                if snowball.y < 2.4 {
+                    self.hitTarget(snowball)
+                    break
+                }
+            }
+        }
+    },
+    /// Whether a snowball hit Tomek, or if he threw it: someone, a can or a window.
+    function hasHitSomething(snowball, scene) {
+        if snowball.who {
+            let player = Game.player
+            if distance(snowball.x - player.x, snowball.z - player.z) < 0.3 and
+                snowball.y < player.y + 1.35 and
+                snowball.y > player.y {
+                self.hitTarget(snowball)
+                self.gotHit = 1
+                Incidents.gotSnowball(snowball.who)
+                return true
+            }
+        } else {
+            // people, animals, cans, windows
+            let wasHit = null
+            for person in scene.characters {
+                if person.ghost or
+                    (person.condition and not person.condition()) or
+                    person.visible == 0 { continue }
+                let isHuman = person is Person
+                let height =
+                    isHuman
+                        ? (PEOPLE[person.id].stature or 1) *
+                            (person.pose == "sits" or person.pose == "crouches" ? 1.25 : 1.75)
+                        : 0.55
+                if distance(snowball.x - person.x, snowball.z - person.z) < (isHuman ? 0.32 : 0.36) and
+                    snowball.y > person.y and
+                    snowball.y < person.y + height {
+                    wasHit = person
+                    break
+                }
+            }
+            if wasHit {
+                self.hitTarget(snowball)
+                Incidents.gotHit(wasHit)
+                return true
+            }
+            if Incidents.hitCan and Incidents.hitCan(snowball) {
+                self.hitTarget(snowball)
+                return true
+            }
+            let windowPane = FlatWindows.vignettes.find(
+                (candidate) => (
+                    candidate.visible and
+                    candidate.phase != "zaslon" and
+                    distance(snowball.x - candidate.windowPane.x, snowball.z - candidate.windowPane.z) < 1 and
+                    Math.abs(snowball.y - candidate.windowPane.y - 0.7) < 0.8
+                )
+            )
+            if windowPane and windowPane.phase == "looks" {
+                windowPane.phase = "fast"
+                windowPane.phaseTime = 0
+                self.hitTarget(
+                    snowball,
+                    "glassPane",
+                    Math.sin(windowPane.windowPane.rotation),
+                    Math.cos(windowPane.windowPane.rotation)
+                )
+                if not State.flags.hitWindowWithSnowball {
+                    State.flags.hitWindowWithSnowball = 1
+                    subtitle(Texts.tomekHands.snowballFlight.hitGlass, 4)
+                }
+                return true
+            }
+        }
+        return false
+    },
+    /// Flight of all snowballs in small steps, so that none flies through a thin wall.
+    function flight(dt) {
+        for snowball in self.balls {
+            if not snowball.visible { continue }
+            let scene = snowball.scene
+            if scene != Game.scene {
+                snowball.visible = 0
+                continue
+            }
+            snowball.lifeCount += dt
+            let stepCount = Math.ceil((distance(..snowball.momentum) * dt) / 0.16)
+            snowball.momentum[1] -= 9.2 * dt
+            for let i = 0; i < stepCount and snowball.visible; i += 1 {
+                snowball.x += (snowball.momentum[0] * dt) / stepCount
+                snowball.y += (snowball.momentum[1] * dt) / stepCount
+                snowball.z += (snowball.momentum[2] * dt) / stepCount
+                if self.hasHitSomething(snowball, scene) { break }
+                self.stopSnowballAtWall(snowball, scene)
+                if not snowball.visible { break }
+                let floorPanel = scene.floorY(snowball.x, snowball.z, snowball.y + 0.3)
+                if not floorPanel or snowball.y < floorPanel.y + 0.02 {
+                    snowball.y = (floorPanel ? floorPanel.y : 0) + 0.03
+                    self.hitTarget(snowball)
+                    break
+                }
+                if snowball.lifeCount > 6 { snowball.visible = 0 }
+            }
+        }
+    },
+    /// The moment the snowball leaves the hand.
+    function releaseSnowball(motion) {
+        motion.isReleased = 1
+        let forward = Graphics.forward
+        let right = Graphics.X
+        let topPart = Graphics.upward
+        let eye = Graphics.eye
+        self.throwIt(
+            [0, 1, 2].map((i) => eye[i] + forward[i] * 0.35 + right[i] * 0.12 + topPart[i] * 0.06),
+            [0, 1, 2].map((i) => forward[i] * 14.5 + (i == 1 ? 1.9 : 0))
+        )
+        if Sound.on { play("sniezka_rzut", 0.6) }
+        State.flags.thrownSnowballs = (State.flags.thrownSnowballs or 0) + 1
+    },
+    /// Breath cloud, more often when running.
+    function exhaleBreathCloud(dt) {
+        if Graphics.forward and self.cold() and not Game.camera {
+            self.untilBreathCloud -= dt
+            if self.untilBreathCloud < 0 {
+                self.untilBreathCloud = self.speed > 3 ? 1.5 : 3.6
+                Incidents.releaseSmoke(
+                    Graphics.eye[0] + Graphics.forward[0] * 0.42 - Graphics.upward[0] * 0.13,
+                    Graphics.eye[1] + Graphics.forward[1] * 0.42 - Graphics.upward[1] * 0.13,
+                    Graphics.eye[2] + Graphics.forward[2] * 0.42 - Graphics.upward[2] * 0.13,
+                    {
+                        sizing: 0.08,
+                        increment: 0.34,
+                        brightness: 0.13,
+                        lifetime: 1.3,
+                        motion: [Graphics.forward[0] * 0.3, 0.1, Graphics.forward[2] * 0.3],
+                    }
+                )
+            }
+        }
+    },
+    /// Every frame: Tomek's speed, snowballs, arm motion, head tilt and breath cloud.
+    function step(dt) {
+        let player = Game.player
+        let scene = Game.scene
+        let isOutdoors = scene.isOutdoors
+        if isOutdoors != self.isOutdoors {
+            self.isOutdoors = isOutdoors
+            document.body.classList.toggle("outdoors", not not isOutdoors)
+        }
+        self.flight(dt)
+        let speed =
+            distance(player.x - (self.previousX or player.x), player.z - (self.previousZ or player.z)) /
+            Math.max(dt, 0.004)
+        self.previousX = player.x
+        self.previousZ = player.z
+        self.speed = speed > 9 ? 0 : speed
+        self.amplitude += (clamp(self.speed / 2.4, 0, 1.25) - self.amplitude) * Math.min(1, dt * 9)
+        self.feet(dt)
+        self.torchVisibility +=
+            (((Game.flash or Torch.hasGoneOutByItself) and not Game.camera ? 1 : 0) - self.torchVisibility) *
+            Math.min(1, dt * 7)
+        let motion = self.action
+        if motion {
+            motion.time += dt
+            if motion.type == "toss" and
+                not motion.isReleased and
+                motion.time > 0.62 { self.releaseSnowball(motion) }
+            if motion.time > motion.lastingTime { self.action = null }
+        }
+        // standing in the frost for long: he blows into his hands
+        if isOutdoors and not Game.lock and not self.action and self.speed < 0.1 {
+            self.untilHandBlow -= dt
+            if self.untilHandBlow < 0 {
+                self.untilHandBlow = Sound.randomly(45, 90)
+                self.gesture("breathesOn", 2.6, {})
+                if Sound.on { play("breath", 0.9, { moment: Sound.timeNow + 0.7 }) }
+            }
+        } else if self.speed > 0.1 { self.untilHandBlow = Math.max(self.untilHandBlow, 14) }
+        // skid and tumble: characters/tumble.bleed
+        let newTilt = Tumble.tiltSideways
+        let newLowering = (Sled.dolly ? 0.4 : 0) + Tumble.lowering
+        if self.action and self.action.type == "waves" {
+            let moment = self.action.time
+            let strength = Math.sin(clamp(moment / 1.25, 0, 1) * PI)
+            newTilt = self.action.whichSide * (0.11 * strength + Math.sin(moment * 13) * 0.025 * strength)
+            newLowering = 0.2 * strength
+        }
+        self.tiltSideways += (newTilt - self.tiltSideways) * Math.min(1, dt * 14)
+        self.lower += (newLowering - self.lower) * Math.min(1, dt * 10)
+        self.exhaleBreathCloud(dt)
+    },
+    /// Where the right hand starts from: the bottom of the screen or wherever it was just holding the sled string.
+    rightHandStart: (fromBottom) => Sled.handVisibility > 0.02 ? Sled.handSpot() : fromBottom,
+    /// How far the arm is extended in the current motion: 0 at the body, 1 at the target.
+    function armExtension() {
+        let motion = self.action
+        if not motion { return 0 }
+        let pullOut = clamp(Math.sin(Math.min(motion.time / motion.lastingTime, 1) * PI) * 1.35, 0, 1)
+        return pullOut * pullOut * (3 - 2 * pullOut)
+    },
+    /// A hand that's already holding something reaches together with that thing.
+    function reachWithThing(spot) {
+        let motion = self.action
+        if not motion or not ["reachFor", "shove", "podaje"].includes(motion.type) { return spot }
+        let goal = [motion.x, motion.y, motion.z]
+        let count = self.armExtension() * (motion.type == "podaje" ? 1 : 0.6)
+        return spot.map((v, i) => lerp(v, goal[i], count))
+    },
+    /// A hand laid exactly on the indicated spot in the scene.
+    function drawHandOnThing(lampsTint, indoors, light, handTarget) {
+        let toThing = handTarget.map((v, i) => v - Graphics.eye[i])
+        let throwAt = (os) => toThing[0] * os[0] + toThing[1] * os[1] + toThing[2] * os[2]
+        self.palm(
+            1,
+            [
+                throwAt(Graphics.X) + 0.012,
+                throwAt(Graphics.upward) + 0.034,
+                0.078 - throwAt(Graphics.forward)
+            ],
+            [0.3, 0.1, 0],
+            "gripHand",
+            indoors,
+            light,
+            lampsTint
+        )
+    },
+    /// Left arm with the torch; when tapping the torch it trembles all over.
+    function drawTorchInHand(lampsTint, indoors, meshes, light, sideSway, downSway) {
+        let hidden = 1 - self.torchVisibility
+        let knocking =
+            Math.sin(clamp(Torch.handMotion / 0.42, 0, 1) * PI) *
+            (0.6 + 0.4 * Math.sin(Torch.handMotion * 46))
+        self.palm(
+            -1,
+            [
+                -0.15 + sideSway + knocking * 0.035,
+                -0.165 - hidden * 0.25 - downSway + knocking * 0.03,
+                -0.36 + knocking * 0.02
+            ],
+            [0.1 + knocking * 0.3, -0.12, 0.25 - knocking * 0.35],
+            "gripHand",
+            indoors,
+            light,
+            lampsTint,
+            meshes.torchInHand
+        )
+    },
+    /// The cap turns on an open palm before his eyes.
+    function drawCapInspection(lampsTint, indoors, meshes, light, progress, between) {
+        let raise = clamp((progress - 0.45) * 6, 0, 1) * (1 - clamp((progress - 0.86) * 7.2, 0, 1))
+        self.palm(
+            1,
+            between([0.16, -0.46, -0.3], [0.05, -0.15, -0.33], raise),
+            [-0.35, 0.1, PI],
+            "openHand",
+            indoors,
+            light,
+            lampsTint,
+            meshes.bottleCap,
+            [-0.004, -0.02, -0.045],
+            [0, Game.time * 2, PI]
+        )
+    },
+    /// The arms catch balance during a skid.
+    function drawArmWaving(lampsTint, indoors, light, moment, between) {
+        for whichSide in [1, -1] {
+            self.palm(
+                whichSide,
+                between(
+                    whichSide > 0 ? self.rightHandStart([0.34, -0.42, -0.3]) : [-0.34, -0.42, -0.3],
+                    [
+                        whichSide * (0.3 + Math.sin(moment * 15 + whichSide) * 0.05),
+                        -0.02 + Math.sin(moment * 13 + whichSide * 1.4) * 0.11,
+                        -0.42
+                    ]
+                ),
+                [0.5 + Math.sin(moment * 14 + whichSide) * 0.4, -0.6, 0.5],
+                "openHand",
+                indoors,
+                light,
+                lampsTint
+            )
+        }
+    },
+    /// Both hands at the mouth and a little cloud of breath.
+    function drawHandBlowing(lampsTint, indoors, light, moment, between) {
+        let tremor = Math.sin(Game.time * 16) * (moment > 1.5 ? 0.008 : 0)
+        for whichSide in [1, -1] {
+            self.palm(
+                whichSide,
+                between(
+                    whichSide > 0 ? self.rightHandStart([0.2, -0.46, -0.24]) : [-0.2, -0.46, -0.24],
+                    [whichSide * (0.034 + tremor * whichSide), -0.115 + tremor, -0.27]
+                ),
+                [0.95, 0.75, 0.75],
+                "gripHand",
+                indoors,
+                light,
+                lampsTint
+            )
+        }
+        if moment > 0.7 and moment < 1.6 and Math.random() < 0.3 {
+            Incidents.releaseSmoke(
+                Graphics.eye[0] + Graphics.forward[0] * 0.3 - Graphics.upward[0] * 0.1,
+                Graphics.eye[1] + Graphics.forward[1] * 0.3 - Graphics.upward[1] * 0.1,
+                Graphics.eye[2] + Graphics.forward[2] * 0.3 - Graphics.upward[2] * 0.1,
+                {
+                    sizing: 0.06,
+                    increment: 0.3,
+                    brightness: 0.06,
+                    lifetime: 0.9,
+                    motion: [Graphics.forward[0] * 0.2, 0.12, Graphics.forward[2] * 0.2],
+                }
+            )
+        }
+    },
+    /// First he makes a snowball with both hands, then the windup and the throw.
+    function drawSnowballThrow(lampsTint, indoors, meshes, light, moment, between) {
+        if moment < 0.4 {
+            let strength = clamp(Math.sin((moment / 0.4) * PI) * 1.6, 0, 1)
+            let twitch = Math.sin(moment * 34) * 0.008
+            self.palm(
+                1,
+                between(self.rightHandStart([0.18, -0.42, -0.24]), [0.045 + twitch, -0.15, -0.33], strength),
+                [0.35, 0.55, 0.9],
+                "gripHand",
+                indoors,
+                light,
+                lampsTint,
+                meshes.sphere,
+                [-0.035, -0.03, -0.09]
+            )
+            self.palm(
+                -1,
+                between([-0.18, -0.42, -0.24], [-0.05 + twitch, -0.155, -0.34], strength),
+                [0.35, 0.55, 0.9],
+                "gripHand",
+                indoors,
+                light,
+                lampsTint
+            )
+        } else {
+            let windup = (moment - 0.4) / 0.22
+            let fling = (moment - 0.62) / 0.33
+            if fling < 0 {
+                self.palm(
+                    1,
+                    between([0.14, -0.2, -0.26], [0.2, 0.1, -0.12], smoothly(0, 1, windup)),
+                    [lerp(0.3, 1.5, windup), 0.1, 0],
+                    "gripHand",
+                    indoors,
+                    light,
+                    lampsTint,
+                    meshes.sphere,
+                    [0, -0.03, -0.085]
+                )
+            } else {
+                self.palm(
+                    1,
+                    between([0.18, 0.12, -0.24], [0.0, -0.44, -0.42], smoothly(0, 1, fling)),
+                    [lerp(1.2, -1.1, Math.min(1, fling * 1.5)), 0.25 * fling, 0],
+                    "openHand",
+                    indoors,
+                    light,
+                    lampsTint
+                )
+            }
+        }
+    },
+    /// Draws the legs when Tomek looks down, and the arms right in front of the camera: torch, reaching, snowballs, hand blowing.
+    function paint(scene, surroundTint, lampsTint) {
+        self.drawnHands.clear()
+        if Game.menu or not scene or Game.race {
+            if Game.race and Game.race.arm { self.click(scene, surroundTint, lampsTint) }
+            return
+        }
+        if Game.camera and not (self.action and not Game.camera.herring and Game.camera.armPair) { return }
+        let player = Game.player
+        let indoors = not self.cold()
+        let noTint = [1, 1, 1]
+        let meshes = self.meshes()
+        let light = scene.lightAtPoint(player.x, player.y + 1, player.z, surroundTint, lampsTint)
+        if Game.flash { light = light.map((v, i) => v + [0.1, 0.085, 0.055][i]) }
+        light = light.map((v) => v * 1.1 + 0.02)
+        if Graphics.forward[1] < -0.42 and not Sled.dolly {
+            Graphics.driftedOnes(0)
+            self.legsPair(indoors, light, noTint)
+            Graphics.driftedOnes(1)
+        }
+        let motion = self.action
+        let busyCount = Parcel.busyHandCount()
+        let handTarget =
+            not motion and
+            not Game.camera and
+            scene.id == "hotel" and
+            Hotel.plumbSway > 0 and
+            Hotel.plumbInHand
+        if not motion and
+            not handTarget and
+            not busyCount and
+            self.torchVisibility < 0.02 and
+            Ruch.runAmount < 0.02 and
+            Sled.handVisibility < 0.02 {
+            return
+        }
+        Draw.inFront()
+        Graphics.nofog(1)
+        let sideSway = Math.sin(Game.swaying * 0.5) * 0.012 * self.amplitude
+        let downSway = Math.abs(Math.cos(Game.swaying * 0.5)) * 0.012 * self.amplitude
+        // first the hands holding something, then the motion, and finally the empty fists when running
+        if busyCount { Parcel.drawInHands(indoors, light, lampsTint) }
+        if self.torchVisibility > 0.02 and busyCount < 2 {
+            self.drawTorchInHand(lampsTint, indoors, meshes, light, sideSway, downSway)
+        }
+        if handTarget { self.drawHandOnThing(lampsTint, indoors, light, handTarget) }
+        if motion {
+            self.drawMotion(motion, indoors, light, lampsTint)
+        } else if Sled.handVisibility > 0.02 { Sled.hands(self, indoors, light, lampsTint) }
+        if Ruch.runAmount > 0.02 { Ruch.drawRunningFists(self, indoors, light, lampsTint, not not motion) }
+        Graphics.nofog(0)
+    },
+    /// Hands in the motion that's going on right now (see playSound).
+    function drawMotion(motion, indoors, light, lampsTint) {
+        let meshes = self.meshes()
+        let moment = motion.time
+        let progress = moment / motion.lastingTime
+        let smoothExtension = self.armExtension()
+        let between = (
+            fromHere,
+            soFar,
+            count = smoothExtension
+        ) => fromHere.map((v, i) => lerp(v, soFar[i], count))
+        if motion.type == "reachFor" {
+            if motion.isCap and progress > 0.45 {
+                self.drawCapInspection(lampsTint, indoors, meshes, light, progress, between)
+            } else {
+                let raise =
+                    motion.isCap
+                        ? clamp(Math.sin(Math.min(1, progress / 0.45) * PI) * 1.35, 0, 1)
+                        : smoothExtension
+                self.palm(
+                    1,
+                    between(self.rightHandStart([0.2, -0.46, -0.2]), [motion.x, motion.y, motion.z], raise),
+                    [
+                        lerp(-0.5, motion.y * 0.7, raise),
+                        lerp(0.4, -motion.x * 0.5 + 0.12, raise),
+                        -0.12
+                    ],
+                    (motion.isCap ? progress / 0.45 : progress) > 0.5 ? "gripHand" : "openHand",
+                    indoors,
+                    light,
+                    lampsTint
+                )
+            }
+        } else if motion.type == "shove" {
+            self.palm(
+                1,
+                between(self.rightHandStart([0.2, -0.44, -0.2]), [0.12, -0.1, -0.46]),
+                [lerp(0, 1.15, smoothExtension), 0.05, 0],
+                "openHand",
+                indoors,
+                light,
+                lampsTint
+            )
+        } else if motion.type == "podaje" {
+            self.palm(
+                1,
+                between([0.2, -0.46, -0.2], [motion.x, motion.y, motion.z]),
+                [0.2, 0.3, 0.1],
+                "openHand",
+                indoors,
+                light,
+                lampsTint
+            )
+        } else if motion.type == "toss" {
+            self.drawSnowballThrow(lampsTint, indoors, meshes, light, moment, between)
+        } else if motion.type == "breathesOn" {
+            self.drawHandBlowing(lampsTint, indoors, light, moment, between)
+        } else if motion.type == "pad" {
+            Tumble.drawArms(self, motion, indoors, light, lampsTint)
+        } else if motion.type == "waves" {
+            self.drawArmWaving(lampsTint, indoors, light, moment, between)
+        }
+    },
+    /// A frame attached to the eyes: x to the right, y up, -z ahead.
+    function eyeSpace() {
+        let { X: right, upward: topPart, forward, eye } = Graphics
+        return [
+            right[0],
+            right[1],
+            right[2],
+            0,
+            topPart[0],
+            topPart[1],
+            topPart[2],
+            0,
+            -forward[0],
+            -forward[1],
+            -forward[2],
+            0,
+            eye[0],
+            eye[1],
+            eye[2],
+            1
+        ]
+    },
+    /// Draws one hand with a sleeve and possibly a thing (inHand), in camera space. side -1 is the left hand, pose: “otw”
+    /// or “chw”. Skips a hand already drawn this frame: first come, first served.
+    function palm(
+        whichSide,
+        spot,
+        rotation,
+        posture,
+        indoors,
+        light,
+        lampsTint,
+        inHand,
+        offset,
+        thingRotation
+    ) {
+        if self.drawnHands.has(whichSide) { return }
+        self.drawnHands.add(whichSide)
+        let meshes = self.meshes()
+        let cameraMatrix = self.eyeSpace()
+        let handMatrix = Matrix.multiply(cameraMatrix, Matrix.offset(..spot))
+        if whichSide < 0 { handMatrix = Matrix.multiply(handMatrix, Matrix.scaling(-1, 1, 1)) }
+        handMatrix = Matrix.multiply(
+            Matrix.multiply(
+                Matrix.multiply(handMatrix, Matrix.rotationY(rotation[1])),
+                Matrix.rotationX(rotation[0])
+            ),
+            Matrix.rotationZ(rotation[2])
+        )
+        Graphics.draw(indoors ? meshes[posture] : meshes["l" + posture], handMatrix, light, lampsTint)
+        // the sleeve goes to the elbow, not along with the wrist
+        let sleeveMatrix = Matrix.multiply(cameraMatrix, Matrix.offset(spot[0], spot[1], spot[2]))
+        if whichSide < 0 { sleeveMatrix = Matrix.multiply(sleeveMatrix, Matrix.scaling(-1, 1, 1)) }
+        let isFlipped = Math.abs(rotation[2]) > 2
+        sleeveMatrix = Matrix.multiply(
+            Matrix.multiply(sleeveMatrix, Matrix.rotationY(0.34)),
+            Matrix.rotationX(isFlipped ? 0.5 : clamp(0.46 + rotation[0] * 0.4, 0.1, 1))
+        )
+        Graphics.draw(indoors ? meshes.sweaterSleeve : meshes.jacketSleeve, sleeveMatrix, light, lampsTint)
+        if inHand {
+            let thingMatrix = Matrix.multiply(handMatrix, Matrix.offset(..offset or [0, -0.022, -0.05]))
+            if thingRotation {
+                thingMatrix = Matrix.multiply(
+                    Matrix.multiply(thingMatrix, Matrix.rotationZ(thingRotation[2])),
+                    Matrix.rotationY(thingRotation[1])
+                )
+            }
+            Graphics.draw(inHand, thingMatrix, light, [1, 1, 1])
+            if inHand == meshes.torchInHand {
+                Graphics.draw(
+                    meshes.torchGlass,
+                    thingMatrix,
+                    light,
+                    not Game.flash
+                        ? Torch.flashAfterTap > 0 ? [0.6, 0.4, 0.2] : [0.12, 0.12, 0.13]
+                        : Game.blink > 0 and Math.random() < 0.5
+                            ? [0.3, 0.3, 0.3]
+                            : [
+                                Torch.brightness,
+                                Torch.brightness * (1 - Torch.yellowing * 0.25),
+                                Torch.brightness * (1 - Torch.yellowing * 0.5)
+                            ]
+                )
+            }
+        }
+    },
+    /// The body seen through his own eyes: jacket, hips, thighs, calves and boots. Everything closed at the top.
+    function torsoBody(indoors) {
+        let key = indoors ? "cialoD" : "cialoZ"
+        if self[key] { return self[key] }
+        let appearance = PEOPLE[indoors ? "tomekD" : "tomek"]
+        let width = 0.21
+        let bootTint = indoors ? [0.62, 0.27, 0.2] : colorFromHex(appearance.shoe).map((v) => v * 5)
+        let bootTexture = indoors ? "wool" : "shoes"
+        return (
+            self[key] = {
+                forearm: meshFrom((geometry) => {
+                    sculptForearm(indoors, appearance, geometry)
+                }).geometry,
+                trunk: meshFrom((geometry) => {
+                    geometry.lathe(
+                        [
+                            { y: -0.12, rx: width * 1.0, rz: width * 0.6 },
+                            { y: 0, rx: width * 0.97, rz: width * 0.61 },
+                            { y: 0.16, rx: width * 0.97, rz: width * 0.65 },
+                            { y: 0.4, rx: 0.235, rz: width * 0.72 },
+                            { y: 0.53, rx: 0.216, rz: width * 0.56 },
+                            { y: 0.6, rx: 0.075, rz: 0.07 }
+                        ],
+                        10,
+                        appearance.coat
+                    )
+                    geometry.lathe(
+                        [
+                            { y: -0.23, rx: 0.13, rz: 0.085 },
+                            { y: -0.15, rx: 0.17, rz: 0.106 },
+                            { y: -0.05, rx: 0.182, rz: 0.114 }
+                        ],
+                        10,
+                        appearance.legs,
+                        { repeatsV: 0.3, lid: true }
+                    )
+                    geometry.lathe(
+                        [{ y: 0.55, radius: 0.058 }, { y: 0.68, radius: 0.055 }],
+                        6,
+                        "leather",
+                        { lid: true }
+                    )
+                }).geometry,
+                thigh: meshFrom(
+                    (geometry) => geometry.lathe(
+                        [
+                            { y: -0.42, radius: 0.055 },
+                            { y: -0.22, radius: 0.067 },
+                            { y: -0.02, radius: 0.084 },
+                            { y: 0.045, radius: 0.05 }
+                        ],
+                        8,
+                        appearance.legs,
+                        { repeatsV: 0.5, lid: true }
+                    )
+                ).geometry,
+                calf: meshFrom((geometry) => {
+                    sculptCalf(indoors, appearance, bootTint, bootTexture, geometry)
+                }).geometry,
+            }
+        )
+    },
+    /// The feet stay put until the torso twists too far; then they shift over with a small step.
+    function feet(dt) {
+        let player = Game.player
+        let torsoTurn = PI - player.yaw
+        let computeDiffs = () => (
+            ((((torsoTurn - self.feetTurn + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+        )
+        let difference = computeDiffs()
+        if Math.abs(difference) > 0.5 { self.isShiftingFeet = 1 }
+        let isTurning = self.speed > 0.3 or self.isShiftingFeet
+        if isTurning { self.feetTurn += difference * Math.min(1, dt * (self.speed > 0.3 ? 10 : 6)) }
+        difference = computeDiffs()
+        if Math.abs(difference) < 0.05 { self.isShiftingFeet = 0 }
+        if Math.abs(difference) > 0.85 { self.feetTurn = torsoTurn - Math.sign(difference) * 0.85 }
+        self.torsoTwist = computeDiffs()
+        self.shuffling +=
+            ((self.isShiftingFeet and self.speed < 0.3 ? 1 : 0) - self.shuffling) * Math.min(1, dt * 9)
+    },
+    /// Draws the torso, legs and hanging arms that Tomek sees when looking down.
+    function legsPair(indoors, light, noTint) {
+        let player = Game.player
+        let tomekMesh = personMesh(indoors ? "tomekD" : "tomek")
+        let torsoBody = self.torsoBody(indoors)
+        let stature = 0.78
+        let torsoTurn = PI - player.yaw - self.torsoTwist * 0.35
+        let step = Math.sin(Game.swaying * 0.5)
+        let amplitude = self.amplitude
+        let sliding = self.action and self.action.type == "waves" ? Math.sin(self.action.time * 11) * 0.4 : 0
+        let mincing = Math.sin(Game.time * 10) * self.shuffling
+        // one axis for torso and legs, just behind the eyes
+        let x = player.x - Math.sin(torsoTurn) * 0.1
+        let z = player.z - Math.cos(torsoTurn) * 0.1
+        let y = player.y - self.lower * 0.5
+        let axisMatrix = (rotation) => Matrix.multiply(
+            Matrix.multiply(Matrix.offset(x, y, z), Matrix.rotationY(rotation)),
+            Matrix.scaling(stature, stature, stature)
+        )
+        let torsoMatrix = axisMatrix(torsoTurn)
+        let legsMatrix = axisMatrix(self.feetTurn)
+        let bounce = Math.abs(Math.cos(Game.swaying * 0.5)) * 0.015 * amplitude
+        Graphics.draw(
+            torsoBody.trunk,
+            Matrix.multiply(
+                Matrix.multiply(torsoMatrix, Matrix.offset(0, 0.84 + bounce, 0)),
+                Matrix.rotationX(0.02)
+            ),
+            light,
+            noTint
+        )
+        [1, -1].forEach((whichSide) => {
+            let swing = step * whichSide * amplitude
+            let thighMatrix = Matrix.multiply(
+                Matrix.multiply(legsMatrix, Matrix.offset(whichSide * 0.088, 0.85 + bounce, 0)),
+                Matrix.rotationX(
+                    swing * 0.55 +
+                        sliding * whichSide -
+                        Math.max(0, mincing * whichSide) * 0.3 -
+                        (whichSide > 0 ? 0.05 : 0.12) * Math.max(0, 1 - amplitude)
+                )
+            )
+            let calfMatrix = Matrix.multiply(
+                Matrix.multiply(
+                    Matrix.multiply(thighMatrix, Matrix.offset(0, -0.41, 0)),
+                    Matrix.rotationY(whichSide * 0.16)
+                ),
+                Matrix.rotationX(
+                    (whichSide > 0 ? 0.03 : 0.08) * Math.max(0, 1 - amplitude) +
+                        Math.max(0, -swing) * 0.75 +
+                        Math.max(0, mincing * whichSide) * 0.5
+                )
+            )
+            Graphics.draw(torsoBody.thigh, thighMatrix, light, noTint)
+            Graphics.draw(torsoBody.calf, calfMatrix, light, noTint)
+        })
+        // the arms hang only when they aren't visible right before his eyes; the torso faces us, so 1 is the left one
+        let busyCount = Parcel.busyHandCount()
+        let isLeftBusy = self.torchVisibility > 0.4 or busyCount > 1
+        let isRightBusy = Sled.handVisibility > 0.4 or busyCount > 0
+        if not self.action and Ruch.runAmount < 0.1 {
+            [1, -1].forEach((whichSide) => {
+                if whichSide > 0 ? isLeftBusy : isRightBusy { return }
+                let upperArmMatrix = Matrix.multiply(
+                    Matrix.multiply(
+                        Matrix.multiply(torsoMatrix, Matrix.offset(whichSide * 0.24, 1.3 + bounce, 0)),
+                        Matrix.rotationZ(whichSide * 0.12)
+                    ),
+                    Matrix.rotationX(-step * whichSide * amplitude * 0.4 - 0.05)
+                )
+                Graphics.draw(tomekMesh.armMesh.geometry, upperArmMatrix, light, noTint)
+                Graphics.draw(
+                    torsoBody.forearm,
+                    Matrix.multiply(
+                        Matrix.multiply(upperArmMatrix, Matrix.offset(0, -0.29, 0)),
+                        Matrix.rotationX(-0.25)
+                    ),
+                    light,
+                    noTint
+                )
+            })
+        }
+    },
+    /// Flick of a cap in the race.
+    function click(scene, surroundTint, lampsTint) {
+        let race = Game.race
+        let phase = race.arm
+        Draw.inFront()
+        Graphics.nofog(1)
+        let light = scene.lightAtPoint(
+            race.myCap.x,
+            0.5,
+            race.myCap.z,
+            surroundTint,
+            lampsTint
+        ).map((v) => v * 1.1 + 0.03)
+        self.palm(
+            1,
+            [0.075, -0.2 + (phase < 1 ? 0 : -(phase - 1) * 0.3), -0.42 - (phase < 1 ? 0 : 0.05)],
+            [0.25 - (phase < 1 ? race.strength * 0.3 : -0.3), 0.35, -0.35],
+            phase < 1 ? "gripHand" : "openHand",
+            false,
+            light,
+            lampsTint
+        )
+        Graphics.nofog(0)
+    },
+}

@@ -1,5 +1,5 @@
 // Makes the editor's ready situations from the story: for every chapter a new game in which everything before it is
-// already settled, the same as the jumps of the debug menu (scripts/engine/debugMenu.krew) make.
+// already settled, the same as the jumps of the tools (jump.bleed) make.
 //
 //   node make-situations.js <translated data/story.json> <situations.json>
 'use strict';

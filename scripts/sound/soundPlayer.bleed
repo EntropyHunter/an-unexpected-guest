@@ -1,0 +1,309 @@
+// Sound player: decodes sounds from the packs on demand, keeps the recently used ones and plays them on one levelled
+// volume scale: volume 1 is always "as loud as talk". A sound has a name and variant number, and lies in memory under
+// the key "name#variant".
+
+/// Samples per second of every sound.
+const PSR = 24000
+/// What the players know of every sound: recipes[name] = { count, length (seconds, or a function of the variant),
+/// looping }. sound/recordings.bleed fills it from the packs.
+const Pr = { recipes: {} }
+const SoundPlayer = {
+    /// Decoded sounds: key and { buffer, factor (levels the volume), bytes }. The least recently used drop out when
+    /// together they weigh more than "max" bytes.
+    computedOnes: new Map(),
+    weight: 0,
+    /// Ordered, not yet decoded: key and a list of functions waiting for the sound.
+    waits: new Map(),
+    max: matchMedia("(pointer: coarse)").matches ? 26e6 : 52e6,
+    /// Recently drawn variants of each sound.
+    lastVariants: {},
+    /// When the last played sound will end.
+    lastOneEnd: 0,
+    /// A log for tests: put in [], and every played sound will land here.
+    log: null,
+    /// Returns a decoded sound; if it isn't there yet, loads and decodes it and calls the given function when it is ready.
+    function wants(title, variant, whenReady) {
+        let key = title + "#" + variant
+        if self.computedOnes.has(key) { return self.computedOnes.get(key) }
+        if not Pr.recipes[title] or not Recordings.INDEX[title][variant] { return null }
+        let waiting = self.waits.get(key)
+        if not waiting {
+            self.waits.set(key, (waiting = []))
+            Recordings.fetchRest(title).then(() => Recordings.decode(title, variant))
+        }
+        if whenReady { waiting.push(whenReady) }
+        return null
+    },
+    /// Accepts a computed sound, remembers it, throws out the oldest over the limit and calls all who
+    /// were waiting.
+    function readyOnes(title, variant, channels, factor) {
+        let key = title + "#" + variant
+        let waiting = self.waits.get(key) or []
+        self.waits.delete(key)
+        if not channels.length or not Sound.context { return }
+        let sampleBuffer = Sound.context.createBuffer(channels.length, channels[0].length, PSR)
+        channels.forEach((channel, i) => sampleBuffer.copyToChannel(channel, i))
+        let computed = {
+            sampleBuffer: sampleBuffer,
+            factor: factor,
+            bytes: channels.length * channels[0].length * 4,
+        }
+        self.computedOnes.set(key, computed)
+        self.weight += computed.bytes
+        for [otherKey, another] in self.computedOnes {
+            if self.weight <= self.max { break }
+            if otherKey == key { continue }
+            self.computedOnes.delete(otherKey)
+            self.weight -= another.bytes
+        }
+        for whenReady in waiting { whenReady(computed) }
+    },
+    /// Takes a sound from memory and marks it as used a moment ago.
+    function use(key) {
+        let computed = self.computedOnes.get(key)
+        if computed {
+            self.computedOnes.delete(key)
+            self.computedOnes.set(key, computed)
+        }
+        return computed
+    },
+    /// Prepares a few variants each in advance, the rest will come along the way.
+    function reserve(titles, variantCount = 2) {
+        for title in titles {
+            let description = Pr.recipes[title]
+            if description {
+                for let whichHour = 0, fromWhich = (Math.random() * description.count) |
+                    0; whichHour < Math.min(variantCount, description.count); whichHour += 1 {
+                    self.wants(title, (fromWhich + whichHour) % description.count)
+                }
+            }
+        }
+    },
+    /// Draws a sound variant so as not to repeat the last few.
+    function variant(title) {
+        let description = Pr.recipes[title]
+        if description.count < 2 { return 0 }
+        let lastOnes = self.lastVariants[title] or (self.lastVariants[title] = [])
+        let drawnOne
+        let attemptCount = 12
+        repeat {
+            drawnOne = (Math.random() * description.count) | 0
+        } while attemptCount-- and lastOnes.includes(drawnOne)
+        lastOnes.push(drawnOne)
+        if lastOnes.length > Math.min(4, description.count - 1) { lastOnes.shift() }
+        return drawnOne
+    },
+    /// How many seconds a sound lasts.
+    function debt(title, variant) {
+        let description = Pr.recipes[title]
+        return typeof(description.length) == "function" ? description.length(variant) : description.length
+    },
+    /// Plays a sound and returns how long it will take. Options: moment (when), volume, tempo (and pitch), output (where to), pan
+    /// (side), variant, from (which second to start at), length (how much to play), attack, decaying.
+    function playSound(title, options = {}) {
+        if not Sound.on or not Pr.recipes[title] { return 0 }
+        let context = Sound.context
+        let whichVariant =
+            options.variant == none ? self.variant(title) : options.variant % Pr.recipes[title].count
+        let moment = Math.max(options.moment or 0, context.currentTime + 0.004)
+        let tempo = options.tempo or 1
+        let totalDuration = (self.debt(title, whichVariant) - (options.from or 0)) / tempo
+        let lastingTime =
+            Pr.recipes[title].looping
+                ? options.length or totalDuration
+                : Math.min(options.length or totalDuration, totalDuration)
+        let computed = self.use(title + "#" + whichVariant)
+        let fullOptions = { ..options, tempo: tempo, length: lastingTime }
+        if self.log {
+            self.log.push([
+                +moment.toFixed(2),
+                title,
+                +(options.volume == none ? 1 : options.volume).toFixed(3),
+                +lastingTime.toFixed(2)
+            ])
+        }
+        self.lastOneEnd = Math.max(self.lastOneEnd, moment + lastingTime)
+        if computed {
+            self.launch(title, computed, fullOptions, moment)
+        } else {
+            self.wants(title, whichVariant, (computedLater) => {
+                let lateness = context.currentTime - moment
+                if lateness < 0.35 {
+                    self.launch(
+                        title,
+                        computedLater,
+                        fullOptions,
+                        Math.max(moment, context.currentTime + 0.004)
+                    )
+                }
+            })
+        }
+        return lastingTime
+    },
+    /// Starts a computed sound: buffer, volume, attack and decay, side.
+    function launch(title, computed, options, moment) {
+        let context = Sound.context
+        let source = context.createBufferSource()
+        let boost = context.createGain()
+        let volume = (options.volume == none ? 1 : options.volume) * computed.factor
+        let end = moment + options.length
+        let isLoop = Pr.recipes[title].looping
+        let shouldCut =
+            isLoop or
+            options.length < (computed.sampleBuffer.duration - (options.from or 0)) / options.tempo - 0.02
+        if volume < 1e-4 { return }
+        source.buffer = computed.sampleBuffer
+        source.loop = not not isLoop
+        source.playbackRate.value = options.tempo
+        if options.fadeInTime or isLoop {
+            boost.gain.setValueAtTime(0, moment)
+            boost.gain.linearRampToValueAtTime(volume, moment + (options.fadeInTime or 0.06))
+        } else {
+            boost.gain.setValueAtTime(volume, moment)
+        }
+        if shouldCut {
+            let decaying = Math.min(options.decaying or 0.08, options.length * 0.6)
+            boost.gain.setValueAtTime(
+                volume,
+                Math.max(moment + (options.fadeInTime or (isLoop ? 0.06 : 0)), end - decaying)
+            )
+            boost.gain.linearRampToValueAtTime(0, end)
+        }
+        source.connect(boost)
+        let lastNode = boost
+        if options.pan and context.createStereoPanner {
+            let panorama = context.createStereoPanner()
+            panorama.pan.value = options.pan
+            boost.connect(panorama)
+            lastNode = panorama
+        }
+        lastNode.connect(options.exit or Sound.effects)
+        source.start(
+            moment,
+            isLoop
+                ? (
+                    options.from == none ? Math.random() : (options.from / computed.sampleBuffer.duration) % 1
+                ) *
+                    computed.sampleBuffer.duration
+                : options.from or 0
+        )
+        source.stop(end + 0.03)
+        source.onended = () => {
+            try {
+                boost.disconnect()
+                lastNode.disconnect()
+            } catch {
+                // Already disconnected.
+            }
+        }
+    },
+    /// Loop: { voice(volume, time), darkAround(upper limit, time), tempo(how many times faster, time), stop(time) }.
+    /// The source appears when the sound is computed.
+    function looping(title, exit, volume = 1, options = {}) {
+        let context = Sound.context
+        let boost = context.createGain()
+        let filterFn = context.createBiquadFilter()
+        let soundPlayer = self
+        boost.gain.value = 0
+        filterFn.type = "lowpass"
+        filterFn.frequency.value = options.lowPass or 12000
+        boost.connect(filterFn)
+        filterFn.connect(exit)
+        let looping = {
+            title: title,
+            boost: boost,
+            filterFn: filterFn,
+            source: null,
+            volume: volume,
+            textAlignment: 1,
+            rate: options.tempo or 1,
+            isAlive: 1,
+            function voice(newVolume, time = 0.4) {
+                if newVolume == self.volume { return }
+                self.volume = newVolume
+                boost.gain.setTargetAtTime(newVolume * self.textAlignment, context.currentTime, time)
+            },
+            function darkAround(upperLimit, time = 0.4) {
+                filterFn.frequency.setTargetAtTime(upperLimit, context.currentTime, time)
+            },
+            function tempo(tempo, time = 0.1) {
+                self.rate = tempo
+                if self.source { self.source.playbackRate.setTargetAtTime(tempo, context.currentTime, time) }
+            },
+            function stop(time = 0.6) {
+                if not self.isAlive { return }
+                self.isAlive = 0
+                boost.gain.cancelScheduledValues(context.currentTime)
+                boost.gain.setTargetAtTime(0, context.currentTime, time / 3)
+                setTimeout(
+                    () => {
+                        try {
+                            if self.source { self.source.stop() }
+                            boost.disconnect()
+                            filterFn.disconnect()
+                        } catch {
+                            // The source hasn't started yet or is already disconnected.
+                        }
+                    },
+                    time * 1000 + 300
+                )
+            },
+        }
+        if not Pr.recipes[title] { return looping }
+        let variantCount = Pr.recipes[title].count
+        let variant =
+            options.variant == none ? (Math.random() * variantCount) | 0 : options.variant % variantCount
+        let startNow = (computed) => {
+            if not looping.isAlive { return }
+            let source = (looping.source = context.createBufferSource())
+            source.buffer = computed.sampleBuffer
+            source.loop = true
+            source.playbackRate.value = looping.rate
+            source.connect(boost)
+            looping.textAlignment = computed.factor
+            source.start(0, Math.random() * computed.sampleBuffer.duration)
+            boost.gain.setTargetAtTime(
+                looping.volume * looping.textAlignment,
+                context.currentTime,
+                options.smoothness or 0.5
+            )
+        }
+        let readyAtOnce =
+            soundPlayer.use(title + "#" + variant) or soundPlayer.wants(title, variant, startNow)
+        if readyAtOnce { startNow(readyAtOnce) }
+        return looping
+    },
+    /// Computed instrument notes: fort = piano muffled with felt, harm = harmonium, smyk = low bow.
+    instruments: { fort: [45, 52, 57, 64, 69, 76], harm: [45, 52, 57, 64], fiddleBow: [33, 40, 45] },
+    /// Plays a note: takes the nearest computed one and retunes it to the requested one.
+    function note(instrument, moment, note, lastingTime, volume, exit, options = {}) {
+        let nearest = self.instruments[instrument][0]
+        for computedNote in self.instruments[instrument] {
+            if Math.abs(computedNote - note) < Math.abs(nearest - note) { nearest = computedNote }
+        }
+        let tempo = Math.pow(2, (note - nearest) / 12) * (options.tempo or 1)
+        return self.playSound(
+            "${instrument}_${nearest}",
+            instrument == "fort"
+                ? {
+                    moment: moment,
+                    volume: volume,
+                    tempo: tempo,
+                    exit: exit,
+                    length: lastingTime,
+                    decaying: 0.5,
+                }
+                : {
+                    moment: moment,
+                    volume: volume,
+                    tempo: tempo,
+                    exit: exit,
+                    length: lastingTime,
+                    fadeInTime: options.fadeInTime or Math.min(0.5, lastingTime * 0.3),
+                    decaying: options.decaying or Math.min(0.8, lastingTime * 0.4),
+                }
+        )
+    },
+}
+/// Shortcut: play "at the player".
+const play = (title, volume = 1, options = {}) => SoundPlayer.playSound(title, { volume: volume, ..options })

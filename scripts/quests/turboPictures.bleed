@@ -1,0 +1,4313 @@
+// Pictures from Turbo gum. Sixteen cars to collect, an album with empty slots, two boys by the sand
+// box, trading and the slap game. Two pictures aren't from this series: a comic whose third panel is empty until
+// evening, and the one behind the radiator (quests/atari.bleed gives away where it is stuck). Flags: tomekPictures = { car: how many I have },
+// boysPictures = { car: how many they have }, boughtGums (up to 5), gumFromJadzia, foundComic, volgaPicture,
+// pickedUpPictures = { spot: 1 }, metGrzesiekAndMacius, knowsSlapGame, slapGameCount and slapGamesWon,
+// bubbleGumRecord in cm, pictureTradeCount, lastPicture (1 I gave it to Maciuś, 2 no), grzesiekWetHand (1 I told him to
+// wipe it, 2 no), showedVolgaToBoys, thirdPanel (what was in it), seenPanel, viewedVolga and
+// reportedVolga (what I have already seen), picturesInEpilogue (the end card), haggleNo (order of haggling).
+const TurboPictures = {
+    /// The series: [make, name, km/h, HP]. Number in the series = slot in the album; performance as in the „Motor” magazine.
+    CARS: [
+        ["p911", Texts.turboPictures.carNames.porsche911, 260, 300],
+        ["testa", Texts.turboPictures.carNames.testarossa, 290, 390],
+        ["count", Texts.turboPictures.carNames.countach, 295, 455],
+        ["delta", Texts.turboPictures.carNames.lanciaDelta, 215, 200],
+        ["m3", Texts.turboPictures.carNames.bmwM3, 235, 200],
+        ["m190", Texts.turboPictures.carNames.mercedes190e, 250, 235],
+        ["quat", Texts.turboPictures.carNames.audiQuattro, 222, 200],
+        ["sierra", Texts.turboPictures.carNames.sierraCosworth, 240, 204],
+        ["golf", Texts.turboPictures.carNames.golfGti, 191, 112],
+        ["rx7", Texts.turboPictures.carNames.mazdaRx7, 240, 200],
+        ["vette", Texts.turboPictures.carNames.corvette, 245, 245],
+        ["must", Texts.turboPictures.carNames.mustang, 200, 325],
+        ["p205", Texts.turboPictures.carNames.peugeot205Gti, 206, 130],
+        ["r5", Texts.turboPictures.carNames.renault5Turbo, 204, 120],
+        ["xjs", Texts.turboPictures.carNames.jaguarXjS, 240, 295],
+        ["alfa", Texts.turboPictures.carNames.alfa75, 220, 188]
+    ],
+    /// Only Grzesiek has these.
+    RARE: ["p911", "testa", "count"],
+    /// The car's number in the series counted from zero; –1 when the picture isn't from the series (volga, comic).
+    carNo: (carMake) => TurboPictures.CARS.findIndex((car) => car[0] == carMake),
+    /// The car's name to show to the player.
+    title: (carMake) => (
+        carMake == "wolga"
+            ? Texts.turboPictures.nameWithoutNo.oneWithoutNo
+            : (TurboPictures.CARS[TurboPictures.carNo(carMake)] or [])[1]
+    ),
+    /// How many copies of the given picture Tomek has.
+    howManyIHave: (carMake) => (State.flags.tomekPictures or {})[carMake] or 0,
+    /// How many different cars of the series Tomek has (0–16).
+    function fromSeriesCount() {
+        return self.CARS.filter((car) => self.howManyIHave(car[0])).length
+    },
+    /// As above, with the volga picture.
+    function totalWithVolga() {
+        return self.fromSeriesCount() + (State.flags.volgaPicture ? 1 : 0)
+    },
+    /// How many pieces Tomek has, with duplicates.
+    function totalCount() {
+        return Object.values(State.flags.tomekPictures or {}).reduce((sum, count) => sum + count, 0)
+    },
+    /// Adds (or with a negative number takes away) copies of a picture to Tomek.
+    function addPart(carMake, count = 1) {
+        let mine = State.flags.tomekPictures or (State.flags.tomekPictures = {})
+        mine[carMake] = Math.max(0, (mine[carMake] or 0) + count)
+        if not mine[carMake] { delete mine[carMake] }
+    },
+}
+{
+    // ---------- cars in profile: centimetres, front on the left, y up ----------
+    /// The notation „x,y x,y! …” into a list [x, y, isSharp]: „!” is a sharp corner, the rest goes smoothly.
+    let points = (notation) => notation
+        .trim()
+        .split(regex(r"\s+"))
+        .map((word) => {
+            let isSharp = word.endsWith("!")
+            let [x, y] = word.replace("!", "").split(",").map(Number)
+            return [x, y, isSharp]
+        })
+    /// Draws a smooth line through the points; at a point with „!” a sharp corner remains.
+    let filePath = (canvasSurface, notation, isClosed = 1) => {
+        let contourPoints = points(notation)
+        let count = contourPoints.length
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(contourPoints[0][0], -contourPoints[0][1])
+        for let i = 0; i < (isClosed ? count : count - 1); i += 1 {
+            let previous = contourPoints[(i - 1 + count) % count]
+            let startPoint = contourPoints[i]
+            let end = contourPoints[(i + 1) % count]
+            let following = contourPoints[(i + 2) % count]
+            let tension = 0.17
+            if startPoint[2] and end[2] {
+                canvasSurface.lineTo(end[0], -end[1])
+                continue
+            }
+            let startTangent =
+                startPoint[2] or (not isClosed and i == 0)
+                    ? [0, 0]
+                    : [(end[0] - previous[0]) * tension, (end[1] - previous[1]) * tension]
+            let endTangent =
+                end[2] or (not isClosed and i == count - 2)
+                    ? [0, 0]
+                    : [(following[0] - startPoint[0]) * tension, (following[1] - startPoint[1]) * tension]
+            canvasSurface.bezierCurveTo(
+                startPoint[0] + startTangent[0],
+                -startPoint[1] - startTangent[1],
+                end[0] - endTangent[0],
+                -end[1] + endTangent[1],
+                end[0],
+                -end[1]
+            )
+        }
+        if isClosed { canvasSurface.closePath() }
+    }
+    let fillContour = (canvasSurface, notation, color) => {
+        canvasSurface.fillStyle = color
+        filePath(canvasSurface, notation)
+        canvasSurface.fill()
+    }
+    let strokeOutline = (canvasSurface, notation, color, thickness = 2) => {
+        canvasSurface.strokeStyle = color
+        canvasSurface.lineWidth = thickness
+        canvasSurface.lineJoin = "round"
+        filePath(canvasSurface, notation, 0)
+        canvasSurface.stroke()
+    }
+    /// A rectangle from corner to corner, in car centimetres, y counted up from the ground.
+    let carStripe = (canvasSurface, color, x0, y0, x1, y1) => {
+        canvasSurface.fillStyle = color
+        canvasSurface.fillRect(x0, -y1, x1 - x0, y1 - y0)
+    }
+    let carEllipse = (canvasSurface, color, x, y, radiusX, radiusY) => {
+        canvasSurface.fillStyle = color
+        canvasSurface.beginPath()
+        canvasSurface.ellipse(x, -y, radiusX, radiusY or radiusX, 0, 0, FULL_TURN)
+        canvasSurface.fill()
+    }
+    /// Cars in profile. outline and windows are point notations, wheels = [front axle, rear axle, radius, rear radius if
+    /// different], rim = name for drawWheel, drawUnderneath and drawExtras add the rest under the paint and on it.
+    let SILHOUETTES = {
+        p911: {
+            length: 429,
+            paintwork: "#e8b41c",
+            wheels: [90, 317, 32, 34],
+            rim: "p5",
+            outline:
+                "3,34! 0,46 8,62 24,76 50,83 84,84 122,87! 164,120 198,131 242,129 298,112 350,93 396,78 420,66 429,52 429,36! 420,20! 6,18!",
+            windows: ["136,89! 170,117 200,123 236,122! 240,90!", "247,90! 245,121! 284,109 314,97 300,91!"],
+            drawExtras: (canvasSurface) => {
+                fillContour(
+                    canvasSurface,
+                    "346,96! 372,101 430,110! 436,106 428,98 404,84 378,82!",
+                    "#17171a"
+                )
+                carEllipse(canvasSurface, "#f4f0dc", 24, 66, 9, 12)
+                carEllipse(canvasSurface, "#fffdf0", 22, 68, 5, 7)
+                carStripe(canvasSurface, "#17171a", 0, 34, 429, 39)
+                carStripe(canvasSurface, "#c8281e", 404, 58, 428, 65)
+                fillContour(
+                    canvasSurface,
+                    "270,44! 300,48 356,56 392,50 398,38! 270,38!",
+                    "rgba(255,255,255,.14)"
+                )
+            },
+        },
+        testa: {
+            length: 449,
+            paintwork: "#c4161c",
+            wheels: [100, 355, 31, 33],
+            rim: "p5",
+            outline:
+                "0,28! 3,44 34,58 84,69 134,76! 186,106 216,113 268,111 300,103 340,93 400,89 442,85! 449,72! 448,38! 438,22! 6,18!",
+            windows: ["146,79! 190,102 216,107 246,106! 254,78!", "260,80! 254,105! 292,99 284,82!"],
+            drawExtras: (canvasSurface) => {
+                for i in 0..5 {
+                    carStripe(canvasSurface, "#4a080c", 210 + i * 3, 37 + i * 7, 326 - i * 4, 40 + i * 7)
+                    carStripe(canvasSurface, "#e8484a", 210 + i * 3, 40 + i * 7, 326 - i * 4, 42 + i * 7)
+                }
+                carStripe(canvasSurface, "#1a1012", 436, 56, 449, 76)
+                carStripe(canvasSurface, "#4a080c", 4, 34, 40, 38)
+                carStripe(canvasSurface, "#e8a030", 20, 46, 34, 51)
+            },
+        },
+        count: {
+            length: 414,
+            paintwork: "#f0ece2",
+            wheels: [86, 332, 31, 35],
+            rim: "dziury",
+            outline:
+                "0,26! 4,36 60,55 122,73! 186,103 214,107 240,106! 300,95 356,90 404,84! 412,70 406,40! 396,22! 6,16!",
+            windows: ["132,75! 186,99! 222,102! 240,80!"],
+            drawUnderneath: (canvasSurface) => {
+                fillContour(canvasSurface, "366,84! 384,84! 394,113! 380,113!", "#c8c2b4")
+            },
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "342,112! 418,122! 422,116! 350,106!", "#e2ddd0")
+                carStripe(canvasSurface, "#16161a", 414, 108, 422, 124)
+                fillContour(canvasSurface, "244,82! 262,104! 304,98! 300,84!", "#2a2a30")
+                for i in 0..4 { carStripe(canvasSurface, "#5a5a62", 258 + i * 11, 85, 262 + i * 11, 98 - i) }
+                fillContour(canvasSurface, "172,62! 252,72! 252,44!", "#2a2a30")
+                fillContour(canvasSurface, "46,34! 56,60 86,68 116,60 128,34!", "rgba(20,20,26,.14)")
+                fillContour(canvasSurface, "288,34! 300,66 332,76 364,66 378,34!", "rgba(20,20,26,.14)")
+                carStripe(canvasSurface, "#c8281e", 398, 58, 411, 70)
+                carStripe(canvasSurface, "#e8a030", 22, 38, 38, 42)
+            },
+        },
+        delta: {
+            length: 390,
+            paintwork: "#f2f0ea",
+            wheels: [78, 326, 31],
+            rim: "p8",
+            outline:
+                "0,28! 2,64 8,74! 60,83 98,88! 142,131 164,137 326,137! 350,128 370,93! 384,86! 388,42! 382,22! 4,18!",
+            windows: [
+                "112,91! 148,126! 204,128! 204,91!",
+                "211,91! 211,128! 268,128! 272,91!",
+                "279,92! 275,128! 316,127! 338,94!"
+            ],
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "318,134! 366,142! 368,136! 330,128!", "#17171a")
+                fillContour(canvasSurface, "0,50! 380,72! 387,60! 387,56! 0,42!", "#1c3a8a")
+                fillContour(canvasSurface, "0,42! 387,56! 388,50! 0,37!", "#c8281e")
+                fillContour(canvasSurface, "0,56! 366,80! 372,75! 0,51!", "#7ab0d8")
+                for x in [2, 10] { carEllipse(canvasSurface, "#fff8d8", x + 3, 66, 5, 7) }
+                for x in [-4, 3] {
+                    carEllipse(canvasSurface, "#2a2a2e", x, 88, 8, 9)
+                    carEllipse(canvasSurface, "#fff6cc", x - 3, 88, 5, 8)
+                }
+                carStripe(canvasSurface, "#c8281e", 380, 66, 387, 84)
+            },
+        },
+        m3: {
+            length: 435,
+            paintwork: "#8c1420",
+            wheels: [82, 338, 32],
+            rim: "meshObj",
+            outline:
+                "0,30! 2,60 5,75! 60,85 110,89! 160,130 182,136 286,135 312,128 350,99! 424,96! 434,88! 434,44! 427,22! 4,16!",
+            windows: ["124,91! 164,126! 224,128! 226,91!", "233,91! 231,128! 284,127 304,119 324,95!"],
+            drawExtras: (canvasSurface) => {
+                carStripe(canvasSurface, "#17171a", 404, 96, 412, 112)
+                fillContour(canvasSurface, "386,110! 440,117! 441,112! 390,105!", "#741018")
+                carStripe(canvasSurface, "#17171a", 0, 30, 434, 35)
+                carStripe(canvasSurface, "#6ab0e0", 128, 58, 150, 62)
+                carStripe(canvasSurface, "#28408a", 150, 58, 172, 62)
+                carStripe(canvasSurface, "#e0483a", 172, 58, 194, 62)
+                carEllipse(canvasSurface, "#f6f2dc", 7, 64, 5, 8)
+                fillContour(canvasSurface, "44,34! 50,60 82,70 114,60 122,34!", "rgba(255,255,255,.1)")
+                fillContour(canvasSurface, "298,34! 306,62 338,72 370,62 380,34!", "rgba(255,255,255,.1)")
+                carStripe(canvasSurface, "#e8a030", 24, 56, 34, 61)
+                carStripe(canvasSurface, "#d83a2a", 422, 66, 434, 84)
+            },
+        },
+        m190: {
+            length: 454,
+            paintwork: "#2a3446",
+            wheels: [84, 350, 34],
+            rim: "p6",
+            outline:
+                "0,26! 2,62 7,79! 70,89 118,93! 168,130 190,135 284,134 318,127 360,102! 436,100! 450,92! 452,42! 446,18! 4,12!",
+            windows: ["134,95! 174,126! 220,128! 221,95!", "228,95! 226,128! 280,127 302,119 306,97!"],
+            drawExtras: (canvasSurface) => {
+                carStripe(canvasSurface, "#1c2432", 404, 98, 440, 116)
+                fillContour(canvasSurface, "372,130! 456,142! 460,134! 440,126! 378,122!", "#39465c")
+                carStripe(canvasSurface, "#1c2432", 0, 12, 454, 24)
+                carStripe(canvasSurface, "#4c5a74", 0, 44, 452, 47)
+                for i in 0..4 { carStripe(canvasSurface, "#c8ccd4", 1, 56 + i * 5, 6, 58 + i * 5) }
+                carEllipse(canvasSurface, "#c8ccd4", 6, 86, 2, 5)
+                carStripe(canvasSurface, "#f6f2dc", 8, 58, 20, 74)
+                fillContour(canvasSurface, "42,26! 50,64 84,76 118,64 128,26!", "rgba(255,255,255,.09)")
+                fillContour(canvasSurface, "306,26! 316,64 350,76 384,64 394,26!", "rgba(255,255,255,.09)")
+                carStripe(canvasSurface, "#d83a2a", 436, 64, 451, 86)
+            },
+        },
+        quat: {
+            length: 440,
+            paintwork: "#ece4cc",
+            wheels: [82, 334, 32],
+            rim: "p5",
+            outline:
+                "0,28! 2,64 6,77! 60,86 114,91! 160,127 184,134 264,133 298,127 366,99! 430,95! 440,84! 440,42! 432,20! 4,16!",
+            windows: ["126,93! 164,124! 222,127! 224,93!", "231,93! 229,127! 262,126! 296,95!"],
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "404,96! 436,108! 443,104! 440,92!", "#17171a")
+                fillContour(
+                    canvasSurface,
+                    "236,34! 330,96! 372,96! 440,70! 440,58! 366,82! 344,82! 270,34!",
+                    "#c8281e"
+                )
+                fillContour(
+                    canvasSurface,
+                    "270,34! 344,82! 366,82! 440,58! 440,46! 370,70! 356,70! 304,34!",
+                    "#5a3a26"
+                )
+                fillContour(canvasSurface, "304,34! 356,70! 370,70! 440,46! 440,34!", "#1c1a1e")
+                carStripe(canvasSurface, "#f6f2dc", 2, 56, 12, 74)
+                carStripe(canvasSurface, "#17171a", 0, 28, 226, 33)
+                fillContour(
+                    canvasSurface,
+                    "44,34! 48,58! 60,68! 106,68! 118,58! 124,34!",
+                    "rgba(20,20,26,.13)"
+                )
+                carStripe(canvasSurface, "#d83a2a", 430, 70, 440, 86)
+            },
+        },
+        sierra: {
+            length: 446,
+            paintwork: "#20357e",
+            wheels: [82, 343, 32],
+            rim: "meshObj",
+            outline:
+                "0,30! 2,54 14,72 60,85 110,92! 166,129 192,136 278,135 328,120 394,98! 436,92! 446,78! 446,40! 438,20! 2,16!",
+            windows: [
+                "126,94! 170,126! 224,128! 227,94!",
+                "234,94! 231,128! 280,127! 292,94!",
+                "299,95! 287,126! 318,117 350,101!"
+            ],
+            drawUnderneath: (canvasSurface) => {
+                fillContour(canvasSurface, "372,100! 398,98! 414,126! 398,126!", "#17265c")
+            },
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "366,124! 448,140! 454,134! 440,126! 380,117!", "#2c469c")
+                carStripe(canvasSurface, "#17265c", 0, 16, 446, 26)
+                carStripe(canvasSurface, "#0e1430", 0, 38, 14, 52)
+                fillContour(canvasSurface, "6,60! 36,72! 36,64! 8,54!", "#f6f2dc")
+                carStripe(canvasSurface, "#0e1430", 60, 80, 90, 83)
+                carStripe(canvasSurface, "#d83a2a", 434, 66, 446, 86)
+                fillContour(canvasSurface, "46,30! 52,58 82,68 112,58 120,30!", "rgba(255,255,255,.1)")
+                fillContour(canvasSurface, "304,30! 312,60 343,70 374,60 384,30!", "rgba(255,255,255,.1)")
+            },
+        },
+        golf: {
+            length: 398,
+            paintwork: "#1d1e24",
+            wheels: [78, 325, 31],
+            rim: "p7",
+            outline:
+                "0,30! 2,64 7,79! 50,88 92,93! 140,132 164,140 312,139 338,132 364,104! 386,92! 396,62 394,30! 386,20! 4,18!",
+            windows: ["108,95! 146,129! 204,133! 205,95!", "212,95! 210,133! 296,132! 296,95!"],
+            drawExtras: (canvasSurface) => {
+                carStripe(canvasSurface, "#e0281e", 0, 44, 396, 48)
+                carStripe(canvasSurface, "#0c0c10", 0, 30, 396, 43)
+                carEllipse(canvasSurface, "#f6f2dc", 9, 68, 7, 10)
+                carEllipse(canvasSurface, "#fffdf0", 7, 70, 4, 6)
+                carStripe(canvasSurface, "#e0281e", 0, 80, 14, 82)
+                carStripe(canvasSurface, "#0c0c10", 340, 128, 362, 134)
+                carStripe(canvasSurface, "#d83a2a", 380, 60, 395, 86)
+                carStripe(canvasSurface, "#e0281e", 188, 60, 202, 65)
+                carStripe(canvasSurface, "#c8ccd4", 210, 78, 226, 82)
+            },
+        },
+        rx7: {
+            length: 431,
+            paintwork: "#c8ccd2",
+            wheels: [86, 329, 32],
+            rim: "p5",
+            outline:
+                "0,28! 4,50 22,64 60,76 112,85! 168,121 192,126 254,125 320,110 386,93! 422,91! 431,78 430,40! 422,22! 4,17!",
+            windows: ["130,88! 174,117! 220,121! 221,88!", "228,88! 226,121! 262,118 326,102 362,93!"],
+            drawExtras: (canvasSurface) => {
+                carStripe(canvasSurface, "#a4a8b0", 44, 74, 66, 92)
+                fillContour(canvasSurface, "34,76! 38,94! 68,92! 68,80!", "#b4b8c0")
+                carStripe(canvasSurface, "#fffbe0", 34, 78, 40, 92)
+                fillContour(canvasSurface, "34,92! 34,77! 0,66! 0,100!", "rgba(255,248,200,.35)")
+                carStripe(canvasSurface, "#4a4e58", 0, 40, 430, 44)
+                fillContour(canvasSurface, "374,94! 424,102! 430,98! 424,91!", "#a4a8b0")
+                carStripe(canvasSurface, "#c8281e", 412, 68, 431, 82)
+                carStripe(canvasSurface, "#e8a030", 10, 46, 26, 50)
+                fillContour(canvasSurface, "120,60! 146,64! 146,52! 122,50!", "#4a4e58")
+            },
+        },
+        vette: {
+            length: 448,
+            paintwork: "#d8481c",
+            wheels: [90, 338, 33, 34],
+            rim: "turb",
+            outline:
+                "0,26! 4,46 44,62 112,77! 184,112 212,118 250,116 330,101 400,94 440,91! 448,76! 444,38! 434,20! 4,15!",
+            windows: ["134,81! 186,110! 230,113! 234,80!", "241,80! 238,113! 270,109 344,94 330,83!"],
+            drawExtras: (canvasSurface) => {
+                carStripe(canvasSurface, "#1a1012", 0, 49, 446, 54)
+                fillContour(canvasSurface, "130,70! 150,74! 144,40! 126,40!", "#7a240c")
+                for y in [46, 58] { carStripe(canvasSurface, "#1a1012", 130, y, 146, y + 7) }
+                carEllipse(canvasSurface, "#ff6a4a", 438, 70, 5, 6)
+                carEllipse(canvasSurface, "#7a1208", 438, 70, 3, 4)
+                fillContour(canvasSurface, "300,34! 306,60 338,72 372,60 380,34!", "rgba(255,255,255,.12)")
+                carStripe(canvasSurface, "#7a240c", 0, 15, 448, 22)
+            },
+        },
+        must: {
+            length: 467,
+            paintwork: "#1f4a34",
+            wheels: [94, 368, 33],
+            rim: "steel",
+            outline:
+                "6,38! 0,56 2,82! 60,92 144,97! 198,125 222,131 262,129 340,113 420,100! 462,97! 460,70 456,42! 448,26! 14,24!",
+            windows: ["160,99! 202,122! 250,125! 253,99!"],
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "262,100! 260,122! 292,115 312,102!", "#123022")
+                for i in 0..5 {
+                    strokeOutline(
+                        canvasSurface,
+                        "${268 + i * 8},${102}! ${264 + i * 8},${119 - i * 3}!",
+                        "#3f6e54",
+                        2
+                    )
+                }
+                fillContour(canvasSurface, "286,86! 330,84! 322,62! 296,60!", "#123022")
+                strokeOutline(canvasSurface, "130,72! 286,66! 330,56!", "#3a6a50", 3)
+                carStripe(canvasSurface, "#d8dce0", -6, 36, 26, 46)
+                carStripe(canvasSurface, "#d8dce0", 440, 36, 464, 46)
+                carEllipse(canvasSurface, "#f6f2dc", 8, 68, 6, 9)
+                carStripe(canvasSurface, "#0e1812", 0, 54, 4, 80)
+                carStripe(canvasSurface, "#c8281e", 454, 58, 461, 82)
+                carStripe(canvasSurface, "#d8dce0", 118, 28, 340, 32)
+                strokeOutline(canvasSurface, "150,99! 200,126 224,132 262,130 330,116!", "#d8dce0", 2)
+            },
+        },
+        p205: {
+            length: 371,
+            paintwork: "#d42c20",
+            wheels: [70, 312, 30],
+            rim: "p4",
+            outline:
+                "0,30! 2,58 9,73! 50,84 88,93! 140,131 162,137 296,136 324,129 348,97! 362,88! 370,54 366,28! 358,19! 4,17!",
+            windows: ["104,95! 146,127! 204,131! 206,95!", "213,95! 210,131! 278,130! 292,97!"],
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "300,99! 288,128! 314,125! 330,99!", "#1c1a1e")
+                for i in 0..4 {
+                    strokeOutline(
+                        canvasSurface,
+                        "${302 + i * 6},101! ${294 + i * 6},${125 - i}!",
+                        "#55525a",
+                        2
+                    )
+                }
+                carStripe(canvasSurface, "#1c1a1e", 0, 34, 369, 46)
+                carStripe(canvasSurface, "#f0e8dc", 0, 39, 369, 41)
+                carStripe(canvasSurface, "#1c1a1e", 318, 132, 348, 137)
+                fillContour(canvasSurface, "4,56! 8,70! 26,76! 26,60!", "#f6f2dc")
+                carStripe(canvasSurface, "#ff8a6a", 352, 62, 367, 86)
+                carEllipse(canvasSurface, "#fff4b0", 6, 26, 5, 5)
+            },
+        },
+        r5: {
+            length: 358,
+            paintwork: "#f0c81e",
+            wheels: [70, 310, 30],
+            rim: "p3",
+            outline:
+                "0,28! 2,58 9,75! 44,85 78,91! 134,129 156,136 296,135 326,129! 342,94 350,60 355,30! 348,18! 4,15!",
+            windows: ["94,93! 140,126! 200,130! 202,93!", "209,93! 206,130! 288,129! 300,95!"],
+            drawExtras: (canvasSurface) => {
+                carStripe(canvasSurface, "#e0b410", 0, 15, 356, 34)
+                carStripe(canvasSurface, "#1c1a1e", 0, 40, 354, 43)
+                fillContour(canvasSurface, "6,60! 10,73! 30,78! 30,62!", "#f6f2dc")
+                carEllipse(canvasSurface, "#fff4b0", 8, 28, 7, 7)
+                fillContour(canvasSurface, "324,126! 334,124! 348,66! 340,64!", "#d83a2a")
+                fillContour(canvasSurface, "316,132! 344,138! 346,132! 326,126!", "#1c1a1e")
+                carStripe(canvasSurface, "#1c1a1e", 196, 60, 254, 70)
+                TurboPictures.writeOnPaint(
+                    canvasSurface,
+                    Texts.turboPictures.textOnPaint.turbo,
+                    200,
+                    62,
+                    "#f0c81e"
+                )
+            },
+        },
+        xjs: {
+            length: 476,
+            paintwork: "#5c1626",
+            wheels: [104, 364, 32],
+            rim: "szpr",
+            outline:
+                "0,38! 3,60 16,72 80,83 160,89! 212,119 238,126 274,124 296,118! 330,108 380,97 440,88! 470,80 474,50! 464,28! 8,24!",
+            windows: ["176,92! 218,115! 268,118! 272,92!", "279,92! 275,117! 292,111 300,94!"],
+            drawExtras: (canvasSurface) => {
+                fillContour(canvasSurface, "304,95! 298,112! 330,104 376,95!", "#3a0c16")
+                carStripe(canvasSurface, "#d8dce0", 0, 36, 476, 38)
+                carStripe(canvasSurface, "#17171a", -4, 40, 20, 50)
+                carStripe(canvasSurface, "#17171a", 452, 40, 478, 50)
+                fillContour(canvasSurface, "4,56! 8,68! 34,74! 36,58!", "#f6f2dc")
+                strokeOutline(canvasSurface, "162,90! 214,120 238,127 274,125 296,119!", "#d8dce0", 2)
+                carStripe(canvasSurface, "#d83a2a", 458, 58, 473, 78)
+                carStripe(canvasSurface, "#8a3848", 30, 70, 460, 72)
+            },
+        },
+        alfa: {
+            length: 433,
+            paintwork: "#a8b4bc",
+            wheels: [84, 335, 31],
+            rim: "p5",
+            outline:
+                "0,32! 2,58 9,71! 60,84 110,92! 160,131 184,138 268,137 302,131 350,110! 422,109! 433,98! 431,50! 424,22! 4,18!",
+            windows: ["128,94! 168,127! 220,131! 222,94!", "229,95! 226,131! 274,130! 298,112 292,104!"],
+            drawExtras: (canvasSurface) => {
+                fillContour(
+                    canvasSurface,
+                    "6,64! 286,88! 340,106! 430,106! 430,98! 344,97! 292,80! 6,57!",
+                    "#2a2e34"
+                )
+                carStripe(canvasSurface, "#2a2e34", 0, 32, 432, 44)
+                carStripe(canvasSurface, "#c8281e", 0, 44, 432, 46)
+                carStripe(canvasSurface, "#f6f2dc", 4, 48, 18, 60)
+                fillContour(canvasSurface, "-1,34! -1,60! 5,54! 5,38!", "#d8dce0")
+                carStripe(canvasSurface, "#d83a2a", 414, 74, 432, 92)
+                fillContour(canvasSurface, "400,110! 432,117! 436,113! 430,108!", "#8a969e")
+            },
+        },
+    }
+    /// The rim spokes, drawn in a unit circle.
+    let drawRimSpokes = (canvasSurface, spokeCount, color, thickness) => {
+        canvasSurface.strokeStyle = color
+        canvasSurface.lineWidth = thickness
+        for i in 0..spokeCount {
+            let angle = (i / spokeCount) * FULL_TURN - PI / 2
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(0, 0)
+            canvasSurface.lineTo(Math.cos(angle) * 0.6, Math.sin(angle) * 0.6)
+            canvasSurface.stroke()
+        }
+    }
+    /// A wheel with tyre and rim: „dziury”, „siatka”, „szpr” (spokes), „turb” (turbine), „stal” or „p” with the number
+    /// of spokes.
+    let drawWheel = (canvasSurface, x, radius, rimType) => {
+        canvasSurface.save()
+        canvasSurface.translate(x, -radius)
+        canvasSurface.scale(radius, radius)
+        let disc = (color, discRadius) => {
+            canvasSurface.fillStyle = color
+            canvasSurface.beginPath()
+            canvasSurface.arc(0, 0, discRadius, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+        disc("#131216", 1)
+        disc("#26242a", 0.8)
+        if rimType == "dziury" {
+            disc("#c8b890", 0.66)
+            for i in 0..5 {
+                let angle = (i / 5) * FULL_TURN - PI / 2
+                canvasSurface.fillStyle = "#26242a"
+                canvasSurface.beginPath()
+                canvasSurface.arc(Math.cos(angle) * 0.4, Math.sin(angle) * 0.4, 0.15, 0, FULL_TURN)
+                canvasSurface.fill()
+            }
+        } else if rimType == "meshObj" {
+            disc("#8a8a92", 0.66)
+            disc("#3a383e", 0.54)
+            drawRimSpokes(canvasSurface, 10, "#c8c8d0", 0.1)
+            disc("#c8c8d0", 0.2)
+        } else if rimType == "szpr" {
+            disc("#c8ccd4", 0.68)
+            disc("#3a383e", 0.56)
+            drawRimSpokes(canvasSurface, 16, "#d8dce4", 0.05)
+            disc("#d8dce4", 0.18)
+        } else if rimType == "turb" {
+            disc("#c8ccd4", 0.7)
+            disc("#4a4850", 0.58)
+            drawRimSpokes(canvasSurface, 12, "#d8dce4", 0.12)
+            disc("#d8dce4", 0.26)
+            disc("#4a4850", 0.1)
+        } else if rimType == "steel" {
+            disc("#d8dce4", 0.66)
+            disc("#6a6e78", 0.56)
+            drawRimSpokes(canvasSurface, 5, "#d8dce4", 0.3)
+            disc("#d8dce4", 0.2)
+        } else {
+            let spokeCount = +rimType[1]
+            disc("#b8bcc4", 0.68)
+            disc("#33313a", 0.58)
+            drawRimSpokes(
+                canvasSurface,
+                spokeCount,
+                "#d4d8e0",
+                spokeCount > 6 ? 0.14 : spokeCount < 5 ? 0.34 : 0.24
+            )
+            disc("#d4d8e0", 0.18)
+        }
+        canvasSurface.restore()
+    }
+    /// Text on the paint, in car centimetres.
+    TurboPictures.writeOnPaint = (canvasSurface, text, x, y, color) => {
+        canvasSurface.save()
+        canvasSurface.translate(x, -y)
+        canvasSurface.font = "bold 10px sans-serif"
+        canvasSurface.fillStyle = color
+        canvasSurface.fillText(text, 0, 0)
+        canvasSurface.restore()
+    }
+    /// Door gaps and handle; their place follows from the windscreen.
+    function drawCarDoor(canvasSurface, silhouette) {
+        let frontPane = points(silhouette.windows[0])
+        let doorFront = frontPane[0][0] + 8
+        let doorRear = frontPane[frontPane.length - 1][0] + 4
+        canvasSurface.strokeStyle = "rgba(0,0,0,.32)"
+        canvasSurface.lineWidth = 2
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(doorFront, -frontPane[0][1])
+        canvasSurface.lineTo(doorFront + 2, -34)
+        canvasSurface.moveTo(doorRear, -frontPane[0][1])
+        canvasSurface.lineTo(doorRear, -34)
+        canvasSurface.stroke()
+        carStripe(
+            canvasSurface,
+            "rgba(0,0,0,.45)",
+            doorRear - 24,
+            frontPane[0][1] - 14,
+            doorRear - 8,
+            frontPane[0][1] - 10
+        )
+    }
+
+    /// The car's windows with a slanting glint.
+    function drawCarGlass(canvasSurface, silhouette) {
+        for windowPane in silhouette.windows {
+            fillContour(canvasSurface, windowPane, "#141a26")
+            canvasSurface.save()
+            filePath(canvasSurface, windowPane)
+            canvasSurface.clip()
+            let corners = points(windowPane)
+            let x0 = Math.min(..corners.map((corner) => corner[0]))
+            let x1 = Math.max(..corners.map((corner) => corner[0]))
+            canvasSurface.fillStyle = "rgba(150,190,220,.38)"
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(x0 + (x1 - x0) * 0.5, -140)
+            canvasSurface.lineTo(x0 + (x1 - x0) * 0.74, -140)
+            canvasSurface.lineTo(x0 + (x1 - x0) * 0.4, -70)
+            canvasSurface.lineTo(x0 + (x1 - x0) * 0.16, -70)
+            canvasSurface.fill()
+            canvasSurface.restore()
+        }
+    }
+
+    /// The whole car in profile: shadow, glossy paint, windows, extras, door and wheels. x = front, y = ground, scale =
+    /// pixels per centimetre.
+    TurboPictures.drawCar = (canvasSurface, carMake, x, y, scaling) => {
+        let silhouette = SILHOUETTES[carMake]
+        let length = silhouette.length
+        canvasSurface.save()
+        canvasSurface.translate(x, y)
+        canvasSurface.scale(scaling, scaling)
+        canvasSurface.fillStyle = "rgba(8,6,16,.5)"
+        canvasSurface.beginPath()
+        canvasSurface.ellipse(length / 2, 0, length * 0.54, 9, 0, 0, FULL_TURN)
+        canvasSurface.fill()
+        if silhouette.drawUnderneath { silhouette.drawUnderneath(canvasSurface) }
+        filePath(canvasSurface, silhouette.outline)
+        canvasSurface.fillStyle = silhouette.paintwork
+        canvasSurface.fill()
+        canvasSurface.save()
+        canvasSurface.clip()
+        let gloss = canvasSurface.createLinearGradient(0, -140, 0, -14)
+        gloss.addColorStop(0, "rgba(255,255,255,.34)")
+        gloss.addColorStop(0.36, "rgba(255,255,255,.12)")
+        gloss.addColorStop(0.5, "rgba(255,255,255,0)")
+        gloss.addColorStop(0.62, "rgba(0,0,0,.1)")
+        gloss.addColorStop(1, "rgba(0,0,10,.46)")
+        canvasSurface.fillStyle = gloss
+        canvasSurface.fillRect(-9, -150, length + 20, 150)
+        canvasSurface.restore()
+        drawCarGlass(canvasSurface, silhouette)
+        silhouette.drawExtras(canvasSurface)
+        drawCarDoor(canvasSurface, silhouette)
+        let [frontAxle, rearAxle, frontRadius, rearRadius] = silhouette.wheels
+        for [os, radius] in [
+            [frontAxle, frontRadius],
+            [rearAxle, rearRadius or frontRadius]
+        ] {
+            canvasSurface.save()
+            filePath(canvasSurface, silhouette.outline)
+            canvasSurface.clip()
+            carEllipse(canvasSurface, "#0c0a10", os, radius, radius + 5)
+            canvasSurface.restore()
+            drawWheel(canvasSurface, os, radius, silhouette.rim)
+        }
+        canvasSurface.restore()
+    }
+    // ---------- backgrounds: each different, in a 134 × 72 window ----------
+    let colorGradient = (canvasSurface, colors, width, height, y = 0) => {
+        let passage = canvasSurface.createLinearGradient(0, y, 0, y + height)
+        colors.forEach((color, i) => passage.addColorStop(i / (colors.length - 1), color))
+        canvasSurface.fillStyle = passage
+        canvasSurface.fillRect(0, y, width, height)
+    }
+    let polygon = (canvasSurface, color, corners) => {
+        canvasSurface.fillStyle = color
+        canvasSurface.beginPath()
+        corners.forEach((corner, i) => canvasSurface[i ? "lineTo" : "moveTo"](corner[0], corner[1]))
+        canvasSurface.fill()
+    }
+    /// The background behind each car; drawn in a photo window of 134 by 72.
+    let BACKGROUNDS = {
+        function p911(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#6aa8d8", "#c8e0ec"], width, 44)
+            for i in 0..40 {
+                rectangle(
+                    canvasSurface,
+                    ["#c84a3a", "#e8e0d0", "#2a4a8a", "#e8c84a"][i % 4],
+                    (i * 37) % width,
+                    30 + ((i * 13) % 8),
+                    2,
+                    2
+                )
+            }
+            rectangle(canvasSurface, "#6a6e78", 0, 38, width, 8)
+            rectangle(canvasSurface, "#58585e", 0, 46, width, 26)
+            for i in 0..12 { rectangle(canvasSurface, i % 2 ? "#e8e4dc" : "#c8281e", i * 12, 46, 12, 4) }
+        },
+        function testa(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#3a1a5a", "#c83a6a", "#f8a03a"], width, 46)
+            canvasSurface.fillStyle = "#ffe07a"
+            canvasSurface.beginPath()
+            canvasSurface.arc(98, 44, 15, PI, 0)
+            canvasSurface.fill()
+            for i in 0..4 { rectangle(canvasSurface, "#e8604a", 80, 32 + i * 4, 36, 1) }
+            rectangle(canvasSurface, "#2a2a5a", 0, 44, width, 8)
+            for i in 0..9 { rectangle(canvasSurface, "#f8a03a", 84 + ((i * 11) % 28), 45 + (i % 6), 7, 1) }
+            rectangle(canvasSurface, "#4a3a4a", 0, 52, width, 20)
+            for [x, height] in [[12, 40], [28, 30]] {
+                canvasSurface.strokeStyle = "#1a1020"
+                canvasSurface.lineWidth = 2
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(x, 52)
+                canvasSurface.quadraticCurveTo(x + 2, 30, x + 5, 52 - height)
+                canvasSurface.stroke()
+                for i in 0..6 {
+                    let angle = (i / 6) * FULL_TURN
+                    canvasSurface.beginPath()
+                    canvasSurface.moveTo(x + 5, 52 - height)
+                    canvasSurface.quadraticCurveTo(
+                        x + 5 + Math.cos(angle) * 7,
+                        48 - height + Math.sin(angle) * 3,
+                        x + 5 + Math.cos(angle) * 12,
+                        55 - height + Math.sin(angle) * 6
+                    )
+                    canvasSurface.stroke()
+                }
+            }
+        },
+        function count(canvasSurface, width) {
+            rectangle(canvasSurface, "#160a2a", 0, 0, width, 72)
+            for i in 0..46 { rectangle(canvasSurface, "#c8b8f0", (i * 53) % width, (i * 29) % 34, 1, 1) }
+            canvasSurface.strokeStyle = "#d83aa0"
+            canvasSurface.lineWidth = 1
+            for let i = -9; i < 10; i += 1 {
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(67 + i * 7, 40)
+                canvasSurface.lineTo(67 + i * 26, 72)
+                canvasSurface.stroke()
+            }
+            for i in 0..6 {
+                let y = 40 + i * i * 1.3 + i
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(0, y + 0.5)
+                canvasSurface.lineTo(width, y + 0.5)
+                canvasSurface.stroke()
+            }
+            polygon(canvasSurface, "#2a1a5a", [
+                [0, 40],
+                [22, 20],
+                [40, 36],
+                [66, 14],
+                [92, 34],
+                [112, 22],
+                [width, 40]
+            ])
+            canvasSurface.strokeStyle = "#4ad8e0"
+            canvasSurface.beginPath()
+            [
+                [0, 40],
+                [22, 20],
+                [40, 36],
+                [66, 14],
+                [92, 34],
+                [112, 22],
+                [width, 40]
+            ].forEach((point, i) => canvasSurface[i ? "lineTo" : "moveTo"](..point))
+            canvasSurface.stroke()
+        },
+        function delta(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#7a9ab8", "#d8e4ec"], width, 50)
+            for i in 0..15 {
+                let x = i * 10 - 3
+                let height = 20 + ((i * 7) % 15)
+                polygon(canvasSurface, "#24483a", [[x, 50], [x + 7, 50 - height], [x + 14, 50]])
+                polygon(canvasSurface, "#e8f0f4", [
+                    [x + 4, 50 - height * 0.6],
+                    [x + 7, 50 - height],
+                    [x + 10, 50 - height * 0.6]
+                ])
+            }
+            rectangle(canvasSurface, "#e8eef4", 0, 48, width, 24)
+            for i in 0..26 {
+                disc(canvasSurface, "#ffffff", 96 + ((i * 17) % 40), 66 - ((i * 11) % 24), 1 + (i % 3))
+            }
+            rectangle(canvasSurface, "#b8c8d8", 0, 66, width, 2)
+        },
+        function m3(canvasSurface, width) {
+            rectangle(canvasSurface, "#e8dcc0", 0, 0, width, 50)
+            for i in 0..7 {
+                rectangle(canvasSurface, ["#d8c8a0", "#cdb98c"][i % 2], i * 20, 6 + ((i * 5) % 9), 18, 44)
+                for y in 0..4 {
+                    for x in 0..3 {
+                        rectangle(
+                            canvasSurface,
+                            "#6a5a4a",
+                            i * 20 + 3 + x * 5,
+                            14 + ((i * 5) % 9) + y * 8,
+                            3,
+                            4
+                        )
+                    }
+                }
+            }
+            rectangle(canvasSurface, "#7a7468", 0, 50, width, 22)
+            for y in 0..5 {
+                for x in 0..18 {
+                    rectangle(canvasSurface, "#8a8478", x * 8 + (y & 1) * 4, 51 + y * 4.4, 6, 3)
+                }
+            }
+        },
+        function m190(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#f0d8a8", "#e89a5a"], width, 48)
+            polygon(canvasSurface, "#b8683a", [
+                [0, 48],
+                [30, 30],
+                [70, 42],
+                [104, 26],
+                [width, 40],
+                [width, 50],
+                [0, 50]
+            ])
+            rectangle(canvasSurface, "#4a4650", 0, 48, width, 24)
+            for i in 0..9 {
+                for j in 0..3 {
+                    rectangle(canvasSurface, (i + j) % 2 ? "#f0ece0" : "#1a181c", 88 + i * 5, 4 + j * 5, 5, 5)
+                }
+            }
+            for i in 0..5 { rectangle(canvasSurface, "#e8e4dc", i * 32, 66, 18, 2) }
+        },
+        function quat(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#4a86b8", "#a8d0e4"], width, 46)
+            polygon(canvasSurface, "#8a98ac", [
+                [0, 46],
+                [24, 12],
+                [48, 40],
+                [80, 8],
+                [112, 38],
+                [width, 18],
+                [width, 48]
+            ])
+            polygon(canvasSurface, "#f4f8fc", [[14, 26], [24, 12], [34, 25], [28, 22], [22, 27]])
+            polygon(canvasSurface, "#f4f8fc", [[69, 21], [80, 8], [92, 21], [85, 18], [77, 24]])
+            rectangle(canvasSurface, "#5a7a3a", 0, 44, width, 8)
+            rectangle(canvasSurface, "#a88a5a", 0, 52, width, 20)
+            for i in 0..24 {
+                canvasSurface.globalAlpha = 0.4
+                disc(canvasSurface, "#d8c090", 100 + ((i * 13) % 36), 64 - ((i * 7) % 22), 2 + (i % 4))
+            }
+            canvasSurface.globalAlpha = 1
+        },
+        function sierra(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#a8b0b8", "#d0d4d4"], width, 48)
+            for i in 0..4 {
+                rectangle(canvasSurface, "#8a9098", i * 38 - 6, 6, 4, 42)
+                rectangle(canvasSurface, "#9aa0a8", i * 38 + 12, 2, 4, 46)
+            }
+            canvasSurface.strokeStyle = "#7a8088"
+            canvasSurface.lineWidth = 1
+            for i in 0..9 {
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(-20 + i * 19, 48)
+                canvasSurface.lineTo(10 + i * 19, 2)
+                canvasSurface.stroke()
+            }
+            rectangle(canvasSurface, "#707880", 0, 40, width, 5)
+            rectangle(canvasSurface, "#4a4e56", 0, 46, width, 26)
+            rectangle(canvasSurface, "#e8d84a", 0, 67, width, 2)
+        },
+        function golf(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#8ac8e8", "#e0f0e8"], width, 44)
+            disc(canvasSurface, "#ffffff", 28, 14, 7)
+            disc(canvasSurface, "#ffffff", 38, 12, 9)
+            disc(canvasSurface, "#ffffff", 48, 16, 6)
+            for i in 0..7 { disc(canvasSurface, i % 2 ? "#5a9a4a" : "#6aa854", i * 22, 50, 15) }
+            rectangle(canvasSurface, "#4a8a3a", 0, 48, width, 8)
+            rectangle(canvasSurface, "#8a8890", 0, 55, width, 17)
+            for i in 0..12 { rectangle(canvasSurface, "#f0ece0", i * 12 + 3, 42, 3, 11) }
+            rectangle(canvasSurface, "#f0ece0", 0, 45, width, 2)
+        },
+        function rx7(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#0a1430", "#28406a"], width, 48)
+            for i in 0..13 {
+                let height = 14 + ((i * 17) % 26)
+                let x = i * 11 - 2
+                rectangle(canvasSurface, "#121a34", x, 48 - height, 10, height)
+                for let y = 0; y < height / 5 - 1; y += 1 {
+                    for column in 0..3 {
+                        if (i * 7 + y * 3 + column * 5) % 4 {
+                            rectangle(
+                                canvasSurface,
+                                ["#f0c84a", "#e8609a", "#6ad0e0"][(i + y) % 3],
+                                x + 1 + column * 3,
+                                50 - height + y * 5,
+                                2,
+                                2
+                            )
+                        }
+                    }
+                }
+            }
+            rectangle(canvasSurface, "#1a2038", 0, 48, width, 24)
+            for i in 0..9 {
+                canvasSurface.globalAlpha = 0.4
+                rectangle(
+                    canvasSurface,
+                    ["#f0c84a", "#e8609a", "#6ad0e0"][i % 3],
+                    (i * 31) % width,
+                    50 + ((i * 5) % 18),
+                    14,
+                    1
+                )
+            }
+            canvasSurface.globalAlpha = 1
+        },
+        function vette(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#3ab0c8", "#e8f4e0"], width, 42)
+            rectangle(canvasSurface, "#2a7ab0", 0, 36, width, 8)
+            for i in 0..9 { rectangle(canvasSurface, "#e8f8fc", (i * 29) % width, 38 + (i % 4), 9, 1) }
+            rectangle(canvasSurface, "#f0dca0", 0, 43, width, 11)
+            rectangle(canvasSurface, "#6a6a74", 0, 54, width, 18)
+            canvasSurface.fillStyle = "#e84a6a"
+            canvasSurface.beginPath()
+            canvasSurface.arc(112, 34, 13, PI, 0)
+            canvasSurface.fill()
+            canvasSurface.fillStyle = "#f8f0e0"
+            for offset in [-9, 3] {
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(112, 21)
+                canvasSurface.lineTo(112 + offset, 34)
+                canvasSurface.lineTo(118 + offset, 34)
+                canvasSurface.fill()
+            }
+            rectangle(canvasSurface, "#8a6a4a", 111, 34, 2, 14)
+        },
+        function must(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#d8a878", "#f0dcb0"], width, 46)
+            for [x, height, scaleWidth] in [[6, 24, 30], [82, 30, 26], [112, 18, 20]] {
+                rectangle(canvasSurface, "#b05a34", x, 46 - height, scaleWidth, height)
+                rectangle(canvasSurface, "#8a4226", x + scaleWidth - 7, 46 - height, 7, height)
+                rectangle(canvasSurface, "#c87a4a", x, 46 - height, scaleWidth, 2)
+            }
+            rectangle(canvasSurface, "#c88a54", 0, 45, width, 9)
+            rectangle(canvasSurface, "#5a4e4a", 0, 54, width, 18)
+            for i in 0..6 { rectangle(canvasSurface, "#e8c84a", i * 26, 68, 14, 2) }
+            rectangle(canvasSurface, "#4a7a44", 52, 28, 4, 20)
+            rectangle(canvasSurface, "#4a7a44", 46, 32, 3, 8)
+            rectangle(canvasSurface, "#4a7a44", 46, 38, 8, 3)
+            rectangle(canvasSurface, "#4a7a44", 59, 30, 3, 7)
+            rectangle(canvasSurface, "#4a7a44", 54, 35, 8, 3)
+        },
+        function p205(canvasSurface, width) {
+            rectangle(canvasSurface, "#f4f0e4", 0, 0, width, 72)
+            for i in 0..9 {
+                for j in 0..5 {
+                    if (i + j) % 2 { rectangle(canvasSurface, "#3a6ab0", i * 16 - 4, j * 11 - 2, 16, 11) }
+                }
+            }
+            rectangle(canvasSurface, "#2a4a80", 0, 52, width, 20)
+            rectangle(canvasSurface, "#f0c83c", 0, 52, width, 2)
+        },
+        function r5(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#5a1a6a", "#a83a8a"], width, 72)
+            for i in 0..16 {
+                canvasSurface.globalAlpha = 0.7
+                rectangle(
+                    canvasSurface,
+                    ["#f0a0d0", "#6ad0e8", "#fff0f8"][i % 3],
+                    (i * 41) % 90,
+                    6 + i * 4,
+                    30 + ((i * 13) % 40),
+                    1 + (i % 2)
+                )
+            }
+            canvasSurface.globalAlpha = 1
+            rectangle(canvasSurface, "#2a0a3a", 0, 60, width, 12)
+        },
+        function xjs(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#9ab088", "#d8dcc0"], width, 46)
+            rectangle(canvasSurface, "#c8b490", 44, 14, 62, 30)
+            polygon(canvasSurface, "#8a4a3a", [[40, 15], [56, 4], [94, 4], [110, 15]])
+            for i in 0..5 {
+                for j in 0..2 { rectangle(canvasSurface, "#5a5040", 50 + i * 11, 19 + j * 11, 5, 7) }
+            }
+            rectangle(canvasSurface, "#8a4a3a", 60, 0, 4, 8)
+            rectangle(canvasSurface, "#8a4a3a", 86, 0, 4, 8)
+            for x in [10, 28, 120] { disc(canvasSurface, "#4a6a3a", x, 34, 13) }
+            rectangle(canvasSurface, "#5a8044", 0, 42, width, 12)
+            rectangle(canvasSurface, "#b8a888", 0, 53, width, 19)
+        },
+        function alfa(canvasSurface, width) {
+            colorGradient(canvasSurface, ["#e88a5a", "#f8d8a0"], width, 44)
+            polygon(canvasSurface, "#7a5a8a", [
+                [0, 44],
+                [36, 22],
+                [74, 40],
+                [110, 20],
+                [width, 34],
+                [width, 46],
+                [0, 46]
+            ])
+            for i in 0..6 {
+                let x = 8 + i * 25
+                polygon(canvasSurface, "#2a4a34", [[x - 4, 48], [x, 18 + (i % 3) * 4], [x + 4, 48]])
+            }
+            rectangle(canvasSurface, "#8a9a4a", 0, 46, width, 7)
+            rectangle(canvasSurface, "#6a6058", 0, 53, width, 19)
+            rectangle(canvasSurface, "#d8d0c0", 0, 53, width, 2)
+        },
+    }
+    TurboPictures.newCanvas = (width, height) => {
+        let image = document.createElement("canvas")
+        image.width = width
+        image.height = height
+        return image
+    }
+    /// Cards already drawn: car make, w_ + volga state, h_ + third comic panel.
+    TurboPictures.readyCards = {}
+    /// The picture's paper with specks.
+    let paper = (canvasSurface, width, height) => {
+        rectangle(canvasSurface, "#f2ecda", 0, 0, width, height)
+        canvasSurface.globalAlpha = 0.25
+        for i in 0..22 {
+            rectangle(canvasSurface, i % 2 ? "#c8b890" : "#ffffff", (i * 47) % width, (i * 31) % height, 3, 1)
+        }
+        canvasSurface.globalAlpha = 1
+    }
+    /// The whole 144 × 100 picture: paper, photo, strip with number and performance; drawn once, then taken from memory.
+    TurboPictures.carCard = (carMake) => {
+        if TurboPictures.readyCards[carMake] { return TurboPictures.readyCards[carMake] }
+        let gpu = TurboPictures.newCanvas(144, 100)
+        let canvasSurface = gpu.getContext("2d")
+        let i = TurboPictures.carNo(carMake)
+        let car = TurboPictures.CARS[i]
+        let scaling = 124 / Math.max(SILHOUETTES[carMake].length, 400)
+        paper(canvasSurface, 144, 100)
+        canvasSurface.save()
+        canvasSurface.translate(5, 5)
+        canvasSurface.beginPath()
+        canvasSurface.rect(0, 0, 134, 72)
+        canvasSurface.clip()
+        BACKGROUNDS[carMake](canvasSurface, 134)
+        TurboPictures.drawCar(
+            canvasSurface,
+            carMake,
+            (134 - SILHOUETTES[carMake].length * scaling) / 2,
+            65,
+            scaling
+        )
+        canvasSurface.restore()
+        rectangle(canvasSurface, "#1c1a24", 5, 77, 134, 18)
+        rectangle(canvasSurface, SILHOUETTES[carMake].paintwork, 5, 77, 21, 18)
+        rectangle(canvasSurface, "rgba(0,0,0,.35)", 5, 77, 21, 18)
+        Machines.write(canvasSurface, i + 1, 16, 81, "#ffffff", 2, "c")
+        Machines.write(canvasSurface, car[1], 30, 79, "#f8e07a", 1)
+        Machines.write(
+            canvasSurface,
+            insert(Texts.turboPictures.statsOnCard.speed, { x: car[2] }),
+            30,
+            88,
+            "#f0ece0",
+            1
+        )
+        Machines.write(
+            canvasSurface,
+            insert(Texts.turboPictures.statsOnCard.power, { x: car[3] }),
+            136,
+            88,
+            "#f0ece0",
+            1,
+            "p"
+        )
+        return (TurboPictures.readyCards[carMake] = gpu)
+    }
+
+    // ---------- the picture from behind the radiator: our garages, without a number ----------
+    // volga: curtains at the back, drawn
+    SILHOUETTES.wolga = {
+        length: 476,
+        paintwork: "#101116",
+        wheels: [100, 372, 33],
+        rim: "steel",
+        outline:
+            "0,36! 0,64 7,82! 60,93 126,98! 168,138 190,144 300,142 324,136 368,103! 452,99! 471,90! 474,56! 470,28! 6,26!",
+        windows: ["140,101! 174,133! 236,135! 238,101!", "246,101! 244,135! 304,132! 322,103!"],
+        drawExtras: (canvasSurface) => {
+            carStripe(canvasSurface, "#8a8c92", -5, 34, 26, 42)
+            carStripe(canvasSurface, "#8a8c92", 446, 34, 480, 42)
+            carStripe(canvasSurface, "#6a6c74", 4, 74, 470, 77)
+            carEllipse(canvasSurface, "#d8d4c0", 10, 70, 5, 8)
+            carStripe(canvasSurface, "#5a1410", 462, 62, 473, 82)
+            for i in 0..6 {
+                carStripe(
+                    canvasSurface,
+                    i % 2 ? "#a8a496" : "#c8c4b4",
+                    250 + i * 10,
+                    103,
+                    259 + i * 10,
+                    130 - i
+                )
+            }
+        },
+    }
+    SILHOUETTES.maluch = {
+        length: 305,
+        paintwork: "#bf3829",
+        wheels: [62, 246, 26],
+        rim: "steel",
+        outline:
+            "0,32! 0,58 8,71! 70,85! 106,125 128,133 208,130 240,112! 288,85! 302,74 304,40! 296,24! 4,24!",
+        windows: ["86,88! 114,121! 164,124! 166,88!", "174,88! 172,123! 206,122! 226,108 230,92!"],
+        drawExtras: (canvasSurface) => {
+            carStripe(canvasSurface, "#c8ccd4", -4, 32, 16, 38)
+            carStripe(canvasSurface, "#c8ccd4", 290, 32, 308, 38)
+            carEllipse(canvasSurface, "#fff4cc", 7, 64, 5, 8)
+            carStripe(canvasSurface, "#d86a2a", 290, 60, 302, 76)
+            carStripe(canvasSurface, "#e8f0f4", 104, 131, 214, 139)
+        },
+    }
+    /// What is seen on the picture without a number: in the morning dad's maluch, in the daytime just the road, and at the start a parked volga.
+    TurboPictures.volgaState = () => (
+        State.stage >= 7
+            ? "maluch"
+            : TurboPictures.firstTimeWithVolga or (State.stage < 2 and not State.flags.volgaHasLeft)
+                ? "standing"
+                : "path"
+    )
+    /// Dark edges and grain, as in a photo taken from hiding.
+    function ageVolgaPhoto(canvasSurface) {
+        let vignette = canvasSurface.createRadialGradient(67, 36, 24, 67, 36, 86)
+        vignette.addColorStop(0, "rgba(0,0,0,0)")
+        vignette.addColorStop(1, "rgba(0,0,0,.55)")
+        canvasSurface.fillStyle = vignette
+        canvasSurface.fillRect(0, 0, 134, 72)
+        for i in 0..260 {
+            canvasSurface.globalAlpha = 0.1
+            rectangle(canvasSurface, i % 2 ? "#fff" : "#000", (i * 71) % 134, (i * 37) % 72, 1, 1)
+        }
+        canvasSurface.globalAlpha = 1
+    }
+
+    /// Sky, wall, four garage doors and snow on the picture with the volga.
+    function drawGaragesOnCard(canvasSurface, isMorning) {
+        colorGradient(canvasSurface, isMorning ? ["#5a94c8", "#cfe2ec"] : ["#3a3c4a", "#6a6670"], 134, 30)
+        rectangle(canvasSurface, isMorning ? "#e8eef2" : "#8a8c98", 0, 15, 134, 4)
+        rectangle(canvasSurface, isMorning ? "#9a5a48" : "#5a3c38", 0, 19, 134, 34)
+        // the same doors as ours: sheet metal, rust, a hasp
+        for i in 0..4 {
+            let x = 3 + i * 34
+            rectangle(canvasSurface, isMorning ? "#4a6478" : "#2f3b48", x, 23, 27, 30)
+            for j in 1..6 {
+                rectangle(canvasSurface, isMorning ? "#3a5264" : "#252f3a", x + j * 4.5, 23, 1, 30)
+            }
+            rectangle(canvasSurface, "#121016", x + 11, 37, 3, 3)
+            rectangle(
+                canvasSurface,
+                isMorning ? "#a8583a" : "#4a3230",
+                x + ((i * 7) % 18),
+                26 + ((i * 11) % 18),
+                5,
+                3
+            )
+        }
+        rectangle(canvasSurface, isMorning ? "#f4f8fa" : "#a4a6b2", 0, 53, 134, 19)
+        for i in 0..30 {
+            rectangle(
+                canvasSurface,
+                isMorning ? "#d4e0ea" : "#8c8e9c",
+                (i * 43) % 134,
+                54 + ((i * 7) % 17),
+                5,
+                1
+            )
+        }
+        // ruts
+        if not isMorning {
+            for y in [61, 67] { rectangle(canvasSurface, "#787a88", 0, y, 134, 2) }
+        }
+    }
+
+    /// The picture from behind the radiator; changes along with what really stands by the garages.
+    TurboPictures.volgaCard = (situation) => {
+        if TurboPictures.readyCards["w_" + situation] { return TurboPictures.readyCards["w_" + situation] }
+        let gpu = TurboPictures.newCanvas(144, 100)
+        let canvasSurface = gpu.getContext("2d")
+        let isMorning = situation == "maluch"
+        paper(canvasSurface, 144, 100)
+        canvasSurface.save()
+        canvasSurface.translate(5, 5)
+        canvasSurface.beginPath()
+        canvasSurface.rect(0, 0, 134, 72)
+        canvasSurface.clip()
+        drawGaragesOnCard(canvasSurface, isMorning)
+        if situation == "standing" { TurboPictures.drawCar(canvasSurface, "wolga", 8, 67, 0.248) }
+        if isMorning { TurboPictures.drawCar(canvasSurface, "maluch", 26, 67, 0.27) }
+        if not isMorning { ageVolgaPhoto(canvasSurface) }
+        canvasSurface.restore()
+        rectangle(canvasSurface, "#1c1a24", 5, 77, 134, 18)
+        if situation == "standing" {
+            Machines.write(
+                canvasSurface,
+                Texts.turboPictures.volgaCaption.oneFreeSpot,
+                72,
+                84,
+                "#f0ece0",
+                1,
+                "c"
+            )
+        }
+        if isMorning {
+            Machines.write(canvasSurface, Texts.turboPictures.volgaCaption.fullSet, 72, 84, "#f8e07a", 1, "c")
+        }
+        return (TurboPictures.readyCards["w_" + situation] = gpu)
+    }
+    /// Legs, jacket and arms of the little figure from the comic.
+    function drawFigureTorso(canvasSurface, x, y, height, options) {
+        let jacketColor = options.jacket or "#c8483a"
+        let trousersColor = options.trousers or "#2a3a5a"
+        canvasSurface.lineWidth = 1
+        rectangle(
+            canvasSurface,
+            trousersColor,
+            x - height * 0.1,
+            y - height * 0.3,
+            height * 0.08,
+            height * 0.3
+        )
+        rectangle(
+            canvasSurface,
+            trousersColor,
+            x + height * 0.03,
+            y - height * 0.3,
+            height * 0.08,
+            height * 0.3
+        )
+        rectangle(
+            canvasSurface,
+            jacketColor,
+            x - height * 0.15,
+            y - height * 0.66,
+            height * 0.3,
+            height * 0.4
+        )
+        canvasSurface.strokeStyle = jacketColor
+        canvasSurface.lineWidth = Math.max(2, height * 0.09)
+        canvasSurface.lineCap = "butt"
+        for [whichSide, armPose] in [[-1, options.leftArm], [1, options.rightArm]] {
+            let [dx, dy] = armPose or [0.12, 0.3]
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(x + whichSide * height * 0.13, y - height * 0.6)
+            canvasSurface.lineTo(x + whichSide * height * (0.13 + dx), y - height * (0.6 - dy))
+            canvasSurface.stroke()
+        }
+    }
+
+    // ---------- comic: three panels 68 × 88 ----------
+    /// The little figure for the comic: x is the middle, y the feet; arms, cap and view from behind in the options.
+    let stickFigure = (canvasSurface, x, y, height, options = {}) => {
+        let headRadius = height * 0.17
+        drawFigureTorso(canvasSurface, x, y, height, options)
+        disc(canvasSurface, "#ecc0a0", x, y - height * 0.8, headRadius)
+        if options.hat {
+            canvasSurface.fillStyle = options.hat
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y - height * 0.84, headRadius * 1.1, PI, 0)
+            canvasSurface.fill()
+            disc(canvasSurface, "#f0ece0", x, y - height * 1.03, headRadius * 0.35)
+        } else {
+            canvasSurface.fillStyle = "#6a4a2a"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y - height * 0.84, headRadius * 1.05, PI, 0)
+            canvasSurface.fill()
+            rectangle(canvasSurface, "#6a4a2a", x + 1, y - height * 1.08, 1.5, height * 0.1)
+        }
+        if not options.back {
+            rectangle(canvasSurface, "#1a1410", x - headRadius * 0.45, y - height * 0.8, 1.4, 1.8)
+            rectangle(canvasSurface, "#1a1410", x + headRadius * 0.3, y - height * 0.8, 1.4, 1.8)
+        } else {
+            canvasSurface.fillStyle = options.hat or "#6a4a2a"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y - height * 0.8, headRadius, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+    }
+    /// A block with windows behind the panel; some windows are lit.
+    let blockBehind = (canvasSurface, x, width, y, height, color, lightColor) => {
+        rectangle(canvasSurface, color, x, y - height, width, height)
+        for let j = 0; j < height / 9 - 1; j += 1 {
+            for let i = 0; i < width / 8 - 1; i += 1 {
+                rectangle(
+                    canvasSurface,
+                    (i * 3 + j * 5) % 4 ? "#5a6a80" : lightColor,
+                    x + 3 + i * 8,
+                    y - height + 4 + j * 9,
+                    4,
+                    5
+                )
+            }
+        }
+    }
+    /// Drawings for the comic panels; „a” and „b” are always there, the third depends on the evening.
+    let PANELS = {
+        function a(canvasSurface) {
+            rectangle(canvasSurface, "#a8c8dc", 0, 0, 68, 88)
+            blockBehind(canvasSurface, 34, 40, 66, 58, "#c8bca4", "#f0d060")
+            rectangle(canvasSurface, "#eef2f4", 0, 66, 68, 22)
+            rectangle(canvasSurface, "#2f6a4a", 0, 34, 26, 32)
+            rectangle(canvasSurface, "#f0d8a0", 4, 39, 16, 12)
+            rectangle(canvasSurface, "#d8c8a0", 0, 52, 28, 3)
+            stickFigure(canvasSurface, 40, 82, 38, { hat: "#3a6ab0", leftArm: [0.18, -0.02] })
+            rectangle(canvasSurface, "#e86a9a", 27, 58, 6, 4)
+        },
+        function b(canvasSurface) {
+            rectangle(canvasSurface, "#8ab4d0", 0, 0, 68, 88)
+            blockBehind(canvasSurface, -4, 26, 70, 62, "#b8ac94", "#f0d060")
+            rectangle(canvasSurface, "#eef2f4", 0, 70, 68, 18)
+            stickFigure(canvasSurface, 44, 84, 34, {
+                hat: "#3a6ab0",
+                leftArm: [0.14, 0.2],
+                rightArm: [0.14, 0.2],
+            })
+            disc(canvasSurface, "#e8649a", 30, 38, 27)
+            disc(canvasSurface, "#f088b4", 26, 33, 20)
+            disc(canvasSurface, "#fbd0e2", 19, 26, 5)
+            canvasSurface.fillStyle = "#e8649a"
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(38, 54)
+            canvasSurface.lineTo(46, 58)
+            canvasSurface.lineTo(40, 48)
+            canvasSurface.fill()
+        },
+        function vacant(canvasSurface) {
+            rectangle(canvasSurface, "#f4eedc", 0, 0, 68, 88)
+        },
+        function clock(canvasSurface) {
+            rectangle(canvasSurface, "#c8a878", 0, 0, 68, 88)
+            for i in 0..9 { rectangle(canvasSurface, "#bc9a68", i * 8, 0, 3, 88) }
+            rectangle(canvasSurface, "#7a4a2a", 0, 72, 68, 16)
+            rectangle(canvasSurface, "#5a2f1a", 22, 8, 24, 52)
+            disc(canvasSurface, "#f0e8d0", 34, 22, 10)
+            textLine(canvasSurface, "#1a1410", 34, 22, 37, 27, 2)
+            textLine(canvasSurface, "#1a1410", 34, 22, 42, 23, 1.4)
+            rectangle(canvasSurface, "#2a1810", 27, 36, 14, 20)
+            rectangle(canvasSurface, "#e0b040", 33, 36, 2, 13)
+            disc(canvasSurface, "#e0b040", 34, 50, 3)
+            stickFigure(canvasSurface, 50, 84, 44, { leftArm: [0.24, -0.36], back: 1, jacket: "#4a7a5a" })
+        },
+        function windowPane(canvasSurface) {
+            rectangle(canvasSurface, "#b88a6a", 0, 0, 68, 88)
+            rectangle(canvasSurface, "#f0ece0", 10, 8, 48, 50)
+            rectangle(canvasSurface, "#1a2440", 14, 12, 40, 42)
+            for i in 0..9 {
+                rectangle(canvasSurface, "#f0f4f8", 16 + ((i * 13) % 36), 14 + ((i * 17) % 38), 2, 2)
+            }
+            rectangle(canvasSurface, "#f0d060", 40, 40, 5, 6)
+            rectangle(canvasSurface, "#f0d060", 24, 44, 5, 6)
+            rectangle(canvasSurface, "#f0ece0", 6, 12, 6, 44)
+            polygon(canvasSurface, "#e8e4d8", [[2, 4], [16, 4], [22, 30], [8, 60], [2, 58]])
+            rectangle(canvasSurface, "#7a4a2a", 0, 74, 68, 14)
+            stickFigure(canvasSurface, 46, 86, 42, { leftArm: [0.3, -0.2], back: 1, jacket: "#4a7a5a" })
+        },
+        function table(canvasSurface) {
+            rectangle(canvasSurface, "#8a5a3a", 0, 0, 68, 88)
+            disc(canvasSurface, "#c88a4a", 34, 34, 26)
+            disc(canvasSurface, "#e8b464", 34, 36, 16)
+            rectangle(canvasSurface, "#f4f0e6", 4, 50, 60, 12)
+            rectangle(canvasSurface, "#dcd6c6", 4, 62, 60, 10)
+            rectangle(canvasSurface, "#f4f0e6", 32, 34, 4, 14)
+            rectangle(canvasSurface, "#ffd870", 32, 28, 4, 6)
+            for x in [12, 24, 44, 56] {
+                canvasSurface.fillStyle = "#c8ccd4"
+                canvasSurface.beginPath()
+                canvasSurface.ellipse(x, 54, 5, 2, 0, 0, FULL_TURN)
+                canvasSurface.fill()
+            }
+            rectangle(canvasSurface, "#4a2a18", 8, 72, 4, 16)
+            rectangle(canvasSurface, "#4a2a18", 56, 72, 4, 16)
+            rectangle(canvasSurface, "#5a3420", 51, 34, 12, 3)
+            rectangle(canvasSurface, "#5a3420", 51, 34, 2, 16)
+            rectangle(canvasSurface, "#5a3420", 61, 34, 2, 16)
+        },
+        function snow(canvasSurface) {
+            colorGradient(canvasSurface, ["#0a1024", "#2a3450"], 68, 88)
+            for i in 0..16 { rectangle(canvasSurface, "#e8ecf4", (i * 29) % 68, (i * 11) % 44, 1, 1) }
+            polygon(canvasSurface, "#141a2c", [[44, 58], [44, 30], [50, 12], [56, 30], [66, 34], [66, 58]])
+            rectangle(canvasSurface, "#f0c860", 48, 38, 3, 7)
+            rectangle(canvasSurface, "#c8d0e0", 0, 58, 68, 30)
+            for i in 0..8 { rectangle(canvasSurface, "#8a94ac", 6 + i * 8, 80 + (i % 2) * 3, 3, 2) }
+            stickFigure(canvasSurface, 18, 80, 40, { back: 1, jacket: "#3a4a5a", hat: "#2b3a4a" })
+            stickFigure(canvasSurface, 50, 80, 36, { back: 1, jacket: "#6a3a4a", hat: "#8a5a6a" })
+            stickFigure(canvasSurface, 34, 83, 25, { back: 1, jacket: "#3d5a7c", hat: "#3a6ab0" })
+        },
+        function carp(canvasSurface) {
+            rectangle(canvasSurface, "#6a8a9a", 0, 0, 68, 88)
+            for y in 0..6 { rectangle(canvasSurface, "#5e7e8e", 0, y * 10, 68, 1) }
+            for x in 0..7 { rectangle(canvasSurface, "#5e7e8e", x * 10, 0, 1, 60) }
+            rectangle(canvasSurface, "#4a5a64", 0, 72, 68, 16)
+            rectangle(canvasSurface, "#f0f2f0", 2, 48, 44, 28)
+            rectangle(canvasSurface, "#4a9a8a", 5, 48, 38, 6)
+            canvasSurface.fillStyle = "#8a7a3a"
+            canvasSurface.beginPath()
+            canvasSurface.ellipse(20, 46, 11, 6, -0.3, 0, FULL_TURN)
+            canvasSurface.fill()
+            polygon(canvasSurface, "#8a7a3a", [[10, 50], [3, 44], [5, 54]])
+            disc(canvasSurface, "#1a1410", 27, 42, 1.4)
+            stickFigure(canvasSurface, 55, 86, 42, {
+                jacket: "#c8d0e8",
+                trousers: "#a8b4d8",
+                leftArm: [0.16, 0.1],
+            })
+            rectangle(canvasSurface, "#e8e0d0", 38, 14, 14, 8)
+            polygon(canvasSurface, "#e8e0d0", [[42, 22], [47, 22], [36, 30]])
+            rectangle(canvasSurface, "#4a5a64", 41, 17, 2, 2)
+            rectangle(canvasSurface, "#4a5a64", 45, 17, 2, 2)
+        },
+    }
+    /// What is in the third panel: empty until Christmas Eve, then what Tomek really did in the evening.
+    TurboPictures.whatsInThirdPanel = () => {
+        let flags = State.flags
+        let stage = State.stage
+        if stage >= 7 { return flags.thirdPanel or "carp" }
+        if stage < 5 { return "vacant" }
+        return (
+            flags.thirdPanel =
+                stage >= 6
+                    ? "carp"
+                    : stage >= 5.5
+                        ? "snow"
+                        : flags.openedWindow
+                            ? "windowPane"
+                            : flags.woundClock
+                                ? "clock"
+                                : "table"
+        )
+    }
+    /// The whole comic: two fixed panels and a third that depends on the evening.
+    TurboPictures.comicCard = (third) => {
+        third = third or TurboPictures.whatsInThirdPanel()
+        if TurboPictures.readyCards["h_" + third] { return TurboPictures.readyCards["h_" + third] }
+        let gpu = TurboPictures.newCanvas(216, 100)
+        let canvasSurface = gpu.getContext("2d")
+        paper(canvasSurface, 216, 100)
+        ["a", "b", third].forEach((hatch, i) => {
+            canvasSurface.save()
+            canvasSurface.translate(3 + i * 71, 6)
+            canvasSurface.fillStyle = "#1c1a24"
+            canvasSurface.fillRect(-1, -1, 70, 90)
+            canvasSurface.beginPath()
+            canvasSurface.rect(0, 0, 68, 88)
+            canvasSurface.clip()
+            PANELS[hatch](canvasSurface)
+            canvasSurface.restore()
+        })
+        return (TurboPictures.readyCards["h_" + third] = gpu)
+    }
+
+    // ---------- the same in the world: four per texture ----------
+    for textureNo in 0..4 {
+        texture("ob_a" + textureNo)
+    }
+    /// The back of a picture: a red circle on paper.
+    let drawBackSide = (canvasSurface, leftSide, topPart) => {
+        rectangle(canvasSurface, "#e8dcc0", leftSide, topPart, 64, 64)
+        rectangle(canvasSurface, "#c8483a", leftSide + 3, topPart + 3, 58, 58)
+        rectangle(canvasSurface, "#e8dcc0", leftSide + 5, topPart + 5, 54, 54)
+        disc(canvasSurface, "#c8483a", leftSide + 32, topPart + 30, 19)
+        disc(canvasSurface, "#e8dcc0", leftSide + 32, topPart + 30, 12)
+        disc(canvasSurface, "#c8483a", leftSide + 32, topPart + 30, 5)
+        for i in 0..5 {
+            let angle = (i / 5) * FULL_TURN
+            textLine(
+                canvasSurface,
+                "#c8483a",
+                leftSide + 32,
+                topPart + 30,
+                leftSide + 32 + Math.cos(angle) * 14,
+                topPart + 30 + Math.sin(angle) * 14,
+                3
+            )
+        }
+    }
+    // reverse, volga, comic and gum wrapper on one texture
+    texture("ob_s")
+    /// The texture and top left corner of the picture on it; „tyl” is the reverse, „kom” is the comic.
+    let spotOnTexture = (picture) => (
+        picture == "back"
+            ? ["ob_s", 0, 0]
+            : picture == "wolga"
+                ? ["ob_s", 64, 0]
+                : picture == "kom"
+                    ? ["ob_s", 0, 64]
+                    : [
+                        "ob_a" + (TurboPictures.carNo(picture) >> 2),
+                        (TurboPictures.carNo(picture) % 2) * 64,
+                        ((TurboPictures.carNo(picture) % 4) >> 1) * 64
+                    ]
+    )
+    /// A picture lying flat: the top of the photo towards −z, the reverse underneath.
+    TurboPictures.arrangePicture = (geometry, picture, width = 0.115, length = 0.08, brightness = 1) => {
+        let tint = [brightness, brightness, brightness]
+        let [texture, leftSide, topPart] = spotOnTexture(picture)
+        let [backTexture, backLeft, backTop] = spotOnTexture("back")
+        geometry.quad(
+            [-width / 2, 0.0015, length / 2],
+            [width / 2, 0.0015, length / 2],
+            [width / 2, 0.0015, -length / 2],
+            [-width / 2, 0.0015, -length / 2],
+            texture,
+            {
+                uv: Machines.cutout(leftSide + 0.5, topPart + 0.5, 63, 63),
+                pieceSide: 9,
+                color: tint,
+            }
+        )
+        geometry.quad(
+            [width / 2, -0.0015, length / 2],
+            [-width / 2, -0.0015, length / 2],
+            [-width / 2, -0.0015, -length / 2],
+            [width / 2, -0.0015, -length / 2],
+            backTexture,
+            {
+                uv: Machines.cutout(backLeft + 0.5, backTop + 0.5, 63, 63),
+                pieceSide: 9,
+                color: tint,
+            }
+        )
+    }
+    TurboPictures.pictureMeshes = {}
+    /// The mesh of one picture for the slap game, made once.
+    TurboPictures.pictureMesh = (picture) => (
+        TurboPictures.pictureMeshes[picture] or
+        (
+            TurboPictures.pictureMeshes[picture] =
+                meshFrom(
+                    (geometry) => TurboPictures.arrangePicture(geometry, picture, 0.115, 0.08, 1.7)
+                ).geometry
+        )
+    )
+
+    /// Sound only when they are on.
+    let playIfAudible = (title, volume = 0.5, options = {}) => {
+        if Sound.on { play(title, volume, options) }
+    }
+
+    // ---------- overlay: shared by gum and album ----------
+    /// The open overlay: its view and cursor position, or null.
+    TurboPictures.openOverlay = null
+    /// Once adds to the page a style sheet and the overlay for gum and album.
+    TurboPictures.addStyle = () => {
+        if element("gumOverlay") { return }
+        TurboPictures.typeface = getComputedStyle(document.body).fontFamily
+        let overlay = document.createElement("div")
+        overlay.id = "gumOverlay"
+        overlay.innerHTML = "<canvas></canvas>"
+        let dialogBox = element("dialog")
+        dialogBox.parentNode.insertBefore(overlay, dialogBox)
+    }
+    /// With the mouse captured moves its own cursor, and without it takes the pointer position.
+    function moveOverlayCursor(view, cursor, where, incident) {
+        if document.pointerLockElement {
+            if cursor.x < -9 {
+                cursor.x = view.width / 2
+                cursor.y = view.height / 2
+            }
+            cursor.x = clamp(cursor.x + incident.movementX / 1.6, 0, view.width)
+            cursor.y = clamp(cursor.y + incident.movementY / 1.6, 0, view.height)
+            cursor.isCustomCursor = 1
+        } else {
+            [cursor.x, cursor.y] = where(incident.clientX, incident.clientY)
+        }
+    }
+
+    /// An arrow drawn by hand, because the real cursor is captured by the game.
+    function drawOverlayCursor(canvasSurface, cursor) {
+        canvasSurface.fillStyle = "#1a1210"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(cursor.x, cursor.y)
+        canvasSurface.lineTo(cursor.x, cursor.y + 13)
+        canvasSurface.lineTo(cursor.x + 9, cursor.y + 9)
+        canvasSurface.fill()
+        canvasSurface.fillStyle = "#fff"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(cursor.x + 1.4, cursor.y + 3)
+        canvasSurface.lineTo(cursor.x + 1.4, cursor.y + 10.4)
+        canvasSurface.lineTo(cursor.x + 6.6, cursor.y + 8)
+        canvasSurface.fill()
+    }
+
+    /// Returns a function that on window change rescales the overlay canvas and returns the pixel density.
+    TurboPictures.overlayFit = (view, overlayCanvas) => {
+        let windowWidth = 0
+        let windowHeight = 0
+        let density = 1
+        return () => {
+            if windowWidth == innerWidth and windowHeight == innerHeight { return density }
+            windowWidth = innerWidth
+            windowHeight = innerHeight
+            let [width, height] = view.layout(windowWidth, windowHeight)
+            view.width = width
+            view.height = height
+            let scaling = Math.min((windowWidth * 0.98) / width, (windowHeight * 0.98) / height, 3.4)
+            density = scaling * Math.min(3, devicePixelRatio or 1)
+            overlayCanvas.width = Math.round(width * density)
+            overlayCanvas.height = Math.round(height * density)
+            overlayCanvas.style.width = width * scaling + "px"
+            overlayCanvas.style.height = height * scaling + "px"
+            return density
+        }
+    }
+    /// Keys, mouse and touch of the overlay; `further` is an ordinary move to the next line.
+    TurboPictures.overlayControls = (view, cursor, overlayCanvas, further) => {
+        let onKeyDown = (incident) => {
+            if Game.paused { return }
+            if view.codeList and
+                view.codeList(
+                    incident.code,
+                    incident.repeat
+                ) {} else if ["Enter", "Space", "KeyE"].includes(incident.code) {
+                if not incident.repeat { further() }
+            } else if [
+                "KeyM",
+                "KeyQ",
+                "Tab",
+                "KeyF",
+                "KeyO",
+                "KeyR",
+                "KeyC"
+            ].includes(incident.code) {} else {
+                return
+            }
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+        }
+        let where = (screenPosX, screenPosY) => {
+            let frameBorder = overlayCanvas.getBoundingClientRect()
+            return [
+                ((screenPosX - frameBorder.left) / frameBorder.width) * view.width,
+                ((screenPosY - frameBorder.top) / frameBorder.height) * view.height
+            ]
+        }
+        let afterMouseMove = (incident) => {
+            moveOverlayCursor(view, cursor, where, incident)
+        }
+        let tapOnce = (x, y) => {
+            if Game.paused or view.time < 0.15 { return }
+            if view.tapped {
+                view.tapped(x, y)
+            } else {
+                further()
+            }
+        }
+        let onClickDone = (incident) => {
+            incident.stopPropagation()
+            if document.pointerLockElement {
+                return cursor.isCustomCursor ? tapOnce(cursor.x, cursor.y) : further()
+            }
+            tapOnce(..where(incident.clientX, incident.clientY))
+        }
+        let onTouch = (incident) => {
+            incident.preventDefault()
+            incident.stopPropagation()
+            let finger = incident.changedTouches[0]
+            tapOnce(..where(finger.clientX, finger.clientY))
+        }
+        return { onKeyDown, afterMouseMove, onClickDone, onTouch }
+    }
+
+    /// Opens a full-screen overlay and returns a promise that ends after `view.end` is called. The view provides:
+    /// layout (card size for the window), drawFrame (one frame), confirmChoice (E or a tap), and if it wants, code (other keys)
+    /// and tapped (a tap on a spot).
+    TurboPictures.openOverlayView = (view) => new Promise((resolve) => {
+        TurboPictures.addStyle()
+        let overlay = element("gumOverlay")
+        let overlayCanvas = overlay.querySelector("canvas")
+        let canvasSurface = overlayCanvas.getContext("2d")
+        let episode = Game.playthroughNo
+        let cursor = (TurboPictures.openOverlay = { view, x: -99, y: -99 })
+        let isEnd = 0
+        let previousMoment = performance.now()
+        view.time = 0
+        overlayCanvas.setAttribute("role", "img")
+        overlayCanvas.setAttribute("aria-label", view.description or "")
+        let fitSize = TurboPictures.overlayFit(view, overlayCanvas)
+        let removeHandlers = () => {
+            removeEventListener("keydown", onKeyDown, true)
+            document.removeEventListener("mousemove", afterMouseMove)
+            overlay.removeEventListener("mousedown", onClickDone)
+            overlay.removeEventListener("touchstart", onTouch)
+            if nextLine == further { nextLine = null }
+            overlay.className = ""
+            if TurboPictures.openOverlay == cursor { TurboPictures.openOverlay = null }
+        }
+        view.end = (result) => {
+            if isEnd { return }
+            isEnd = 1
+            removeHandlers()
+            Game.afterTalk = performance.now()
+            resolve(result)
+        }
+        let further = () => {
+            if view.time > 0.15 and not Game.paused { view.confirmChoice() }
+        }
+        let {
+            onKeyDown,
+            afterMouseMove,
+            onClickDone,
+            onTouch
+        } = TurboPictures.overlayControls(view, cursor, overlayCanvas, further)
+        addEventListener("keydown", onKeyDown, true)
+        document.addEventListener("mousemove", afterMouseMove)
+        overlay.addEventListener("mousedown", onClickDone)
+        overlay.addEventListener("touchstart", onTouch, { passive: false })
+        nextLine = further
+        overlay.className = "on"
+        let frame = () => {
+            if isEnd { return }
+            if episode != Game.playthroughNo {
+                isEnd = 1
+                removeHandlers()
+                return
+            }
+            requestAnimationFrame(frame)
+            let timeNow = performance.now()
+            let dt = Math.min(0.05, (timeNow - previousMoment) / 1000)
+            previousMoment = timeNow
+            if Game.paused { return }
+            if not nextLine { nextLine = further }
+            let density = fitSize()
+            view.time += dt
+            canvasSurface.setTransform(density, 0, 0, density, 0, 0)
+            canvasSurface.imageSmoothingEnabled = false
+            canvasSurface.globalAlpha = 1
+            view.drawFrame(canvasSurface, dt, cursor)
+            if isEnd { return }
+            if cursor.isCustomCursor and document.pointerLockElement and view.tapped {
+                drawOverlayCursor(canvasSurface, cursor)
+            }
+        }
+        frame()
+    })
+    /// A picture held before the eyes, and below it an ordinary dialog.
+    TurboPictures.showBeforeEyes = task (gpu, ..dialogueLines) => {
+        TurboPictures.addStyle()
+        let preview = element("heldPicture")
+        if not preview {
+            preview = document.createElement("canvas")
+            preview.id = "heldPicture"
+            document.body.append(preview)
+        }
+        preview.width = gpu.width
+        preview.height = gpu.height
+        preview.getContext("2d").drawImage(gpu, 0, 0)
+        let scaling = Math.min((innerWidth * 0.8) / preview.width, (innerHeight * 0.44) / preview.height)
+        preview.style.width = preview.width * scaling + "px"
+        preview.className = "on"
+        playIfAudible("paper", 0.4, { tempo: 1.2 })
+        let episode = Game.playthroughNo
+        try {
+            wait for dialog(..dialogueLines)
+        } finally {
+            if episode == Game.playthroughNo or not TurboPictures.openOverlay { preview.className = "" }
+        }
+    }
+    /// Breaks text into lines that fit within the given width.
+    let splitIntoLines = (canvasSurface, text, width) => {
+        let rows = []
+        let row = ""
+        for word in text.split(" ") {
+            let longer = row ? row + " " + word : word
+            if canvasSurface.measureText(longer).width > width and row {
+                rows.push(row)
+                row = word
+            } else {
+                row = longer
+            }
+        }
+        rows.push(row)
+        return rows
+    }
+
+    // ---------- gum: wrapper, picture, smell, bubble ----------
+    /// The car from the next gum: usually one that can't be found on the estate, and in the third and fifth a duplicate, so that there is
+    /// something to trade.
+    TurboPictures.drawRandomCar = () => {
+        let flags = State.flags
+        let whichGum = (flags.unwrappedGumCount = (flags.unwrappedGumCount or 0) + 1)
+        let fresh = [
+            "delta",
+            "m3",
+            "m190",
+            "vette",
+            "alfa"
+        ].filter((carMake) => not TurboPictures.howManyIHave(carMake))
+        let owned = Object.keys(
+            flags.tomekPictures or {}
+        ).filter((carMake) => TurboPictures.carNo(carMake) >= 0)
+        let rng = (listing) => listing[(Math.random() * listing.length) | 0]
+        return (
+            fresh.length and whichGum != 3 and whichGum != 5
+                ? rng(fresh)
+                : rng(owned.length ? owned : ["golf", "r5", "p205"])
+        )
+    }
+    /// A finger holding the wrapper or picture, from the tip down.
+    let finger = (canvasSurface, x, y, length, angle, width = 15) => {
+        canvasSurface.save()
+        canvasSurface.translate(x, y)
+        canvasSurface.rotate(angle)
+        canvasSurface.fillStyle = "#d8a080"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(-width / 2, length)
+        canvasSurface.lineTo(-width / 2, 6)
+        canvasSurface.quadraticCurveTo(-width / 2, -width * 0.45, 0, -width * 0.45)
+        canvasSurface.quadraticCurveTo(width / 2, -width * 0.45, width / 2, 6)
+        canvasSurface.lineTo(width / 2, length)
+        canvasSurface.fill()
+        canvasSurface.fillStyle = "#c08a6c"
+        canvasSurface.fillRect(width / 2 - 3, 8, 3, length)
+        canvasSurface.fillStyle = "#f0c8b0"
+        canvasSurface.beginPath()
+        canvasSurface.ellipse(0, 2, width * 0.3, width * 0.36, 0, 0, FULL_TURN)
+        canvasSurface.fill()
+        canvasSurface.restore()
+    }
+    /// The gum wrapper: yellow rays on pink and a navy blue band with a caption.
+    let drawWrapper = (canvasSurface, x, y, width, height) => {
+        rectangle(canvasSurface, "#e84a7a", x, y, width, height)
+        for i in 0..12 {
+            if i % 2 {
+                canvasSurface.save()
+                canvasSurface.beginPath()
+                canvasSurface.rect(x, y, width, height)
+                canvasSurface.clip()
+                let angleFrom = (i / 12) * FULL_TURN
+                let angleTo = ((i + 1) / 12) * FULL_TURN
+                polygon(canvasSurface, "#f8d84a", [
+                    [x + width / 2, y + height / 2],
+                    [x + width / 2 + Math.cos(angleFrom) * 200, y + height / 2 + Math.sin(angleFrom) * 200],
+                    [x + width / 2 + Math.cos(angleTo) * 200, y + height / 2 + Math.sin(angleTo) * 200]
+                ])
+                canvasSurface.restore()
+            }
+        }
+        rectangle(canvasSurface, "#1c2a6a", x, y + height * 0.3, width, height * 0.42)
+        Machines.write(
+            canvasSurface,
+            Texts.turboPictures.wrapperText.gumWithCar,
+            x + width / 2,
+            y + height * 0.3 + height * 0.21 - 7,
+            "#fff",
+            2,
+            "c"
+        )
+    }
+    /// Warm light behind the gum.
+    function drawGumGlow(canvasSurface, width, height, x, y) {
+        let afterglow = canvasSurface.createRadialGradient(x, y - 10, 20, x, y, width * 0.6)
+        afterglow.addColorStop(0, "rgba(255,200,110,.24)")
+        afterglow.addColorStop(1, "rgba(255,200,110,0)")
+        canvasSurface.fillStyle = afterglow
+        canvasSurface.fillRect(0, 0, width, height)
+    }
+
+    /// The twisted ends of the wrapper; the right one disappears after the first move.
+    function drawCandyEnds(canvasSurface, x, y, unwrapped) {
+        for whichSide in [-1, 1] {
+            if whichSide > 0 or unwrapped < 1 {
+                polygon(canvasSurface, "#c83a64", [
+                    [x + whichSide * 75, y - 22],
+                    [x + whichSide * 92, y - 34],
+                    [x + whichSide * 92, y + 18],
+                    [x + whichSide * 75, y + 8]
+                ])
+            }
+        }
+    }
+
+    /// White stripes: a warning that the bubble will burst soon.
+    function drawBubbleStrain(canvasSurface, x, radius, bubbleCentre) {
+        canvasSurface.strokeStyle = "rgba(255,255,255,.5)"
+        canvasSurface.lineWidth = 1
+        for i in 0..5 {
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, bubbleCentre, radius * (0.4 + i * 0.1), i, i + 0.7)
+            canvasSurface.stroke()
+        }
+    }
+
+    /// A pink bubble with a glint.
+    function drawBubble(diameter, canvasSurface, x, radius, bubbleCentre) {
+        canvasSurface.globalAlpha = clamp(1.05 - diameter * 0.035, 0.6, 1)
+        disc(canvasSurface, "#e8649a", x, bubbleCentre, radius)
+        canvasSurface.globalAlpha = 0.6
+        disc(canvasSurface, "#f49ac0", x - radius * 0.14, bubbleCentre - radius * 0.14, radius * 0.76)
+        canvasSurface.globalAlpha = 1
+        canvasSurface.fillStyle = "rgba(255,240,248,.85)"
+        canvasSurface.beginPath()
+        canvasSurface.ellipse(
+            x - radius * 0.42,
+            bubbleCentre - radius * 0.46,
+            radius * 0.16,
+            radius * 0.1,
+            -0.7,
+            0,
+            FULL_TURN
+        )
+        canvasSurface.fill()
+    }
+
+    /// A badge with the picture count, and the first time a hint about the album.
+    function showPictureCount(flags) {
+        badge("Obrazki: ${TurboPictures.fromSeriesCount()} z 16")
+        if not flags.pictureHint {
+            flags.pictureHint = 1
+            subtitle(
+                forTouch ? Texts.turboPictures.unwrapGum.touchHint : Texts.turboPictures.unwrapGum.keyHint,
+                7
+            )
+        }
+        save()
+        refreshSheet()
+    }
+
+    /// Tomek's face, cap and jacket under the gum bubble.
+    function drawTomekWithGum(canvasSurface, height, faceHeight, faceWidth, faceLeft, faceTop) {
+        canvasSurface.drawImage(
+            textureCanvases[TEXTURE_INDEX[PEOPLE.tomek.face]],
+            26,
+            40,
+            76,
+            78,
+            faceLeft,
+            faceTop + faceHeight * 0.152,
+            faceWidth,
+            faceHeight * 0.848
+        )
+        canvasSurface.fillStyle = "#3d5a7c"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(faceLeft - 3, faceTop + faceHeight * 0.2)
+        canvasSurface.bezierCurveTo(
+            faceLeft - 4,
+            faceTop - faceHeight * 0.17,
+            faceLeft + faceWidth + 4,
+            faceTop - faceHeight * 0.17,
+            faceLeft + faceWidth + 3,
+            faceTop + faceHeight * 0.2
+        )
+        canvasSurface.fill()
+        rectangle(
+            canvasSurface,
+            "#e8e0cc",
+            faceLeft - 5,
+            faceTop + faceHeight * 0.12,
+            faceWidth + 10,
+            faceHeight * 0.11
+        )
+        for i in 0..14 {
+            rectangle(
+                canvasSurface,
+                "rgba(0,0,0,.12)",
+                faceLeft - 3 + (i * faceWidth) / 13,
+                faceTop + faceHeight * 0.12,
+                1.5,
+                faceHeight * 0.11
+            )
+        }
+        rectangle(canvasSurface, "#b8402f", faceLeft - 8, faceTop + faceHeight * 0.97, faceWidth + 16, height)
+        rectangle(canvasSurface, "#a03426", faceLeft - 8, faceTop + faceHeight * 1.03, faceWidth + 16, 3)
+    }
+
+    /// Gum in the wrapper, uncovered as far as the moves already made.
+    function drawWrappedGum(canvasSurface, gumWidth, gumHeight, unwrapped) {
+        if unwrapped > 0 {
+            rectangle(
+                canvasSurface,
+                "#f0a0b8",
+                -gumWidth / 2 + 8,
+                -gumHeight / 2 + 5,
+                gumWidth - 16,
+                gumHeight - 10
+            )
+            rectangle(canvasSurface, "#f8bccc", -gumWidth / 2 + 8, -gumHeight / 2 + 5, gumWidth - 16, 6)
+            for i in 1..5 {
+                rectangle(
+                    canvasSurface,
+                    "#d8809c",
+                    -gumWidth / 2 + 8 + (i * (gumWidth - 16)) / 5,
+                    -gumHeight / 2 + 5,
+                    2,
+                    gumHeight - 10
+                )
+            }
+        }
+        canvasSurface.beginPath()
+        canvasSurface.rect(-gumWidth / 2 + [0, 34, 78][unwrapped], -99, gumWidth, 198)
+        canvasSurface.clip()
+        drawWrapper(canvasSurface, -gumWidth / 2, -gumHeight / 2, gumWidth, gumHeight)
+        if unwrapped {
+            polygon(canvasSurface, "#f4f0e4", [
+                [-gumWidth / 2 + [0, 34, 78][unwrapped], -gumHeight / 2],
+                [-gumWidth / 2 + [0, 48, 94][unwrapped], -gumHeight / 2 + 8],
+                [-gumWidth / 2 + [0, 44, 88][unwrapped], gumHeight / 2 - 6],
+                [-gumWidth / 2 + [0, 34, 78][unwrapped], gumHeight / 2]
+            ])
+        }
+    }
+
+    /// Shreds of gum flying apart over the face.
+    function drawBurstBubble(canvasSurface, x, height, chewingGum) {
+        let { stageTime, burstDiameter } = chewingGum
+        for i in 0..13 {
+            let angle = (i / 13) * FULL_TURN
+            let scatter = Math.min(1, stageTime * 6) * burstDiameter * 5
+            canvasSurface.fillStyle = "#e8649a"
+            canvasSurface.beginPath()
+            canvasSurface.ellipse(
+                x + Math.cos(angle) * scatter * 1.3,
+                height * 0.74 + Math.sin(angle) * scatter * 0.7 + stageTime * stageTime * 16,
+                9 - (i % 4),
+                5,
+                angle,
+                0,
+                FULL_TURN
+            )
+            canvasSurface.fill()
+        }
+    }
+
+    /// Bubble diameter and a hint what to press.
+    function captionBubble(chewingGum, caption) {
+        let { stageTime, diameter, burstDiameter, recordTime, phase } = chewingGum
+        caption(
+            phase == "pekl"
+                ? insert(Texts.turboPictures.unwrapGum.bubbleBurst, { floor: Math.floor(burstDiameter) })
+                : insert(Texts.turboPictures.unwrapGum.bubbleDiameter, { floor: Math.floor(diameter) }),
+            20,
+            "#f8e07a",
+            phase == "pekl" ? 12 : 17
+        )
+        if phase == "schowany" {
+            caption(
+                diameter > recordTime and recordTime
+                    ? Texts.turboPictures.unwrapGum.newRecord
+                    : Texts.turboPictures.unwrapGum.bubbleSuckedIn,
+                36,
+                "#f1ead6",
+                12
+            )
+        }
+        if phase == "rosnie" {
+            caption(
+                forTouch
+                    ? Texts.turboPictures.unwrapGum.tapBeforeBurst
+                    : Texts.turboPictures.unwrapGum.pressEBeforeBurst
+            )
+        } else if stageTime > 0.5 {
+            caption(
+                forTouch
+                    ? Texts.turboPictures.unwrapGum.tapEnough
+                    : Texts.turboPictures.unwrapGum.pressEEnough
+            )
+        }
+    }
+
+    /// The gum picture, folded in half, unfolds in the fingers.
+    function drawFoldingPicture(gpu, stageTime, canvasSurface, width, x, y) {
+        let spread = clamp(stageTime * 2.6, 0, 1)
+        let cardWidth = 144 * Math.min(1.35, width / 160)
+        let cardHeight = (cardWidth * 100) / 144
+        let cardTop = Math.max(8, y - cardHeight / 2 - 18)
+        if spread < 1 {
+            canvasSurface.drawImage(gpu, 0, 0, 72, 100, x - cardWidth / 2, cardTop, cardWidth / 2, cardHeight)
+            canvasSurface.save()
+            canvasSurface.translate(x, 0)
+            canvasSurface.scale(Math.max(0.03, Math.sin((spread - 0.5) * PI)), 1)
+            if spread > 0.5 {
+                canvasSurface.drawImage(gpu, 72, 0, 72, 100, 0, cardTop, cardWidth / 2, cardHeight)
+            } else {
+                rectangle(canvasSurface, "#e8dcc0", 0, cardTop, cardWidth / 2, cardHeight)
+            }
+            canvasSurface.restore()
+        } else {
+            canvasSurface.drawImage(gpu, x - cardWidth / 2, cardTop, cardWidth, cardHeight)
+            canvasSurface.fillStyle = "rgba(0,0,0,.12)"
+            canvasSurface.fillRect(x - 1, cardTop, 1.5, cardHeight)
+        }
+        return { cardWidth, cardHeight, cardTop }
+    }
+
+    /// A dark background with falling snow.
+    function drawSnowBehindGum(canvasSurface, width, height, time) {
+        rectangle(canvasSurface, "#141622", 0, 0, width, height)
+        for i in 0..34 {
+            rectangle(
+                canvasSurface,
+                "rgba(210,220,240,.35)",
+                (i * 67 + Math.sin(time + i) * 5) % width,
+                (i * 41 + time * (14 + (i % 5) * 5)) % height,
+                1.5,
+                1.5
+            )
+        }
+    }
+
+    /// Stage 0: gum in the wrapper, unwrapped in three moves.
+    function drawUnwrapping(canvasSurface, x, y, moveCount, time, caption) {
+        canvasSurface.save()
+        canvasSurface.translate(x, y - 8)
+        canvasSurface.rotate(-0.05 + Math.sin(time * 1.7) * 0.012)
+        drawWrappedGum(canvasSurface, 150, 52, moveCount)
+        canvasSurface.restore()
+        drawCandyEnds(canvasSurface, x, y, moveCount)
+        finger(canvasSurface, x - 74, y + 22, 200, 0.32, 26)
+        finger(canvasSurface, x + 74, y + 22, 200, -0.32, 26)
+        caption(
+            forTouch
+                ? Texts.turboPictures.unwrapGum.tapToUnwrap
+                : Texts.turboPictures.unwrapGum.pressEToUnwrap
+        )
+    }
+
+    /// Stage 1: the picture unfolded in the fingers and a word whether it is new or a duplicate.
+    function drawGumPicture(canvasSurface, width, height, chewingGum, caption) {
+        let x = width / 2
+        let texts = Texts.turboPictures.unwrapGum
+        let {
+            cardWidth,
+            cardHeight,
+            cardTop
+        } = drawFoldingPicture(chewingGum.gpu, chewingGum.stageTime, canvasSurface, width, x, height / 2)
+        finger(canvasSurface, x - cardWidth / 2 - 5, cardTop + cardHeight * 0.66, 220, 0.16, 22)
+        finger(canvasSurface, x + cardWidth / 2 + 5, cardTop + cardHeight * 0.66, 220, -0.16, 22)
+        let inOneLine = width > height
+        caption(
+            TurboPictures.title(chewingGum.carMake) +
+                (inOneLine ? chewingGum.howManyIHad ? texts.doubleByName : texts.newByName : "."),
+            cardTop + cardHeight + 16,
+            "#f8e07a",
+            13
+        )
+        if not inOneLine {
+            caption(chewingGum.howManyIHad ? texts.duplicate : texts.newOne, cardTop + cardHeight + 32)
+        }
+        caption(forTouch ? texts.tapNowGum : texts.pressENowGum)
+    }
+
+    /// The bubble grows faster and faster, and beyond its limit bursts.
+    function blowBubble(chewingGum, dt) {
+        if chewingGum.phase != "rosnie" { return }
+        chewingGum.diameter += dt * (1.5 + chewingGum.diameter * 0.16)
+        if chewingGum.diameter <= chewingGum.burstLimit { return }
+        chewingGum.phase = "pekl"
+        chewingGum.burstDiameter = chewingGum.diameter
+        chewingGum.stageTime = 0
+        playIfAudible("ob_pyk", 0.8)
+    }
+
+    /// Stage 2: Tomek with a bubble that trembles just before bursting.
+    function drawBubbleStage(canvasSurface, width, height, chewingGum, time, caption) {
+        let { phase, diameter, burstLimit } = chewingGum
+        let x = width / 2
+        let isAboutToBurst = phase == "rosnie" and diameter > burstLimit - 2
+        let tremor = isAboutToBurst ? Math.sin(time * 46) * (1.6 - (burstLimit - diameter) * 0.6) : 0
+        let radius =
+            (
+                (phase == "schowany" ? diameter * Math.max(0, 1 - chewingGum.stageTime * 4) : diameter) *
+                    Math.min(width, height)
+            ) /
+                34 +
+            tremor
+        let bubbleCentre = height * 0.845 - radius * 0.86
+        let faceHeight = Math.min(height * 0.74, width * 0.8)
+        let faceWidth = (faceHeight * 76) / 92
+        let faceLeft = x - faceWidth / 2
+        let faceTop = height * 0.84 - faceHeight * 0.77
+        drawTomekWithGum(canvasSurface, height, faceHeight, faceWidth, faceLeft, faceTop)
+        if phase == "pekl" {
+            drawBurstBubble(canvasSurface, x, height, chewingGum)
+        } else if radius > 1 {
+            drawBubble(diameter, canvasSurface, x, radius, bubbleCentre)
+            if isAboutToBurst { drawBubbleStrain(canvasSurface, x, radius, bubbleCentre) }
+        }
+        captionBubble(chewingGum, caption)
+    }
+
+    /// The E key or a tap: the next move of the wrapper, then the bubble, then the end. Returns 1 when the gum is finished.
+    function nextGumMove(chewingGum) {
+        if chewingGum.stage == 0 {
+            chewingGum.moveCount += 1
+            playIfAudible("paper", 0.5, { tempo: 1 + chewingGum.moveCount * 0.15 })
+            if chewingGum.moveCount == 3 {
+                chewingGum.stage = 1
+                chewingGum.stageTime = 0
+                playIfAudible("papier_stos", 0.3, { tempo: 1.4 })
+            }
+        } else if chewingGum.stage == 1 and chewingGum.stageTime > 0.5 {
+            chewingGum.stage = 2
+            chewingGum.stageTime = 0
+            playIfAudible("ob_babel", 0.5, { tempo: 1 })
+        } else if chewingGum.stage == 2 and chewingGum.phase == "rosnie" and chewingGum.stageTime > 0.35 {
+            chewingGum.phase = "schowany"
+            chewingGum.stageTime = 0
+            playIfAudible("click", 0.3, { tempo: 0.6 })
+            if chewingGum.diameter > chewingGum.recordTime {
+                State.flags.bubbleGumRecord = Math.floor(chewingGum.diameter)
+                save()
+            }
+        } else if chewingGum.stage == 2 and
+            chewingGum.phase != "rosnie" and
+            chewingGum.stageTime > 0.5 { return 1 }
+    }
+
+    /// The whole gum: three unwrapping moves, the picture and a bubble that has to be sucked in before it bursts.
+    TurboPictures.unwrapGum = task (carMake) => {
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        // stage: 0 = wrapper, 1 = picture, 2 = bubble; bubble phase: rosnie, schowany, pekl
+        let chewingGum = {
+            carMake,
+            howManyIHad: TurboPictures.howManyIHave(carMake),
+            gpu: TurboPictures.carCard(carMake),
+            stage: 0,
+            moveCount: 0,
+            stageTime: 0,
+            phase: "rosnie",
+            diameter: 2,
+            burstDiameter: 0,
+            burstLimit: 7 + Math.random() * 8,
+            recordTime: flags.bubbleGumRecord or 0,
+        }
+        TurboPictures.addPart(carMake)
+        save()
+        Game.lock += 1
+        try {
+            wait for TurboPictures.openOverlayView({
+                description: Texts.turboPictures.unwrapGum.overlayDescription,
+                layout: (width, height) => (
+                    width > height ? [320, 200] : [220, Math.min(420, Math.round((220 * height) / width))]
+                ),
+                function confirmChoice() {
+                    if nextGumMove(chewingGum) { self.end() }
+                },
+                function drawFrame(canvasSurface, dt) {
+                    let { width, height, time } = self
+                    let x = width / 2
+                    let y = height / 2
+                    chewingGum.stageTime += dt
+                    drawSnowBehindGum(canvasSurface, width, height, time)
+                    drawGumGlow(canvasSurface, width, height, x, y)
+                    canvasSurface.textAlign = "center"
+                    let caption = (text, row = height - 9, color = "#f1ead6", magnitude = 11) => {
+                        canvasSurface.font = "${magnitude}px ${TurboPictures.typeface}"
+                        canvasSurface.fillStyle = "#000"
+                        canvasSurface.fillText(text, x + 1, row + 1)
+                        canvasSurface.fillStyle = color
+                        canvasSurface.fillText(text, x, row)
+                    }
+                    if chewingGum.stage == 0 {
+                        drawUnwrapping(canvasSurface, x, y, chewingGum.moveCount, time, caption)
+                    } else if chewingGum.stage == 1 {
+                        drawGumPicture(canvasSurface, width, height, chewingGum, caption)
+                    } else {
+                        blowBubble(chewingGum, dt)
+                        drawBubbleStage(canvasSurface, width, height, chewingGum, time, caption)
+                    }
+                    canvasSurface.textAlign = "left"
+                },
+            })
+            if episode != Game.playthroughNo { return }
+            showPictureCount(flags)
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    }
+
+    // ---------- the picture album ----------
+    /// Tomek's sentence for each car; the key is the make.
+    let DESCRIPTIONS = Texts.turboPictures.carSentences.byMake
+    let VOLGA_DESCRIPTIONS = Texts.turboPictures.volgaSentences.byState
+    let COMIC_DESCRIPTIONS = Texts.turboPictures.comicSentences.byPanel
+    TurboPictures.areTherePictures = () => (
+        TurboPictures.totalCount() > 0 or not not State.flags.volgaPicture or not not State.flags.foundComic
+    )
+    /// The comic or the volga below the grid of sixteen cars.
+    function drawPictureOutsideSeries(canvasSurface, picture, x, y) {
+        let gpu =
+            picture == "kom" ? TurboPictures.comicCard() : TurboPictures.volgaCard(TurboPictures.volgaState())
+        let cardHeight = 50
+        let cardWidth = (cardHeight * gpu.width) / gpu.height
+        canvasSurface.imageSmoothingEnabled = true
+        canvasSurface.drawImage(gpu, x, y, cardWidth, cardHeight)
+        canvasSurface.imageSmoothingEnabled = false
+    }
+
+    /// A dashed frame with the number of a car not there yet.
+    function drawEmptyAlbumSlot(canvasSurface, writeText, i, x, y) {
+        canvasSurface.strokeStyle = "rgba(60,80,110,.5)"
+        canvasSurface.lineWidth = 1
+        canvasSurface.setLineDash([4, 3])
+        canvasSurface.strokeRect(x + 0.5, y + 0.5, 71, 49)
+        canvasSurface.setLineDash([])
+        canvasSurface.textAlign = "center"
+        writeText(i + 1, x + 36, y + 33, 24, "rgba(60,80,110,.55)")
+        canvasSurface.textAlign = "left"
+    }
+
+    /// A big empty spot with a question mark.
+    function drawQuestionMark(canvasSurface, writeText, y, previewHeight, frameWidth, frameLeft) {
+        canvasSurface.strokeStyle = "rgba(60,80,110,.5)"
+        canvasSurface.setLineDash([6, 5])
+        canvasSurface.lineWidth = 1.5
+        canvasSurface.strokeRect(frameLeft, y, frameWidth, previewHeight)
+        canvasSurface.setLineDash([])
+        canvasSurface.textAlign = "center"
+        writeText("?", frameLeft + frameWidth / 2, y + previewHeight / 2 + 18, 56, "rgba(60,80,110,.4)")
+        canvasSurface.textAlign = "left"
+    }
+
+    /// A picture in the album grid, with a counter for duplicates.
+    function drawPastedPicture(canvasSurface, writeText, picture, x, y, count) {
+        rectangle(canvasSurface, "rgba(40,30,20,.28)", x + 2, y + 2, 72, 50)
+        canvasSurface.imageSmoothingEnabled = true
+        canvasSurface.drawImage(TurboPictures.carCard(picture), x, y, 72, 50)
+        canvasSurface.imageSmoothingEnabled = false
+        if count > 1 {
+            disc(canvasSurface, "#c8382c", x + 67, y + 6, 8)
+            canvasSurface.textAlign = "center"
+            writeText("×" + count, x + 67, y + 10.5, 13, "#fff")
+            canvasSurface.textAlign = "left"
+        }
+    }
+
+    /// Title and sentence below the selected picture.
+    function describeAlbumPage(chosen, whichSide, isSelectedOne) {
+        let texts = Texts.turboPictures.pictureAlbum
+        if not isSelectedOne {
+            return [
+                insert(texts.noAndName, { x: chosen + 1, title: TurboPictures.title(whichSide) }),
+                texts.missingPicture
+            ]
+        }
+        if whichSide ==
+            "kom" { return [texts.comicTitle, COMIC_DESCRIPTIONS[TurboPictures.whatsInThirdPanel()]] }
+        if whichSide == "wolga" { return [texts.volgaTitle, VOLGA_DESCRIPTIONS[TurboPictures.volgaState()]] }
+        let pieceCount = TurboPictures.howManyIHave(whichSide)
+        return [
+            TurboPictures.title(whichSide) +
+                (pieceCount > 1 ? insert(texts.pieceCount, { mumNom: pieceCount }) : ""),
+            DESCRIPTIONS[whichSide]
+        ]
+    }
+
+    /// Squared paper, margin, header with the picture count and a cross for closing.
+    function drawAlbumSheet(canvasSurface, width, height, isWide, writeText) {
+        rectangle(canvasSurface, "#eeead9", 0, 0, width, height)
+        for let i = 0; i <
+            width; i += 12 { rectangle(canvasSurface, "rgba(120,160,190,.24)", i, 0, 1, height) }
+        for let i = 0; i <
+            height; i += 12 { rectangle(canvasSurface, "rgba(120,160,190,.24)", 0, i, width, 1) }
+        if isWide { rectangle(canvasSurface, "#d9706a", 338, 0, 1.5, height) }
+        writeText(Texts.turboPictures.pictureAlbum.headline, 18, 24, 23, "#7a2a26")
+        writeText("${TurboPictures.fromSeriesCount()} z 16", 92, 24, 19)
+        writeText("closeIt", width - 92, 21, 16, "#8a8474")
+        canvasSurface.strokeStyle = "#7a2a26"
+        canvasSurface.lineWidth = 2.4
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(width - 28, 9)
+        canvasSurface.lineTo(width - 14, 23)
+        canvasSurface.moveTo(width - 14, 9)
+        canvasSurface.lineTo(width - 28, 23)
+        canvasSurface.stroke()
+    }
+
+    /// The big selected picture or the empty spot for it; returns the height.
+    function drawPreview(canvasSurface, writeText, whichSide, isSelectedOne, x, y, width, isWide) {
+        let previewWidth = isWide ? 205 : width - 36
+        if not isSelectedOne {
+            let frameHeight = isWide ? 142 : 140
+            let frameWidth = isWide ? previewWidth : 202
+            let frameLeft = isWide ? x : (width - frameWidth) / 2
+            drawQuestionMark(canvasSurface, writeText, y, frameHeight, frameWidth, frameLeft)
+            return frameHeight
+        }
+        let gpu =
+            whichSide == "kom"
+                ? TurboPictures.comicCard()
+                : whichSide == "wolga"
+                    ? TurboPictures.volgaCard(TurboPictures.volgaState())
+                    : TurboPictures.carCard(whichSide)
+        let cardWidth = isWide ? previewWidth : Math.min(previewWidth, 216 * (whichSide == "kom" ? 1.35 : 1))
+        let cardLeft = isWide ? x : (width - cardWidth) / 2
+        let cardHeight = (cardWidth * gpu.height) / gpu.width
+        rectangle(canvasSurface, "rgba(40,30,20,.3)", cardLeft + 3, y + 3, cardWidth, cardHeight)
+        canvasSurface.drawImage(gpu, cardLeft, y, cardWidth, cardHeight)
+        return cardHeight
+    }
+
+    /// The spot in the album after pressing an arrow; undefined when it is neither an arrow nor WSAD.
+    function albumTarget(pianoKey, chosen, pageCount) {
+        let offset =
+            {
+                ArrowLeft: -1,
+                KeyA: -1,
+                ArrowRight: 1,
+                KeyD: 1,
+                ArrowUp: -4,
+                KeyW: -4,
+                ArrowDown: 4,
+                KeyS: 4,
+            }[pianoKey]
+        if not offset { return none }
+        // below the grid of sixteen there are at most two more spots, each two wide
+        if offset == 4 and chosen < 16 and chosen + 4 > 15 {
+            return pageCount > 16 ? Math.min(pageCount - 1, 16 + (chosen % 4 > 1 ? 1 : 0)) : chosen
+        }
+        if offset == -4 and chosen > 15 { return 12 + (chosen - 16) * 2 }
+        return chosen + offset
+    }
+
+    /// Top left corner of the spot for picture number i; the last two are outside the grid of sixteen.
+    function pictureSlot(i, isWide) {
+        let x0 = isWide ? 18 : 12
+        let y0 = isWide ? 34 : 226
+        return i < 16 ? [x0 + (i % 4) * 78, y0 + (i >> 2) * 55] : [x0 + (i - 16) * 122, y0 + 4 * 55 + 4]
+    }
+
+    /// The picture album: the grid on the left, the selected picture with its description on the right (on a narrow screen at the top).
+    TurboPictures.openAlbum = task () => {
+        if not TurboPictures.areTherePictures() or
+            TurboPictures.openOverlay or
+            TurboPictures.slapGameRunning { return }
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        // album pages: sixteen makes, and after them the comic („kom”) and the volga, if Tomek has them
+        let sidesList = TurboPictures.CARS.map((car) => car[0])
+        if flags.foundComic { sidesList.push("kom") }
+        if flags.volgaPicture { sidesList.push("wolga") }
+        let firstOwned = sidesList.find((carMake) => TurboPictures.howManyIHave(carMake))
+        let chosen = sidesList.indexOf(firstOwned or (flags.foundComic ? "kom" : "wolga"))
+        let descriptionLines = null
+        let descriptionKey = ""
+        let exists = (whichSide) => (
+            whichSide == "kom" or whichSide == "wolga" or TurboPictures.howManyIHave(whichSide) > 0
+        )
+        Game.lock += 1
+        element("paperNote").classList.remove("on")
+        playIfAudible("papier_stos", 0.4, { tempo: 1.3 })
+        try {
+            wait for TurboPictures.openOverlayView({
+                description: Texts.turboPictures.pictureAlbum.overlayDescription,
+                layout: (width, height) => width > height ? [570, 322] : [332, 520],
+                function choose(i) {
+                    if i < 0 or i >= sidesList.length or i == chosen { return }
+                    chosen = i
+                    playIfAudible("paper", 0.3, { tempo: 1.3 + (i % 3) * 0.1 })
+                },
+                function confirmChoice() {
+                    self.end()
+                },
+                /// Arrows move over the grid, O and Escape close the album.
+                function codeList(pianoKey) {
+                    let whereTo = albumTarget(pianoKey, chosen, sidesList.length)
+                    if whereTo != none {
+                        self.choose(whereTo)
+                        return 1
+                    }
+                    if pianoKey == "KeyO" or pianoKey == "Escape" {
+                        self.end()
+                        return 1
+                    }
+                },
+                function tapped(x, y) {
+                    if x > self.width - 34 and y < 32 { return self.end() }
+                    if x < 0 or y < 0 or x > self.width or y > self.height { return self.end() }
+                    for let i = 0; i < sidesList.length; i += 1 {
+                        let [leftSide, topPart] = pictureSlot(i, self.width > self.height)
+                        let width = i < 16 ? 74 : 114
+                        if x > leftSide - 2 and
+                            x < leftSide + width and
+                            y > topPart - 2 and
+                            y < topPart + 53 { return self.choose(i) }
+                    }
+                },
+                function drawFrame(canvasSurface) {
+                    let { width, height } = self
+                    let isWide = width > height
+                    let whichSide = sidesList[chosen]
+                    let writeText = (text, x, y, magnitude, color = "#23335f") => {
+                        canvasSurface.font = "600 ${magnitude}px Caveat, cursive"
+                        canvasSurface.fillStyle = color
+                        canvasSurface.fillText(text, x, y)
+                    }
+                    drawAlbumSheet(canvasSurface, width, height, isWide, writeText)
+                    sidesList.forEach((picture, i) => {
+                        let [x, y] = pictureSlot(i, isWide)
+                        if i >= 16 {
+                            drawPictureOutsideSeries(canvasSurface, picture, x, y)
+                        } else if exists(picture) {
+                            drawPastedPicture(
+                                canvasSurface,
+                                writeText,
+                                picture,
+                                x,
+                                y,
+                                TurboPictures.howManyIHave(picture)
+                            )
+                        } else {
+                            drawEmptyAlbumSlot(canvasSurface, writeText, i, x, y)
+                        }
+                        if i == chosen {
+                            canvasSurface.strokeStyle = "#c8382c"
+                            canvasSurface.lineWidth = 2
+                            canvasSurface.strokeRect(x - 2, y - 2, picture == "kom" ? 112 : 76, 54)
+                        }
+                    })
+                    let x = isWide ? 350 : 18
+                    let y = isWide ? 40 : 34
+                    let isSelectedOne = exists(whichSide)
+                    let previewHeight = drawPreview(
+                        canvasSurface,
+                        writeText,
+                        whichSide,
+                        isSelectedOne,
+                        x,
+                        y,
+                        width,
+                        isWide
+                    )
+                    let description = describeAlbumPage(chosen, whichSide, isSelectedOne)
+                    let descriptionLine = isWide ? Math.max(y + previewHeight + 26, 150) : 196
+                    // on a narrow screen a missing picture has its number and sentence in one run, and the description at most two lines
+                    let sentence = isWide or isSelectedOne ? description[1] : description.join(" ")
+                    let magnitude = isWide ? 18 : 16
+                    if isWide { writeText(description[0], x, descriptionLine, 20, "#7a2a26") }
+                    canvasSurface.font = "600 ${magnitude}px Caveat, cursive"
+                    let key = whichSide + sentence
+                    if descriptionKey != key {
+                        descriptionLines = splitIntoLines(canvasSurface, sentence, isWide ? 204 : width - 36)
+                        descriptionKey = key
+                    }
+                    if isWide {
+                        descriptionLines.forEach(
+                            (row, i) => writeText(row, x, descriptionLine + 22 + i * 19, magnitude)
+                        )
+                    } else {
+                        descriptionLines.slice(
+                            0,
+                            2
+                        ).forEach((row, i) => writeText(row, x, descriptionLine + i * 15, magnitude))
+                    }
+                    // what he has already seen, the album won't rustle about
+                    if whichSide == "kom" and
+                        State.stage >= 5 { flags.seenPanel = TurboPictures.whatsInThirdPanel() }
+                    if whichSide ==
+                        "wolga" { flags.viewedVolga = (flags.reportedVolga = TurboPictures.volgaState()) }
+                },
+            })
+        } finally {
+            if episode == Game.playthroughNo {
+                Game.lock = Math.max(0, Game.lock - 1)
+                save()
+            }
+        }
+    }
+
+    // ---------- what lies where ----------
+    /// Spot: [car, scene, x, y, z, turn, tilt, caption, sentence].
+    let LYING = {
+        gar: [
+            "golf",
+            "yard",
+            40.3,
+            1.105,
+            35.835,
+            PI,
+            PI / 2,
+            Texts.turboPictures.golfBehindLatch.caption,
+            Texts.turboPictures.golfBehindLatch.sentence
+        ],
+        kla: [
+            "p205",
+            "stairwell",
+            1.62,
+            7.956,
+            5.715,
+            PI + 0.3,
+            0,
+            Texts.turboPictures.peugeotOnSill.caption,
+            Texts.turboPictures.peugeotOnSill.sentence
+        ],
+        piw: [
+            "xjs",
+            "basement",
+            6.685,
+            1.02,
+            4.99,
+            PI - 0.85,
+            PI / 2,
+            Texts.turboPictures.jaguarBetweenPlanks.caption,
+            Texts.turboPictures.jaguarBetweenPlanks.sentence
+        ],
+        skl: [
+            "r5",
+            "shop",
+            4.02,
+            0.804,
+            5.62,
+            PI - 0.25,
+            0,
+            Texts.turboPictures.renaultOnTable.caption,
+            Texts.turboPictures.renaultOnTable.sentence
+        ],
+        knows: [
+            "rx7",
+            "highRise",
+            4.86,
+            0.824,
+            2.1,
+            -PI / 2 + 0.2,
+            0,
+            Texts.turboPictures.mazdaOnRadiator.caption,
+            Texts.turboPictures.mazdaOnRadiator.sentence
+        ],
+        startPos: [
+            "quat",
+            "waitingRoom",
+            4.55,
+            0.464,
+            2.86,
+            PI + 0.35,
+            0,
+            Texts.turboPictures.audiOnBench.caption,
+            Texts.turboPictures.audiOnBench.sentence
+        ],
+        bud: [
+            "sierra",
+            "north",
+            9.28,
+            0.904,
+            -110.7,
+            0.2,
+            0,
+            Texts.turboPictures.sierraInBooth.caption,
+            Texts.turboPictures.sierraInBooth.sentence
+        ],
+        zukVan: [
+            "must",
+            "beyondTracks",
+            -20.231,
+            1.363,
+            16.147,
+            0.6,
+            0.773,
+            Texts.turboPictures.mustangOnPane.caption,
+            Texts.turboPictures.mustangOnPane.sentence
+        ],
+    }
+    /// Picking up a lying picture: Tomek's sentence, the picture before the eyes and the counter.
+    let pickUpPicture = task (spot) => {
+        let flags = State.flags
+        let [carMake, _pomin, _pomin2, _pomin3, _pomin4, _pomin5, _pomin6, _pomin7, sentence] = LYING[spot]
+        wait for actOut(Talks.turboPictures.pickUpPicture, {
+            giveTomekPicture: () => {
+                (flags.pickedUpPictures or (flags.pickedUpPictures = {}))[spot] = 1
+                TurboPictures.addPart(carMake)
+            },
+            viewPicture: task () => {
+                playIfAudible("paper", 0.5)
+                wait for TurboPictures.showBeforeEyes(TurboPictures.carCard(carMake), ["", sentence])
+            },
+            isOnTouch: () => forTouch,
+            fromSeriesCount: () => TurboPictures.fromSeriesCount(),
+        })
+    }
+    for [spot, [carMake, sceneName, x, y, z, rotation, tilting, caption]] in Object.entries(LYING) {
+        appendToScene(sceneName, (scene) => {
+            let exists = () => (
+                State.stage >= 1 and State.stage < 5 and not (State.flags.pickedUpPictures or {})[spot]
+            )
+            scene.propItem(
+                (geometry) => TurboPictures.arrangePicture(geometry, carMake, 0.13, 0.092),
+                {
+                    x,
+                    y,
+                    z,
+                    ry: rotation,
+                    rx: tilting,
+                    highlight: spot == "gar" ? 0.5 : 0.3,
+                    condition: exists,
+                }
+            )
+            scene.addInteraction(
+                x,
+                y + 0.02,
+                z,
+                caption,
+                () => pickUpPicture(spot),
+                {
+                    range: 1.9,
+                    priority: 1,
+                    condition: exists,
+                }
+            )
+        })
+    }
+
+    /// The comic lying under the kiosk can be not only looked at, but also taken into the album.
+    appendToScene("yard", (scene) => {
+        let exists = () => State.stage >= 1 and not State.flags.foundComic
+        let comicStrip = scene.items.find((thing) => thing.label == "Historyjka z gumy")
+        let x = -19.33
+        let z = 22.48
+        scene.propItem(model("turboPictures"), {
+            x,
+            y: 0.058,
+            z,
+            ry: 0.3,
+            highlight: 0.25,
+            condition: exists,
+        })
+        if not comicStrip { return }
+        let previousViewing = comicStrip.action
+        comicStrip.label = () => (
+            State.flags.foundComic
+                ? Texts.turboPictures.comicByKiosk.wrapperCaption
+                : Texts.turboPictures.comicByKiosk.comicCaption
+        )
+        comicStrip.priority = 1
+        comicStrip.action = () => actOut(Talks.turboPictures.comicByKiosk, {
+            viewAsBefore: () => previousViewing(),
+            viewComic: task () => {
+                playIfAudible("paper", 0.5)
+                wait for TurboPictures.showBeforeEyes(
+                    TurboPictures.comicCard("vacant"),
+                    Texts.turboPictures.comicByKiosk.whatsOnComic,
+                    Texts.turboPictures.comicByKiosk.misprinted
+                )
+            },
+            isOnTouch: () => forTouch,
+        })
+    })
+
+    // ---------- gum at the kiosk ----------
+    let GUM_PRICE = 1000
+    let FIGURINE_PRICE = 4000
+    /// The box of gums on the kiosk counter; as many are gone from it as Tomek has bought.
+    appendToScene("yard", (scene) => {
+        let boxX = -20.8
+        let boxZ = 21.33
+        let isKioskOpen = () => State.stage >= 1
+        scene.propItem(model(
+            "turboPictures-2"
+        ), { x: boxX, y: 0.991, z: boxZ, ry: -0.12, condition: isKioskOpen })
+        for i in 0..5 {
+            scene.propItem(
+                (geometry) => geometry.box(-0.032, 0, -0.015, 0.032, 0.016, 0.015, "ob_s", {
+                    uv: [0.51, 0.67, 0.7, 0.8],
+                    pieceSide: 9,
+                    color: i % 2 ? [1, 1, 1] : [0.9, 1.05, 1.1],
+                }),
+                {
+                    x: boxX + (i % 2 ? 0.046 : -0.042),
+                    y: 0.998 + (i > 3 ? 0.016 : 0),
+                    z: boxZ + (i > 3 ? 0 : i > 1 ? 0.032 : -0.03),
+                    ry: -0.12 + i * 0.03,
+                    condition: () => isKioskOpen() and 4 - i >= (State.flags.boughtGums or 0),
+                }
+            )
+        }
+        scene.spot(
+            "gumaZObrazkiem",
+            () => TurboPictures.buyGum(),
+            {
+                range: 2.1,
+                condition: () => State.stage >= 1 and State.stage < 3,
+            }
+        )
+    })
+    /// Buying gum; warns when because of it there won't be enough for mum's figurine.
+    TurboPictures.buyGum = task () => {
+        let flags = State.flags
+        let bought = flags.boughtGums or 0
+        let cash = State.ownZlotys or 0
+        let bottlesCount = (State.bottles or []).length - (flags.returnedBottles or 0)
+        if bought >= 5 { return actOut(Talks.turboPictures.buyGum.boxEmpty) }
+        if cash < GUM_PRICE {
+            return actOut(Talks.turboPictures.buyGum.shortOfMoney, {
+                hasBottlesNow: bottlesCount > 0,
+                hasMoney: cash > 0,
+                cash,
+            })
+        }
+        // mum's figurine: how much can still be collected from ten bottles when he buys this gum
+        let savingForFigurine = not flags.figurineForMum and not State.stuff.shepherdess and State.stage < 2
+        let maxSavings = cash - GUM_PRICE + (10 - (flags.returnedBottles or 0)) * 600
+        if savingForFigurine and maxSavings < FIGURINE_PRICE {
+            let choice = wait for ask(Talks.turboPictures.buyGum.notEnoughForFigurine)
+            if choice != 1 { return }
+        } else if savingForFigurine and cash >= FIGURINE_PRICE and cash - GUM_PRICE < FIGURINE_PRICE {
+            let choice = wait for ask(Talks.turboPictures.buyGum.hasExactForFigurine)
+            if choice != 1 { return }
+        } else {
+            let choice = wait for ask(Talks.turboPictures.buyGum.askToBuy, {
+                isAnother: not not bought,
+                cash,
+            })
+            if choice != 0 { return }
+        }
+        State.ownZlotys = cash - GUM_PRICE
+        flags.boughtGums = bought + 1
+        playIfAudible("coin", 0.6)
+        save()
+        refreshSheet()
+        wait for say("", Texts.turboPictures.buyGum.rysiekHandsGum[bought])
+        wait for TurboPictures.unwrapGum(TurboPictures.drawRandomCar())
+    }
+    // the gum Mrs Jadzia gives for matches
+    wrap task Actions.jadzia() {
+        let hadMatches = not not State.stuff.matchsticks
+        let episode = Game.playthroughNo
+        let result = wait for next()
+        if episode == Game.playthroughNo and
+            not hadMatches and
+            State.stuff.matchsticks and
+            not State.flags.gumFromJadzia {
+            State.flags.gumFromJadzia = 1
+            wait for TurboPictures.unwrapGum(TurboPictures.drawRandomCar())
+        }
+        return result
+    }
+
+    // ---------- behind the radiator ----------
+    /// The picture behind the radiator at home: it lies there only once the Atari machine gives it away.
+    appendToScene("house", (scene) => {
+        let exists = () => (
+            not not State.flags.somethingBehindRadiator and
+            not State.flags.volgaPicture and
+            State.stage >= 1 and
+            State.stage != 4
+        )
+        scene.propItem(model("turboPictures-3"), {
+            x: 5.645,
+            y: 0.742,
+            z: 7.085,
+            ry: PI - 0.12,
+            rx: 1.15,
+            rz: -0.22,
+            condition: exists,
+        })
+        scene.spot(
+            "somethingBehindRadiator",
+            task () => {
+                let flags = State.flags
+                let episode = Game.playthroughNo
+                wait for actOut(Talks.turboPictures.pictureBehindRadiator, {
+                    reachBehindRadiator: () => {
+                        playIfAudible("skrobanie", 0.3, { tempo: 1.5 })
+                    },
+                    isOtherPlaythrough: () => episode != Game.playthroughNo,
+                    viewVolga: task () => {
+                        TurboPictures.firstTimeWithVolga = 1
+                        try {
+                            wait for TurboPictures.showBeforeEyes(
+                                TurboPictures.volgaCard("standing"),
+                                Texts.turboPictures.pictureBehindRadiator.blackVolga,
+                                Texts.turboPictures.pictureBehindRadiator.oneFreeSpot,
+                                Texts.turboPictures.pictureBehindRadiator.noSuchSeries
+                            )
+                        } finally {
+                            TurboPictures.firstTimeWithVolga = 0
+                        }
+                    },
+                    rememberParkedVolga: () => {
+                        flags.viewedVolga = "standing"
+                    },
+                })
+            },
+            { range: 1.9, priority: 2, condition: exists }
+        )
+    })
+
+    // ---------- Grzesiek and Maciuś: brothers, by the sand box ----------
+    personFace("ob_gG", {
+        hairColor: "#3a2a1c",
+        blush: 0.7,
+        fringe: 40,
+        eyes: 3,
+        brows: "#241a10",
+        browThickness: 4,
+        freckles: 1,
+    })
+    personFace("ob_gM", { hairColor: "#d0a860", blush: 0.95, fringe: 48, eyes: 4.8, nose: 1 })
+    Object.assign(PEOPLE, {
+        ob_grzes: {
+            face: "ob_gG",
+            coat: "kurtkar",
+            legs: "dzins",
+            hat: "uszanka",
+            sleeve: "#a83a34",
+            stature: 0.84,
+        },
+        ob_mac: {
+            face: "ob_gM",
+            coat: "kurtkaj",
+            legs: "trousers2",
+            hat: "pompon",
+            hatColor: "#d8b43a",
+            sleeve: "#4f7a3a",
+            stature: 0.64,
+            headScale: 1.18,
+            girth: 1.12,
+        },
+    })
+    Object.assign(VOICE_PITCH, { Grzesiek: 262, Maciuś: 341 })
+    Object.assign(FACES, { Grzesiek: "ob_grzes", Maciuś: "ob_mac" })
+    let GRZESIEK = Texts.turboPictures.grzesiekName.grzesiek
+    let MACIUS = Texts.turboPictures.maciusName.macius
+    /// The boys' pictures at the start of the game: make and number of copies.
+    let SPARE = {
+        count: 1,
+        testa: 1,
+        p911: 1,
+        golf: 2,
+        r5: 1,
+        p205: 1,
+        delta: 1,
+        m3: 1,
+        m190: 1,
+        vette: 1,
+        alfa: 1,
+    }
+    TurboPictures.boysPictures = () => State.flags.boysPictures or (State.flags.boysPictures = { ..SPARE })
+    TurboPictures.boysHoldCount = () => Object.values(
+        TurboPictures.boysPictures()
+    ).reduce((sum, count) => sum + count, 0)
+    /// Adds or takes away copies from the boys.
+    let changeBoysStock = (carMake, byHowMuch) => {
+        let their = TurboPictures.boysPictures()
+        their[carMake] = Math.max(0, (their[carMake] or 0) + byHowMuch)
+        if not their[carMake] { delete their[carMake] }
+    }
+    /// Turns a { make: count } set into a list in which each copy stands separately.
+    let expandToPieces = (
+        collection,
+        condition = () => true
+    ) => Object
+        .keys(collection)
+        .filter((carMake) => TurboPictures.carNo(carMake) >= 0 and condition(carMake))
+        .flatMap((carMake) => Array(collection[carMake]).fill(carMake))
+    /// What Tomek can give apart from those put aside: duplicates and only ones (rare at the very end).
+    let whatICanGive = (deferred = []) => {
+        let mine = { ..State.flags.tomekPictures or {} }
+        for carMake in deferred { mine[carMake] -= 1 }
+        let duplicates = []
+        let only = []
+        for carMake in Object.keys(mine) {
+            if TurboPictures.carNo(carMake) < 0 or mine[carMake] < 1 { continue }
+            (
+                mine[carMake] > 1 or
+                    (
+                        deferred.includes(carMake) and
+                            mine[carMake] > 0 and
+                            TurboPictures.howManyIHave(carMake) > 2
+                    )
+                    ? duplicates
+                    : only
+            ).push(carMake)
+        }
+        return {
+            duplicates,
+            only: only.sort(
+                (first, second) => TurboPictures.RARE.includes(first) - TurboPictures.RARE.includes(second)
+            ),
+        }
+    }
+    /// The talk about each of the three rare cars: lines and the price demanded.
+    let RARE_HAGGLE = {
+        count: [
+            [
+                [GRZESIEK, Texts.turboPictures.haggleCountach.wantsThree],
+                [MACIUS, Texts.turboPictures.haggleCountach.wantedOneYesterday],
+                [GRZESIEK, Texts.turboPictures.haggleCountach.wasDirtyYesterday]
+            ],
+            Texts.turboPictures.haggleCountach.twoAndIWipe
+        ],
+        testa: [
+            [
+                Texts.turboPictures.haggleTestarossa.isBent,
+                [GRZESIEK, Texts.turboPictures.haggleTestarossa.thatIsSideline],
+                [MACIUS, Texts.turboPictures.haggleTestarossa.iSatOnIt]
+            ],
+            Texts.turboPictures.haggleTestarossa.twoForLine
+        ],
+        p911: [
+            [
+                [MACIUS, Texts.turboPictures.hagglePorsche.sisterKissedIt],
+                [GRZESIEK, Texts.turboPictures.hagglePorsche.thatRaisesPrice],
+                Texts.turboPictures.hagglePorsche.probablyLowersIt
+            ],
+            Texts.turboPictures.hagglePorsche.twoDespiteMark
+        ],
+    }
+    /// Ordinary haggles, in turn at each trade: lines and the question what Tomek gives.
+    let HAGGLES = [
+        [
+            [
+                Texts.turboPictures.plainHaggles.oneForOne,
+                [GRZESIEK, Texts.turboPictures.plainHaggles.mineHasMoreHorsepower],
+                Texts.turboPictures.plainHaggles.mineHasFewerCreases
+            ],
+            Texts.turboPictures.plainHaggles.okWhatYouGive
+        ],
+        [
+            [
+                [GRZESIEK, Texts.turboPictures.plainHaggles.thisOneIsRare],
+                [MACIUS, Texts.turboPictures.plainHaggles.allWereOurs]
+            ],
+            Texts.turboPictures.plainHaggles.quietWhatYouGive
+        ],
+        [
+            [
+                [GRZESIEK, Texts.turboPictures.plainHaggles.smellSurcharge],
+                Texts.turboPictures.plainHaggles.noLongerSmells
+            ],
+            Texts.turboPictures.plainHaggles.owesSmell
+        ],
+        [
+            [
+                Texts.turboPictures.plainHaggles.youSaidYouHadNone,
+                [GRZESIEK, Texts.turboPictures.plainHaggles.didNotLikeThen]
+            ],
+            Texts.turboPictures.plainHaggles.likeNow
+        ],
+        [
+            [
+                [GRZESIEK, Texts.turboPictures.plainHaggles.givesWithPain],
+                [MACIUS, Texts.turboPictures.plainHaggles.saysThatOfEach]
+            ],
+            Texts.turboPictures.plainHaggles.eachHurts
+        ]
+    ]
+    /// „obrazek”, „obrazki” or „obrazków”.
+    let inflectPictures = (count) => (
+        count == 1
+            ? "obrazek"
+            : count % 10 > 1 and count % 10 < 5 and (count % 100 < 10 or count % 100 > 20)
+                ? "obrazki"
+                : Texts.turboPictures.pictureInflection.ofPictures
+    )
+    /// Tomek chooses what he gives; returns as many makes as needed, or null when he changed his mind.
+    let chooseMine = task (count, question) => {
+        let picked = []
+        for let i = 0; i < count; i += 1 {
+            let { duplicates, only } = whatICanGive(picked)
+            let carMakes = [..new Set([..duplicates, ..only])]
+            let firstVisible = 0
+            for ;; {
+                let visibleOnes = carMakes.slice(firstVisible, firstVisible + 3)
+                let more = carMakes.length > firstVisible + 3
+                let choice = wait for inquire(GRZESIEK, i
+                    ? Texts.turboPictures.chooseMine.andSecond
+                    : question, [
+                    ..visibleOnes.map(
+                        (carMake) => (
+                            TurboPictures.title(carMake) + (duplicates.includes(carMake) ? "" : " (jedyny)")
+                        )
+                    ),
+                    ..more or firstVisible ? Texts.turboPictures.chooseMine.showOthers : [],
+                    Texts.turboPictures.chooseMine.changedMyMind
+                ])
+                if choice == none { return null }
+                if choice < visibleOnes.length {
+                    picked.push(visibleOnes[choice])
+                    break
+                }
+                if (more or firstVisible) and choice == visibleOnes.length {
+                    firstVisible = more ? firstVisible + 3 : 0
+                    continue
+                }
+                return null
+            }
+        }
+        return picked
+    }
+    Object.assign(TurboPictures, {
+        /// Trade: Tomek points to a picture, Grzesiek haggles, for a rare car he wants two.
+        task exchangeSwap() {
+            let flags = State.flags
+            let their = self.boysPictures()
+            let takeable = Object
+                .keys(their)
+                .filter((carMake) => not self.howManyIHave(carMake))
+                .sort(
+                    (first, second) => (
+                        self.RARE.includes(second) - self.RARE.includes(first) or
+                        self.carNo(first) - self.carNo(second)
+                    )
+                )
+            if not takeable.length {
+                return dialog(
+                    [GRZESIEK, Texts.turboPictures.exchangeSwap.youHaveItAll],
+                    [MACIUS, Texts.turboPictures.exchangeSwap.whyCame],
+                    ..Texts.turboPictures.exchangeSwap.toWatchFaces
+                )
+            }
+            let chosen = null
+            let firstVisible = 0
+            while not chosen {
+                let visibleOnes = takeable.slice(firstVisible, firstVisible + 3)
+                let isMore = takeable.length > firstVisible + 3
+                let choice = wait for inquire(
+                    GRZESIEK,
+                    firstVisible
+                        ? Texts.turboPictures.exchangeSwap.iStillHaveThese
+                        : Texts.turboPictures.exchangeSwap.whatYouLack,
+                    [
+                        ..visibleOnes.map((carMake) => self.title(carMake)),
+                        ..isMore or firstVisible ? Texts.turboPictures.exchangeSwap.showOthers : [],
+                        Texts.turboPictures.exchangeSwap.wantsNothing
+                    ]
+                )
+                if choice < visibleOnes.length {
+                    chosen = visibleOnes[choice]
+                } else if (isMore or firstVisible) and choice == visibleOnes.length {
+                    firstVisible = isMore ? firstVisible + 3 : 0
+                } else {
+                    return
+                }
+            }
+            let isRare = self.RARE.includes(chosen)
+            let wantedCount = isRare ? 2 : 1
+            let haggle =
+                isRare
+                    ? RARE_HAGGLE[chosen]
+                    : HAGGLES[(flags.haggleNo = (flags.haggleNo or 0) + 1; flags.haggleNo - 1) %
+                        HAGGLES.length]
+            if self.totalCount() < wantedCount {
+                return dialog(..haggle[0], [
+                    GRZESIEK,
+                    insert(Texts.turboPictures.exchangeSwap.andYouHaveTooFew, {
+                        x: haggle[1].split(".")[0],
+                        x2: self.totalCount() ? "jeden" : Texts.turboPictures.exchangeSwap.emptyHands,
+                    })
+                ])
+            }
+            wait for dialog(..haggle[0])
+            let givenAway = wait for chooseMine(wantedCount, haggle[1])
+            if not givenAway {
+                return say(GRZESIEK, takeText(Texts.turboPictures.exchangeSwap.sinceMindChange, "obRoz"))
+            }
+            for carMake in givenAway {
+                self.addPart(carMake, -1)
+                changeBoysStock(carMake, 1)
+            }
+            changeBoysStock(chosen, -1)
+            self.addPart(chosen)
+            flags.pictureTradeCount = (flags.pictureTradeCount or 0) + 1
+            save()
+            playIfAudible("paper", 0.5)
+            wait for self.showBeforeEyes(
+                self.carCard(chosen),
+                givenAway.includes("golf") and their.golf > 1
+                    ? [GRZESIEK, Texts.turboPictures.exchangeSwap.golfForGolf]
+                    : ["", takeText(Texts.turboPictures.exchangeSwap.tradeForThree, "obZa")]
+            )
+            badge("Obrazki: ${self.fromSeriesCount()} z 16")
+            refreshSheet()
+            wait for self.askForLastPicture()
+        },
+        /// When the boys have nothing left, Maciuś asks for one picture back.
+        task askForLastPicture() {
+            let flags = State.flags
+            if self.boysHoldCount() > 0 or flags.lastPicture { return }
+            let choice = wait for inquire(
+                MACIUS,
+                Texts.turboPictures.askForLastPicture.maciusAsks,
+                Texts.turboPictures.askForLastPicture.answers
+            )
+            if choice == 0 {
+                let { duplicates, only } = whatICanGive()
+                let givenOne = duplicates[0] or only[0]
+                self.addPart(givenOne, -1)
+                changeBoysStock(givenOne, 1)
+                flags.lastPicture = 1
+                playIfAudible("paper", 0.4)
+                wait for dialog(
+                    [
+                        MACIUS,
+                        insert(Texts.turboPictures.askForLastPicture.maciusIsGlad, {
+                            title: self.title(givenOne),
+                        })
+                    ],
+                    [GRZESIEK, Texts.turboPictures.askForLastPicture.loanWellReturn],
+                    ..Texts.turboPictures.askForLastPicture.hidesUnderCap
+                )
+            } else {
+                flags.lastPicture = 2
+                wait for dialog(
+                    [GRZESIEK, Texts.turboPictures.askForLastPicture.wonIsWon],
+                    ..Texts.turboPictures.askForLastPicture.emptyHands
+                )
+            }
+            save()
+        },
+        /// The talk by the chest (0: Grzesiek, 1: Maciuś): a greeting, and then the choice of trading or the slap game.
+        task talkWithBoys(whoAsked) {
+            let flags = State.flags
+            let episode = Game.playthroughNo
+            if not flags.metGrzesiekAndMacius {
+                flags.metGrzesiekAndMacius = 1
+                save()
+                wait for dialog(
+                    [GRZESIEK, Texts.turboPictures.talkWithBoys.haveYouPictures],
+                    [MACIUS, Texts.turboPictures.talkWithBoys.weHaveTwoGolfs],
+                    [GRZESIEK, Texts.turboPictures.talkWithBoys.dontSayHowMany]
+                )
+                if episode != Game.playthroughNo { return }
+            }
+            if not self.totalCount() and (not flags.volgaPicture or flags.showedVolgaToBoys) {
+                return dialog(
+                    ..takeText(
+                        [
+                            [
+                                [GRZESIEK, Texts.turboPictures.talkWithBoys.noPicturesJustWatch],
+                                [MACIUS, Texts.turboPictures.talkWithBoys.gumIsAtKiosk]
+                            ],
+                            [
+                                [GRZESIEK, Texts.turboPictures.talkWithBoys.stillNothing],
+                                [MACIUS, Texts.turboPictures.talkWithBoys.lostByShop],
+                                [GRZESIEK, Texts.turboPictures.talkWithBoys.whichOne]
+                            ]
+                        ],
+                        "obBez"
+                    )
+                )
+            }
+            if not self.boysHoldCount() {
+                return dialog(
+                    ..flags.lastPicture == 2
+                        ? [
+                            [GRZESIEK, Texts.turboPictures.talkWithBoys.wePlayNoMore],
+                            [MACIUS, Texts.turboPictures.talkWithBoys.wantsHome]
+                        ]
+                        : [[GRZESIEK, Texts.turboPictures.talkWithBoys.dealOver]]
+                )
+            }
+            let answers = []
+            let consequences = []
+            if self.totalCount() {
+                answers.push(Texts.turboPictures.talkWithBoys.exchangeSwap)
+                consequences.push(() => self.exchangeSwap())
+                answers.push(Texts.turboPictures.talkWithBoys.slapGame)
+                consequences.push(() => self.slapGame())
+            }
+            if flags.volgaPicture and not flags.showedVolgaToBoys {
+                answers.push(Texts.turboPictures.talkWithBoys.showWithoutNo)
+                consequences.push(() => self.showBoysVolga())
+            }
+            answers.push(Texts.turboPictures.talkWithBoys.nothing)
+            let choice = wait for inquire(
+                whoAsked == 1 ? MACIUS : GRZESIEK,
+                whoAsked == 1
+                    ? takeText(Texts.turboPictures.talkWithBoys.maciusNagging, "obM_")
+                    : not self.totalCount()
+                        ? Texts.turboPictures.talkWithBoys.handGoesCold
+                        : takeText(Texts.turboPictures.talkWithBoys.grzesiekNagging, "obG_"),
+                answers
+            )
+            if choice < consequences.length and
+                episode == Game.playthroughNo { wait for consequences[choice]() }
+        },
+        /// The boys look at the picture without a number.
+        task showBoysVolga() {
+            let flags = State.flags
+            flags.showedVolgaToBoys = 1
+            save()
+            wait for self.showBeforeEyes(
+                self.volgaCard(self.volgaState()),
+                [GRZESIEK, Texts.turboPictures.showBoysVolga.notInSeries],
+                [MACIUS, Texts.turboPictures.showBoysVolga.maciusHadSuch],
+                [GRZESIEK, Texts.turboPictures.showBoysVolga.youDidNotHave],
+                [MACIUS, Texts.turboPictures.showBoysVolga.gaveToSomeMan],
+                Texts.turboPictures.showBoysVolga.whatMan,
+                [GRZESIEK, Texts.turboPictures.showBoysVolga.heMakesItUp]
+            )
+        },
+    })
+    // plywood on the chest, swept clear of snow; the lid is slanted, so everything on it is too
+    let PLYWOOD_X = 3.5
+    let PLYWOOD_Y = 0.818
+    let PLYWOOD_Z = 4.78
+    let PLYWOOD_TILT = Math.atan2(0.2, 0.88)
+    let tiltCos = Math.cos(PLYWOOD_TILT)
+    let tiltSin = Math.sin(PLYWOOD_TILT)
+    /// A scene point above the plywood: u to the right and v away from oneself, as Tomek sees it, and the height above the board.
+    let pointOnPlywood = (u, v, height) => [
+        PLYWOOD_X - u,
+        PLYWOOD_Y + v * tiltSin + height * tiltCos,
+        PLYWOOD_Z + v * tiltCos - height * tiltSin
+    ]
+
+    /// Plywood on the sand box, Grzesiek with a fan of pictures, Maciuś and seven movable pictures for the slap game.
+    appendToScene("yard", (scene) => {
+        let [x, y, z] = pointOnPlywood(0, 0, 0)
+        scene.propItem(model("turboPictures-4"), {
+            x,
+            y,
+            z,
+            rx: -PLYWOOD_TILT,
+            condition: () => State.stage >= 1,
+        })
+        let grzesiek = scene.person("obGrzes", {
+            name: GRZESIEK,
+            action: () => TurboPictures.talkWithBoys(0),
+            condition: () => State.stage >= 1 and State.stage < 3,
+        })
+        scene.person("obMac", {
+            name: MACIUS,
+            action: () => TurboPictures.talkWithBoys(1),
+            condition: () => State.stage >= 1 and State.stage < 3,
+        })
+        grzesiek.armPair = [[-0.75, -1.0, -0.12], [-0.75, -1.0, 0.12]]
+        let fan = scene.propItem(model("fanOutPictures"), {
+            x: 0,
+            y: 0,
+            z: 0,
+            condition: () => grzesiek.condition() and TurboPictures.boysHoldCount() > 0,
+        })
+        let previousUpdate = grzesiek.update.bind(grzesiek)
+        grzesiek.update = (dt, livePosition) => {
+            previousUpdate(dt, livePosition)
+            carries(grzesiek, fan, 0, 0.98, 0.3, 0, [[0.055, 0.01, -0.012], [-0.03, -0.012, -0.012]])
+        }
+        scene.picturesOnPlywood = Array.from(
+            { length: 7 },
+            () => {
+                let gpu = scene.propItem(() => {}, { large: 1, scaling: 1.32 })
+                gpu.condition = () => gpu.visible
+                gpu.visible = 0
+                return gpu
+            }
+        )
+        // in the morning: the same ones, without business
+        let grzesiekMorning = scene.person("obGrzes2", {
+            name: GRZESIEK,
+            action: () => TurboPictures.morningTalk(0),
+            condition: () => not not Morning.on,
+            small: 1,
+        })
+        let maciusMorning = scene.person("obMac2", {
+            name: MACIUS,
+            action: () => TurboPictures.morningTalk(1),
+            condition: () => not not Morning.on,
+            small: 1,
+        })
+        for person in [grzesiekMorning, maciusMorning] {
+            let talkScene = scene.items.find((thing) => thing.character == person)
+            scene.characters.splice(scene.characters.indexOf(person), 1)
+            Morning.characters.push(person)
+            if talkScene {
+                scene.items.splice(scene.items.indexOf(talkScene), 1)
+                Morning.items.push(talkScene)
+            }
+        }
+    })
+    /// The talk on the morning of 25 December: depends on how yesterday's games ended.
+    TurboPictures.morningTalk = task (isMacius) => {
+        let flags = State.flags
+        let howManyIHave = TurboPictures.fromSeriesCount()
+        if not flags.morningPictureTalk {
+            flags.morningPictureTalk = 1
+            save()
+            return dialog(
+                ..howManyIHave >= 16
+                    ? [
+                        [GRZESIEK, Texts.turboPictures.morningTalk.youHaveThemAll],
+                        Texts.turboPictures.morningTalk.sixteenCount,
+                        [GRZESIEK, Texts.turboPictures.morningTalk.whatWillYouDoNow],
+                        Texts.turboPictures.morningTalk.iJustGotUp
+                    ]
+                    : flags.lastPicture == 1 and TurboPictures.boysHoldCount()
+                        ? [
+                            [MACIUS, Texts.turboPictures.morningTalk.sleptWithPictureInCap],
+                            [GRZESIEK, Texts.turboPictures.morningTalk.mumWantedToCutOut]
+                        ]
+                        : flags.lastPicture
+                            ? [
+                                [GRZESIEK, Texts.turboPictures.morningTalk.theyCollectWrappers],
+                                [MACIUS, Texts.turboPictures.morningTalk.weHaveThree]
+                            ]
+                            : (flags.slapGamesWon or 0) > 1
+                                ? [
+                                    [GRZESIEK, Texts.turboPictures.morningTalk.fingerlessGloves],
+                                    [MACIUS, Texts.turboPictures.morningTalk.cutThemHimself]
+                                ]
+                                : flags.metGrzesiekAndMacius
+                                    ? [
+                                        [GRZESIEK, Texts.turboPictures.morningTalk.poloNeckAgain],
+                                        [MACIUS, Texts.turboPictures.morningTalk.andPoloNeck]
+                                    ]
+                                    : [
+                                        [MACIUS, Texts.turboPictures.morningTalk.youPassedByYesterday],
+                                        Texts.turboPictures.morningTalk.iWasInAHurry,
+                                        [MACIUS, Texts.turboPictures.morningTalk.weWereStanding]
+                                    ]
+            )
+        }
+        if flags.volgaPicture and not flags.showedVolgaInMorning {
+            flags.showedVolgaInMorning = 1
+            save()
+            return dialog(
+                [MACIUS, Texts.turboPictures.morningTalk.hasUnnumbered],
+                ..Texts.turboPictures.morningTalk.tomekHave,
+                [MACIUS, Texts.turboPictures.morningTalk.seatsThere],
+                [GRZESIEK, Texts.turboPictures.morningTalk.comeHome]
+            )
+        }
+        return (
+            isMacius
+                ? say(MACIUS, takeText(Texts.turboPictures.morningTalk.maciusWeDontPlay, "obRm"))
+                : say(GRZESIEK, takeText(Texts.turboPictures.morningTalk.grzesiekAtChristmas, "obRg"))
+        )
+    }
+
+    // ---------- the slap game ----------
+    /// State of the ongoing slap game (see slapGameState) or null.
+    TurboPictures.slapGameRunning = null
+    /// A hand with a sleeve in the world: fingers towards −z of its own frame; Grzesiek reaches from the side.
+    let drawHand = (palm, light, lampsTint) => {
+        let handMeshes = Arms.meshes()
+        let [x, y, z] = palm.position
+        let position = Matrix.multiply(
+            Matrix.multiply(Matrix.offset(x, y, z), Matrix.rotationY(palm.ry)),
+            Matrix.rotationX(palm.rx)
+        )
+        Graphics.draw(
+            handMeshes.openHand,
+            palm.isMirrored ? Matrix.multiply(position, Matrix.scaling(-1, 1, 1)) : position,
+            light,
+            lampsTint
+        )
+        Graphics.draw(
+            handMeshes.jacketSleeve,
+            Matrix.multiply(
+                Matrix.multiply(
+                    Matrix.multiply(
+                        Matrix.offset(x, y, z),
+                        Matrix.rotationY(palm.ry + (palm.isMirrored ? -0.12 : 0.12))
+                    ),
+                    Matrix.rotationX(palm.sleeveTilt)
+                ),
+                palm.isMirrored
+                    ? Matrix.multiply(Matrix.offset(0, 0, -0.04), Matrix.scaling(1, 1, 1.9))
+                    : Matrix.offset(0, 0, 0)
+            ),
+            light.map((brightness, i) => brightness * palm.oneSleeveTint[i]),
+            lampsTint
+        )
+    }
+    /// In the slap game instead of Tomek's usual arms two hands are seen above the plywood: his and Grzesiek's.
+    wrap Arms.paint(scene, surroundTint, lampsTint) {
+        let slapGame = TurboPictures.slapGameRunning
+        if not slapGame or slapGame.playthroughNo != Game.playthroughNo or not Game.camera {
+            return next(scene, surroundTint, lampsTint)
+        }
+        let light = scene.lightAtPoint(
+            PLYWOOD_X,
+            1.1,
+            PLYWOOD_Z - 0.3,
+            surroundTint,
+            lampsTint
+        ).map((brightness) => brightness * 1.5 + 0.12)
+        for palm in [slapGame.me, slapGame.on] {
+            if palm.visibility > 0.01 { drawHand(palm, light, lampsTint) }
+        }
+    }
+    /// Cleans up after the slap game: removes the handlers, the overlay and the pictures from the plywood.
+    TurboPictures.endSlapGame = () => {
+        let slapGame = TurboPictures.slapGameRunning
+        if not slapGame { return }
+        TurboPictures.slapGameRunning = null
+        if slapGame.removeHandlers { slapGame.removeHandlers() }
+        document.body.classList.remove("clapperOpen")
+        let overlay = element("clapper")
+        if overlay { overlay.className = "" }
+        let yard = SceneList.yard
+        if yard.picturesOnPlywood {
+            for gpu in yard.picturesOnPlywood { gpu.visible = 0 }
+        }
+    }
+    wrap Race.abort() {
+        TurboPictures.endSlapGame()
+        let preview = element("heldPicture")
+        if preview { preview.className = "" }
+        TurboPictures.firstTimeWithVolga = 0
+        return next()
+    }
+    /// A soft start and end of the motion.
+    let smoothStep = (progress) => progress * progress * (3 - 2 * progress)
+    /// From where and to where the pictures being turned over fly, so that they land side by side on the winner's side.
+    function planPictureFlight(isGrzesiek, flippedCount, flipped) {
+        let start = flipped.map((picture) => ({ u: picture.u, v: picture.v, h: picture.h, ry: picture.ry }))
+        let flightEnd = flipped.map((picture, i) => ({
+            u: (isGrzesiek ? -1 : 1) * (0.1 + i * 0.03),
+            v: (i - (flippedCount - 1) / 2) * 0.11,
+            h: 0.01 + i * 0.0045,
+            ry: (Math.random() - 0.5) * 0.5,
+        }))
+        return { start, flightEnd }
+    }
+
+    /// The yellow zone turns over one picture, the green one two, the middle three.
+    function setBarZones(overlayPart, situation) {
+        let [yellow, green, middle] = overlayPart(".s").querySelectorAll("i")
+        let setZone = (zone, radius, color) => {
+            let x0 = clamp(situation.barCenter - radius, 0, 1)
+            let x1 = clamp(situation.barCenter + radius, 0, 1)
+            zone.style.cssText = "left:${x0 * 100}%;width:${(x1 - x0) * 100}%;background:${color}"
+        }
+        setZone(yellow, 0.3, "#c89a2c")
+        setZone(green, 0.15, "#4a9a4a")
+        setZone(middle, 0.05, "#f4f0dc")
+    }
+
+    /// Determines a spot on the winnings pile and adds the pictures there.
+    function putOnWonPile(isGrzesiek, flipped, wins) {
+        flipped.forEach((picture) => {
+            picture.goal = {
+                u: (isGrzesiek ? -1 : 1) * (0.21 + (wins.length % 2) * 0.02),
+                v: -0.17 + wins.length * 0.058,
+                h: 0.004 + wins.length * 0.0046,
+                ry: (isGrzesiek ? 1 : -1) * 0.06,
+            }
+            wins.push(picture)
+        })
+    }
+
+    /// A pile face down: alternately one of Grzesiek's and one of Tomek's, a bit crooked.
+    function stackPicturePile(mine, its, scene, situation) {
+        let carMakes = []
+        for let i = 0; i < mine.length; i += 1 { carMakes.push(its[i], mine[i]) }
+        situation.littlePile = carMakes.map((carMake, i) => {
+            let gpu = scene.picturesOnPlywood[i]
+            let scatter = [
+                (((i * 37) % 9) - 4) * 0.0022,
+                (((i * 53) % 9) - 4) * 0.0022,
+                (((i * 29) % 11) - 5) * 0.035
+            ]
+            gpu.geometry = TurboPictures.pictureMesh(carMake)
+            gpu.visible = 1
+            gpu.rememberedLight = null
+            return {
+                carMake,
+                isGrzesieks: i % 2 == 0,
+                gpu,
+                u: scatter[0],
+                v: scatter[1],
+                h: 0.004 + i * 0.0045,
+                ry: scatter[2],
+                flipOver: PI,
+            }
+        })
+    }
+
+    /// Hands the rest of the pile back to the owners and shows who has more.
+    function summarizeSlapGame(game, mine) {
+        let { situation } = game
+        for picture in situation.littlePile {
+            (picture.isGrzesieks ? situation.grzesiekPile : situation.tomekPile).push(picture)
+        }
+        game.showText(
+            situation.tomekPile.length > mine.length
+                ? Texts.turboPictures.playSlapGame.tomekHasMore
+                : situation.tomekPile.length < mine.length
+                    ? Texts.turboPictures.playSlapGame.grzesiekHasMore
+                    : Texts.turboPictures.playSlapGame.evenSplit,
+            1
+        )
+        game.showResult()
+    }
+
+    /// Takes the slap game overlay from the page, and the first time creates it.
+    function placeSlapOverlay() {
+        let existingClapper = element("clapper")
+        if existingClapper { return existingClapper }
+        let overlay = document.createElement("div")
+        overlay.id = "clapper"
+        // w = result, p = caption (t) with a bar (s): three zones and a pointer
+        overlay.innerHTML =
+            "<div class=\"w\"></div><div class=\"p\"><div class=\"t\"></div><div class=\"s\"><i></i><i></i><i></i><u></u></div></div>"
+        let dialogBox = element("dialog")
+        dialogBox.parentNode.insertBefore(overlay, dialogBox)
+        return overlay
+    }
+
+    /// One frame of flight: the pictures fly in an arc and turn over one after another.
+    function moveFlyingPictures(flipped, start, flightEnd, progress) {
+        flipped.forEach((picture, i) => {
+            let startPoint = start[i]
+            let end = flightEnd[i]
+            let flightPart = clamp(progress * 1.15 - i * 0.06, 0, 1)
+            picture.u = lerp(startPoint.u, end.u, flightPart)
+            picture.v = lerp(startPoint.v, end.v, flightPart)
+            picture.h = lerp(startPoint.h, end.h, flightPart) + Math.sin(flightPart * PI) * (0.13 + i * 0.02)
+            picture.ry = lerp(startPoint.ry, end.ry, flightPart)
+            picture.flipOver = PI * (1 - smoothStep(flightPart))
+            setCard(picture)
+        })
+    }
+
+    /// The camera returns to Tomek's eyes.
+    task restoreCameraFromBoard(viewBefore, animate, turnBefore) {
+        let cameraOverBoard = { ..Game.camera }
+        wait for animate(0.5, (progress) => {
+            let smooth = smoothStep(progress)
+            Game.camera = {
+                x: lerp(cameraOverBoard.x, viewBefore.x, smooth),
+                y: lerp(cameraOverBoard.y, 1.22, smooth),
+                z: lerp(cameraOverBoard.z, viewBefore.z, smooth),
+                yaw: lerp(cameraOverBoard.yaw, turnBefore, smooth),
+                pitch: lerp(cameraOverBoard.pitch, 0, smooth),
+                fov: lerp(cameraOverBoard.fov, 1.1, smooth),
+            }
+        })
+    }
+
+    /// The camera moves smoothly from Tomek's eyes over the pile; returns the earlier turn.
+    task zoomCameraOnBoard(viewBefore, animate) {
+        let overBoard = { x: PLYWOOD_X, y: 1.5, z: PLYWOOD_Z - 0.78 }
+        let cameraAngle = Shots.angle([overBoard.x, overBoard.y, overBoard.z], pointOnPlywood(0, -0.03, 0))
+        let isPortraitScreen = () => innerWidth < innerHeight
+        let turnBefore = viewBefore.yaw
+        let turnChange =
+            ((((cameraAngle.yaw - turnBefore + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+        wait for animate(0.8, (progress) => {
+            let smooth = smoothStep(progress)
+            Game.camera = {
+                x: lerp(viewBefore.x, overBoard.x, smooth),
+                y: lerp(1.22, overBoard.y, smooth),
+                z: lerp(viewBefore.z, overBoard.z, smooth),
+                yaw: turnBefore + turnChange * smooth,
+                pitch: lerp(viewBefore.pitch, cameraAngle.pitch, smooth),
+                fov: lerp(1.1, isPortraitScreen() ? 1.14 : 0.62, smooth),
+            }
+        })
+        return turnBefore
+    }
+
+    /// Key, mouse and touch slap; removing the handlers stays in the game state.
+    function attachSlapping(overlay, situation, slap) {
+        let onKeyDown = (incident) => {
+            if Game.paused { return }
+            if ["KeyE", "Space", "Enter"].includes(incident.code) and not element("dialog").className {
+                if not incident.repeat { slap() }
+                incident.preventDefault()
+                incident.stopImmediatePropagation()
+            }
+        }
+        let onClickDone = (incident) => {
+            incident.stopPropagation()
+            slap()
+        }
+        let onTouch = (incident) => {
+            incident.preventDefault()
+            incident.stopPropagation()
+            slap()
+        }
+        addEventListener("keydown", onKeyDown, true)
+        overlay.addEventListener("mousedown", onClickDone)
+        overlay.addEventListener("touchstart", onTouch, { passive: false })
+        situation.removeHandlers = () => {
+            removeEventListener("keydown", onKeyDown, true)
+            overlay.removeEventListener("mousedown", onClickDone)
+            overlay.removeEventListener("touchstart", onTouch)
+            if nextLine == slap { nextLine = null }
+        }
+    }
+
+    /// State of a new game: hands, piles, the bar with the pointer and whose turn (0 = Tomek, 1 = Grzesiek).
+    let slapGameState = (playthroughNo) => ({
+        playthroughNo,
+        me: {
+            visibility: 0,
+            position: pointOnPlywood(0, -0.5, 0.5),
+            ry: PI,
+            rx: 0,
+            sleeveTilt: 0.5,
+            oneSleeveTint: [1, 1, 1],
+        },
+        on: {
+            visibility: 0,
+            position: pointOnPlywood(-0.6, 0, 0.4),
+            ry: PI / 2,
+            rx: 0,
+            sleeveTilt: 0.5,
+            isMirrored: 1,
+            oneSleeveTint: [2.3, 0.62, 0.3],
+        },
+        tomekPile: [],
+        grzesiekPile: [],
+        /// The pointer on the bar from 0 to 1, its direction and how many seconds it travels from edge to edge.
+        indicator: 0,
+        direction: 1,
+        sweepTime: 1.5,
+        barCenter: 0.5,
+        electionRound: 0,
+        count: 0,
+    })
+
+    /// Puts a picture on the plywood where its u, v, h, turn and flip say.
+    let setCard = (picture) => {
+        let [x, y, z] = pointOnPlywood(picture.u, picture.v, picture.h)
+        Object.assign(picture.gpu, { x, y, z, ry: PI + picture.ry, rx: PLYWOOD_TILT, rz: picture.flipOver })
+    }
+
+    /// The position of the hand between two points.
+    let moveHand = (whereFrom, whereTo, progress) => whereFrom.map(
+        (value, i) => lerp(value, whereTo[i], progress)
+    )
+
+    /// Tools of one game: captions on the overlay, frame-by-frame animation (stands still during pause, ends after
+    /// the game is aborted) and slap, which passes the hit to whoever is waiting for it (afterSlap).
+    function prepareSlapGame(overlay, situation, isOngoing) {
+        let overlayPart = (selector) => overlay.querySelector(selector)
+        let nextFrame = () => new Promise((readyOnes) => requestAnimationFrame(readyOnes))
+        let previousMoment = performance.now()
+        let game = {
+            situation,
+            isOngoing,
+            overlayPart,
+            nextFrame,
+            afterSlap: null,
+            slap: () => {
+                if Game.paused or not game.afterSlap { return }
+                let impact = game.afterSlap
+                game.afterSlap = null
+                impact()
+            },
+            timeFromNow: () => {
+                previousMoment = performance.now()
+            },
+            elapsedTime: () => {
+                let timeNow = performance.now()
+                let step = Math.min(0.05, (timeNow - previousMoment) / 1000)
+                previousMoment = timeNow
+                return Game.paused ? 0 : step
+            },
+            animate: task (duration, everyStairwell) => {
+                let moment = 0
+                game.timeFromNow()
+                while moment < duration {
+                    wait for nextFrame()
+                    if not isOngoing() { return }
+                    moment += game.elapsedTime()
+                    everyStairwell(Math.min(1, moment / duration))
+                }
+            },
+            showResult: () => {
+                overlayPart(
+                    ".w"
+                ).innerHTML =
+                    "Ja <b>${situation.tomekPile.length}</b> : <b>${situation.grzesiekPile.length}</b> Grzesiek"
+            },
+            showText: (text, withoutBar) => {
+                overlayPart(".t").textContent = text
+                overlayPart(".p").classList.toggle("sensitivity", not not withoutBar)
+            },
+        }
+        return game
+    }
+
+    /// What came out of the slap, in words.
+    function describeSlap(isGrzesiek, flipped) {
+        let texts = Texts.turboPictures.playSlapGame
+        if isGrzesiek { return texts.grzesiekResults[flipped.length] }
+        if flipped.length ==
+            1 { return insert(texts.oneIsMine, { x: TurboPictures.title(flipped[0].carMake) }) }
+        return [texts.onlyBanged, "", texts.twoAtOnce, texts.threeAtOnce][flipped.length]
+    }
+
+    /// One slap: hand down, paper up, turned-over pictures to the winnings pile.
+    task hitPile(game, palm, isGrzesiek, strength) {
+        let { situation, animate, isOngoing, showText, showResult } = game
+        let littlePile = situation.littlePile
+        let pileHeight = 0.004 + littlePile.length * 0.0045
+        let whereFrom = palm.position.slice()
+        let hitPoint =
+            isGrzesiek
+                ? pointOnPlywood(-0.06, 0.0, pileHeight + 0.018)
+                : pointOnPlywood(0, -0.055, pileHeight + 0.018)
+        palm.visibility = 1
+        wait for animate(0.09, (progress) => {
+            palm.position = moveHand(whereFrom, hitPoint, progress * progress)
+            palm.rx = lerp(0.28, -0.04, progress)
+        })
+        if not isOngoing() { return }
+        playIfAudible("ob_klep", 0.75, { tempo: Sound.randomly(0.92, 1.08) })
+        // fine crumbs of snow: the camera is right above the plywood and lumps of ordinary size look like grey dice
+        Incidents.scatterParticles(PLYWOOD_X, PLYWOOD_Y + 0.03, PLYWOOD_Z, 4, {
+            scatter: 0.2,
+            momentum: 0.25,
+            lifetime: 0.4,
+            scaling: 0.16,
+        })
+        wait for animate(0.1, () => {})
+        if not isOngoing() { return }
+        let flippedCount = Math.min(strength, littlePile.length)
+        let flipped = littlePile.splice(littlePile.length - flippedCount, flippedCount)
+        let wins = isGrzesiek ? situation.grzesiekPile : situation.tomekPile
+        for picture in littlePile {
+            picture.freshTurn = picture.ry + (Math.random() - 0.5) * 0.16
+            picture.oldRotation = picture.ry
+        }
+        if flippedCount {
+            playIfAudible("paper", 0.5, { tempo: 1.1 + Math.random() * 0.2 })
+        } else {
+            playIfAudible("stuk_tepy", 0.2, { tempo: 1.5 })
+        }
+        let { start, flightEnd } = planPictureFlight(isGrzesiek, flippedCount, flipped)
+        wait for animate(0.5, (progress) => {
+            palm.position = moveHand(hitPoint, whereFrom, smoothStep(Math.min(1, progress * 1.5)))
+            palm.rx = lerp(-0.04, 0.28, progress)
+            for picture in littlePile {
+                picture.ry = lerp(picture.oldRotation, picture.freshTurn, smoothStep(progress))
+                setCard(picture)
+            }
+            moveFlyingPictures(flipped, start, flightEnd, progress)
+        })
+        if not isOngoing() { return }
+        if flippedCount { playIfAudible("papier_stos", 0.25, { tempo: 1.5 }) }
+        showText(describeSlap(isGrzesiek, flipped), 1)
+        showResult()
+        wait for animate(flippedCount ? 0.95 : 0.7, () => {})
+        if not isOngoing() { return }
+        let beforePuttingDown = flipped.map(({ u, v, h, ry }) => ({ u, v, h, ry }))
+        putOnWonPile(isGrzesiek, flipped, wins)
+        if flippedCount {
+            showResult()
+            playIfAudible("paper", 0.3, { tempo: 1.4 })
+            wait for animate(
+                0.3,
+                (progress) => flipped.forEach((picture, i) => {
+                    for cellArea in ["u", "v", "h", "ry"] {
+                        picture[cellArea] = lerp(
+                            beforePuttingDown[i][cellArea],
+                            picture.goal[cellArea],
+                            smoothStep(progress)
+                        )
+                    }
+                    picture.h += Math.sin(progress * PI) * 0.03
+                    setCard(picture)
+                })
+            )
+        }
+    }
+
+    /// The second game: Grzesiek spits on his hand. Returns 1 if Tomek let him.
+    task askAboutWetHand({ isOngoing }, overlay) {
+        let texts = Texts.turboPictures.playSlapGame
+        overlay.classList.add("speak")
+        wait for dialog([MACIUS, texts.grzesiekLicksHand], [GRZESIEK, texts.coldWarms])
+        if not isOngoing() { return 0 }
+        let choice = wait for ask(Talks.turboPictures.playSlapGame.grzesiekHasWetHand)
+        if not isOngoing() { return 0 }
+        State.flags.grzesiekWetHand = choice == 0 ? 1 : 2
+        if choice ==
+            0 { wait for dialog(..texts.wipe, [GRZESIEK, texts.aboutWhat], [MACIUS, texts.notAboutMe]) }
+        if not isOngoing() { return 0 }
+        overlay.classList.remove("speak")
+        return choice == 0 ? 0 : 1
+    }
+
+    /// Tomek's turn: the pointer moves over the bar until the player slaps. Returns how many pictures will turn over.
+    task tomekAims(game, palm) {
+        let { situation, isOngoing } = game
+        game.showText(
+            forTouch ? Texts.turboPictures.playSlapGame.touchHint : Texts.turboPictures.playSlapGame.keyHint,
+            0
+        )
+        situation.indicator = 0
+        situation.direction = 1
+        let hit = null
+        game.afterSlap = () => {
+            hit = situation.indicator
+        }
+        nextLine = game.slap
+        game.timeFromNow()
+        let moment = 0
+        while hit == null {
+            wait for game.nextFrame()
+            if not isOngoing() { return 0 }
+            let step = game.elapsedTime()
+            moment += step
+            if not nextLine { nextLine = game.slap }
+            situation.indicator += (situation.direction * step) / situation.sweepTime
+            if situation.indicator > 1 {
+                situation.indicator = 2 - situation.indicator
+                situation.direction = -1
+            }
+            if situation.indicator < 0 {
+                situation.indicator = -situation.indicator
+                situation.direction = 1
+            }
+            game.overlayPart(".s u").style.left = situation.indicator * 100 + "%"
+            palm.position = pointOnPlywood(
+                0.05 + Math.sin(moment * 1.9) * 0.012,
+                -0.29,
+                0.16 + Math.sin(moment * 2.6) * 0.01
+            )
+        }
+        if nextLine == game.slap { nextLine = null }
+        let fromCenter = Math.abs(hit - situation.barCenter)
+        situation.sweepTime = Math.max(0.62, situation.sweepTime * 0.88)
+        return fromCenter < 0.05 ? 3 : fromCenter < 0.15 ? 2 : fromCenter < 0.3 ? 1 : 0
+    }
+
+    /// Grzesiek's turn: he aims for a moment and the result is random; a wet hand helps, a wiped one hinders a bit.
+    task grzesiekAims(game, palm, isHandWet) {
+        let flags = State.flags
+        game.showText(takeText(Texts.turboPictures.playSlapGame.grzesiekIsAiming, "obCe"), 1)
+        wait for game.animate(0.7 + Math.random() * 0.5, (progress) => {
+            palm.position = pointOnPlywood(
+                -0.24 + Math.sin(progress * 9) * 0.01,
+                0.07,
+                0.2 + Math.sin(progress * 7) * 0.012
+            )
+        })
+        if not game.isOngoing() { return 0 }
+        let luck =
+            Math.random() -
+            (flags.grzesiekWetHand == 1 and flags.slapGameCount == 1 ? 0.12 : 0) +
+            (isHandWet ? 0.3 : 0)
+        return luck < 0.3 ? 0 : luck < 0.76 ? 1 : luck < 0.95 ? 2 : 3
+    }
+
+    /// The badge with the result and what the brothers say after the game.
+    task commentSlapResult(gain) {
+        badge(
+            gain > 0
+                ? "Wygrana: ${gain} ${inflectPictures(gain)}"
+                : gain < 0
+                    ? "Przegrana: ${-gain} ${inflectPictures(-gain)}"
+                    : Texts.turboPictures.slapGame.drawnGame
+        )
+        if gain > 0 {
+            wait for dialog(
+                ..takeText(
+                    [
+                        [
+                            [GRZESIEK, Texts.turboPictures.slapGame.thereWasWind],
+                            [MACIUS, Texts.turboPictures.slapGame.thereWasNoWind]
+                        ],
+                        [
+                            [MACIUS, Texts.turboPictures.slapGame.heWon],
+                            [GRZESIEK, Texts.turboPictures.slapGame.iSeeImStandingNearby]
+                        ],
+                        [
+                            [GRZESIEK, Texts.turboPictures.slapGame.youHaveWetHand],
+                            Texts.turboPictures.slapGame.youToo,
+                            [GRZESIEK, Texts.turboPictures.slapGame.butILost]
+                        ]
+                    ],
+                    "obWy"
+                )
+            )
+        } else if gain < 0 {
+            wait for dialog(
+                ..takeText(
+                    [
+                        [[GRZESIEK, Texts.turboPictures.slapGame.slapWithPalmCenter]],
+                        [[MACIUS, Texts.turboPictures.slapGame.tookMySlippers]],
+                        [[GRZESIEK, Texts.turboPictures.slapGame.thanksForGame]]
+                    ],
+                    "obPr"
+                )
+            )
+        } else {
+            wait for say(MACIUS, takeText(Texts.turboPictures.slapGame.afterDraw, "obRe"))
+        }
+    }
+
+    Object.assign(TurboPictures, {
+        /// What Tomek stakes: duplicates go first.
+        function tomekStake(count) {
+            let stake = []
+            for let i = 0; i < count; i += 1 {
+                let { duplicates, only } = whatICanGive(stake)
+                let carMake =
+                    duplicates[0] or
+                    only.filter(
+                        (otherOne) => (
+                            not stake.includes(otherOne) or
+                            self.howManyIHave(otherOne) > stake.filter((laid) => laid == otherOne).length
+                        )
+                    )[0]
+                if not carMake { return null }
+                stake.push(carMake)
+            }
+            return stake
+        },
+        /// What Grzesiek puts down: he stakes rare cars only after two losses, preferably ones Tomek doesn't have.
+        function grzesiekStake(count) {
+            let flags = State.flags
+            let isLayingRare = (flags.slapGamesWon or 0) >= 2
+            let usually = expandToPieces(
+                self.boysPictures(),
+                (carMake) => isLayingRare or not self.RARE.includes(carMake)
+            )
+            let pool = usually.length >= count ? usually : expandToPieces(self.boysPictures())
+            let stake = []
+            while stake.length < count and pool.length {
+                let i = pool.findIndex((carMake) => not self.howManyIHave(carMake) and Math.random() < 0.45)
+                if i < 0 { i = (Math.random() * pool.length) | 0 }
+                stake.push(pool.splice(i, 1)[0])
+            }
+            return stake
+        },
+        /// The slap game from the rules through the stakes to splitting the pictures; the game itself is run by `playSlapGame`.
+        task slapGame() {
+            let flags = State.flags
+            let episode = Game.playthroughNo
+            if not flags.knowsSlapGame {
+                flags.knowsSlapGame = 1
+                save()
+                wait for dialog(
+                    [GRZESIEK, Texts.turboPictures.slapGame.ruleText],
+                    [MACIUS, Texts.turboPictures.slapGame.noLickingAllowed],
+                    [GRZESIEK, Texts.turboPictures.slapGame.nobodyLicks]
+                )
+            }
+            let maxCount = Math.min(3, self.boysHoldCount(), self.totalCount())
+            let listNames = (carMakes) => [..new Set(carMakes)].map((carMake) => {
+                let count = carMakes.filter((otherOne) => otherOne == carMake).length
+                return (
+                    self.title(carMake) +
+                    (count > 1 ? " x" + count : "") +
+                    (self.howManyIHave(carMake) <= count ? count > 1 ? " (wszystkie)" : " (jedyny)" : "")
+                )
+            }).join(", ")
+            let answers = []
+            let stakes = []
+            for let count = 1; count <= maxCount; count += 1 {
+                let stake = self.tomekStake(count)
+                if not stake { break }
+                stakes.push(stake)
+                answers.push(
+                    insert(Texts.turboPictures.slapGame.stakeAfter, {
+                        x: ["jednym", "dwa", "trzy"][count - 1],
+                        zn: listNames(stake),
+                    })
+                )
+            }
+            answers.push(Texts.turboPictures.slapGame.imNotPlaying)
+            let choice = wait for inquire(
+                GRZESIEK,
+                takeText(Texts.turboPictures.slapGame.howManyEach, "obSt"),
+                answers
+            )
+            if not (choice < stakes.length) or episode != Game.playthroughNo { return }
+            let mine = stakes[choice]
+            let its = self.grzesiekStake(mine.length)
+            wait for dialog([
+                GRZESIEK,
+                its.some((carMake) => self.RARE.includes(carMake))
+                    ? insert(Texts.turboPictures.slapGame.laysRare, {
+                        title: self.title(its.find((carMake) => self.RARE.includes(carMake))),
+                    })
+                    : its.length > 1
+                        ? insert(Texts.turboPictures.slapGame.laysSeveral, {
+                            x: its.length > 2 ? "trzy" : "dwa",
+                        })
+                        : insert(Texts.turboPictures.slapGame.laysOne, { title: self.title(its[0]) })
+            ])
+            let result = wait for self.playSlapGame(mine, its)
+            if episode != Game.playthroughNo or not result { return }
+            let taken = result.me
+            let gain = taken.length - mine.length
+            flags.slapGameCount = (flags.slapGameCount or 0) + 1
+            for carMake in mine { self.addPart(carMake, -1) }
+            for carMake in its { changeBoysStock(carMake, -1) }
+            for carMake in taken { self.addPart(carMake) }
+            for carMake in result.on { changeBoysStock(carMake, 1) }
+            if gain > 0 { flags.slapGamesWon = (flags.slapGamesWon or 0) + 1 }
+            save()
+            refreshSheet()
+            wait for commentSlapResult(gain)
+            if episode == Game.playthroughNo { wait for self.askForLastPicture() }
+        },
+        /// The slap game at the plywood: camera over the chest, turns of Tomek and Grzesiek, at the end a promise with the split of pictures. After
+        /// the game is aborted the promise never resolves.
+        function playSlapGame(mine, its) {
+            TurboPictures.addStyle()
+            let episode = Game.playthroughNo
+            let overlay = placeSlapOverlay()
+            let player = Game.player
+            let viewBefore = { x: player.x, z: player.z, yaw: player.yaw, pitch: player.pitch }
+            let situation = (self.slapGameRunning = slapGameState(episode))
+            stackPicturePile(mine, its, Game.scene, situation)
+            situation.littlePile.forEach(setCard)
+            return new Promise(task (resolve) => {
+                let isOngoing = () => episode == Game.playthroughNo and self.slapGameRunning == situation
+                let game = prepareSlapGame(overlay, situation, isOngoing)
+                let { animate } = game
+                attachSlapping(overlay, situation, game.slap)
+                Game.lock += 1
+                document.body.classList.add("clapperOpen")
+                overlay.className = "on"
+                game.showResult()
+                setBarZones(game.overlayPart, situation)
+                game.showText("", 1)
+                let turnBefore = wait for zoomCameraOnBoard(viewBefore, animate)
+                if not isOngoing() { return }
+                let isHandWet = 0
+                if State.flags.slapGameCount == 1 and not State.flags.grzesiekWetHand {
+                    isHandWet = wait for askAboutWetHand(game, overlay)
+                    if not isOngoing() { return }
+                }
+                situation.electionRound = (State.flags.slapGameCount or 0) % 2
+                while situation.littlePile.length and isOngoing() and situation.count < 16 {
+                    situation.count += 1
+                    let palm = situation.electionRound ? situation.on : situation.me
+                    let preparation =
+                        situation.electionRound
+                            ? pointOnPlywood(-0.24, 0.07, 0.2)
+                            : pointOnPlywood(0.05, -0.29, 0.16)
+                    let puttingDown =
+                        situation.electionRound
+                            ? pointOnPlywood(-0.72, 0.12, 0.24)
+                            : pointOnPlywood(0.09, -0.66, 0.16)
+                    palm.visibility = 1
+                    wait for animate(0.3, (progress) => {
+                        palm.position = moveHand(puttingDown, preparation, smoothStep(progress))
+                        palm.rx = 0.28
+                    })
+                    if not isOngoing() { return }
+                    let strength =
+                        situation.electionRound
+                            ? wait for grzesiekAims(game, palm, isHandWet)
+                            : wait for tomekAims(game, palm)
+                    if not isOngoing() { return }
+                    if situation.electionRound { isHandWet = 0 }
+                    wait for hitPile(game, palm, situation.electionRound, strength)
+                    if not isOngoing() { return }
+                    wait for animate(0.2, (progress) => {
+                        palm.position = moveHand(preparation, puttingDown, smoothStep(progress))
+                    })
+                    if not isOngoing() { return }
+                    palm.visibility = 0
+                    situation.barCenter = 0.28 + Math.random() * 0.44
+                    setBarZones(game.overlayPart, situation)
+                    situation.electionRound ^= 1
+                }
+                if not isOngoing() { return }
+                summarizeSlapGame(game, mine)
+                wait for animate(1.5, () => {})
+                if not isOngoing() { return }
+                let result = {
+                    me: situation.tomekPile.map((picture) => picture.carMake),
+                    on: situation.grzesiekPile.map((picture) => picture.carMake),
+                }
+                wait for restoreCameraFromBoard(viewBefore, animate, turnBefore)
+                if not isOngoing() { return }
+                Game.camera = null
+                Object.assign(Game.player, { yaw: viewBefore.yaw, pitch: 0 })
+                TurboPictures.endSlapGame()
+                Game.lock = Math.max(0, Game.lock - 1)
+                Game.afterTalk = performance.now()
+                resolve(result)
+            })
+        },
+    })
+
+    // ---------- later: the paper itself lets you know it has changed; what, you have to see for yourself ----------
+    Object.assign(TurboPictures, {
+        /// How many seconds of calm have passed since something in the album changed.
+        timeToRustle: 0,
+        /// After each change in the comic or on the volga picture the album rustles once, when Tomek has a moment of calm.
+        function notebookRustle(dt) {
+            if not State or Game.menu or Game.paused { return }
+            let flags = State.flags
+            if not flags.picturesInEpilogue and
+                (flags.volgaPicture or self.fromSeriesCount() >= 4) { flags.picturesInEpilogue = 1 }
+            if (not flags.volgaPicture and not flags.foundComic) or
+                Game.lock or
+                Game.camera or
+                (State.stage >= 7 and not Morning.on) {
+                self.timeToRustle = 0
+                return
+            }
+            let newComicStrip =
+                flags.foundComic and State.stage >= 5 and flags.seenPanel != self.whatsInThirdPanel()
+            let newVolga = flags.volgaPicture and flags.reportedVolga != self.volgaState()
+            if not newComicStrip and not newVolga {
+                self.timeToRustle = 0
+                return
+            }
+            if (self.timeToRustle += dt) < (State.stage >= 5 ? 14 : 30) { return }
+            self.timeToRustle = 0
+            if newComicStrip { flags.seenPanel = self.whatsInThirdPanel() }
+            if newVolga { flags.reportedVolga = self.volgaState() }
+            playIfAudible("paper", 0.55, { tempo: 0.85 })
+            subtitle(
+                (
+                    State.stage >= 7
+                        ? Texts.turboPictures.notebookRustle.inMorning
+                        : newComicStrip
+                            ? Texts.turboPictures.notebookRustle.gumOrComicStrip
+                            : Texts.turboPictures.notebookRustle.nobodyTouched
+                ) +
+                    (forTouch ? "" : " (O)"),
+                6
+            )
+        },
+    })
+    wrap story(dt) {
+        next(dt)
+        TurboPictures.notebookRustle(dt)
+    }
+    wrap Notebook.show(..args) {
+        let result = next(..args)
+        let inventory = element("inventory")
+        let postscript =
+            State and TurboPictures.areTherePictures()
+                ? "obrazki z gumy: ${TurboPictures.fromSeriesCount()} z 16${forTouch ? "" : " (O)"}"
+                : ""
+        if postscript and inventory and not inventory.textContent.includes("obrazki z gumy") {
+            inventory.textContent =
+                (
+                    regex(r"puste kieszenie", "i").test(inventory.textContent) or
+                        not inventory.textContent
+                        ? ""
+                        : inventory.textContent + ", "
+                ) +
+                postscript
+        }
+        return result
+    }
+    Epilogue.PANELS.splice(8, 0, [
+        "picturesInEpilogue",
+        () => {
+            let {
+                epilogFullSet,
+                epilogIncompleteSet,
+                epilogPictureCount,
+                epilogNoNumber
+            } = Texts.turboPictures.misc
+            let count = TurboPictures.fromSeriesCount()
+            let sentences = []
+            if count >= 16 {
+                sentences.push(epilogFullSet)
+            } else if count {
+                sentences.push(insert(epilogIncompleteSet, { x: epilogPictureCount[count - 1] }))
+            }
+            if State.flags.volgaPicture { sentences.push(..epilogNoNumber) }
+            return sentences
+        }
+    ])
+    wrap Effects.tally() {
+        let rows = next()
+        let howManyIHave = TurboPictures.fromSeriesCount()
+        if howManyIHave { rows.push([Texts.turboPictures.tally.gumPictures, "${howManyIHave} z 16"]) }
+        return rows
+    }
+    /// The O key and the button by the card open the picture album.
+    afterLoad(() => {
+        let canOpen = () => (
+            State and
+            not Game.menu and
+            not Game.paused and
+            not Game.lock and
+            not Game.camera and
+            not TurboPictures.openOverlay and
+            not TurboPictures.slapGameRunning and
+            TurboPictures.areTherePictures() and
+            not document.body.classList.contains("machine")
+        )
+        addEventListener("keydown", (incident) => {
+            if incident.code == "KeyO" and
+                not incident.repeat and
+                not incident.ctrlKey and
+                not incident.metaKey and
+                not incident.altKey and
+                incident.target.tagName != "INPUT" and
+                canOpen() {
+                incident.preventDefault()
+                TurboPictures.openAlbum()
+            }
+        })
+        let pressButton = document.createElement("button")
+        pressButton.id = "touchPicture"
+        pressButton.textContent = Texts.turboPictures.misc.picturesButton
+        pressButton.style.cssText = "right:18px;bottom:186px;display:none"
+        element("touch").append(pressButton)
+        pressButton.addEventListener(
+            "touchstart",
+            (incident) => {
+                incident.preventDefault()
+                incident.stopPropagation()
+                if canOpen() { TurboPictures.openAlbum() }
+            },
+            { passive: false }
+        )
+        // only with the card open, so as not to cover the world
+        new MutationObserver(() => {
+            pressButton.style.display =
+                element("paperNote").classList.contains("on") and State and TurboPictures.areTherePictures()
+                    ? ""
+                    : "none"
+        }).observe(element("paperNote"), { attributes: true, attributeFilter: ["class"] })
+    })
+}

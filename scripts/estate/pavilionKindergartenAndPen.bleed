@@ -1,0 +1,666 @@
+// The west side of the yard: a service pavilion with five units, a square with a fountain and a Christmas tree, a kindergarten, Mrs Marcysia's
+// farmstead and the bottle buy-back. The models of the things are in EstateWest; here they are placed in the scene.
+
+/// Mirrors, armchairs, a hair dryer and photos of hairstyles.
+function furnishHairdresser(randomFn, placeInside, geometry) {
+    for i in 0..6 {
+        geometry.at(
+            0.3 + i * 0.42,
+            0.75,
+            -2.85,
+            0,
+            (geometry) => geometry.cylinder(0, 0, 0, 0.035, 0.16 + randomFn() * 0.1, 6, "whiteness", {
+                color: [[0.9, 0.4, 0.5], [0.4, 0.7, 0.8], [0.9, 0.85, 0.5]][i % 3],
+            })
+        )
+    }
+}
+
+/// The mangle, shelves of folded bed linen and pipes.
+function furnishMangle(randomFn, placeInside, geometry) {
+    for shelf in 0..4 {
+        for i in 0..7 {
+            if randomFn() < 0.85 {
+                geometry.box(
+                    0.2 + i * 0.45,
+                    0.74 + shelf * 0.5,
+                    -3.1,
+                    0.56 + i * 0.45,
+                    0.84 + randomFn() * 0.2 + shelf * 0.5,
+                    -2.84,
+                    "przescieradlo",
+                    {
+                        meters: 1.2,
+                        color: [[1, 1, 1], [0.95, 0.85, 0.8], [0.85, 0.92, 1]][i % 3],
+                    }
+                )
+            }
+        }
+    }
+}
+
+/// Letters of dead tubes, and on them the lit ones; two don't work, one blinks.
+function hangServicesNeon(scene, geometry, pavilionX, pavilionZ) {
+    Texts.estateWest.westYard.services.split("").forEach((letter, i) => {
+        let cutout = [
+            ((i % 3) * 42) / 128 + 0.004,
+            ((i / 3) | 0) / 2 + 0.02,
+            (((i % 3) + 1) * 42) / 128 - 0.004,
+            (((i / 3) | 0) + 1) / 2 - 0.02
+        ]
+        let roofLetter = (geometry, texture, options) => {
+            let x = pavilionX + 7.5 + i * 1.38
+            let y = 3.72
+            let z = pavilionZ + 0.26
+            geometry.quad(
+                [x, y, z],
+                [x + 1.05, y, z],
+                [x + 1.05, y + 1.4, z],
+                [x, y + 1.4, z],
+                texture,
+                {
+                    uv: cutout,
+                    pieceSide: 9,
+                    ..options,
+                }
+            )
+        }
+        if i == 2 or i == 5 { return }
+        let isBlinking = i == 1
+        scene.propItem(
+            (b) => roofLetter(b, "neonJ", { glowing: 1 }),
+            {
+                add: 1,
+                x: pavilionX + 8 + i * 1.38,
+                z: pavilionZ,
+                glowing: () => {
+                    let shine =
+                        Game.electricity *
+                        (
+                            isBlinking
+                                ? blinking(Game.time * 1.7, 4)
+                                : 0.92 + 0.08 * Math.sin(Game.time * 9 + i)
+                        )
+                    return [shine, shine, shine]
+                },
+            }
+        )
+    })
+}
+
+/// The mangle's chimney and the steam that comes out of it during working hours.
+function steamOverMangle(scene, geometry, day, pavilionX, pavilionZ) {
+    scene.propItem(
+        () => {},
+        {
+            x: pavilionX + 7.8,
+            y: 3.7,
+            z: pavilionZ - 1,
+            large: 1,
+            condition: day,
+            refresh: (steam) => {
+                steam.countdown = (steam.countdown or 0) - Game.dt
+                if steam.countdown < 0 {
+                    steam.countdown = 0.4
+                    Incidents.releaseSmoke(pavilionX + 7.8, 3.8, pavilionZ - 1, {
+                        sizing: 0.3,
+                        increment: 1.9,
+                        brightness: 0.09,
+                        lifetime: 3.4,
+                        motion: [0.25, 0.9, 0.1],
+                        color: [0.85, 0.9, 0.95],
+                    })
+                }
+            },
+        }
+    )
+}
+
+/// A merry-go-round you can push, and Dominik waiting for his mum.
+function placeRoundabout(scene, geometry, day) {
+    scene.roundabout = scene.propItem(model("placeRoundabout"), {
+        x: -79,
+        y: 0,
+        z: 66.4,
+        momentum: 0,
+        refresh: (merryGoRound, moment, dt) => {
+            merryGoRound.ry += merryGoRound.momentum * dt
+            merryGoRound.momentum *= Math.pow(0.62, dt)
+            if Math.abs(merryGoRound.momentum) < 0.02 { merryGoRound.momentum = 0 }
+        },
+    })
+    scene.spot(
+        "popchnacKaruzele",
+        task () => {
+            scene.roundabout.momentum = 2.6
+            Incidents.dz(
+                -79,
+                0.6,
+                66.4,
+                (moment, exit, sources) => {
+                    for i in 0..4 {
+                        sources.creaking(moment + i * 0.9, exit, 0.05 - i * 0.009, 250 - i * 18, 0.7)
+                    }
+                },
+                24
+            )
+            scene.shoveCount = (scene.shoveCount or 0) + 1
+            subtitle(Texts.estateWest.westYard.merryGoRound[(scene.shoveCount - 1) % 3], 4)
+        },
+        { range: 2.2 }
+    )
+    let boy = scene.person("dominik", {
+        condition: day,
+        action: inTurn(Talks.estateWest.westYard.dominikWaitsForMum),
+    })
+    boy.small = 1
+}
+
+/// Blocks, pavements, streetlamps, trees and cars.
+function placeWestBlocksAndCars(scene, geometry, lay, randomFn) {
+    setStreetlamp(scene, geometry, [
+        [-64, 12.6, -1, "r"],
+        [-79, 13, 1],
+        [-101, 34, 1, "r"],
+        [-83.4, 36.4, 1, "m"],
+        [-66, 40, -1],
+        [-104.4, 12.6, 1, "x"],
+        [-72.6, 52.4, -1],
+        [-98, 52.3, -1, "r"],
+        [-71.8, 80, -1, "x"],
+        [-57.8, 74, -1, "r"],
+        [-57.4, 97.4, -1],
+        [-88, 97.6, 1, "r"],
+        [-70, 106.4, -1, "m"],
+        [-101, 97.4, 1]
+    ])
+    for [x, z] in [
+        [-68, 16],
+        [-74.5, 18],
+        [-64, 23],
+        [-66.8, 34],
+        [-56, 14],
+        [-55, 38],
+        [-76, 41],
+        [-103, 41.5],
+        [-93, 42],
+        [-104, 56],
+        [-76, 57],
+        [-82, 88],
+        [-105.3, 90],
+        [-66, 109],
+        [-64, 122],
+        [-59, 129],
+        [-73.6, 90]
+    ] {
+        geometry.at(
+            x,
+            0,
+            z,
+            randomFn() * 3,
+            (b) => Props.tree(b, 5.4 + randomFn() * 3, randomFn() < 0.3 ? 1 : 0)
+        )
+    }
+    for [carMake, x, z, angle, paintwork] in [
+        ["maluch", -72.6, 7.3, 0.03, [0.35, 0.55, 0.4]],
+        ["fiat", -80, 7.4, PI, [0.72, 0.3, 0.22]],
+        ["trabant", -88, 7.3, 0, [0.72, 0.74, 0.78]],
+        ["syrena", -96, 7.4, PI, [0.42, 0.5, 0.62]],
+        ["maluch", -67, 47.2, PI / 2, [0.88, 0.84, 0.74]],
+        ["polonez", -80, 47.1, -PI / 2, [0.62, 0.52, 0.34]],
+        ["fiat", -94, 47.2, PI / 2, [0.32, 0.42, 0.36]]
+    ] {
+        geometry.at(x, 0.02, z, angle, (geometry) => {
+            car(geometry, carMake, { paintwork, snow: 1 })
+        })
+    }
+}
+
+/// Pavements, a disused fountain, an advertising column, benches, planters and a bicycle.
+function furnishFountainSquare(geometry, place) {
+    for [x, z, angle] in [[-97, 34.6, PI], [-88.4, 34.6, PI], [-96.6, 26.2, 0], [-76.4, 34.2, PI]] {
+        geometry.at(x, 0, z, angle, (b) => Props.bench(b))
+    }
+    place("basketU", -95.2, 0, 34.8, 0)
+    place("basketU", -78.6, 0, 34.4, 0)
+}
+
+/// A fence, the cottage with smoke from the chimney, the well and the dog Burek by his kennel.
+function buildMarcysiasCottage(scene) {
+    scene.halo(-92.6, 1.4, 120.6, 1.5, [0.34, 0.2, 0.08], () => 1, 1)
+    scene.halo(-87.4, 1.4, 120.6, 1.5, [0.34, 0.2, 0.08], () => 1, 1)
+    let chimneyMouth = [-91.2, 5.9, 123.3]
+    scene.propItem(
+        () => {},
+        {
+            x: chimneyMouth[0],
+            y: chimneyMouth[1],
+            z: chimneyMouth[2],
+            large: 1,
+            refresh: (smoke) => {
+                smoke.countdown = (smoke.countdown or 0) - Game.dt
+                if smoke.countdown < 0 {
+                    smoke.countdown = 0.6
+                    Incidents.releaseSmoke(..chimneyMouth, {
+                        sizing: 0.3,
+                        increment: 1.8,
+                        brightness: 0.08,
+                        lifetime: 5,
+                        motion: [0.35, 0.8, 0.1],
+                        color: [0.75, 0.73, 0.75],
+                    })
+                }
+            },
+        }
+    )
+    {
+        let dog = addAnimal(scene, "mutt", -95.6, 0, 113.9, 0.7, { pose: "sits" })
+        dog.leash = { hook: [-96.4, 0.3, 112.9], length: 2.4 }
+        animalVoice("yard", "burek", dog, { barkPitch: 380, sourceDescription: { range: 26 } })
+        let untilBark = 6
+        dog.thought = (dt, player) => {
+            let distanceTo = dog.lookAt(player, dt, 9)
+            dog.pose = distanceTo < 7 ? "standing" : "sits"
+            dog.wagging = State.flags.metBurek ? 1 : 0
+            dog.steer(distanceTo < 9 ? Math.atan2(player.x - dog.x, player.z - dog.z) : dog.house, dt, 2)
+            untilBark -= dt
+            if untilBark < 0 {
+                untilBark =
+                    State.flags.metBurek
+                        ? Sound.randomly(20, 50)
+                        : distanceTo < 9
+                            ? Sound.randomly(2.6, 6)
+                            : Sound.randomly(18, 45)
+                if distanceTo < 30 { SoundSources.hit("burek", "szczek") }
+            }
+        }
+        letFollow(
+            scene.spot(
+                "burek",
+                task () => {
+                    wait for actOut(Talks.estateWest.westYard.burek)
+                },
+                { range: 1.8 }
+            ),
+            dog,
+            0.5
+        )
+    }
+}
+
+/// The torso stays in place, and the neck and head turn after Tomek.
+function placeKrasula(scene) {
+    scene.halo(-102.2, 1.9, 122.6, 0.8, [0.4, 0.22, 0.07], () => 1, 1)
+    let neckBase = [-102.3, 1.1, 122]
+    let neck = scene.propItem(model("placeKrasula"), {
+        x: neckBase[0],
+        y: neckBase[1],
+        z: neckBase[2],
+        ry: PI / 2,
+        large: 1,
+    })
+    scene.propItem(model("placeKrasula-2"), {
+        x: -101.15,
+        y: 1.35,
+        z: 122,
+        ry: PI / 2,
+        scaling: 1.3,
+        large: 1,
+        refresh: (beastHead, moment) => {
+            let distanceTo = distance(Game.player.x + 101.15, Game.player.z - 122)
+            let targetRotation =
+                distanceTo < 8
+                    ? clamp(Math.atan2(Game.player.x + 101.15, Game.player.z - 122) - PI / 2, -0.6, 0.6) * 0.7
+                    : Math.sin(moment * 0.3) * 0.2
+            beastHead.angle =
+                (beastHead.angle or 0) +
+                (targetRotation - (beastHead.angle or 0)) * Math.min(1, (Game.dt or 0.016) * 3)
+            let neckTurn = beastHead.angle * 0.4
+            let breath = Math.sin(moment * 0.7) * 0.03 + Math.sin(moment * 2.6) * 0.005
+            let pullOut = 1.13 * Math.cos(breath) + 0.25 * Math.sin(breath)
+            neck.ry = PI / 2 + neckTurn
+            neck.rx = breath
+            beastHead.x = neckBase[0] + Math.sin(neck.ry) * pullOut
+            beastHead.z = neckBase[2] + Math.cos(neck.ry) * pullOut
+            beastHead.y = neckBase[1] + 0.25 * Math.cos(breath) - 1.13 * Math.sin(breath)
+            beastHead.ry = PI / 2 + beastHead.angle
+            beastHead.rx = Math.sin(moment * 0.7 + 0.5) * 0.06
+        },
+    })
+    scene.spot(
+        "krasula",
+        task () => {
+            wait for actOut(Talks.estateWest.westYard.krasula)
+        },
+        { range: 2.4 }
+    )
+}
+
+/// A building with one lit window, a fence and toys under the snow.
+function buildPreschoolWithGarden(scene) {
+    scene.halo(-91.5, 2.6, 73.5, 0.9, [0.42, 0.3, 0.14], () => 1)
+}
+
+/// The staff and a customer under the dryer; after dusk there's nobody left.
+function pavilionPeople(scene, geometry, day, pavilionX, pavilionZ) {
+    let buybackMan = scene.addCharacter("bottleGreen", pavilionX + 1.05, 0.1, pavilionZ + 1.0, 0.3, {
+        name: "Pan ze skupu",
+        condition: day,
+        action: () => Actions.bottles(),
+    })
+    buybackMan.look = true
+    let mangleLady = scene.addCharacter("mangleRoom", pavilionX + 6.1, 0.03, pavilionZ - 2.35, 0.1, {
+        name: "Pani z magla",
+        condition: day,
+        brightness: 1.1,
+        action: inTurn(Talks.estateWest.westYard.mangleLady),
+    })
+    let usualMangleMotion = mangleLady.update.bind(mangleLady)
+    mangleLady.update = (dt, player) => {
+        usualMangleMotion(dt, player)
+        let armMotion = Math.sin(Game.time * 2.2)
+        mangleLady.armPair =
+            mangleLady.talk > 0 ? none : [[-1.05 + armMotion * 0.18, -0.5], [-1.05 - armMotion * 0.18, -0.5]]
+        mangleLady.tiltIt = mangleLady.talk > 0 ? none : 0.16
+    }
+    let customer = scene.addCharacter("winPapil", pavilionX + 9.6 + 2.2, 0.06, pavilionZ - 1.42, -0.2, {
+        name: "Pani pod suszarką",
+        pose: "sits",
+        condition: day,
+        brightness: 1.1,
+        action: inTurn(Talks.estateWest.westYard.ladyUnderDryer),
+    })
+    let hairdresser = scene.addCharacter("hairdresser", pavilionX + 9.6 + 1.0, 0.03, pavilionZ - 2.0, 0.9, {
+        name: "Pani fryzjerka",
+        condition: day,
+        brightness: 1.1,
+        action: inTurn(Talks.estateWest.westYard.hairdresser),
+    })
+    hairdresser.update = (
+        (usualMotion) => (dt, player) => {
+            usualMotion(dt, player)
+            hairdresser.armPair =
+                hairdresser.talk > 0
+                    ? none
+                    : [
+                        [-1.5, -0.7],
+                        [-1.3 + Math.sin(Game.time * 5) * 0.15, -0.9]
+                    ]
+        }
+    )(hairdresser.update.bind(hairdresser))
+    let cobbler = scene.addCharacter("cobbler", pavilionX + 14.2 + 1.05, 0.03, pavilionZ - 2.15, 0, {
+        name: "Pan szewc",
+        pose: "sits",
+        condition: day,
+        brightness: 1.15,
+        action: inTurn(Talks.estateWest.westYard.cobbler),
+    })
+    cobbler.options.dy = 0.1
+    // They stand behind the shop window, so you have to reach them from the street.
+    for spot in scene.items {
+        if [mangleLady, customer, hairdresser, cobbler].includes(spot.character) { spot.range = 2.6 }
+    }
+    cobbler.update = (
+        (usualMotion) => (dt, player) => {
+            usualMotion(dt, player)
+            let impact = (Game.time * 1.6) % 1
+            cobbler.armPair =
+                cobbler.talk > 0
+                    ? none
+                    : [
+                        [-1.1, -0.6],
+                        [-1.75 + (impact < 0.3 ? impact * 2.2 : 0.66 - (impact - 0.3) * 0.94), -0.75]
+                    ]
+            cobbler.tiltIt = 0.24
+        }
+    )(cobbler.update.bind(cobbler))
+}
+
+/// A Christmas tree with lights, each from a different home; every fifth one is burnt out, the rest shine or blink.
+function placeSharedTree(scene, geometry, randomFn) {
+    let treeX = -73.4
+    let treeZ = 30
+    let lightColors = [
+        [1.3, 0.35, 0.25],
+        [0.35, 1.1, 0.4],
+        [0.4, 0.55, 1.4],
+        [1.4, 0.95, 0.3],
+        [1.2, 0.4, 1.1]
+    ]
+    let litCount = 0
+    for branchTier in 0..6 {
+        let lightCount = 9 - branchTier
+        for i in 0..lightCount {
+            let angle = (i / lightCount) * FULL_TURN + branchTier * 0.7
+            let y = 1.2 + branchTier * 0.85
+            let radius = treeBranchRadius(1.5, y / 4.3) * 4.3
+            let x = treeX + Math.cos(angle) * radius
+            let z = treeZ + Math.sin(angle) * radius
+            let color = lightColors[(i + branchTier) % 5]
+            let burntOut = randomFn() < 0.22
+            if not burntOut and litCount++ % 2 == 0 {
+                scene.halo(
+                    x,
+                    y,
+                    z,
+                    0.8,
+                    color.map((component) => component * 0.26),
+                    i % 4 ? () => 1 : () => blinking(Game.time, i + branchTier * 5) > 0.4
+                )
+            }
+        }
+    }
+    scene.halo(treeX, 6.4, treeZ, 1.5, [0.5, 0.14, 0.1], () => 1)
+    scene.spot("estateTree", null, { x: treeX, z: treeZ + 1.8 })
+}
+
+/// The units stand one next to another: buy-back, mangle, hairdresser, cobbler and post office.
+function buildPavilionSolidAndInteriors(geometry, randomFn, pavilionX, pavilionZ, premisesWidths) {
+    geometry.at(pavilionX, 0, pavilionZ, 0, (geometry) => {
+        let placeInside = placer(geometry)
+        let x = 0
+        let interiors = [
+            (geometry) => {},
+            (geometry) => {
+                furnishMangle(randomFn, placeInside, geometry)
+            },
+            (geometry) => {
+                furnishHairdresser(randomFn, placeInside, geometry)
+            },
+            (geometry) => {},
+            (geometry) => {}
+        ]
+        let wallList = ["bielone", "kafelkik", "wallpaper2", "wallPanelling", "wallpaper3"]
+        premisesWidths.forEach((width, i) => {
+            geometry.at(x, 0, 0, 0, (structure) => {
+                EstateWest.premises(structure, width, {
+                    wall: wallList[i],
+                    flr: i == 1 ? "terrazzo" : i == 3 ? "klepisko" : "lino",
+                    furnishInterior: interiors[i],
+                    door: ["ds_15", "", "ds_zam", "ds_15"][i],
+                })
+            })
+            x += width
+        })
+    })
+}
+
+/// A pavilion with five units, a neon sign and people behind the glass.
+function buildServicePavilion(scene, geometry, day, randomFn) {
+    let pavilionX = -104
+    let pavilionZ = 22
+    let premisesWidths = [4.6, 5, 4.6, 3.8, 5]
+    buildPavilionSolidAndInteriors(geometry, randomFn, pavilionX, pavilionZ, premisesWidths)
+    hangServicesNeon(scene, geometry, pavilionX, pavilionZ)
+    pavilionPeople(scene, geometry, day, pavilionX, pavilionZ)
+    scene.spot("mail", null, { x: pavilionX + 21, z: pavilionZ + 0.4 })
+    scene.spot("mailbox", null, { x: pavilionX + 18.08, z: pavilionZ + 0.5 })
+    scene.spot("neon", null, { x: pavilionX + 11.5, z: pavilionZ + 0.5 })
+    scene.addInteraction(
+        pavilionX + 9.48,
+        1.4,
+        pavilionZ + 0.4,
+        Texts.estateWest.westYard.priceTable,
+        task () => actOut(Talks.estateWest.westYard.manglePriceList),
+        { range: 1.5 }
+    )
+    steamOverMangle(scene, geometry, day, pavilionX, pavilionZ)
+}
+
+// ---------- the western part of the yard ----------
+/// Everything that stands west of the yard: the pavilion, the square with the Christmas tree, the kindergarten and the farmstead.
+appendToScene("yard", (scene, geometry) => {
+    let place = placer(geometry)
+    let day = () => State.stage < 4
+    let lay = surfaceLaying(geometry)
+    let randomFn = randomDraw(203)
+    placeWestBlocksAndCars(scene, geometry, lay, randomFn)
+    buildServicePavilion(scene, geometry, day, randomFn)
+    furnishFountainSquare(geometry, place, lay)
+    placeSharedTree(scene, geometry, randomFn)
+    {
+        scene.person("mumWithSled", {
+            condition: day,
+            action: inTurn(Talks.estateWest.westYard.mumWithSled),
+        })
+        let boy = scene.person("small", {
+            condition: day,
+            action: inTurn(Talks.estateWest.westYard.boyAtTree),
+        })
+        boy.small = 1
+        geometry.at(-76.5, 0, 33.6, 0.8, (b) => Props.sled(b))
+    }
+
+    buildPreschoolWithGarden(scene, geometry, lay)
+    placeRoundabout(scene, geometry, day)
+
+    // Mrs Marcysia's farmstead.
+    buildMarcysiasCottage(scene, geometry, lay)
+    let answerCount = 0
+    scene.person("mrsMarcysia", {
+        condition: day,
+        action: task () => {
+            wait for actOut(Talks.estateWest.westYard.mrsMarcysia, {
+                saysSomethingNew: () => say(
+                    "Pani Marcysia",
+                    Texts.estateWest.westYard.marcysiaTells[answerCount++ % 4]
+                ),
+            })
+        },
+    })
+    placeKrasula(scene, geometry)
+})
+
+// ---------- bottle buy-back ----------
+/// Spots of empty bottles (x, z); for each the buy-back pays three hundred zloty. The order matters, because the flag
+/// names come from it.
+const BOTTLES_WEST = [
+    [-99.8, 24.4],
+    [-76.9, 34.9],
+    [-102.6, 70.8],
+    [-84.2, 87.4],
+    [-61.8, 41],
+    [-103.6, 100.6]
+]
+appendToScene("yard", (scene) => {
+    BOTTLES_WEST.forEach(([x, z], i) => {
+        let flag = "bootShape" + i
+        let exists = () => not State.flags[flag]
+        scene.propItem(model(
+            "pavilionKindergartenAndPen"
+        ), { x, y: 0.02, z, ry: i * 1.3, condition: exists, highlight: 0.4 })
+        scene.addInteraction(
+            x,
+            0.15,
+            z,
+            Texts.estateWest.westYard.emptyBottle,
+            task () => {
+                wait for actOut(Talks.estateWest.westYard.findsBottle, {
+                    takeBottle: () => {
+                        State.flags[flag] = 1
+                        State.flags.bottlesForBuyback = (State.flags.bottlesForBuyback or 0) + 1
+                        Incidents.dz(
+                            x,
+                            0.2,
+                            z,
+                            (moment, exit, sources) => sources.clink(moment, exit, 0.08, 1500),
+                            8
+                        )
+                    },
+                    bottlesCount: () => State.flags.bottlesForBuyback,
+                })
+            },
+            { range: 1.7, condition: exists }
+        )
+    })
+})
+/// The man at the buy-back pays 300 zł a bottle; when Tomek has nothing, he just chatters.
+Actions.bottles = task () => {
+    let count = State.flags.bottlesForBuyback or 0
+    if count {
+        State.flags.bottlesForBuyback = 0
+        State.zlotys += count * 300
+        let soldTotal = (State.flags.soldBottles = (State.flags.soldBottles or 0) + count)
+        wait for actOut(Talks.estateWest.sellsBottles.buybackManPays, {
+            isJustOne: count == 1,
+            payment: count * 300,
+            hasCollectedAll: soldTotal >= BOTTLES_WEST.length,
+        })
+        badge(insert(Texts.estateWest.bottleBuyback.buybackEarnings, { x: count * 300 }))
+        refreshSheet()
+        save()
+        return
+    }
+    wait for say(
+        "Pan ze skupu",
+        Texts.estateWest.bottleBuyback.buybackManChats[(
+            Actions.bottles.chatCount = (Actions.bottles.chatCount or 0) + 1;
+            Actions.bottles.chatCount - 1
+        ) %
+            3]
+    )
+}
+// ---------- apparitions: a merry-go-round that spins by itself, and a whisper in the cowshed ----------
+APPARITIONS.push("roundabout", "obora")
+APPARITION_SPOTS.yard.push("roundabout", "obora")
+/// Adds two apparitions to the general ones: sets the merry-go-round going or whispers from the cowshed, if Tomek stands at a good
+/// distance.
+wrap glimpseSomewhere(whichOnes) {
+    if whichOnes != "roundabout" and whichOnes != "obora" { return next(whichOnes) }
+    if not mayShow(whichOnes) { return }
+    let scene = Game.scene
+    let player = Game.player
+    if whichOnes == "roundabout" {
+        let distanceTo = distance(player.x + 79, player.z - 66.4)
+        if distanceTo < 9 or distanceTo > 30 or angleTo(-79, 66.4) > 0.8 { return }
+        scene.roundabout.momentum = 1.7
+        Incidents.dz(
+            -79,
+            0.6,
+            66.4,
+            (moment, exit, sources) => {
+                for i in 0..3 { sources.creaking(moment + i * 1.1, exit, 0.035, 240 - i * 20, 0.8) }
+            },
+            34
+        )
+        glimpse = {
+            id: whichOnes,
+            time: 0,
+            isEnd: (fromStart) => fromStart > 7 or distance(player.x + 79, player.z - 66.4) < 6,
+        }
+    } else {
+        let distanceTo = distance(player.x + 101, player.z - 122)
+        if State.stage < 3 or distanceTo < 4 or distanceTo > 17 { return }
+        Incidents.dz(
+            -102,
+            1.4,
+            122,
+            (moment, exit, sources) => {
+                for i in 0..2 { sources.speech(moment + i * 2.3, { exit }, i ? 74 : 92, 7, 0.16) }
+            },
+            20
+        )
+        glimpse = { id: whichOnes, time: 0, isEnd: (fromStart) => fromStart > 5 }
+    }
+    useUp(whichOnes)
+}

@@ -1,0 +1,1036 @@
+// Atmosphere: sounds that have their place in the scene, and a conductor who makes sure they don't all sound
+// at once. The list of sources of each scene (SOURCES) is in sound/soundSourceList.bleed. Here are SoundSources (the conductor),
+// HOUSEHOLD (what is heard behind flat doors) and MACHINES (washing machine, vacuum cleaner).
+//
+// Each source has its own output, and distance, muffling by walls and side are recomputed every moment. Volume 1
+// means: as loud as talk; older sources (without freshScale, loops and noises) have their own scale and a factor from
+// SoundSources.power. Source fields:
+//   position [x, y, z] or positionFn(listener) – where it is; range in meters; volume;
+//   wall – from how many hertz a wall muffles; reverbStrength; condition; mainsPowered – goes quiet with the power;
+//   loops: [[name, volume, options]] – what plays nonstop; cycle: [[plays from, to], [silent from, to]] in seconds;
+//   noises: [name or [name, volume, { timesCount: [from, to], from: [gap from, to], tempo: [from, to] }]];
+//   what: [break from, to] or a function (moment, source, SoundSources) that plays and returns in how many seconds to ask again;
+//   constant: 1 – own rhythm outside the queue (clock, TV); onlyFromAfar: 1 – always in the background;
+//   key and whenHit – the source sounds on a signal from the game (SoundSources.hit).
+const SoundSources = {
+    id: null,
+    sources: [],
+    untilRefresh: 0,
+    power: { house: 2.4, dryingRoom: 3.4, yard: 3.6, halina: 2.4 },
+    OLD_SCALE: 3.3,
+    // until when Tomek holds his ear to the door; "earE" is the source he listens to
+    ear: 0,
+    // gaps between incidents [from, to] in seconds: the further from people, the more silence
+    PAUSE: {
+        house: [2, 7],
+        stairwell: [1, 4],
+        basement: [4, 11],
+        dryingRoom: [4, 10],
+        halina: [4, 10],
+        shop: [2, 6],
+        yard: [1.4, 5],
+        church: [3, 9],
+        highRise: [2, 6],
+        tunnel: [4, 10],
+        beyondTracks: [3, 8],
+        gazebo: [4, 10],
+    },
+    // A workshop sound at a place that has the old volume scale; here the volume is already given the new way
+    function playBack(title, moment, exit, volume = 1, options = {}) {
+        return SoundPlayer.playSound(title, {
+            moment: moment,
+            exit: exit,
+            volume: volume / (self.power[Game.scene.id] or 2),
+            ..options,
+        })
+    },
+    // Wordless chatter: syllables, breaths, the sentence melody falls at the end. Volume in the new scale
+    function isChattering(moment, exit, voicePitch, syllableCount, volume) {
+        let randomly = Sound.randomly
+        let [
+            syllable,
+            recordingPitch
+        ] = voicePitch < 160 ? ["syl_m", 110] : voicePitch < 262 ? ["syl_k", 210] : ["syl_d", 320]
+        let atmosphere = randomly(0.94, 1.07)
+        let elapsed = 0
+        let indexInSentence = 0
+        let syllablesInSentence = (4 + randomly(0, 7)) | 0
+        self.hadVoice = 1
+        for i in 0..syllableCount {
+            let sentenceProgress = indexInSentence / syllablesInSentence
+            let lastingTime = SoundPlayer.playSound(syllable, {
+                moment: moment + elapsed,
+                exit: exit,
+                volume: volume * randomly(0.62, 1.1) * (1 - sentenceProgress * 0.25),
+                tempo:
+                    clamp(voicePitch / recordingPitch, 0.6, 1.5) *
+                    atmosphere *
+                    (1.12 - sentenceProgress * 0.2) *
+                    randomly(0.95, 1.06),
+            })
+            elapsed += lastingTime * randomly(0.72, 0.98)
+            if ++indexInSentence >= syllablesInSentence {
+                indexInSentence = 0
+                syllablesInSentence = (4 + randomly(0, 7)) | 0
+                elapsed += randomly(0.18, 0.55)
+            }
+        }
+        return elapsed
+    },
+    /// Chatter with volume in the old scale.
+    function speech(moment, source, voicePitch, syllableCount, volume) {
+        return self.isChattering(moment, source.exit, voicePitch, syllableCount, volume * self.OLD_SCALE)
+    },
+    // singing: a larynx (one per voice, goes from note to note), and after it a mouth forming vowels
+    function choir(startPoint, exit, melody, quarterNote, basis, volume, voices = [0]) {
+        let context = Sound.context
+        let allTheTime = melody.reduce((sum, note) => sum + note[1], 0) * quarterNote
+        let VOWELS = [
+            [700, 1150, 2600],
+            [480, 860, 2500],
+            [420, 1750, 2500],
+            [340, 760, 2300],
+            [620, 1300, 2500]
+        ]
+        let mouth = [6, 8, 9].map((quality, i) => {
+            let formant = context.createBiquadFilter()
+            let boost = context.createGain()
+            formant.type = "bandpass"
+            formant.Q.value = quality
+            formant.frequency.value = VOWELS[0][i]
+            boost.gain.value = ([1, 0.62, 0.3][i] * volume * 1.15) / Math.sqrt(voices.length)
+            formant.connect(boost)
+            boost.connect(exit)
+            return formant
+        })
+        self.hadVoice = 1
+        let elapsed = 0
+        for [_pomin, quarterCount] in melody {
+            let vowel = VOWELS[Sound.rng("alone", 5)]
+            mouth.forEach(
+                (formant, j) => formant.frequency.setTargetAtTime(vowel[j], startPoint + elapsed, 0.05)
+            )
+            elapsed += quarterCount * quarterNote
+        }
+        for voiceShift in voices {
+            let larynx = context.createOscillator()
+            let boost = context.createGain()
+            let vibrato = context.createOscillator()
+            let vibratoDepth = context.createGain()
+            let detune = Sound.randomly(-14, 14)
+            let lag = Sound.randomly(0, 0.07)
+            larynx.type = "sawtooth"
+            larynx.detune.value = detune
+            vibrato.frequency.value = Sound.randomly(4.8, 5.8)
+            vibratoDepth.gain.value = Sound.randomly(9, 22)
+            vibrato.connect(vibratoDepth)
+            vibratoDepth.connect(larynx.detune)
+            boost.gain.setValueAtTime(0, startPoint)
+            let noteStart = startPoint + lag
+            for formant in mouth { boost.connect(formant) }
+            larynx.connect(boost)
+            melody.forEach(([semitone, quarterCount], i) => {
+                let frequencyHz = Sound.hz(basis + semitone + (voiceShift < 0 ? -12 : 0))
+                let lastingTime = quarterCount * quarterNote
+                if i {
+                    larynx.frequency.setTargetAtTime(frequencyHz, noteStart - 0.02, 0.028)
+                } else {
+                    larynx.frequency.setValueAtTime(frequencyHz * 0.96, startPoint)
+                    larynx.frequency.setTargetAtTime(frequencyHz, noteStart, 0.05)
+                }
+                boost.gain.setTargetAtTime(0.9 * Sound.randomly(0.8, 1.1), noteStart, 0.045)
+                boost.gain.setTargetAtTime(
+                    i % 7 == 6 or i == melody.length - 1 ? 0.02 : 0.42,
+                    noteStart + lastingTime * (i % 7 == 6 ? 0.8 : 0.9),
+                    0.035
+                )
+                noteStart += lastingTime
+            })
+            boost.gain.setTargetAtTime(0, startPoint + allTheTime, 0.08)
+            larynx.start(startPoint)
+            vibrato.start(startPoint)
+            larynx.stop(startPoint + allTheTime + 0.5)
+            vibrato.stop(startPoint + allTheTime + 0.5)
+        }
+        SoundPlayer.lastOneEnd = Math.max(SoundPlayer.lastOneEnd, startPoint + allTheTime)
+        return allTheTime
+    },
+    // A melody on an instrument: "fort" (piano) or "harm" (harmonium)
+    function playMelody(moment, exit, melody, quarterNote, basis, volume, instrument = "fort", voices = [0]) {
+        let elapsed = 0
+        for [semitone, quarterCount] in melody {
+            for voiceShift in voices {
+                SoundPlayer.note(
+                    instrument,
+                    moment + elapsed + Sound.randomly(0, 0.02),
+                    basis + semitone + (voiceShift < 0 ? -12 : voiceShift),
+                    quarterCount * quarterNote * (instrument == "fort" ? 1.5 : 1.02),
+                    volume * Sound.randomly(0.85, 1.1),
+                    exit,
+                    { fadeInTime: 0.05, decaying: 0.12 }
+                )
+            }
+            elapsed += quarterCount * quarterNote
+        }
+        return elapsed
+    },
+    // Several same noises in a row: [name, volume, { timesCount, from: gaps, tempo, length }], all as [from, to]
+    function burst(moment, exit, noise, factor = 1) {
+        let [title, volume = 1, options = {}] = Array.isArray(noise) ? noise : [noise]
+        let timesCount = options.timesCount ? Math.round(Sound.randomly(..options.timesCount)) : 1
+        let elapsed = 0
+        for i in 0..timesCount {
+            let lastingTime = SoundPlayer.playSound(title, {
+                moment: moment + elapsed,
+                exit: exit,
+                volume: volume * factor * Sound.randomly(0.78, 1.1),
+                tempo: options.tempo ? Sound.randomly(..options.tempo) : Sound.randomly(0.95, 1.06),
+                length: options.length and Sound.randomly(..options.length),
+                fadeInTime: options.fadeInTime,
+                decaying: options.decaying,
+            })
+            elapsed += options.from ? Sound.randomly(..options.from) : lastingTime + Sound.randomly(0.05, 0.4)
+        }
+        return elapsed
+    },
+    /// A clink of glass or metal, depending on the pitch.
+    function clink(moment, exit, volume, timesCount = 1, fromFrequency = 1900, toFrequency = 4600) {
+        let title = fromFrequency < 1300 ? "stuk_metal" : "brzek_szklo"
+        for let i = 0; i < Math.min(timesCount, 4); i += 1 {
+            SoundPlayer.playSound(title, {
+                moment: moment + i * Sound.randomly(0.06, 0.28),
+                exit: exit,
+                volume: volume * self.OLD_SCALE * 1.6,
+                tempo:
+                    clamp((fromFrequency + toFrequency) / (title == "stuk_metal" ? 3000 : 6500), 0.65, 1.45) *
+                    Sound.randomly(0.9, 1.12),
+            })
+        }
+    },
+    /// A creak of wood or metal, depending on the pitch.
+    function creaking(moment, exit, volume, frequencyHz, lastingTime) {
+        let isMetal = frequencyHz > 160
+        SoundPlayer.playSound(isMetal ? "skrzyp_metal" : "skrzyp_drewno", {
+            moment: moment,
+            exit: exit,
+            volume: volume * self.OLD_SCALE * 2.4,
+            tempo:
+                clamp((isMetal ? 0.8 : 0.7) / clamp(lastingTime, 0.4, 1.3), 0.62, 1.4) *
+                Sound.randomly(0.92, 1.08),
+        })
+    },
+    // traditional carols and a waltz: [semitone from the base, how many quarter notes]
+    NIGHT_SILENCE: [
+        [0, 1],
+        [2, 1],
+        [-1, 1],
+        [0, 1],
+        [-5, 2],
+        [4, 1],
+        [4, 1],
+        [5, 1],
+        [2, 1],
+        [4, 2],
+        [0, 1],
+        [2, 1],
+        [-1, 1],
+        [0, 1],
+        [-5, 2],
+        [4, 1],
+        [4, 1],
+        [5, 1],
+        [2, 1],
+        [4, 2]
+    ],
+    SILENT_NIGHT: [
+        [7, 1.5],
+        [9, 0.5],
+        [7, 1],
+        [4, 3],
+        [7, 1.5],
+        [9, 0.5],
+        [7, 1],
+        [4, 3],
+        [14, 2],
+        [14, 1],
+        [11, 3],
+        [12, 2],
+        [12, 1],
+        [7, 3]
+    ],
+    ADESTE: [[5, 1], [5, 2], [0, 1], [5, 1], [7, 2], [0, 2], [9, 1], [7, 1], [9, 1], [10, 1], [9, 2], [7, 2]],
+    // Grandpa's waltz: [semitones above the base, quarter notes]
+    WALTZ: [
+        [0, 1],
+        [4, 1],
+        [7, 1],
+        [12, 2],
+        [11, 1],
+        [9, 2],
+        [7, 1],
+        [5, 3],
+        [2, 1],
+        [5, 1],
+        [9, 1],
+        [11, 2],
+        [9, 1],
+        [7, 3]
+    ],
+
+    // Something happened before the player's eyes (a drop hit, a mouse squeaked): the source with this key sounds
+    function hit(key, ..data) {
+        if not Sound.on or document.hidden { return }
+        let source = self.sources.find((sought) => sought.key == key)
+        if source and source.whenHit and source.currentVolume > 0.003 {
+            source.whenHit(Sound.context.currentTime + 0.012, source, self, ..data)
+        }
+    },
+    /// Where it is heard from: from the camera, and without it from Tomek's head.
+    function listener() {
+        return (
+            Game.camera or
+            { x: Game.player.x, y: Game.player.y + 1.22, z: Game.player.z, yaw: Game.player.yaw }
+        )
+    },
+    /// Where it comes from: [volume 0..1 from distance, brightness in hertz, side -1..1, closeness 0..1].
+    function whereFrom(x, y, z, range, ear, scene, wallDamping, exponent = 1.7) {
+        return Hearing.whereFrom(x, y, z, range, ear, scene, wallDamping, exponent)
+    },
+    // a single sound at the given spot
+    function where(title, position, volume = 1, range = 14, options = {}) {
+        if not Sound.on or not Game.scene or document.hidden { return 0 }
+        let context = Sound.context
+        let [
+            fromDistance,
+            brightness,
+            whichSide
+        ] = self.whereFrom(
+            position[0],
+            position[1],
+            position[2],
+            range,
+            self.listener(),
+            Game.scene,
+            options.masonry
+        )
+        let volumeHere = fromDistance * volume
+        if volumeHere < 0.004 { return 0 }
+        let filterFn = context.createBiquadFilter()
+        let panorama = context.createStereoPanner ? context.createStereoPanner() : context.createGain()
+        let toReverb = context.createGain()
+        let startPoint = Math.max(options.moment or 0, context.currentTime)
+        filterFn.type = "lowpass"
+        filterFn.frequency.value = brightness
+        if panorama.pan { panorama.pan.value = whichSide }
+        toReverb.gain.value = options.reverbStrength or 0.6
+        filterFn.connect(panorama)
+        panorama.connect(Sound.worldBus)
+        panorama.connect(toReverb)
+        toReverb.connect(Sound.toReverb)
+        let lastingTime = SoundPlayer.playSound(title, { ..options, volume: volumeHere, exit: filterFn })
+        if volumeHere > 0.15 and lastingTime > 0.4 { self.occupy(startPoint + lastingTime) }
+        self.disconnectLater(
+            panorama,
+            toReverb,
+            (startPoint - context.currentTime + lastingTime) * 1000 + 1500
+        )
+        return lastingTime
+    },
+    /// Disconnects the side and reverb once the sound has rung out.
+    function disconnectLater(panorama, toReverb, inHowManyMs) {
+        setTimeout(
+            () => {
+                try {
+                    panorama.disconnect()
+                    toReverb.disconnect()
+                } catch {
+                    // already disconnected
+                }
+            },
+            inHowManyMs
+        )
+    },
+    /// A sound played by hand takes the foreground, so the conductor doesn't talk over it.
+    function occupy(end) {
+        let soundTrack = self.rails.nearTrack
+        if end > soundTrack.to {
+            soundTrack.to = end
+            soundTrack.nxt = end + 0.6
+            soundTrack.source = null
+        }
+    },
+
+    // two sound planes: near and far. upTo – when what is playing ends; nxt – when the next one may start
+    rails: { nearTrack: { to: 0, nxt: 0, source: null }, distant: { to: 0, nxt: 0, source: null } },
+    someoneSpeaksUntil: 0,
+    hushFactor: 1,
+    /// Puts out the previous scene's sources and connects the new scene's sources. Working fields of a source: volumeNow, nextTime (when it may
+    /// sound again), playingLoops, output, panorama (side), toReverb (how much goes to reverb).
+    function construct(sceneId) {
+        let context = Sound.context
+        let timeNow = context.currentTime
+        for source in self.sources {
+            source.exit.gain.cancelScheduledValues(timeNow)
+            source.exit.gain.setTargetAtTime(0, timeNow, 0.12)
+            if source.playingLoops {
+                for looping in source.playingLoops { looping.stop(0.5) }
+            }
+
+            self.disconnectLater(source.panorama, source.toReverb, 4000)
+        }
+        self.id = sceneId
+        for soundTrack in Object.values(self.rails) {
+            Object.assign(soundTrack, { to: 0, nxt: timeNow + Sound.randomly(1.5, 3.5), source: null })
+        }
+        self.someoneSpeaksUntil = 0
+        self.ear = 0
+        self.sources = (SOURCES[sceneId] or []).map((description) => {
+            let source = Object.assign(
+                { nextTime: timeNow + Sound.randomly(0.3, 6), currentVolume: 0, noiseEnd: 0, hushedUntil: 0 },
+                description
+            )
+            source.fresh = description.freshScale or description.loops or description.noises
+            source.exit = context.createGain()
+            source.exit.gain.value = 0
+            source.lowPass = context.createBiquadFilter()
+            source.lowPass.type = "lowpass"
+            source.lowPass.frequency.value = description.masonry or 6000
+            source.panorama = context.createStereoPanner ? context.createStereoPanner() : context.createGain()
+            source.exit.connect(source.lowPass)
+            source.lowPass.connect(source.panorama)
+            source.panorama.connect(Sound.worldBus)
+            let toReverb = context.createGain()
+            toReverb.gain.value = description.reverbStrength or 0.5
+            source.panorama.connect(toReverb)
+            toReverb.connect(Sound.toReverb)
+            source.toReverb = toReverb
+            if description.game { description.game(source, self) }
+            return source
+        })
+    },
+    /// Every moment the engine recomputes the volume, side and muffling of each source and minds which loops play.
+    function renew(timeNow, scene, ear) {
+        let electricity =
+            scene.isOutdoors
+                ? Game.electricity
+                : scene.id == "house"
+                    ? State.stage == 6 ? 0 : 1
+                    : scene.lampBrightness == none
+                        ? 1
+                        : scene.lampBrightness
+        Hearing.renew(self, timeNow, scene, ear, {
+            electricity,
+            power: self.power[scene.id] or 2,
+            atOnce: SoundPlayer.max > 3e7 ? 6 : 4,
+            echo: scene.id == "church",
+        })
+    },
+    /// Starts the loops of a source, silent: the engine turns them up.
+    function startLoops(source) {
+        source.playingLoops = source.loops.map(
+            ([title, _pomin2, options]) => SoundPlayer.looping(title, source.exit, 0, { smoothness: 0.5, ..options })
+        )
+    },
+    /// Fires one source, remembers when it ends and when it may sound again; returns the end moment.
+    function play(source, timeNow) {
+        let moment = timeNow + 0.02
+        SoundPlayer.lastOneEnd = 0
+        self.hadVoice = 0
+        let inHowLong
+        if typeof(source.what) == "function" {
+            inHowLong = source.what(moment, source, self)
+        } else {
+            let noises = source.noises
+            let which =
+                noises.length > 1
+                    ? (
+                        () => {
+                            let drawnOne
+                            repeat {
+                                drawnOne = (Math.random() * noises.length) | 0
+                            } while drawnOne == source.lastNoise
+                            return drawnOne
+                        }
+                    )()
+                    : 0
+            source.lastNoise = which
+            let noise = noises[which]
+            inHowLong =
+                typeof(noise) == "function"
+                    ? noise(moment, source, self)
+                    : self.burst(moment, source.exit, noise)
+        }
+        let end = Math.max(SoundPlayer.lastOneEnd, moment + 0.05)
+        source.noiseEnd = end
+        source.nextTime =
+            typeof(source.what) == "function"
+                ? moment + inHowLong
+                : Math.max(end, moment + inHowLong) + Sound.randomly(..source.what or [6, 16])
+        if not source.constant and
+            typeof(source.what) == "function" and
+            inHowLong < 1.3 and
+            end - moment < 1.3 {
+            source.quickInARow = (source.quickInARow or 0) + 1
+            if source.quickInARow > 2 { source.constant = 1 }
+        } else {
+            source.quickInARow = 0
+        }
+        if self.hadVoice or
+            source.humanVoice { self.someoneSpeaksUntil = Math.max(self.someoneSpeaksUntil, end) }
+        return end
+    },
+    /// The engine gives the floor: one source speaks at a time near by and at most one far away (engine/sound/).
+    function conduct(timeNow, scene) {
+        Hearing.conduct(self, timeNow, {
+            talking: Sound.speaks > timeNow,
+            window: typeof(nextLine) == "function",
+            pause: self.PAUSE[scene.id] or [2, 7],
+            stairwell: scene.id == "stairwell",
+        })
+    },
+    /// Called every frame: builds sources after a scene change, refreshes them and gives the floor to the conductor.
+    function step(dt) {
+        if not Sound.on or not Game.scene { return }
+        if self.id != Game.scene.id { self.construct(Game.scene.id) }
+        let timeNow = Sound.context.currentTime
+        let scene = Game.scene
+        if (self.untilRefresh -= dt) <= 0 {
+            self.untilRefresh = 0.12
+            self.renew(timeNow, scene, self.listener())
+        }
+        self.conduct(timeNow, scene)
+        // a broken bulb: a crackle exactly when it dims
+        if scene.broken and scene.flickeringLamps {
+            for bulb in scene.broken {
+                let shimmer = scene.flickeringLamps[bulb[3] - 1]
+                if not shimmer { continue }
+                let brightness = shimmer.brightness
+                if bulb.previousBrightness != none and
+                    bulb.previousBrightness - brightness > 0.3 and
+                    timeNow > (bulb.nextCrackle or 0) {
+                    bulb.nextCrackle = timeNow + Sound.randomly(0.25, 2.2)
+                    self.where("zarowka_trzask", bulb, 0.42, 8, { tempo: Sound.randomly(0.85, 1.25) })
+                }
+                bulb.previousBrightness = brightness
+            }
+        }
+    },
+}
+
+// the nearest floor / half-landing in the stairwell
+const floorNo = (spot) => clamp(Math.round((spot.y - 1.2) / 2.8), -1, 4)
+/// Returns a function that puts the source at whichever of the given points is closest to the listener.
+const near = (points, y) => (listener) => {
+    let nearest = points[0]
+    let minimum = 1e9
+    for point in points {
+        let distance = Math.hypot(point[0] - listener.x, point[1] - listener.z)
+        if distance < minimum {
+            minimum = distance
+            nearest = point
+        }
+    }
+    return [nearest[0], y, nearest[1]]
+}
+/// A source behind a flat door on the given floor.
+const fromBehindDoor = (x, doorFloor, z, options) => ({
+    position: [x, doorFloor * 2.8 + 1.2, z],
+    range: 5,
+    volume: 1,
+    masonry: 760,
+    reverbStrength: 0.8,
+    behindDoor: 1,
+    freshScale: 1,
+    ..options,
+})
+// What is heard behind the door. Each flat has its own programme and does various things in turn. The function plays and returns how long it
+// lasts. The noise name goes to source.noiseNow; by it Tomek tells what he heard (Texts.soundSources).
+const HOUSEHOLD = {
+    silence: () => Sound.randomly(2, 6),
+    woman: (moment, source, sources) => sources.isChattering(
+        moment,
+        source.exit,
+        Sound.randomly(195, 225),
+        (10 + Sound.randomly(0, 14)) | 0,
+        0.8
+    ),
+    man: (moment, source, sources) => sources.isChattering(
+        moment,
+        source.exit,
+        Sound.randomly(100, 124),
+        (10 + Sound.randomly(0, 14)) | 0,
+        0.9
+    ),
+    function talkScene(moment, source, sources) {
+        if Math.random() <
+            0.4 { return sources.burst(moment, source.exit, ["talkScene", 0.9, { timesCount: [1, 2] }]) }
+        let elapsed = 0
+        for let i = 0; i < 3 + Sound.randomly(0, 3); i += 1 {
+            elapsed +=
+                sources.isChattering(
+                    moment + elapsed,
+                    source.exit,
+                    i % 2 ? 112 : 208,
+                    (4 + Sound.randomly(0, 11)) | 0,
+                    i % 2 ? 0.9 : 0.75
+                ) +
+                Sound.randomly(0.15, 0.7)
+        }
+        return elapsed
+    },
+    function quarrel(moment, source, sources) {
+        let elapsed = sources.burst(moment, source.exit, ["quarrel", 1, { timesCount: [1, 2] }])
+        if Math.random() < 0.35 {
+            elapsed +=
+                SoundPlayer.playSound("rozbicie", {
+                    moment: moment + elapsed,
+                    exit: source.exit,
+                    volume: 0.8,
+                }) +
+                0.4
+        } else if Math.random() < 0.5 {
+            elapsed +=
+                SoundPlayer.playSound("drzwi_zam", {
+                    moment: moment + elapsed,
+                    exit: source.exit,
+                    volume: 1,
+                }) +
+                0.3
+        }
+        return elapsed + 2
+    },
+    function laughter(moment, source) {
+        let elapsed = SoundPlayer.playSound("laughter_wall", {
+            moment: moment,
+            exit: source.exit,
+            volume: 0.9,
+        })
+        if Math.random() < 0.5 {
+            elapsed += SoundPlayer.playSound(Math.random() < 0.5 ? "smiech_k" : "smiech_m", {
+                moment: moment + elapsed * 0.7,
+                exit: source.exit,
+                volume: 0.6,
+            })
+        }
+        return elapsed + 1
+    },
+    function television(moment, source, sources) {
+        let lastingTime = Sound.randomly(7, 14)
+        SoundPlayer.playSound("tv_mruk", {
+            moment: moment,
+            exit: source.exit,
+            volume: 0.7,
+            length: lastingTime,
+            fadeInTime: 0.5,
+            decaying: 0.8,
+        })
+        if Math.random() < 0.4 {
+            return (
+                lastingTime +
+                sources.playMelody(
+                    moment + lastingTime + 0.2,
+                    source.exit,
+                    [[0, 0.4], [4, 0.4], [7, 0.4], [12, 1.4]],
+                    0.4,
+                    64,
+                    0.3,
+                    "harm",
+                    [0, 7]
+                )
+            )
+        }
+        return lastingTime
+    },
+    onion: (moment, source, sources) => (
+        sources.burst(moment, source.exit, [
+            "noz",
+            0.8,
+            { timesCount: [9, 22], from: [0.13, 0.22], tempo: [0.85, 1.05] }
+        ]) +
+        (
+            Math.random() < 0.5
+                ? SoundPlayer.playSound("skrobanie", { moment: moment + 3.4, exit: source.exit, volume: 0.4 })
+                : 0
+        )
+    ),
+    porkLoin: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "tluczek",
+        1,
+        { timesCount: [7, 15], from: [0.28, 0.4] }
+    ]),
+    mortarBowl: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "mortarBowl",
+        0.8,
+        { timesCount: [4, 9], from: [1.02, 1.14] }
+    ]),
+    cookingPots: (moment, source, sources) => (
+        sources.burst(moment, source.exit, ["plates", 0.7, { timesCount: [1, 3], from: [0.35, 1] }]) +
+        sources.burst(moment + 2.2, source.exit, [
+            "stuk_metal",
+            0.45,
+            { timesCount: [1, 3], from: [0.3, 0.9], tempo: [0.7, 1] }
+        ]) +
+        0.6
+    ),
+    function tap(moment, source) {
+        let lastingTime = Sound.randomly(3, 6)
+        SoundPlayer.playSound("woda_kran", {
+            moment: moment,
+            exit: source.exit,
+            volume: 0.8,
+            length: lastingTime,
+            fadeInTime: 0.15,
+            decaying: 0.25,
+        })
+        return lastingTime + 0.4
+    },
+    steps: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "step_wood",
+        1.2,
+        { timesCount: [6, 13], from: [0.44, 0.56], tempo: [0.6, 0.72] }
+    ]),
+    function kids(moment, source, sources) {
+        let lastingTime = sources.burst(moment, source.exit, [
+            "step_wood",
+            1.1,
+            { timesCount: [12, 22], from: [0.14, 0.2], tempo: [0.75, 0.95] }
+        ])
+        SoundPlayer.playSound("dzieci_smiech", {
+            moment: moment + Sound.randomly(0.2, 1),
+            exit: source.exit,
+            volume: 0.6,
+        })
+        if Math.random() < 0.5 {
+            SoundPlayer.playSound("dzieci_krzyk", { moment: moment + 1.8, exit: source.exit, volume: 0.5 })
+        }
+        return (
+            lastingTime +
+            (
+                Math.random() < 0.4
+                    ? SoundPlayer.playSound("mebel_gora", {
+                        moment: moment + lastingTime,
+                        exit: source.exit,
+                        volume: 0.9,
+                    })
+                    : 0
+            )
+        )
+    },
+    /// A little one cries, then someone sings it a lullaby about two kittens.
+    function baby(moment, source, sources) {
+        let elapsed = sources.burst(moment, source.exit, [
+            "baby",
+            0.9,
+            { timesCount: [1, 3], from: [2.3, 2.8] }
+        ])
+        return (
+            elapsed +
+            sources.choir(
+                moment + elapsed + 0.5,
+                source.exit,
+                [[7, 1], [4, 1], [7, 1], [4, 1], [5, 0.5], [5, 0.5], [4, 0.5], [2, 0.5], [0, 1.6]],
+                0.62,
+                60,
+                0.5
+            ) +
+            1
+        )
+    },
+    /// „Wlazł kotek na płotek”, always with a mistake.
+    piano: (moment, source) => (
+        SoundPlayer.playSound("piano", { moment: moment, exit: source.exit, volume: 0.85 }) +
+        (
+            Math.random() < 0.5
+                ? SoundPlayer.playSound("piano", { moment: moment + 7, exit: source.exit, volume: 0.85 }) + 1
+                : 0
+        )
+    ),
+    function sewing(moment, source, sources) {
+        let elapsed = 0
+        for let j = 0; j < 2 + Sound.randomly(0, 2); j += 1 {
+            elapsed +=
+                sources.burst(moment + elapsed, source.exit, [
+                    "zegar_tik",
+                    0.8,
+                    { timesCount: [14, 34], from: [0.066, 0.076], tempo: [0.8, 0.86] }
+                ]) +
+                Sound.randomly(0.5, 1.3)
+        }
+        return elapsed
+    },
+    drill: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "drill",
+        1.1,
+        { timesCount: [1, 2], from: [3, 4], tempo: [0.94, 1.04] }
+    ]),
+    /// Drives in a nail and sometimes hits a finger.
+    hammer: (moment, source, sources) => {
+        let elapsed = sources.burst(moment, source.exit, [
+            "mlotek_sciana",
+            1.1,
+            { timesCount: [1, 3], from: [1.7, 2.4] }
+        ])
+        return (
+            elapsed +
+            (
+                Math.random() < 0.35
+                    ? sources.isChattering(moment + elapsed + 0.3, source.exit, 138, 5, 1.1) + 0.4
+                    : 0
+            )
+        )
+    },
+    function phone(moment, source, sources) {
+        return sources.burst(moment, source.exit, [
+            "telefon_dzwon",
+            0.8,
+            { timesCount: [4, 7], from: [3, 3.1], tempo: [1, 1] }
+        ])
+    },
+    function cistern(moment, source, sources) {
+        SoundPlayer.playSound("woda_kran", {
+            moment: moment,
+            exit: source.exit,
+            volume: 1,
+            length: 3.6,
+            fadeInTime: 0.05,
+            decaying: 2.4,
+            tempo: 0.7,
+        })
+        return 3.4 + sources.burst(moment + 3.2, source.exit, ["rury_bulgot", 0.7, { timesCount: [1, 2] }])
+    },
+    carol: (moment, source, sources) => sources.choir(moment, source.exit, sources.NIGHT_SILENCE, 0.52, 57, 0.9, [
+        0,
+        0,
+        -1,
+        -1
+    ]),
+    function gramophone(moment, source, sources) {
+        let lastingTime = sources.playMelody(moment +
+            0.8, source.exit, sources.WALTZ, 0.42, 60, 0.55, "fort", [0, -1])
+        SoundPlayer.playSound("radio_szum", {
+            moment: moment,
+            exit: source.exit,
+            volume: 0.12,
+            length: lastingTime + 1.6,
+            fadeInTime: 0.3,
+            decaying: 0.6,
+        })
+        return lastingTime + 1.6
+    },
+    /// Bass and kick drum of the neighbour with the disco.
+    function discoParty(moment, source) {
+        let eighthNote = 0.24
+        let exit = source.exit
+        for i in 0..32 {
+            if i % 2 == 0 {
+                SoundPlayer.playSound("stuk_tepy", {
+                    moment: moment + i * eighthNote,
+                    exit: exit,
+                    volume: 1.1,
+                    tempo: 0.5,
+                })
+            }
+            Sound.tone(
+                moment + i * eighthNote,
+                0.2,
+                [65, 65, 78, 65, 87, 87, 78, 73][(i >> 1) & 7],
+                0.14,
+                "square",
+                exit
+            )
+            if i % 4 == 2 {
+                SoundPlayer.playSound("sniezka_traf", {
+                    moment: moment + i * eighthNote,
+                    exit: exit,
+                    volume: 0.5,
+                    tempo: 1.4,
+                })
+            }
+        }
+        return 32 * eighthNote
+    },
+    function film(moment, source, sources) {
+        let elapsed = sources.isChattering(moment, source.exit, 92, 8, 0.9) + 0.4
+        elapsed += sources.burst(moment + elapsed, source.exit, [
+            "firecracker",
+            1,
+            { timesCount: [2, 6], from: [0.18, 0.7], tempo: [0.8, 1.1], length: [0.4, 0.7], decaying: 0.3 }
+        ])
+        return elapsed + sources.isChattering(moment + elapsed + 0.5, source.exit, 92, 6, 0.9) + 0.6
+    },
+    dachshund: (moment, source, sources) => (
+        sources.burst(moment, source.exit, ["dog_m", 1, { timesCount: [1, 3], from: [1.2, 2] }]) +
+        (Math.random() < 0.5 ? sources.burst(moment + 3.6, source.exit, ["skrobanie", 0.5]) : 0)
+    ),
+    bigDog: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "dog_d",
+        1.1,
+        { timesCount: [1, 2] }
+    ]),
+    basin: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "glassCup",
+        0.4,
+        { timesCount: [6, 10], from: [0.19, 0.24], tempo: [1.1, 1.2] }
+    ]),
+    cat: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "kot_miau",
+        0.8,
+        { timesCount: [1, 2], from: [1, 2] }
+    ]),
+    parquet: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "skrzyp_drewno",
+        0.5,
+        { timesCount: [1, 2], from: [0.8, 2] }
+    ]),
+    sweeping: (moment, source, sources) => sources.burst(moment, source.exit, [
+        "skrobanie",
+        0.6,
+        { timesCount: [5, 10], from: [0.6, 0.85], tempo: [1.1, 1.3] }
+    ]),
+    cough: (moment, source) => (
+        SoundPlayer.playSound("kaszel_m", { moment: moment, exit: source.exit, volume: 1 }) +
+        (
+            Math.random() < 0.4
+                ? SoundPlayer.playSound("kaszel_m", {
+                    moment: moment + 1.7,
+                    exit: source.exit,
+                    volume: 0.7,
+                }) +
+                    0.5
+                : 0
+        )
+    ),
+    /// A cuckoo clock: two notes and the bellows, four times.
+    function cuckoo(moment, source) {
+        let cuckooCount = 4
+        for i in 0..cuckooCount {
+            Sound.tone(moment + i * 0.95, 0.22, 740, 0.22, "sine", source.exit, 735, 0.02)
+            Sound.tone(moment + i * 0.95 + 0.27, 0.34, 587, 0.22, "sine", source.exit, 580, 0.02)
+            for [lag, frequencyHz, lastingTime] in [[0, 740, 0.2], [0.27, 587, 0.3]] {
+                Sound.noise(
+                    moment + i * 0.95 + lag,
+                    lastingTime,
+                    frequencyHz,
+                    9,
+                    0.3,
+                    "bandpass",
+                    source.exit
+                )
+                Sound.tone(
+                    moment + i * 0.95 + lag,
+                    lastingTime,
+                    frequencyHz * 2.01,
+                    0.03,
+                    "triangle",
+                    source.exit,
+                    0,
+                    0.03
+                )
+            }
+            // the bellows blow into the pipe
+            SoundPlayer.playSound("stuk_tepy", {
+                moment: moment + i * 0.95,
+                exit: source.exit,
+                volume: 0.12,
+                tempo: 1.6,
+            })
+        }
+        return cuckooCount
+    },
+}
+// the machines run for a long time, so they have their own looped motor: the washing machine (washing, pumping, spinning) and the vacuum cleaner
+const MACHINES = {
+    washingMachine: {
+        function game(source) {
+            source.washPhase = 0
+        },
+        loops: [["franiaWasher", 0]],
+        function what(moment, source, sources) {
+            let looping = source.playingLoops and source.playingLoops[0]
+            let setMotor = (volume, tempo, time = 0.4) => {
+                if looping {
+                    source.loops[0][1] = volume
+                    looping.voice(volume, time)
+                    looping.tempo(tempo, time * 2)
+                }
+            }
+            let phase = source.washPhase++ % 12
+            if not looping { return 0.5 }
+            // tumbles one way, then the other
+            if phase < 7 {
+                if phase % 2 {
+                    setMotor(0.05, 0.8)
+                    return Sound.randomly(1.2, 2)
+                }
+                setMotor(0.7, phase % 4 ? 0.94 : 1.04)
+                return Sound.randomly(5, 7)
+            }
+            if phase == 7 {
+                setMotor(0.1, 0.8)
+                sources.burst(moment + 0.4, source.exit, ["rury_bulgot", 0.8, { timesCount: [3, 4] }])
+                return 5.5
+            }
+            // pumps out, then spins and walks around the bathroom
+            if phase < 11 {
+                setMotor(0.8 + (phase - 8) * 0.12, 1.15 + (phase - 8) * 0.24, 1.4)
+                return 6
+            }
+            setMotor(0, 0.5, 1.1)
+            SoundPlayer.playSound("stuk_tepy", { moment: moment + 2.6, exit: source.exit, volume: 0.9 })
+            return Sound.randomly(7, 14)
+        },
+    },
+    vacuumCleaner: {
+        // whichStroke: 0 – off, then the successive strokes of the brush
+        function game(source) {
+            source.whichStroke = 0
+        },
+        loops: [["vacuumCleaner", 0]],
+        function what(moment, source) {
+            let looping = source.playingLoops and source.playingLoops[0]
+            if not looping { return 0.5 }
+            if not source.whichStroke or source.whichStroke > 7 {
+                source.whichStroke = source.whichStroke ? 0 : 1
+                source.loops[0][1] = source.whichStroke ? 0.7 : 0
+                looping.voice(source.whichStroke ? 0.7 : 0, 0.25)
+                looping.tempo(source.whichStroke ? 1 : 0.4, 0.5)
+                if source.whichStroke {
+                    SoundPlayer.playSound("click", { moment: moment, exit: source.exit, volume: 0.5 })
+                }
+                return source.whichStroke ? 1.5 : Sound.randomly(6, 13)
+            }
+            source.whichStroke += 1
+            looping.tempo(Sound.randomly(0.93, 1.08), 0.3)
+            if Math.random() < 0.3 {
+                SoundPlayer.playSound("stuk_tepy", { moment: moment + 0.4, exit: source.exit, volume: 0.5 })
+            }
+            return Sound.randomly(0.8, 1.7)
+        },
+    },
+}
+// The flat does various things from its programme one by one (a list of names from HOUSEHOLD), never the same one twice in a
+// row
+const apartment = (x, doorFloor, z, program, options = {}) => fromBehindDoor(x, doorFloor, z, {
+    prg: program,
+    ..options,
+    function what(moment, source, sources) {
+        let noise = source.currentNoise
+        let i = 9
+        while i-- and noise == source.currentNoise { noise = program[(Math.random() * program.length) | 0] }
+        source.currentNoise = noise
+        let lastingTime = HOUSEHOLD[noise](moment, source, sources)
+        return lastingTime + (noise == "silence" ? 0 : Sound.randomly(0.6, options.intermission or 3))
+    },
+})
+/// A machine that runs behind the door long and without breaks: a washing machine or a vacuum cleaner.
+const appliance = (x, doorFloor, z, machineName, options = {}) => fromBehindDoor(x, doorFloor, z, {
+    currentNoise: machineName,
+    appliance: machineName,
+    constant: 1,
+    game: MACHINES[machineName].game,
+    loops: MACHINES[machineName].loops.map((looping) => looping.slice()),
+    what: MACHINES[machineName].what,
+    ..options,
+})
+/// What Tomek says when he puts his ear to the door, separately for each noise from HOUSEHOLD.
+const AUDIBLE = Texts.soundSources.overheard.whatIsHeard

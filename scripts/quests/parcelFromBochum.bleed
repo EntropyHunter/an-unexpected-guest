@@ -1,0 +1,1543 @@
+// A parcel from aunt Truda in Bochum for the Wiśniewskis at number eight. The parents don't talk to each other, only through Renia,
+// and the parcel is stuck on the ground floor. Tomek carries it to the second floor (the string cuts into the fingers, you rest on the flat),
+// and then divides it as the only impartial one. On the lid a list: eight items. Inside there are nine. The ninth is slippers
+// that nobody put in. Flags: parcelStage (1 carrying, 2 parcel in the flat, 3 divided), whereParcel = where
+// it stands on the stairwell [x, y, z], parcelUnpacking (0–3 knots untied, 4 things laid out, 5 slippers examined),
+// parcelSplit = who gets what (m mum, t dad, b grandma, r Renia, w to the middle, g on the nail), whereSlippers (1 by
+// the door, 2 under the fifth chair), splitResult = ending 1–4, whoGotNothing, flatEightMorning = in the morning I was at
+// their place; reniaCalled, darkWithParcel and smellOnSecondFloor are one-off incidents on the stairwell.
+
+/// In the evening on the second floor it smells of what the kitchen or dad got.
+function smellOnSecond(flags, player) {
+    if flags.parcelStage == 3 and
+        not flags.smellOnSecondFloor and
+        State.stage >= 3 and
+        State.stage < 7 and
+        not Game.lock and
+        player.y > 4.6 and
+        player.y < 6.6 {
+        flags.smellOnSecondFloor = 1
+        let whoHasDetergent = (flags.parcelSplit or {}).prosz
+        Thoughts.show(
+            whoHasDetergent == "t" or whoHasDetergent == "w"
+                ? Texts.parcelFromBochum.onStairwell.smellsOfLaundry
+                : Texts.parcelFromBochum.onStairwell.smellsOfCoffee
+        )
+    }
+}
+
+/// The walls from the inside and two bent-back flaps.
+function buildEmptyBox(geometry, halfSpan, halfDepth, height) {
+    let options = { color: [0.55, 0.42, 0.3], pieceSide: 9, meters: 1 }
+    geometry.quad(
+        [halfSpan, 0.02, -halfDepth],
+        [halfSpan, 0.02, halfDepth],
+        [halfSpan, height, halfDepth],
+        [halfSpan, height, -halfDepth],
+        "carton",
+        options
+    )
+    geometry.quad(
+        [-halfSpan, 0.02, halfDepth],
+        [-halfSpan, 0.02, -halfDepth],
+        [-halfSpan, height, -halfDepth],
+        [-halfSpan, height, halfDepth],
+        "carton",
+        options
+    )
+    geometry.quad(
+        [halfSpan, 0.02, halfDepth],
+        [-halfSpan, 0.02, halfDepth],
+        [-halfSpan, height, halfDepth],
+        [halfSpan, height, halfDepth],
+        "carton",
+        options
+    )
+    geometry.quad(
+        [-halfSpan, 0.02, -halfDepth],
+        [halfSpan, 0.02, -halfDepth],
+        [halfSpan, height, -halfDepth],
+        [-halfSpan, height, -halfDepth],
+        "carton",
+        options
+    )
+    geometry.quad(
+        [-halfSpan, 0.02, halfDepth],
+        [halfSpan, 0.02, halfDepth],
+        [halfSpan, 0.02, -halfDepth],
+        [-halfSpan, 0.02, -halfDepth],
+        "carton",
+        options
+    )
+    let hatchLid = (a, b, c, d) => {
+        geometry.quad(a, b, c, d, "carton", { pieceSide: 9, meters: 1, color: [0.95, 0.85, 0.7] })
+        geometry.quad(b, a, d, c, "carton", { pieceSide: 9, meters: 1, color: [0.7, 0.6, 0.48] })
+    }
+    hatchLid(
+        [-halfSpan, height, halfDepth],
+        [halfSpan, height, halfDepth],
+        [halfSpan, height - 0.07, halfDepth + 0.13],
+        [-halfSpan, height - 0.07, halfDepth + 0.13]
+    )
+    hatchLid(
+        [halfSpan, height, -halfDepth],
+        [-halfSpan, height, -halfDepth],
+        [-halfSpan, height - 0.05, -halfDepth - 0.14],
+        [halfSpan, height - 0.05, -halfDepth - 0.14]
+    )
+}
+
+const Parcel = {
+    isCarrying: 0,
+    /// Finger pain from 0 to 1; at 1 the fingers let go.
+    fingerPain: 0,
+    /// The carton sliding down the stairs or null, see descent().
+    slidesDown: null,
+    /// How much of the route from the ground floor to the second Renia has already walked.
+    reniasRoute: null,
+    /// The name of the thing Tomek is holding at number eight.
+    inHands: null,
+    startPlace: [2.36, 0, 0.52],
+    isItTime: () => State.stage >= 1 and State.stage < 4,
+    /// Whether the parcel is still on the stairwell: Renia is sitting on it or Tomek is carrying it.
+    function isInStairwell() {
+        return self.isItTime() and (State.flags.parcelStage or 0) < 2
+    },
+    function livePosition() {
+        return State.flags.whereParcel or self.startPlace
+    },
+    /// Eight things from the parcel: name (n), who really needs it (ok) and the reply for each recipient (r).
+    THINGS: Texts.parcelFromBochum.parcelItems.byItem,
+    ORDER: ["coffee", "choc", "prosz", "tights", "soap", "pineapple", "sweater", "calendarItem"],
+    TO_WHOM: Texts.parcelFromBochum.giveToWhom.crosshair,
+    /// Where what someone got lies. s: the table before dividing, and also „na środek”, only closer to the middle.
+    SPOTS: {
+        s: [
+            [2.6, 0.76, 1.98],
+            [2.84, 0.76, 1.98],
+            [3.42, 0.76, 2.02],
+            [3.74, 0.76, 1.99],
+            [2.62, 0.76, 2.42],
+            [2.84, 0.76, 2.42],
+            [3.42, 0.76, 2.42],
+            [3.74, 0.76, 2.4]
+        ],
+        m: [[0.36, 0.86, 4.52], [0.36, 0.86, 4.2], [0.36, 0.86, 3.88], [0.16, 0.86, 4.36]],
+        t: [[5.28, 0.43, 2.2], [5.2, 0.43, 2.52], [5.42, 0.43, 2.72], [5.2, 0.43, 2.82]],
+        b: [[1.25, 0.56, 0.36], [1.55, 0.56, 0.36], [1.24, 0.56, 0.62], [1.58, 0.56, 0.64]],
+        r: [[2.1, 0.74, 4.5], [2.3, 0.74, 4.5], [2.56, 0.74, 4.5], [2.88, 0.74, 4.5]],
+    },
+    /// Where in the flat a thing lies: on the table, closer to the middle or at the place of the person who got it.
+    function where(thing) {
+        let subdivision = State.flags.parcelSplit or {}
+        let whoHas = subdivision[thing]
+        if not whoHas { return self.SPOTS.s[self.ORDER.indexOf(thing)] }
+        if whoHas == "g" { return null }
+        if whoHas == "w" {
+            let spotOnTable = self.SPOTS.s[self.ORDER.indexOf(thing)]
+            return [spotOnTable[0], spotOnTable[1], 2.2 + (spotOnTable[2] - 2.2) * 0.6]
+        }
+        let theirItems = self.ORDER.filter((otherOne) => subdivision[otherOne] == whoHas)
+        return self.SPOTS[whoHas][theirItems.indexOf(thing)] or self.SPOTS[whoHas][0]
+    },
+    /// The things someone got.
+    function whatTheyHave(who) {
+        let subdivision = State.flags.parcelSplit or {}
+        return self.ORDER.filter((thing) => subdivision[thing] == who)
+    },
+
+    /// The „palce bolą” bar at the top of the screen; the element is created at the first lifting of the parcel.
+    function fingerBar(shouldShow) {
+        let stripe = element("parcelBar")
+        if not stripe {
+            if not shouldShow { return }
+            stripe = document.createElement("div")
+            stripe.id = "parcelBar"
+            stripe.innerHTML = "<span>PALCE BOLĄ</span><i><b></b></i>"
+            element("hud").append(stripe)
+        }
+        document.body.classList.toggle("parcel", not not shouldShow)
+        stripe.className =
+            shouldShow
+                ? "on" + (self.fingerPain > 0.75 ? " excellent" : self.fingerPain > 0.45 ? " wrong" : "")
+                : ""
+        if shouldShow {
+            stripe.querySelector("b").style.transform = "scaleX(${clamp(self.fingerPain, 0, 1)})"
+        }
+    },
+
+    /// The invisible solid of the standing parcel; when Tomek carries it, it hides high above the block.
+    lump: { x0: 0, z0: 0, x1: 0, z1: 0, y0: 990, y1: 991 },
+    /// Whether the carton fits at this point: flat floor under four corners and nothing (nor Renia) inside.
+    function isFree(scene, x, z, y) {
+        let halfSide = 0.27
+        for [sideX, sideZ] in [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]] {
+            let floorPanel = scene.floorY(x + sideX * halfSide, z + sideZ * halfSide, y)
+            if not floorPanel or Math.abs(floorPanel.y - y) > 0.02 { return 0 }
+        }
+        for obstacle in scene.builder.obstacles {
+            if obstacle != self.lump and
+                obstacle.y1 > y + 0.02 and
+                obstacle.y0 < y + 0.5 and
+                x + halfSide > obstacle.x0 and
+                x - halfSide < obstacle.x1 and
+                z + halfSide > obstacle.z0 and
+                z - halfSide < obstacle.z1 {
+                return 0
+            }
+        }
+        let renia = self.reniasPerson
+        return not renia or Math.abs(renia.y - y) > 1 or distance(renia.x - x, renia.z - z) > 0.42 ? 1 : 0
+    },
+    /// Looks for a free spot for the carton around a person, first straight ahead, then more and more to the sides.
+    function findPlace(scene, person) {
+        let floorPanel = scene.floorY(person.x, person.z, person.y)
+        if not floorPanel { return null }
+        for gap in [0.6, 0.72, 0.9, 1.1] {
+            for i in 0..12 {
+                let angle = person.yaw + (Math.ceil(i / 2) * (i % 2 ? 1 : -1) * PI) / 6
+                let x = person.x + Math.sin(angle) * gap
+                let z = person.z - Math.cos(angle) * gap
+                if self.isFree(scene, x, z, floorPanel.y) and
+                    not isOccluded(
+                        person.x,
+                        person.y + 0.5,
+                        person.z,
+                        x,
+                        floorPanel.y + 0.5,
+                        z,
+                        scene.builder.obstacles.filter(
+                            (obstacle) => obstacle != self.lump
+                        ).map(
+                            (obstacle) => [
+                                obstacle.x0,
+                                obstacle.y0,
+                                obstacle.z0,
+                                obstacle.x1,
+                                obstacle.y1,
+                                obstacle.z1
+                            ]
+                        )
+                    ) {
+                    return [x, floorPanel.y, z]
+                }
+            }
+        }
+        return null
+    },
+    function isOnStairs(scene, person) {
+        let ahead = scene.floorY(person.x, person.z - 0.12, person.y)
+        let za = scene.floorY(person.x, person.z + 0.12, person.y)
+        return ahead and za and Math.abs(ahead.y - za.y) > 0.03
+    },
+    /// Tomek takes the carton by the string.
+    function raise_it() {
+        if self.isCarrying or self.slidesDown or Game.lock { return }
+        self.isCarrying = 1
+        self.playthroughNo = Game.playthroughNo
+        self.lump.y0 = 990
+        self.lump.y1 = 991
+        play("klucz_sznurek", 0.5, { tempo: 0.7 })
+        play("ubranie", 0.5)
+        if not self.wasHinted {
+            self.wasHinted = 1
+            subtitle(
+                insert(Texts.parcelFromBochum.raise_it.hint, {
+                    x: forTouch ? Texts.parcelFromBochum.raise_it.useButton : "E",
+                }),
+                5
+            )
+        }
+    },
+    /// Puts the carton down in front of Tomek. didFallByItself means the fingers let go; on stairs the parcel then slides.
+    function place(didFallByItself) {
+        let scene = Game.scene
+        let player = Game.player
+        let spot = self.findPlace(scene, player)
+        if not spot {
+            if didFallByItself { return self.descent() }
+            subtitle(
+                self.isOnStairs(scene, player)
+                    ? Texts.parcelFromBochum.place.notOnStairs
+                    : Texts.parcelFromBochum.place.noRoom,
+                2.6
+            )
+            return
+        }
+        self.isCarrying = 0
+        State.flags.whereParcel = spot.map((coordinate) => +coordinate.toFixed(3))
+        self.rotation = player.yaw
+        play("stuk_tepy", didFallByItself ? 1 : 0.7, { tempo: 0.75 })
+        play("papier_stos", 0.4, { tempo: 0.7 })
+        if didFallByItself { subtitle(takeText(Texts.parcelFromBochum.place.fingersLetGo, "pcPal"), 3.4) }
+        save()
+    },
+    /// On stairs the fingers let go: the parcel slides to the nearest flat spot below.
+    function descent() {
+        let player = Game.player
+        let isLeftFlight = player.x < 1.3
+        let y = Math.floor((player.y + 0.01) / 1.4) * 1.4
+        let flightBottom = isLeftFlight ? [0.6, y, 1.38] : [2.0, y, 5.05]
+        self.isCarrying = 0
+        let whereFrom = clamp(player.z + (isLeftFlight ? -0.55 : 0.55), 1.5, 4.9)
+        self.slidesDown = {
+            time: 0,
+            startPoint: [isLeftFlight ? 0.6 : 2.0, 0, whereFrom],
+            end: flightBottom,
+            stair: 0,
+            length: 0.5 + Math.abs(flightBottom[2] - whereFrom) * 0.55,
+        }
+        play("klucz_sznurek", 0.6, { tempo: 0.6 })
+    },
+    /// A polyline along which Renia walks ahead from the ground floor to the second floor; the fourth number is the distance covered.
+    RENIA_ROUTE: (
+        () => {
+            let points = [[1.75, 0, 1.0], [0.6, 0, 1.25]]
+            for floorNo in 0..2 {
+                let y = floorNo * 2.8
+                points.push(
+                    [0.6, y, 1.75],
+                    [0.6, y + 1.4, 4.65],
+                    [0.75, y + 1.4, 5.2],
+                    [1.85, y + 1.4, 5.2],
+                    [2.0, y + 1.4, 4.6],
+                    [2.0, y + 2.8, 1.75]
+                )
+                if floorNo < 1 { points.push([1.8, y + 2.8, 1.1], [0.75, y + 2.8, 1.1]) }
+            }
+            points.push([2.3, 5.6, 0.75])
+            let path = 0
+            return points.map((point, i) => {
+                if i { path += distance(point[0] - points[i - 1][0], point[2] - points[i - 1][2]) }
+                return [..point, path]
+            })
+        }
+    )(),
+    /// A point on the route after walking a given distance and the direction of march.
+    function routePoint(path) {
+        let route = self.RENIA_ROUTE
+        let i = 0
+        while i < route.length - 2 and path > route[i + 1][3] { i += 1 }
+        let startPoint = route[i]
+        let end = route[i + 1]
+        let progress = clamp((path - startPoint[3]) / (end[3] - startPoint[3] or 1), 0, 1)
+        return [
+            lerp(startPoint[0], end[0], progress),
+            lerp(startPoint[1], end[1], progress),
+            lerp(startPoint[2], end[2], progress),
+            Math.atan2(end[0] - startPoint[0], end[2] - startPoint[2])
+        ]
+    },
+    /// The other way round: how much of the route someone standing nearby already has behind them.
+    function routeAmountBehind(person) {
+        let route = self.RENIA_ROUTE
+        let nearest = 99
+        let path = 0
+        for let i = 0; i + 1 < route.length; i += 1 {
+            let startPoint = route[i]
+            let end = route[i + 1]
+            let vectorX = end[0] - startPoint[0]
+            let vectorZ = end[2] - startPoint[2]
+            let progress = clamp(
+                ((person.x - startPoint[0]) * vectorX + (person.z - startPoint[2]) * vectorZ) /
+                    (vectorX * vectorX + vectorZ * vectorZ or 1),
+                0,
+                1
+            )
+            let distanceFromRoute =
+                distance(
+                    person.x - startPoint[0] - vectorX * progress,
+                    person.z - startPoint[2] - vectorZ * progress
+                ) +
+                Math.abs(lerp(startPoint[1], end[1], progress) - person.y) * 2.5
+            if distanceFromRoute < nearest {
+                nearest = distanceFromRoute
+                path = startPoint[3] + (end[3] - startPoint[3]) * progress
+            }
+        }
+        return path
+    },
+    /// Renia sits on the parcel, and then walks two steps ahead of Tomek and waits when he rests.
+    function leadRenia(dt, scene) {
+        let person = self.reniasPerson
+        let flags = State.flags
+        if not person { return }
+        if not flags.parcelStage {
+            self.reniasRoute = null
+            person.pose = "sits"
+            person.x = self.startPlace[0]
+            person.y = 0
+            person.z = self.startPlace[2] - 0.02
+            person.home = (person.yaw = 0)
+            return
+        }
+        person.pose = "standing"
+        let parcelPlace = self.livePosition()
+        let routeLength = self.RENIA_ROUTE[self.RENIA_ROUTE.length - 1][3]
+        if self.reniasRoute == null {
+            self.reniasRoute = clamp(
+                self.routeAmountBehind({ x: parcelPlace[0], y: parcelPlace[1], z: parcelPlace[2] }) + 0.75,
+                0,
+                routeLength
+            )
+        }
+        let whereTo =
+            self.isCarrying
+                ? Math.min(routeLength, self.routeAmountBehind(Game.player) + 1.9)
+                : self.reniasRoute
+        let step = clamp(whereTo - self.reniasRoute, -dt * 1.5, dt * 1.7)
+        self.reniasRoute += step
+        let point = self.routePoint(self.reniasRoute)
+        let floorPanel = scene.floorY(point[0], point[2], point[1] + 0.1)
+        person.x = point[0]
+        person.z = point[2]
+        person.y = floorPanel ? floorPanel.y : point[1]
+        if Math.abs(step) > dt * 0.2 {
+            person.home = (person.yaw = point[3])
+        } else {
+            person.home = Math.atan2(Game.player.x - person.x, Game.player.z - person.z)
+        }
+    },
+    /// Renia talks on the way: you hear her voice and see the caption, but the game doesn't stop.
+    function reniaSays(text) {
+        let renia = self.reniasPerson
+        if renia {
+            renia.talk = 2
+            Incidents.speaks("Renia", text, renia.x, renia.y + 1, renia.z, 310, 8, none, renia)
+        } else if not Game.lock { subtitle(text, 2.6 + text.length * 0.05) }
+    },
+    /// Who says what on the way: height threshold, sentence.
+    LINES_ON_THE_WAY: [
+        [1.3, Texts.parcelFromBochum.linesOnTheWay.spokeswomanStake],
+        [2.75, Texts.parcelFromBochum.linesOnTheWay.ajarDoor],
+        [5.55, Texts.parcelFromBochum.linesOnTheWay.ringWithElbow]
+    ],
+    /// Clears the carrying state when a new game has started.
+    function forgetPreviousGame() {
+        self.playthroughNo = Game.playthroughNo
+        self.isCarrying = 0
+        self.slidesDown = null
+        self.inHands = null
+        self.reniasRoute = null
+        self.fingerPain = 0
+        self.sentenceNo = none
+        self.wasHinted = 0
+        self.hasDadComeOut = 0
+        self.laidOutCount = 9
+    },
+    /// Renia from the ground floor accosts Tomek, once, when she sees him.
+    function callTomek(scene, flags, player, isHere) {
+        if isHere and
+            not flags.parcelStage and
+            not flags.reniaCalled and
+            not Game.lock and
+            Math.abs(player.y) < 1.5 and
+            distance(player.x - 2.36, player.z - 0.5) < 3.6 and
+            not isOccluded(player.x, player.y + 1.2, player.z, 2.36, 1.0, 0.55, scene.builder.occluders) {
+            flags.reniaCalled = 1
+            play("ubranie", 0.3)
+            self.reniaSays(Texts.parcelFromBochum.onStairwell.reniaCalls)
+            pause(4.4).then(() => {
+                if Game.scene == scene and
+                    not State.flags.parcelStage {
+                    Thoughts.show(Texts.parcelFromBochum.onStairwell.smellsOfDetergent)
+                }
+            })
+        }
+    },
+    /// You can trip over the parcel standing on the stairwell; a carried or sliding one isn't in the way.
+    function setParcelSolid(isHere) {
+        let parcelPlace = self.livePosition()
+        let lump = self.lump
+        let isStanding = isHere and not self.isCarrying and not self.slidesDown
+        if isStanding {
+            Object.assign(lump, {
+                x0: parcelPlace[0] - 0.24,
+                x1: parcelPlace[0] + 0.24,
+                z0: parcelPlace[2] - 0.2,
+                z1: parcelPlace[2] + 0.2,
+                y0: parcelPlace[1],
+                y1: parcelPlace[1] + 0.34,
+            })
+        } else {
+            lump.y0 = 990
+            lump.y1 = 991
+        }
+    },
+    /// The carton knocks step after step until it stops on the flat.
+    function slideDownStairs(dt, scene, flags, player) {
+        if not self.slidesDown { return }
+        let descent = self.slidesDown
+        descent.time += dt
+        let progress = Math.min(1, descent.time / descent.length)
+        let floorPanel = scene.floorY(
+            descent.startPoint[0],
+            lerp(descent.startPoint[2], descent.end[2], progress),
+            descent.end[1] + 1.5
+        )
+        descent.x = descent.startPoint[0]
+        descent.z = lerp(descent.startPoint[2], descent.end[2], progress)
+        descent.y = floorPanel ? floorPanel.y : descent.end[1]
+        let stair = Math.floor(Math.abs(descent.z - descent.startPoint[2]) / 0.28)
+        if stair > descent.stair {
+            descent.stair = stair
+            Incidents.dz(
+                descent.x,
+                descent.y,
+                descent.z,
+                (moment, options, recordings) => recordings.playBack("stuk_tepy", moment, options, 1, {
+                    tempo: Sound.randomly(0.6, 0.85),
+                }),
+                14
+            )
+        }
+        if progress >= 1 {
+            self.slidesDown = null
+            flags.whereParcel = descent.end.slice()
+            if distance(player.x - descent.end[0], player.z - descent.end[2]) < 0.5 and
+                Math.abs(player.y - descent.end[1]) < 0.5 {
+                flags.whereParcel = self.findPlace(scene, player) or descent.end
+            }
+            save()
+            self.reniaSays(takeText(Texts.parcelFromBochum.onStairwell.afterDescent, "pcZj"))
+        }
+    },
+    /// Sentences of Renia and the neighbours at successive heights of the stairwell.
+    function sayOnTheWay(player) {
+        if self.sentenceNo == none {
+            self.sentenceNo = self.LINES_ON_THE_WAY.filter((sentence) => player.y > sentence[0]).length
+        }
+        let sentence = self.LINES_ON_THE_WAY[self.sentenceNo]
+        if sentence and player.y > sentence[0] and not Game.lock {
+            self.sentenceNo += 1
+            if sentence[1][0] == "„" {
+                self.reniaSays(sentence[1])
+            } else {
+                subtitle(sentence[1], 4.6)
+                [[-0.8, 0.9], [1.3, 0.1], [3.4, 0.9]].forEach(([x, z], i) => {
+                    Incidents.dz(
+                        x,
+                        3.9,
+                        z,
+                        (moment, options, recordings) => {
+                            recordings.playBack("doorHandle", moment + i * 0.4, options, 0.5)
+                            recordings.playBack("breath", moment +
+                                1.2 +
+                                i * 0.35, options, 0.8, { tempo: 1.2 })
+                        },
+                        8
+                    )
+                })
+            }
+        }
+    },
+    /// The fingers hurt faster on stairs and at a run; every so often remembers the last place where it can be put down.
+    function tireFingers(dt, scene, flags, player) {
+        let hasStairs = self.isOnStairs(scene, player)
+        let speed = distance(Game.speedX or 0, Game.speedZ or 0)
+        let running = Keys.ShiftLeft or Keys.ShiftRight or distance(leftThumb.dx, leftThumb.dy) > 0.95
+        if not Game.lock {
+            self.fingerPain +=
+                dt * (speed < 0.15 ? 0.06 : (hasStairs ? 0.16 : 0.09) * (running ? 2.2 : 1))
+        }
+        self.untilCreak = (self.untilCreak or 0) - dt
+        if self.untilCreak < 0 {
+            self.untilCreak = Sound.randomly(1.6, 3.2)
+            if speed >
+                0.2 {
+                play("klucz_sznurek", 0.16 + self.fingerPain * 0.2, { tempo: Sound.randomly(0.5, 0.7) })
+            }
+            if self.fingerPain > 0.7 { play("breath", 0.5) }
+        }
+        self.untilBreath = (self.untilBreath or 0) - dt
+        if self.untilBreath < 0 {
+            self.untilBreath = 15
+            Director.changePhase("breath", 40)
+        }
+        if not hasStairs {
+            self.toPlaceSave = (self.toPlaceSave or 0) - dt
+            if self.toPlaceSave < 0 {
+                self.toPlaceSave = 0.4
+                let spot = self.findPlace(scene, player)
+                if spot { flags.whereParcel = spot.map((coordinate) => +coordinate.toFixed(3)) }
+            }
+        }
+        return hasStairs
+    },
+    /// Between floors the light goes out and someone in slippers passes Tomek; then Renia switches it on.
+    function turnOffStairwellLight(dt, scene, flags, player) {
+        if not flags.darkWithParcel and player.y > 3.6 and player.y < 5 and not Game.lock {
+            flags.darkWithParcel = 1
+            scene.time = Math.min(scene.time or 0, 0.05)
+            self.darkTime = 0
+        }
+        if self.darkTime != none {
+            let previously = self.darkTime
+            self.darkTime += dt
+            for i in 0..9 {
+                let stepMoment = 0.9 + i * 0.42
+                if previously < stepMoment and self.darkTime >= stepMoment {
+                    Incidents.dz(
+                        player.x + (player.x > 1.3 ? -0.5 : 0.5),
+                        player.y - 1 + i * 0.32,
+                        player.z + 1.4 - i * 0.3,
+                        (moment, options, recordings) => recordings.playBack("step_carpet", moment, options, 1.3, {
+                            tempo: i % 2 ? 0.82 : 0.9,
+                        }),
+                        12
+                    )
+                }
+            }
+            if self.darkTime > 5.4 {
+                self.darkTime = none
+                Actions.machine()
+                self.reniaSays(Texts.parcelFromBochum.onStairwell.reniaTurnsOnLight)
+            }
+        } else if (scene.time or 0) <= 0 and flags.darkWithParcel {
+            self.timeWithoutLight = (self.timeWithoutLight or 0) + dt
+            if self.timeWithoutLight > 1.3 {
+                self.timeWithoutLight = 0
+                Actions.machine()
+            }
+        }
+    },
+    /// Everything that happens with the parcel in every game frame: finger pain, sliding down the stairs, darkness and sentences on the
+    /// way.
+    function gameFrame(dt) {
+        // engine/gameLoop.bleed loads after this file
+        if not self.isChoiceAttached {
+            self.isChoiceAttached = 1
+            let previousFind = findOne
+            findOne = () => self.chooseAction(previousFind)
+        }
+        let scene = Game.scene
+        let flags = State.flags
+        if not scene or Game.menu {
+            if self.isCarrying or element("parcelBar") { self.fingerBar(0) }
+            self.isCarrying = 0
+            self.inHands = null
+            return
+        }
+        if self.playthroughNo != Game.playthroughNo { self.forgetPreviousGame() }
+        if scene.id != "eighthNote" { self.inHands = null }
+        if scene.id != "stairwell" {
+            self.isCarrying = 0
+            self.slidesDown = null
+            self.reniasRoute = null
+            self.fingerBar(0)
+            return
+        }
+        if Game.paused { return }
+        let player = Game.player
+        let isHere = self.isInStairwell()
+        if not isHere {
+            self.isCarrying = 0
+            self.slidesDown = null
+        }
+        if isHere {
+            self.leadRenia(dt, scene)
+        } else if self.reniasPerson { self.reniasRoute = null }
+        self.setParcelSolid(isHere)
+        self.callTomek(scene, flags, player, isHere)
+        self.slideDownStairs(dt, scene, flags, player)
+        if self.isCarrying {
+            let hasStairs = self.tireFingers(dt, scene, flags, player)
+            self.sayOnTheWay(player)
+            self.turnOffStairwellLight(dt, scene, flags, player)
+            if self.fingerPain >= 1 {
+                self.fingerPain = 1
+                if hasStairs {
+                    self.descent()
+                } else {
+                    self.place(1)
+                }
+            }
+        } else {
+            if self.darkTime != none {
+                self.darkTime = none
+                Actions.machine()
+            }
+            self.fingerPain = Math.max(0, self.fingerPain - dt * 0.4)
+        }
+        self.fingerBar(
+            isHere and
+                flags.parcelStage == 1 and
+                (self.isCarrying or self.fingerPain > 0.02) and
+                not Game.lock
+        )
+        smellOnSecond(flags, player)
+    },
+    /// With the parcel in your hands you can only put it down, ring with your elbow and press the light with your chin.
+    function chooseAction(previousChoice) {
+        if not self.isCarrying or not Game.scene or Game.scene.id != "stairwell" { return previousChoice() }
+        let player = Game.player
+        let activity =
+            self.parcelAction or (self.parcelAction = { x: 0, y: 0, z: 0, range: 2, label: "", action: null })
+        let direction = Graphics.forward or [0, 0, -1]
+        activity.x = player.x + direction[0]
+        activity.y = player.y + 1
+        activity.z = player.z + direction[2]
+        if player.y > 5.5 and
+            player.y < 5.9 and
+            player.z < 1.7 and
+            player.x > 0.5 and
+            player.x < 2.4 and
+            direction[2] < -0.3 {
+            activity.label = Texts.parcelFromBochum.parcelActions.canRingWithElbow
+            activity.action = () => self.carryIntoFlat()
+            return activity
+        }
+        let thing = previousChoice()
+        if thing and thing.label == "Światło" {
+            activity.label = Texts.parcelFromBochum.parcelActions.lightChin
+            activity.action = () => Actions.machine()
+            return activity
+        }
+        activity.label =
+            self.isOnStairs(Game.scene, player)
+                ? Texts.parcelFromBochum.parcelActions.keepHolding
+                : Texts.parcelFromBochum.parcelActions.toSetDown
+        activity.action = () => self.place(0)
+        return activity
+    },
+
+    /// Renia on the stairwell, by the parcel.
+    task talkInStairwell() {
+        let flags = State.flags
+        wait for actOut(Talks.parcelFromBochum.talkInStairwell, {
+            isCarryingParcel: () => self.isCarrying,
+            restSentence: () => takeText(Texts.parcelFromBochum.talkInStairwell.restUp, "pcRk"),
+            sitSentence: () => takeText(Texts.parcelFromBochum.talkInStairwell.illSit, "pcNie"),
+            putParcelOnGroundFloor: () => {
+                flags.whereParcel = self.startPlace.slice()
+                self.reniasRoute = null
+            },
+        })
+    },
+    /// The parcel to examine: in turn the list from the lid, the customs declaration and the crossed-out weight.
+    task inspectParcel() {
+        let flags = State.flags
+        if flags.parcelStage == 1 { return self.raise_it() }
+        let whichOnes = (self.viewingNumber = ((self.viewingNumber or 0) + 1) % 3)
+        if whichOnes == 1 {
+            wait for actOut(Talks.parcelFromBochum.inspectParcel.listOnLid)
+            return UnsignedLetter.show("pc_list")
+        }
+        if whichOnes == 2 {
+            wait for actOut(Talks.parcelFromBochum.inspectParcel.customsDeclaration)
+            return UnsignedLetter.show("pc_decl")
+        }
+        wait for actOut(Talks.parcelFromBochum.inspectParcel.crossedOutWeight)
+    },
+    /// An elbow ring at number eight: the Wiśniewskis open and the parcel lands on their table.
+    task carryIntoFlat() {
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        if Game.lock { return }
+        Game.lock += 1
+        try {
+            let isManOnStairs = Neighbors.skit == "zygmunt"
+            play("dzwonek_drzwi", 0.7)
+            wait 1.1
+            if episode != Game.playthroughNo { return }
+            wait for actOut(Talks.parcelFromBochum.carryIntoFlat.doorsAreOpening, { isManOnStairs })
+            if episode != Game.playthroughNo { return }
+            if isManOnStairs {
+                Neighbors.skit = null
+                if SceneList.stairwell.mrWisniewski { SceneList.stairwell.mrWisniewski.visible = 0 }
+            }
+            self.isCarrying = 0
+            self.fingerPain = 0
+            flags.parcelStage = 2
+            flags.parcelUnpacking = 0
+            flags.parcelSplit = {}
+            delete flags.whereParcel
+            self.fingerBar(0)
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+        save()
+        wait for goToScene("eighthNote", "door", "door")
+        if episode == Game.playthroughNo { wait for actOut(Talks.parcelFromBochum.carryIntoFlat.stringHint) }
+    },
+    /// Ringing at number eight at various times; before the parcel and after it the ordinary talk through the door works.
+    task flatEightDoor(previousDoor) {
+        return actOut(Talks.parcelFromBochum.flatEightDoor, {
+            isParcelTime: () => self.isItTime(),
+            heardBehindDoor: () => takeText(Texts.parcelFromBochum.flatEightDoor.heardBehindDoor, "pcW8"),
+            plainDoor: () => previousDoor(),
+        })
+    },
+
+    /// Unties the next knot, and after the third opens the lid and lays out the things one by one.
+    task untieKnot() {
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        if Game.lock { return }
+        Game.lock += 1
+        try {
+            // a save from the moment when the things already lay on the table and the talk about the slippers was interrupted
+            if flags.parcelUnpacking == 4 {
+                wait for self.inspectSlippers()
+                return
+            }
+            play("klucz_sznurek", 0.7, { tempo: 0.8 })
+            play("skrobanie", 0.25, { length: 0.7, tempo: 1.6, fadeInTime: 0.1, decaying: 0.2 })
+            wait 1.1
+            if episode != Game.playthroughNo { return }
+            let knotCount = flags.parcelUnpacking or 0
+            if knotCount < 3 {
+                flags.parcelUnpacking = knotCount + 1
+                save()
+                wait for dialog(Texts.parcelFromBochum.untieKnot.afterEachKnot[knotCount])
+                if knotCount < 2 or episode != Game.playthroughNo { return }
+            }
+            Sound.backdrop("k_paczka", { volume: 0.9, fadeInTime: 1.5 })
+            wait for actOut(Talks.parcelFromBochum.untieKnot.lidComesOff)
+            if episode != Game.playthroughNo { return }
+            wait for UnsignedLetter.show("pc_letter")
+            if episode != Game.playthroughNo { return }
+            flags.parcelUnpacking = 4
+            for i in 0..8 {
+                self.laidOutCount = i + 1
+                play(["doorHandle", "paper", "stuk_tepy", "ubranie"][i % 4], 0.4, { tempo: 1.1 })
+                wait 0.28
+                if episode != Game.playthroughNo { return }
+            }
+            self.laidOutCount = 9
+            save()
+            wait for self.inspectSlippers()
+        } finally {
+            self.laidOutCount = 9
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// At the bottom there are also slippers that nobody put in.
+    task inspectSlippers() {
+        let episode = Game.playthroughNo
+        // by the slippers nobody put on, it goes quiet
+        Sound.backdrop(null, { tail: 4 })
+        wait for actOut(Talks.parcelFromBochum.inspectSlippers, {
+            isOtherPlaythrough: () => episode != Game.playthroughNo,
+            isSameSession: () => episode == Game.playthroughNo,
+        })
+    },
+    /// Tomek takes an item from the table or back from someone who already got it.
+    function takeItem(thing) {
+        let flags = State.flags
+        if self.inHands or flags.parcelStage != 2 { return }
+        self.inHands = thing
+        if Arms.action { Arms.action.isTaking = 1 }
+        if thing != "slippers" {
+            self.whoHadEarlier = flags.parcelSplit[thing]
+            delete flags.parcelSplit[thing]
+        } else {
+            flags.whereSlippers = 0
+        }
+        play(
+            {
+                coffee: "paper",
+                choc: "paper",
+                prosz: "papier_stos",
+                pineapple: "doorHandle",
+                calendarItem: "newspaper",
+            }[thing] or
+                "ubranie",
+            0.5
+        )
+    },
+    /// The hand with the item reaches out, gives it away and comes back empty.
+    function dropFromHand() {
+        Arms.gesture("podaje", 0.8, { thing: self.inHands, x: 0.07, y: -0.13, z: -0.56 })
+        self.inHands = null
+    },
+    /// Gives someone the held item, puts it in the middle or hangs it on the nail; slippers can only be set down somewhere.
+    task giveItem(toWhom) {
+        let flags = State.flags
+        let thing = self.inHands
+        let episode = Game.playthroughNo
+        if not thing or Game.lock { return }
+        if thing == "slippers" {
+            if toWhom != "door" and toWhom != "krz" {
+                return say("Renia", takeText(Texts.parcelFromBochum.giveItem.slippersNotToGive, "pcKa"))
+            }
+            self.dropFromHand()
+            flags.whereSlippers = toWhom == "door" ? 1 : 2
+            play("step_carpet", 0.8, { tempo: 0.8 })
+            save()
+            Game.lock += 1
+            try {
+                wait for actOut(Talks.parcelFromBochum.giveItem.slippersPlaced, {
+                    isAtDoor: toWhom == "door",
+                })
+            } finally {
+                if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            }
+            return self.verdictQuestion()
+        }
+        if toWhom != "w" and toWhom != "g" and self.whatTheyHave(toWhom).length >= 4 {
+            return actOut(Talks.parcelFromBochum.giveItem.tooMuchForOne)
+        }
+        self.dropFromHand()
+        flags.parcelSplit[thing] = toWhom
+        play(
+            thing == "pineapple" ? "doorHandle" : thing == "prosz" ? "stuk_tepy" : "paper",
+            0.5,
+            { tempo: 0.95 }
+        )
+        save()
+        Game.lock += 1
+        try {
+            wait for dialog(self.THINGS[thing].r[toWhom])
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+        if episode == Game.playthroughNo { wait for self.verdictQuestion() }
+    },
+    /// The item goes back where Tomek took it from.
+    function putItemAside() {
+        let thing = self.inHands
+        if not thing { return }
+        self.dropFromHand()
+        if thing != "slippers" and self.whoHadEarlier { State.flags.parcelSplit[thing] = self.whoHadEarlier }
+        play("stuk_tepy", 0.3)
+    },
+    /// Whether everything, slippers included, has its place already.
+    function isDistributed() {
+        let flags = State.flags
+        return (
+            flags.parcelStage == 2 and
+            flags.whereSlippers and
+            self.ORDER.every((thing) => flags.parcelSplit[thing])
+        )
+    },
+    /// Once everything is handed out, Renia asks if the verdict is final.
+    task verdictQuestion() {
+        if not self.isDistributed() { return }
+        let episode = Game.playthroughNo
+        let choice = wait for ask(Talks.parcelFromBochum.verdictQuestion.isFinalVerdict)
+        if choice == 0 and episode == Game.playthroughNo { wait for self.verdict() }
+    },
+    /// Ending of the split: 1 to each according to need, 2 everything in the middle, 3 haggling, 4 someone got nothing (and who). With somebody's
+    /// empty hands it is never „każdemu po trzeba”.
+    function judgeSplit() {
+        let flags = State.flags
+        let countInMiddle = self.whatTheyHave("w").length
+        let hitCount = self.ORDER.filter((thing) => flags.parcelSplit[thing] == self.THINGS[thing].ok).length
+        let emptyHanded = ["t", "m", "r", "b"].filter((who) => not self.whatTheyHave(who).length)
+        return countInMiddle >= 4 ? [2] : emptyHanded.length ? [4, emptyHanded[0]] : hitCount >= 6 ? [1] : [3]
+    },
+    /// Camera shots in the verdict: from [x, y, z], at [x, y, z], angle. t: dad on the sofa bed, tk: the same place with the items,
+    /// dz: door to the stairwell, m: mum's counter, b: grandma, s: table.
+    SHOTS: {
+        t: [3.95, 1.3, 1.0, 5.2, 0.95, 1.5, 0.8],
+        tk: [4.0, 1.5, 1.35, 5.3, 0.72, 1.95, 1.05],
+        dz: [3.3, 1.35, 3.85, 4.6, 1.05, 4.75, 0.85],
+        m: [2.3, 1.45, 3.7, 0.5, 1, 3.8, 0.95],
+        b: [2.1, 1.35, 1.75, 0.95, 0.72, 0.6, 0.75],
+        s: [3.2, 1.55, 3.3, 3.2, 0.78, 2.2, 0.9],
+    },
+    /// Speaks the lines in turn; the third word in a line sets the camera on the right hands.
+    task sayWithShots(episode, dialogueLines) {
+        while dialogueLines.length and episode == Game.playthroughNo {
+            let shot = self.SHOTS[dialogueLines[0][2]]
+            let countAtOnce = 1
+            if not shot {
+                while countAtOnce < dialogueLines.length and
+                    not dialogueLines[countAtOnce][2] { countAtOnce += 1 }
+            }
+            if shot {
+                let [x, y, z, goalX, targetY, goalZ, fov] = shot
+                let angle = Shots.angle([x, y, z], [goalX, targetY, goalZ])
+                Game.camera = { x, y, z, yaw: angle.yaw, pitch: angle.pitch, fov, handheld: 1 }
+            }
+            try {
+                wait for dialog(..dialogueLines.splice(0, countAtOnce))
+            } finally {
+                if shot and episode == Game.playthroughNo { Game.camera = null }
+            }
+        }
+    },
+    /// While the picture is dark, the items move to where the household will say in a moment.
+    task moveItems(flags, ending, whoEmptyHanded) {
+        let subdivision = flags.parcelSplit
+        let firstItem = (who) => self.whatTheyHave(who)[0]
+        let oneEachFromOthers = (toWhom) => ["m", "t", "b", "r"]
+            .filter((who) => who != toWhom)
+            .map(firstItem)
+            .filter((thing) => thing)
+        wait for fadeOut(1, 0.35)
+        if ending == 3 {
+            for thing in self.ORDER {
+                if subdivision[thing] != "w" { subdivision[thing] = self.THINGS[thing].ok }
+            }
+        } else if whoEmptyHanded == "m" {
+            self.whatTheyHave("t").forEach((thing, i) => {
+                subdivision[thing] = i < 4 ? "m" : "w"
+            })
+        } else if whoEmptyHanded == "t" or whoEmptyHanded == "b" {
+            for thing in oneEachFromOthers(whoEmptyHanded) { subdivision[thing] = whoEmptyHanded }
+        } else if whoEmptyHanded == "r" { subdivision.pineapple = "w" }
+        self.hasDadComeOut = 0
+        play("ubranie", 0.5)
+        wait for fadeOut(0, 0.35)
+    },
+    /// What the household says at a given ending; the third word in a line is a shot from SHOTS.
+    function composeVerdictLines(ending, whoEmptyHanded) {
+        let subdivision = State.flags.parcelSplit
+        let coffeeLines = Texts.parcelFromBochum.verdict.coffeeLines
+        if ending == 1 {
+            return [
+                ["", Texts.parcelFromBochum.verdict.nobodySaysAnything, "tk"],
+                ..coffeeLines,
+                Texts.parcelFromBochum.verdict.theyToldEachOther,
+                Texts.parcelFromBochum.verdict.soTheyFiredYou,
+                Texts.parcelFromBochum.verdict.atLast
+            ]
+        }
+        if ending == 2 { return [..Texts.parcelFromBochum.verdict.endingInMiddle] }
+        if ending == 3 {
+            let wrongItem = self.ORDER.find(
+                (thing) => (
+                    self.THINGS[thing].ok != "g" and
+                    subdivision[thing] != "w" and
+                    subdivision[thing] != self.THINGS[thing].ok
+                )
+            )
+            let itemDescription = wrongItem ? self.THINGS[wrongItem] : null
+            return [
+                Texts.parcelFromBochum.verdict.silence,
+                [
+                    "",
+                    itemDescription
+                        ? insert(Texts.parcelFromBochum.verdict.firstNamedItem, {
+                            x: wrongItem == "tights" ? Texts.parcelFromBochum.verdict.theyAre : "jest",
+                            replace: itemDescription.n.toLowerCase().replace(regex(r" „.*"), ""),
+                        })
+                        : Texts.parcelFromBochum.verdict.firstUnnamedItem
+                ],
+                Texts.parcelFromBochum.verdict.theyAreHaggling,
+                ..coffeeLines,
+                Texts.parcelFromBochum.verdict.worstTurnedOutBest
+            ]
+        }
+        return [
+            {
+                t: ["", Texts.parcelFromBochum.verdict.dadEmptyHanded, "t"],
+                m: Texts.parcelFromBochum.verdict.mumEmptyHanded,
+                b: Texts.parcelFromBochum.verdict.grandmaEmptyHanded,
+                r: Texts.parcelFromBochum.verdict.reniaEmptyHanded,
+            }[whoEmptyHanded],
+            ..{
+                t: Texts.parcelFromBochum.verdict.dadOnStairs,
+                m: [
+                    ["", Texts.parcelFromBochum.verdict.dadGivesToMum, "m"],
+                    ..coffeeLines,
+                    Texts.parcelFromBochum.verdict.heTalksToHer
+                ],
+                b: Texts.parcelFromBochum.verdict.everyoneGivesGrandma,
+                r: Texts.parcelFromBochum.verdict.theyOpenPineapple,
+            }[whoEmptyHanded]
+        ]
+    },
+    /// Verdict: the household reacts to the split, some items change owners and the parents start talking to each other.
+    task verdict() {
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        let [ending, whoEmptyHanded] = self.judgeSplit()
+        Game.lock += 1
+        try {
+            let speakWithCamera = (..dialogueLines) => self.sayWithShots(episode, dialogueLines)
+            let dialogueLines = self.composeVerdictLines(ending, whoEmptyHanded)
+            // the thing being talked about really moves: right before the sentence in which it shows
+            let lastLines = dialogueLines.splice({ t: -2, m: -4, b: -3, r: -3 }[whoEmptyHanded] or -1)
+            if whoEmptyHanded == "t" {
+                wait for speakWithCamera(dialogueLines.shift())
+                if episode != Game.playthroughNo { return }
+                wait for fadeOut(1, 0.35)
+                self.hasDadComeOut = 1
+                play("drzwi_otw", 0.6)
+                wait for fadeOut(0, 0.35)
+                if episode != Game.playthroughNo { return }
+            }
+            wait for speakWithCamera(..dialogueLines)
+            if episode != Game.playthroughNo { return }
+            if ending > 2 {
+                wait for self.moveItems(flags, ending, whoEmptyHanded)
+                if episode != Game.playthroughNo { return }
+            }
+            wait for speakWithCamera(..lastLines)
+            if episode != Game.playthroughNo { return }
+            flags.parcelStage = 3
+            flags.splitResult = ending
+            if whoEmptyHanded { flags.whoGotNothing = whoEmptyHanded }
+            wait for actOut(Talks.parcelFromBochum.verdict.reniaSlowsDown)
+            if episode == Game.playthroughNo { wait for actOut(Talks.parcelFromBochum.verdict.judgeBadge) }
+        } finally {
+            self.hasDadComeOut = 0
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// Talk with someone in the flat; when Tomek is holding something, he gives it to that very person.
+    task talkWithHouseholdMember(who) {
+        let flags = State.flags
+        if State.stage == 7 { return self.morningTalk(who) }
+        if self.inHands { return self.giveItem(who) }
+        let isSplit = flags.parcelStage == 3
+        if who == "r" {
+            if self.isDistributed() { return self.verdictQuestion() }
+            if (flags.parcelUnpacking or 0) <
+                3 { return actOut(Talks.parcelFromBochum.talkWithHouseholdMember.threeKnots) }
+            if isSplit {
+                return actOut(Talks.parcelFromBochum.talkWithHouseholdMember.reniaAfterSplit, {
+                    guardMiddleSentence: takeText(
+                        Texts.parcelFromBochum.talkWithHouseholdMember.reniaGuardsMiddle,
+                        "pcRd"
+                    ),
+                    noPassingSentence: takeText(
+                        Texts.parcelFromBochum.talkWithHouseholdMember.reniaWithoutWork,
+                        "pcRe"
+                    ),
+                })
+            }
+            let remainingCount = 8 - self.ORDER.filter((thing) => flags.parcelSplit[thing]).length
+            return actOut(Talks.parcelFromBochum.talkWithHouseholdMember.reniaMeanwhile, {
+                isAnythingLeft: not not remainingCount,
+                hintSentence: takeText(Texts.parcelFromBochum.talkWithHouseholdMember.reniaHints, "pcRf"),
+            })
+        }
+        if who == "m" {
+            let mum =
+                not isSplit and
+                Game.scene.characters.find(
+                    (character) => (
+                        character.id == "pc_krysia" and (not character.condition or character.condition())
+                    )
+                )
+            if mum {
+                mum.looksAtTomek = 5
+                Game.lock += 1
+                wait 0.7
+                Game.lock -= 1
+            }
+            return say(
+                ..isSplit
+                    ? ["", Texts.parcelFromBochum.talkWithHouseholdMember.mumAfterSplit]
+                    : takeText(Texts.parcelFromBochum.talkWithHouseholdMember.mumNeedsNothing, "pcMa")
+            )
+        }
+        if who == "t" {
+            return say(
+                ..isSplit
+                    ? ["", Texts.parcelFromBochum.talkWithHouseholdMember.dadAfterSplit]
+                    : takeText(Texts.parcelFromBochum.talkWithHouseholdMember.dadNeedsNothing, "pcTa")
+            )
+        }
+        return actOut(Talks.parcelFromBochum.talkWithHouseholdMember.reniasGrandma, {
+            isSplit: not not isSplit,
+            sentenceAboutGrandma: takeText(
+                Texts.parcelFromBochum.talkWithHouseholdMember.grandmaSmiles,
+                "pcBa"
+            ),
+        })
+    },
+    /// 25 December: the first time a little scene with Aunt Truda, then short sentences from the household.
+    task morningTalk(who) {
+        let episode = Game.playthroughNo
+        return actOut(Talks.parcelFromBochum.morningTalk, {
+            isNotAuntie: () => who != "c",
+            householdSentence: () => say(
+                ..{
+                    r: [
+                        Texts.parcelFromBochum.morningTalk.renia,
+                        takeText(Texts.parcelFromBochum.morningTalk.reniaSentences, "pcRr")
+                    ],
+                    m: Texts.parcelFromBochum.morningTalk.reniasMum,
+                    t: Texts.parcelFromBochum.morningTalk.reniasDad,
+                    b: Texts.parcelFromBochum.morningTalk.reniasGrandma,
+                }[who]
+            ),
+            meetAuntTrude: task () => {
+                try {
+                    wait for actOut(Talks.parcelFromBochum.auntTrudaArrived.meetAuntTrude)
+                } finally {
+                    if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+                }
+            },
+            isSameSession: () => episode == Game.playthroughNo,
+        })
+    },
+
+    /// Box: knotCount still hold it (0–3), isOpen = without the lid and empty.
+    function buildBox(geometry, knotCount = 3, isOpened = 0) {
+        let halfSpan = 0.23
+        let halfDepth = 0.18
+        let height = 0.31
+        if not isOpened {
+            geometry.box(
+                -halfSpan,
+                0,
+                -halfDepth,
+                halfSpan,
+                height,
+                halfDepth,
+                { all: "pc_bok", py: "pc_gora" },
+                { wholeTexture: 1, pieceSide: 9 }
+            )
+        } else {
+            geometry.box(
+                -halfSpan,
+                0,
+                -halfDepth,
+                halfSpan,
+                height,
+                halfDepth,
+                { all: "pc_bok", py: 0 },
+                { wholeTexture: 1, pieceSide: 9, skip: "py" }
+            )
+            buildEmptyBox(geometry, halfSpan, halfDepth, height)
+            return
+        }
+        let string = (x0, z0, x1, z1) => {
+            let options = { sides: 4, color: [0.9, 0.82, 0.66] }
+            geometry.tube([x0, height + 0.006, z0], [x1, height + 0.006, z1], 0.009, "whiteness", options)
+            geometry.tube([x0, height + 0.006, z0], [x0, 0, z0], 0.009, "whiteness", options)
+            geometry.tube([x1, height + 0.006, z1], [x1, 0, z1], 0.009, "whiteness", options)
+        }
+        let knot = (x, z) => {
+            geometry.box(
+                x - 0.015,
+                height,
+                z - 0.015,
+                x + 0.015,
+                height + 0.026,
+                z + 0.015,
+                "whiteness",
+                {
+                    pieceSide: 9,
+                    color: [0.66, 0.52, 0.33],
+                }
+            )
+            for whichSide in [-1, 1] {
+                geometry.tube(
+                    [x, height + 0.012, z],
+                    [x + whichSide * 0.035, height + 0.006, z + 0.03],
+                    0.004,
+                    "whiteness",
+                    {
+                        sides: 3,
+                        color: [0.72, 0.58, 0.38],
+                    }
+                )
+            }
+        }
+        if knotCount > 0 {
+            string(-halfSpan - 0.006, 0, halfSpan + 0.006, 0)
+            knot(0, 0)
+        }
+        if knotCount > 1 {
+            string(-0.1, -halfDepth - 0.006, -0.1, halfDepth + 0.006)
+            knot(-0.1, 0)
+        }
+        if knotCount > 2 {
+            string(0.1, -halfDepth - 0.006, 0.1, halfDepth + 0.006)
+            knot(0.1, 0)
+        }
+    },
+    /// Checked slipper: sole, insole and a raised front made of three rings.
+    function buildSlipper(geometry) {
+        let cutout = textureSlice(3, 2)
+        let sideCount = 7
+        let sections = [[0.0, 0.047, 0.052], [0.05, 0.05, 0.05], [0.095, 0.046, 0.04], [0.13, 0.03, 0.022]]
+        geometry.lathe(
+            [{ y: 0, rx: 0.05, rz: 0.135 }, { y: 0.018, rx: 0.05, rz: 0.135 }],
+            12,
+            "shoes",
+            { lid: true, color: [1.8, 1.4, 1] }
+        )
+        geometry.lathe(
+            [{ y: 0.018, rx: 0.044, rz: 0.125 }, { y: 0.021, rx: 0.044, rz: 0.125 }],
+            12,
+            "wool",
+            { lid: true, color: [0.62, 0.5, 0.38] }
+        )
+        let point = (section, i) => {
+            let angle = (PI * i) / sideCount
+            return [Math.cos(angle) * section[1], 0.016 + Math.sin(angle) * section[2], section[0]]
+        }
+        for ring in 0..3 {
+            for i in 0..sideCount {
+                let u0 = lerp(cutout[0], cutout[2], i / sideCount)
+                let u1 = lerp(cutout[0], cutout[2], (i + 1) / sideCount)
+                let v0 = lerp(cutout[1], cutout[3], ring / 3)
+                let v1 = lerp(cutout[1], cutout[3], (ring + 1) / 3)
+                geometry.quad(
+                    point(sections[ring + 1], i),
+                    point(sections[ring], i),
+                    point(sections[ring], i + 1),
+                    point(sections[ring + 1], i + 1),
+                    "pc_drob",
+                    {
+                        pieceSide: 9,
+                        uv: [u0, v0, u1, v1],
+                    }
+                )
+                geometry.quad(
+                    point(sections[ring], i),
+                    point(sections[ring + 1], i),
+                    point(sections[ring + 1], i + 1),
+                    point(sections[ring], i + 1),
+                    "wool",
+                    { pieceSide: 9, color: [0.35, 0.27, 0.2] }
+                )
+            }
+        }
+    },
+    /// A pair of checked slippers, one pushed out a bit.
+    function buildSlipperPair(builder) {
+        builder.at(-0.065, 0, 0, 0.06, (geometry) => Parcel.buildSlipper(geometry))
+        builder.at(0.065, 0, 0.012, -0.05, (geometry) => Parcel.buildSlipper(geometry))
+    },
+    /// Solids of all the items from the parcel, under the same names as in the list.
+    ITEM_SOLIDS: {
+        function coffee(geometry) {
+            geometry.box(
+                -0.055,
+                0,
+                -0.035,
+                0.055,
+                0.17,
+                0.035,
+                { all: "whiteness", pz: "pc_kawa", nz: "pc_kawa" },
+                { wholeTexture: 1, pieceSide: 9, color: [1, 1, 1] }
+            )
+            geometry.box(-0.05, 0.17, -0.012, 0.05, 0.19, 0.012, "whiteness", {
+                color: [0.75, 0.6, 0.25],
+                pieceSide: 9,
+            })
+        },
+        function choc(geometry) {
+            geometry.box(
+                -0.085,
+                0,
+                -0.045,
+                0.085,
+                0.014,
+                0.045,
+                { all: "whiteness", py: "pc_czek" },
+                { wholeTexture: 1, pieceSide: 9 }
+            )
+        },
+        function prosz(geometry) {
+            geometry.box(
+                -0.1,
+                0,
+                -0.04,
+                0.1,
+                0.27,
+                0.04,
+                { all: "whiteness", pz: "pc_prosz", nz: "pc_prosz" },
+                { wholeTexture: 1, pieceSide: 9, color: [1, 1, 1] }
+            )
+        },
+        function tights(builder) {
+            for i in 0..3 {
+                builder.at(i * 0.008 - 0.008, i * 0.012, 0, i * 0.12 - 0.1, (geometry) => {
+                    geometry.box(
+                        -0.065,
+                        0,
+                        -0.085,
+                        0.065,
+                        0.011,
+                        0.085,
+                        { all: "whiteness", py: "pc_drob" },
+                        { pieceSide: 9, uv: textureSlice(1, 2), color: [1, 1, 1] }
+                    )
+                })
+            }
+        },
+        function soap(builder) {
+            let lightCell = (geometry) => geometry.box(-0.05, 0, -0.032, 0.05, 0.032, 0.032, "pc_drob", {
+                pieceSide: 9,
+                uv: textureSlice(0, 2),
+            })
+            builder.at(0, 0, 0, 0.1, lightCell)
+            builder.at(0.012, 0.033, 0.004, -0.25, lightCell)
+        },
+        function pineapple(geometry) {
+            geometry.lathe([{ y: 0, radius: 0.05 }, { y: 0.115, radius: 0.05 }], 12, "pc_ananas")
+            geometry.lathe(
+                [{ y: 0.114, radius: 0.052 }, { y: 0.12, radius: 0.052 }, { y: 0.1201, radius: 0.001 }],
+                12,
+                "metal",
+                { color: [1.1, 1.1, 1.15] }
+            )
+            geometry.lathe(
+                [{ y: -0.0, radius: 0.052 }, { y: 0.006, radius: 0.052 }],
+                12,
+                "metal",
+                { color: [1.1, 1.1, 1.15] }
+            )
+        },
+        function sweater(geometry) {
+            geometry.box(-0.14, 0, -0.11, 0.14, 0.05, 0.11, "wool", {
+                pieceSide: 9,
+                meters: 0.3,
+                color: [0.28, 0.52, 0.34],
+            })
+            geometry.box(-0.135, 0.05, -0.1, 0.135, 0.075, 0.1, "wool", {
+                pieceSide: 9,
+                meters: 0.3,
+                color: [0.32, 0.58, 0.38],
+            })
+            geometry.box(-0.05, 0.075, 0.03, 0.05, 0.083, 0.1, "wool", {
+                pieceSide: 9,
+                meters: 0.3,
+                color: [0.85, 0.78, 0.6],
+            })
+            geometry.box(-0.14, 0.02, 0.105, 0.14, 0.036, 0.114, "wool", {
+                pieceSide: 9,
+                meters: 0.3,
+                color: [0.85, 0.78, 0.6],
+            })
+        },
+        function calendarItem(geometry) {
+            geometry.box(
+                -0.13,
+                0,
+                -0.17,
+                0.13,
+                0.006,
+                0.17,
+                { all: "whiteness", py: "pc_kalend" },
+                { wholeTexture: 1, pieceSide: 9 }
+            )
+        },
+        function slippers(builder) {
+            Parcel.buildSlipperPair(builder)
+        },
+    },
+    /// Mesh of the item to draw in the hand, built once.
+    function thingsMesh(thing) {
+        let meshes = (self.meshes = self.meshes or {})
+        return (
+            meshes[thing] or
+            (
+                meshes[thing] =
+                    meshFrom(
+                        thing == "parcel" ? (geometry) => Parcel.buildBox(geometry) : self.ITEM_SOLIDS[thing]
+                    ).geometry
+            )
+        )
+    },
+    /// Pose of the item in the hand: tilt, shift upwards, rotation.
+    POSE_IN_HAND: {
+        coffee: [0, -0.02, 0.1],
+        prosz: [0, -0.14, 0.05],
+        pineapple: [0, -0.06, 0.0],
+        choc: [0.9, 0, 0],
+        calendarItem: [1.15, 0.02, -0.06],
+        tights: [0.9, 0, 0],
+        sweater: [0.55, -0.05, -0.02],
+        soap: [0.5, 0, 0],
+        slippers: [0.7, -0.02, 0],
+    },
+    /// How far the hand moves away from the middle of the item: sideways and up.
+    HAND_OFFSET: {
+        coffee: [0.028, 0.0],
+        prosz: [0.075, -0.03],
+        pineapple: [0.026, 0.0],
+        choc: [0.045, 0.012],
+        calendarItem: [0.085, -0.02],
+        tights: [0.03, -0.03],
+        sweater: [0.09, 0.0],
+        soap: [0.02, 0.012],
+        slippers: [0.085, 0.02],
+    },
+    /// Box held with both hands by the string; the more the fingers hurt, the lower it is and the harder it shakes.
+    function drawCarriedParcel({ cameraMatrix, light, lampsTint, swayX, swayY, areHandsWarm }) {
+        let tremor =
+            self.fingerPain > 0.6 ? Math.sin(Game.time * 31) * 0.003 * (self.fingerPain - 0.5) * 2 : 0
+        let y = -0.5 - swayY - self.fingerPain * 0.035 + tremor
+        let z = -0.56
+        Graphics.draw(
+            self.thingsMesh("parcel"),
+            Matrix.multiply(
+                Matrix.multiply(cameraMatrix, Matrix.offset(swayX, y, z)),
+                Matrix.multiply(Matrix.rotationX(0.3), Matrix.rotationZ(swayX * 1.5))
+            ),
+            light,
+            lampsTint
+        )
+        for whichSide in [-1, 1] {
+            Arms.palm(
+                whichSide,
+                [whichSide * 0.1 + swayX, y + 0.345, z + 0.135],
+                [-0.25, 0.1, 0.12],
+                "gripHand",
+                areHandsWarm,
+                light,
+                lampsTint
+            )
+        }
+    },
+    /// One item from the parcel in the right hand.
+    function drawItemInHand(thing, { cameraMatrix, light, lampsTint, swayX, swayY, areHandsWarm }) {
+        let arrangement = self.POSE_IN_HAND[thing]
+        let handOffset = self.HAND_OFFSET[thing]
+        let position = Arms.reachWithThing([0.1 + swayX, -0.2 - swayY, -0.46])
+        Graphics.draw(
+            self.thingsMesh(thing),
+            Matrix.multiply(
+                Matrix.multiply(
+                    Matrix.multiply(
+                        cameraMatrix,
+                        Matrix.offset(
+                            position[0] - 0.03,
+                            position[1] + arrangement[1] + 0.02,
+                            position[2] - 0.03
+                        )
+                    ),
+                    Matrix.rotationX(arrangement[0])
+                ),
+                Matrix.rotationY(arrangement[2] - 0.12)
+            ),
+            light,
+            lampsTint
+        )
+        Arms.palm(
+            1,
+            [position[0] + handOffset[0], position[1] + handOffset[1], position[2] + 0.05],
+            [0.12, 0.5, 0.35],
+            "gripHand",
+            areHandsWarm,
+            light,
+            lampsTint
+        )
+    },
+    /// The item now visible in the right hand. It appears and disappears halfway through the hand movement, not at once.
+    function itemInHand() {
+        let motion = Arms.action
+        let beforeHalf = motion and motion.time < motion.lastingTime / 2
+        if beforeHalf and motion.type == "podaje" { return motion.thing }
+        return beforeHalf and motion.isTaking ? null : self.inHands
+    },
+    /// How many of Tomek's hands the parcel takes (two) or one item from it (the right one).
+    function busyHandCount() {
+        if Game.camera or not Game.scene { return 0 }
+        if self.isCarrying { return Game.scene.id == "stairwell" ? 2 : 0 }
+        return self.itemInHand() ? 1 : 0
+    },
+    /// The parcel held by the string or one item in the right hand. Called by Arms.paint.
+    function drawInHands(areHandsWarm, light, lampsTint) {
+        let swayX = Math.sin(Game.swaying * 0.5) * 0.014 * Arms.amplitude
+        let swayY = Math.abs(Math.cos(Game.swaying * 0.5)) * 0.016 * Arms.amplitude
+        let cameraMatrix = Arms.eyeSpace()
+        let inHand = { cameraMatrix, light, lampsTint, swayX, swayY, areHandsWarm }
+        if self.isCarrying {
+            self.drawCarriedParcel(inHand)
+        } else {
+            self.drawItemInHand(self.itemInHand(), inHand)
+        }
+    },
+}

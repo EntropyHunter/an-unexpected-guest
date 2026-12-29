@@ -1,0 +1,1020 @@
+// Number twelve: Piotrek, Justyna and an Atari 65XE with a tape recorder. A program from tape loads only when nobody
+// stomps. You have to sit out the loading: walk little by little, avoid creaky boards and silence in time
+// everything that makes noise. Then the text game „POKÓJ” (PiotrekRoom), which a boy from „Bajtek” recorded at night from the radio.
+// Flags: invitedToAtari = I have been inside, atariStage = 1 loaded, 2 played, atariGameSave = 1 I saved the state,
+// 2 no, somethingBehindRadiator = I know about the picture behind the radiator, atariMorning = in the morning they returned the cassette.
+const Atari = {
+    /// The ongoing loading (set up by startLoading) or null.
+    loading: null,
+    /// How many seconds loading the program from tape takes.
+    LOADING_TIME: 72,
+    /// Centres of the boards that creak underfoot: [x, z].
+    CREAKY_BOARDS: [[0.8, 1.95], [0.55, 3.75], [2.25, 2.75], [3.15, 1.35], [3.05, 3.35], [4.55, 1.1]],
+    openOnes: () => State.stage >= 1 and State.stage < 4,
+    // ---------- loading ----------
+    /// What makes noise during loading: moment = in which second it starts, length = how much time I have, co and no = the caption
+    /// at the start and when I'm too late, who = 0 when instead of a caption someone calls through the wall, sound = [sound, volume, options,
+    /// every how many seconds].
+    OBSTACLES: [
+        {
+            id: "tap",
+            moment: 11,
+            length: 13,
+            what: Texts.atari.obstacles.tapStarts,
+            not: Texts.atari.obstacles.tapNotSilenced,
+            who: 0,
+            sound: ["woda_kran", 0.8, { length: 3.4, fadeInTime: 0.1, decaying: 0.5 }, 3],
+            position: [0.75, 1.2, 0.1],
+        },
+        {
+            id: "tel",
+            moment: 26,
+            length: 11,
+            what: Texts.atari.obstacles.phoneStarts,
+            not: Texts.atari.obstacles.phoneNotSilenced,
+            sound: ["telefon_dzwon", 0.8, {}, 3.2],
+            position: [1.3, 0.8, 1.2],
+        },
+        {
+            id: "dog",
+            moment: 42,
+            length: 11,
+            what: Texts.atari.obstacles.dogStarts,
+            not: Texts.atari.obstacles.dogNotSilenced,
+            sound: ["dog_d", 0.35, {}, 2.3],
+            dog: 1,
+        },
+        {
+            id: "dzw",
+            moment: 56,
+            length: 12,
+            what: Texts.atari.obstacles.bellStarts,
+            not: Texts.atari.obstacles.bellNotSilenced,
+            sound: ["dzwonek_drzwi", 0.8, {}, 3],
+            position: [0.1, 1.6, 3.05],
+        }
+    ],
+    /// Starts loading. A receiver put down earlier means the phone won't ring any more.
+    function startLoading() {
+        self.loading = {
+            time: 0,
+            noiseLevel: 0,
+            mistakes: 0,
+            obstacle: null,
+            silenced: State.flags.receiverPutDown ? { tel: 1 } : {},
+            lastPlank: -1,
+            heardNumbers: 0,
+            playthroughNo: Game.playthroughNo,
+            rewinding: 0,
+        }
+        self.addCounter()
+        if Sound.on { play("click", 0.7, { tempo: 0.8 }) }
+        save()
+    },
+    /// The tape counter and noise bar at the top of the screen; added once.
+    function addCounter() {
+        if element("atariHud") { return }
+        let meterBox = document.createElement("div")
+        meterBox.id = "atariHud"
+        meterBox.innerHTML = "<span>LICZNIK</span><span class=\"l\"></span><span>HAŁAS</span><i><b></b></i>"
+        element("hud").append(meterBox)
+    },
+    /// After two errors noise counts three times less, so that everyone manages in the end.
+    function addNoise(count) {
+        let situation = self.loading
+        if not situation { return }
+        situation.noiseLevel += count * (situation.mistakes >= 2 ? 0.35 : 1)
+    },
+    /// Silences the obstacle of this name; returns 1 only when it is the one making noise right now.
+    function silenceObstacle(title) {
+        let situation = self.loading
+        if not situation or not situation.obstacle or situation.obstacle.id != title { return 0 }
+        situation.silenced[title] = 1
+        situation.obstacle = null
+        return 1
+    },
+    function abortLoading() {
+        self.loading = null
+        let meterBox = element("atariHud")
+        if meterBox { meterBox.className = "" }
+        document.body.classList.remove("atari")
+    },
+    /// Too loud: an error and the tape goes back for a while.
+    function loadingError() {
+        let situation = self.loading
+        situation.mistakes += 1
+        situation.noiseLevel = 0
+        situation.rewinding = 2.6
+        situation.obstacle = null
+        if Sound.on {
+            play("click", 0.8)
+            play("skrobanie", 0.4, { length: 2, tempo: 2.2, fadeInTime: 0.1, decaying: 0.3 })
+        }
+        Incidents.speaks(
+            "Piotrek",
+            takeText(Texts.atari.loadingError.piotrekShouts, "ataB"),
+            4,
+            0.8,
+            1.9,
+            270,
+            9
+        )
+    },
+    /// Refreshes the tape counter and noise bar.
+    function showCounter(situation, meterBox) {
+        meterBox.className =
+            "on" + (situation.noiseLevel > 0.75 ? " excellent" : situation.noiseLevel > 0.45 ? " wrong" : "")
+        meterBox.querySelector(
+            ".l"
+        ).textContent =
+            String(Math.round(112 * Math.min(1, situation.time / self.LOADING_TIME))).padStart(3, "0") +
+            " / 112" +
+            (situation.rewinding > 0 ? "  ◄◄" : "")
+        meterBox.querySelector("b").style.transform = "scaleX(${clamp(situation.noiseLevel, 0, 1)})"
+    },
+    /// When the time comes, something in the flat starts making noise.
+    function startObstacle(situation) {
+        for obstacle in self.OBSTACLES {
+            if not situation.obstacle and
+                not situation.silenced[obstacle.id] and
+                situation.time >= obstacle.moment {
+                situation.obstacle = obstacle
+                situation.obstacleTime = 0
+                situation.untilRepeat = 0
+                if obstacle.who == 0 {
+                    Incidents.speaks("Bolek", obstacle.what, 0.75, 1.2, -0.3, 250, 8)
+                } else {
+                    subtitle(obstacle.what, 4)
+                }
+            }
+        }
+    },
+    /// A creak when the player steps on a new board; quieter when slow.
+    function checkPlanks(situation, player) {
+        let plank = -1
+        for let i = 0; i < self.CREAKY_BOARDS.length; i += 1 {
+            if Math.abs(player.x - self.CREAKY_BOARDS[i][0]) < 0.24 and
+                Math.abs(player.z - self.CREAKY_BOARDS[i][1]) < 0.3 {
+                plank = i
+            }
+        }
+        if plank != situation.lastPlank {
+            situation.lastPlank = plank
+            if plank >= 0 and situation.speed > 0.2 {
+                let pressure = clamp(situation.speed / 2.1, 0.35, 1.4)
+                self.addNoise(0.24 * pressure)
+                if Sound.on {
+                    play("skrzyp_drewno", 0.35 + 0.3 * pressure, { tempo: Sound.randomly(0.8, 1.1) })
+                }
+            }
+        }
+    },
+    /// A rhythm appears in the squeal and grandpa's numbers can be heard; not the sixth.
+    function countTapeSqueal(situation) {
+        let numbers = [
+            [Texts.atari.numbersInSqueal.three, 47],
+            [Texts.atari.numbersInSqueal.sevenCount, 48.6],
+            [Texts.atari.numbersInSqueal.eleven, 50.2],
+            [Texts.atari.numbersInSqueal.fourteen, 51.8],
+            [Texts.atari.numbersInSqueal.twentySix, 53.4]
+        ]
+        if situation.heardNumbers < numbers.length and situation.time > numbers[situation.heardNumbers][1] {
+            if not situation.heardNumbers and Sound.on { play("telegraph", 0.5, { tempo: 0.8 }) }
+            subtitle(numbers[situation.heardNumbers][0], 1.7)
+            if Sound.on {
+                play("ata_licz", 0.55, { tempo: [0.98, 1.02, 0.96, 1, 0.94][situation.heardNumbers] })
+            }
+            situation.heardNumbers += 1
+            if situation.heardNumbers == numbers.length {
+                setTimeout(
+                    () => {
+                        if self.loading == situation and situation.playthroughNo == Game.playthroughNo {
+                            Thoughts.show(Texts.atari.numbersInSqueal.sixthInaudible)
+                        }
+                    },
+                    2300
+                )
+            }
+        }
+    },
+    /// The ongoing obstacle repeats its sound, and if not silenced in time ends with a big noise.
+    function obstacleNoise(dt, scene, situation) {
+        let obstacle = situation.obstacle
+        if obstacle {
+            situation.obstacleTime += dt
+            situation.untilRepeat -= dt
+            if situation.untilRepeat <= 0 {
+                situation.untilRepeat = obstacle.sound[3]
+                let spot = obstacle.dog and scene.bajt ? [scene.bajt.x, 0.4, scene.bajt.z] : obstacle.position
+                Incidents.dz(
+                    ..spot,
+                    (t, exit, sounds) => sounds.playBack(
+                        obstacle.sound[0],
+                        t,
+                        exit,
+                        obstacle.sound[1] * (obstacle.dog ? 0.6 + situation.obstacleTime * 0.1 : 1),
+                        { ..obstacle.sound[2] }
+                    ),
+                    18
+                )
+            }
+            self.addNoise(dt * 0.035)
+            if situation.obstacleTime > obstacle.length {
+                situation.silenced[obstacle.id] = 1
+                situation.obstacle = null
+                self.addNoise(0.62)
+                subtitle(obstacle.not, 4)
+                if obstacle.dog {
+                    for i in 0..4 {
+                        Incidents.dz(
+                            scene.bajt.x,
+                            0.4,
+                            scene.bajt.z,
+                            (t, exit, sounds) => sounds.playBack("dog_d", t + i * 0.32, exit, 1),
+                            18
+                        )
+                    }
+                }
+            }
+        }
+    },
+    /// One frame of loading: steps, boards and obstacles add noise, and silence takes it away.
+    function gameFrame(dt) {
+        let scene = Game.scene
+        if not scene or scene.id != "atari" {
+            if self.loading { self.abortLoading() }
+            return
+        }
+        self.drawTv(dt)
+        let situation = self.loading
+        if not situation { return }
+        if situation.playthroughNo != Game.playthroughNo { return self.abortLoading() }
+        if Game.paused or Game.menu { return }
+        let meterBox = element("atariHud")
+        let player = Game.player
+        document.body.classList.add("atari")
+        if situation.rewinding > 0 {
+            situation.rewinding -= dt
+            situation.time = Math.max(0, situation.time - dt * 11)
+            if situation.rewinding <= 0 and Sound.on { play("click", 0.6, { tempo: 0.8 }) }
+        } else {
+            situation.time += dt
+            let speed =
+                Game.lock
+                    ? 0
+                    : distance(
+                        player.x - (situation.x == none ? player.x : situation.x),
+                        player.z - (situation.z == none ? player.z : situation.z)
+                    ) /
+                        Math.max(dt, 0.004)
+            situation.speed =
+                (situation.speed or 0) + (Math.min(speed, 5) - (situation.speed or 0)) * Math.min(1, dt * 8)
+            situation.x = player.x
+            situation.z = player.z
+            self.addNoise(Math.pow(situation.speed / 2.1, 1.7) * 0.52 * dt)
+            situation.noiseLevel = Math.max(
+                0,
+                situation.noiseLevel - dt * (situation.speed < 0.3 ? 0.3 : 0.1)
+            )
+            self.checkPlanks(situation, player)
+            self.startObstacle(situation)
+            self.obstacleNoise(dt, scene, situation)
+            self.countTapeSqueal(situation)
+            if situation.noiseLevel >= 1 { self.loadingError() }
+            if situation.time >= self.LOADING_TIME {
+                self.abortLoading()
+                self.loadingEnd()
+                return
+            }
+        }
+        self.showCounter(situation, meterBox)
+    },
+    /// Coloured stripes at the edges, block number and progress bar.
+    function drawLoadingStripes(canvasSurface, situation) {
+        for let y = 12; y < 116; y += 3 {
+            if Math.random() < 0.3 { rectangle(canvasSurface, "rgba(150,210,240,.16)", 8, y, 112, 2) }
+        }
+        let STRIPES = ["#d8b84a", "#c04a5a", "#4aa06a", "#8a5ac0"]
+        for i in 0..13 {
+            let color = STRIPES[(Math.random() * 4) | 0]
+            rectangle(canvasSurface, color, 0, i * 10, 8, 10)
+            rectangle(canvasSurface, color, 120, i * 10, 8, 10)
+        }
+        Machines.write(canvasSurface, Texts.atari.television.programName, 64, 34, "#a9d6f0", 2, "c")
+        Machines.write(
+            canvasSurface,
+            insert(Texts.atari.television.blockNo, {
+                number: String(Math.round((112 * situation.time) / self.LOADING_TIME)).padStart(3, "0"),
+            }),
+            64,
+            58,
+            "#a9d6f0",
+            2,
+            "c"
+        )
+        rectangle(canvasSurface, "#a9d6f0", 18, 84, 92 * Math.min(1, situation.time / self.LOADING_TIME), 7)
+        if situation.heardNumbers > 0 and situation.heardNumbers < 5 {
+            Machines.write(
+                canvasSurface,
+                ["3", "7", "11", "14", "26"][situation.heardNumbers - 1],
+                64,
+                98,
+                "#6fb0d8",
+                2,
+                "c"
+            )
+        }
+    },
+    // ---------- the television in the room, drawn live ----------
+    /// The TV picture: loading stripes, an error or „READY”; refreshed every 0.12 s.
+    function drawTv(dt) {
+        self.untilRefresh = (self.untilRefresh or 0) - dt
+        if self.untilRefresh > 0 { return }
+        self.untilRefresh = 0.12
+        if not self.tvCanvas {
+            self.tvCanvas = document.createElement("canvas")
+            self.tvCanvas.width = (self.tvCanvas.height = 128)
+        }
+        let canvasSurface = self.tvCanvas.getContext("2d")
+        let situation = self.loading
+        let timeNow = Game.time
+        rectangle(canvasSurface, "#0a0c14")
+        rectangle(canvasSurface, "#1c5f92", 8, 12, 112, 104)
+        if situation and situation.rewinding <= 0 {
+            self.drawLoadingStripes(canvasSurface, situation)
+        } else if situation {
+            Machines.write(canvasSurface, Texts.atari.television.bootError, 14, 20, "#a9d6f0", 2)
+            Machines.write(canvasSurface, Texts.atari.television.bootError, 14, 36, "#a9d6f0", 2)
+        } else if State.flags.atariStage {
+            Machines.write(canvasSurface, Texts.atari.television.ready, 14, 20, "#a9d6f0", 2)
+            if timeNow % 1 < 0.6 { rectangle(canvasSurface, "#a9d6f0", 14, 36, 8, 11) }
+            if State.flags.atariGameSave == 1 {
+                Machines.write(canvasSurface, Texts.atari.television.savedOk, 14, 98, "#6fb0d8", 1)
+            }
+        } else {
+            Machines.write(canvasSurface, Texts.atari.television.ready, 14, 20, "#a9d6f0", 2)
+            Machines.write(canvasSurface, Texts.atari.television.cload, 14, 36, "#a9d6f0", 2)
+            if timeNow % 1 < 0.6 { rectangle(canvasSurface, "#a9d6f0", 60, 36, 8, 11) }
+        }
+        Graphics.replacePicture(TEXTURE_INDEX.ata_scr, self.tvCanvas, 128)
+    },
+    // ---------- talks ----------
+    /// The door of number twelve on the stairwell: the first time you have to knock, later you walk right in.
+    task knockNow(plainKnocking) {
+        let flags = State.flags
+        if State.stage == 7 and
+            flags.atariStage >= 2 and
+            not flags.atariMorning { return self.morningAtDoor() }
+        if not self.openOnes() { return plainKnocking() }
+        if not flags.bowOnTwelve { wait for plainKnocking() }
+        if flags.invitedToAtari { return goToScene("atari", "door", "door") }
+        let choice = wait for ask(Talks.atari.knockNow.shouldKnock)
+        if choice != 0 { return }
+        let episode = Game.playthroughNo
+        Game.lock += 1
+        try {
+            play("puk_drzwi", 0.5)
+            wait 1.3
+            if episode != Game.playthroughNo { return }
+            wait for actOut(Talks.atari.knockNow.piotrekLetsIn)
+            if episode != Game.playthroughNo { return }
+            flags.invitedToAtari = 1
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+        wait for goToScene("atari", "door", "door")
+    },
+    task goOut() {
+        wait for actOut(Talks.atari.goOut, {
+            isLoading: () => self.loading,
+            abortLoading: () => {
+                self.abortLoading()
+            },
+        })
+    },
+    task talkWithPiotrek() {
+        return actOut(Talks.atari.talkWithPiotrek, {
+            isLoading: () => self.loading,
+            gesturesForQuiet: () => subtitle(
+                takeText(Texts.atari.talkWithPiotrek.gesturesForQuiet, "ataPi"),
+                3
+            ),
+            startLoading: () => {
+                self.startLoading()
+            },
+            playRoomGame: () => self.playRoomGame(),
+            whatPiotrekSays: () => takeText(Texts.atari.talkWithPiotrek.afterGame, "ataP2"),
+        })
+    },
+    task talkWithJustyna() {
+        return actOut(Talks.atari.talkWithJustyna, {
+            isLoading: () => self.loading,
+            dontInterruptCounting: () => subtitle(Texts.atari.talkWithJustyna.dontInterrupt, 3),
+            beforeLoading: () => takeText(Texts.atari.talkWithJustyna.beforeLoading, "ataJ"),
+            afterGame: () => takeText(Texts.atari.talkWithJustyna.afterGame, "ataJ2"),
+        })
+    },
+    task turnOffTap() {
+        wait for actOut(Talks.atari.turnOffTap, {
+            silencedTap: () => self.silenceObstacle("tap"),
+        })
+    },
+    task peekInBathroom() {
+        return actOut(Talks.atari.peekInBathroom, {
+            isLoading: () => self.loading,
+            turnOffTap: () => self.turnOffTap(),
+        })
+    },
+    /// Putting down the receiver silences the phone for later too.
+    task goToPhone() {
+        wait for actOut(Talks.atari.goToPhone, {
+            isLoading: () => self.loading,
+            isSomethingNoisy: () => self.loading.obstacle,
+            isTelephoneRinging: () => self.loading.obstacle.id == "tel",
+            silencePhone: () => {
+                self.silenceObstacle("tel")
+            },
+        })
+    },
+    task goToBajt() {
+        let situation = self.loading
+        wait for actOut(Talks.atari.goToBajt, {
+            isLoading: () => situation,
+            calmedDog: () => self.silenceObstacle("dog"),
+            aboutBajt: () => takeText(Texts.atari.goToBajt.aboutBajt, "ataBa"),
+        })
+    },
+    task goToDoor() {
+        return actOut(Talks.atari.goToDoor, {
+            silencedBell: () => self.silenceObstacle("dzw"),
+            goOut: () => self.goOut(),
+        })
+    },
+    /// The counter reached a hundred and twelve: the game „POKÓJ” starts at once.
+    task loadingEnd() {
+        let episode = Game.playthroughNo
+        State.flags.atariStage = 1
+        save()
+        Game.lock += 1
+        try {
+            if Sound.on { play("click", 0.8, { tempo: 0.8 }) }
+            wait for actOut(Talks.atari.loadingEnd.oneHundredTwelve)
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+        if episode == Game.playthroughNo { wait for self.playRoomGame() }
+    },
+    /// A text game, and after it a talk: for the others there was only „READY”.
+    task playRoomGame() {
+        let episode = Game.playthroughNo
+        let flags = State.flags
+        Game.lock += 1
+        try {
+            wait for PiotrekRoom.beginRide()
+            if episode != Game.playthroughNo { return }
+            flags.atariStage = 2
+            wait for actOut(Talks.atari.afterGame.othersSawReady)
+            if flags.somethingBehindRadiator and
+                not flags.volgaPicture { Thoughts.show(Texts.atari.afterGame.pictureBehindRadiator) }
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    task morningAtDoor() {
+        wait for actOut(Talks.atari.morningAtDoor)
+    },
+}
+Object.assign(PEOPLE, {
+    at_piotrek: {
+        face: "gAtP",
+        coat: "sweterA",
+        legs: "dzins",
+        sleeve: "#3a5a8a",
+        stature: 0.82,
+        headScale: 1.08,
+        shoe: "#d8d2c4",
+    },
+    at_justyna: {
+        face: "gAtJ",
+        coat: "sweterAj",
+        legs: "trousers",
+        sleeve: "#c9a13a",
+        stature: 0.62,
+        headScale: 1.2,
+        shoe: "#c95a6a",
+    },
+})
+Object.assign(FACES, { Piotrek: "at_piotrek", Justyna: "at_justyna" })
+Object.assign(VOICE_PITCH, { Piotrek: 235, Justyna: 335 })
+personFace("gAtP", { hairColor: "#4a3018", blush: 0.5, fringe: 40, eyes: 4.2, glassesColor: "#5a4a3a" })
+personFace("gAtJ", { hairColor: "#a8743a", isWoman: 1, blush: 0.8, fringe: 48, eyes: 4.6 })
+overcoat("sweterA", "#3a5a8a", {
+    stripes: [[36, 6, "#e8e0cc"], [48, 6, "#b03a32"]],
+    grain: 40,
+})
+overcoat("sweterAj", "#c9a13a", { stripes: [[44, 8, "#8a3a4a"]], grain: 40 })
+texture("ata_scr")
+texture("ata_joy")
+
+// ---------- „POKÓJ” ----------
+/// A full-screen text game.
+const PiotrekRoom = {
+    WIDTH: 320,
+    HEIGHT: 192,
+    gameState: null,
+    TEXT_COLOR: "#a9d6f0",
+    BACKGROUND_COLOR: "#1c5f92",
+    /// The contents of Tomek's pockets, real, written in capital letters.
+    function listPockets() {
+        let stuff = [insert(Texts.atari.pockets.zlotys, { x: State.zlotys or 0 })]
+        if State.bottleCaps and State.bottleCaps.length {
+            stuff.push(insert(Texts.atari.pockets.bottleCaps, { count: State.bottleCaps.length }))
+        }
+        if State.stuff.basementKey { stuff.push(Texts.atari.pockets.basementKey) }
+        if State.stuff.torch {
+            stuff.push(State.stuff.battery ? Texts.atari.pockets.torch : Texts.atari.pockets.torchNoBattery)
+        }
+        if State.stuff.poppySeed { stuff.push(Texts.atari.pockets.poppySeed) }
+        if State.stuff.matchsticks { stuff.push(Texts.atari.pockets.matchsticks) }
+        let pictureCount = TurboPictures.totalWithVolga()
+        if pictureCount { stuff.push(insert(Texts.atari.pockets.gumPictures, { count: pictureCount })) }
+        return stuff
+    },
+    /// Places of the game: description (or a function that returns it), choices [text, where to] and afterEntering = what happens then.
+    /// A "where to" equal to 0 ends the game.
+    SPOTS: {
+        start: { description: Texts.atari.gamePlaces.start, choices: Texts.atari.gamePlaces.startChoices },
+        look_around: Texts.atari.gamePlaces.lookAround,
+        windowPane: {
+            description: Texts.atari.gamePlaces.windowPane,
+            choices: Texts.atari.gamePlaces.windowChoices,
+        },
+        pocket: {
+            description: () => [
+                Texts.atari.gamePlaces.youHaveOnYou,
+                ..PiotrekRoom.listPockets(),
+                Texts.atari.gamePlaces.pocketsEnd
+            ],
+            choices: Texts.atari.gamePlaces.pocketsChoices,
+        },
+        ahead: {
+            description: () => [
+                Texts.atari.gamePlaces.hallway,
+                State.flags.receiverPutDown
+                    ? Texts.atari.gamePlaces.receiverOffHook
+                    : Texts.atari.gamePlaces.phoneStopped,
+                Texts.atari.gamePlaces.waterUnderDoor
+            ],
+            choices: Texts.atari.gamePlaces.hallChoices,
+        },
+        receiverHandset: Texts.atari.gamePlaces.handset,
+        stairwell: Texts.atari.gamePlaces.stairwell,
+        pause: Texts.atari.gamePlaces.waitTime,
+        house: Texts.atari.gamePlaces.house,
+        mum: Texts.atari.gamePlaces.mum,
+        room: {
+            description: Texts.atari.gamePlaces.grandpaRoom,
+            choices: Texts.atari.gamePlaces.grandpaRoomChoices,
+        },
+        grandpaVocative: {
+            description: Texts.atari.gamePlaces.grandpa,
+            choices: Texts.atari.gamePlaces.grandpaChoices,
+        },
+        sixth: {
+            description: Texts.atari.gamePlaces.sixth,
+            afterEntering: () => {
+                State.flags.readAboutSixthNumber = 1
+            },
+            choices: Texts.atari.gamePlaces.sixthChoices,
+        },
+        nextTo: Texts.atari.gamePlaces.besideGrandpa,
+        heaterChoice: {
+            description: Texts.atari.gamePlaces.radiator,
+            afterEntering: () => {
+                State.flags.somethingBehindRadiator = 1
+            },
+            choices: Texts.atari.gamePlaces.radiatorChoices,
+        },
+        notation: {
+            description: Texts.atari.gamePlaces.notation,
+            choices: Texts.atari.gamePlaces.saveChoices,
+        },
+        yes: {
+            description: Texts.atari.gamePlaces.savedOk,
+            afterEntering: () => {
+                State.flags.atariGameSave = 1
+            },
+            choices: [[Texts.atari.gamePlaces.ready, 0]],
+        },
+        not: {
+            description: Texts.atari.gamePlaces.notSaved,
+            afterEntering: () => {
+                State.flags.atariGameSave = 2
+            },
+            choices: [[Texts.atari.gamePlaces.ready, 0]],
+        },
+    },
+    /// Splits sentences into lines no wider than `width` pixels.
+    function wrapLines(sentences, width) {
+        let rows = []
+        for sentence in sentences {
+            let row = ""
+            for word in sentence.split(" ") {
+                let longer = row ? row + " " + word : word
+                if Machines.labelWidth(longer) * 2 > width and row {
+                    rows.push(row)
+                    row = word
+                } else {
+                    row = longer
+                }
+            }
+            rows.push(row)
+        }
+        return rows
+    },
+    /// The full-screen canvas of the game; created at first use.
+    function overlay() {
+        let overlay = element("joystickOverlay")
+        if overlay { return overlay }
+        overlay = document.createElement("div")
+        overlay.id = "joystickOverlay"
+        overlay.innerHTML =
+            "<canvas width=\"320\" height=\"192\" role=\"img\" aria-label=\"Gra tekstowa na ekranie telewizora\"></canvas>"
+        document.body.append(overlay)
+        return overlay
+    },
+    /// Text written out letter by letter, and when it is whole, choices with a triangle.
+    function drawRoomScreen(canvasSurface, situation) {
+        rectangle(canvasSurface, "#0a0c14", 0, 0, 320, 192)
+        rectangle(canvasSurface, self.BACKGROUND_COLOR, 6, 4, 308, 184)
+        let y = 14
+        let lettersLeft = situation.letterCount
+        for row in situation.rows {
+            if lettersLeft > 0 {
+                Machines.write(
+                    canvasSurface,
+                    row.slice(0, Math.floor(lettersLeft)),
+                    16,
+                    y,
+                    self.TEXT_COLOR,
+                    2
+                )
+            }
+            lettersLeft -= row.length
+            y += 14
+        }
+        y = Math.max(y + 8, 134)
+        self.choicesTop = y - 3
+        if situation.letterCount >= situation.allLetters {
+            situation.choices.forEach((choice, i) => {
+                let isChosen = i == situation.choice
+                if isChosen {
+                    rectangle(
+                        canvasSurface,
+                        self.TEXT_COLOR,
+                        14,
+                        y - 3,
+                        Machines.labelWidth(choice[0]) * 2 + 22,
+                        15
+                    )
+                }
+                let color = isChosen ? self.BACKGROUND_COLOR : self.TEXT_COLOR
+                for j in 0..4 { rectangle(canvasSurface, color, 17 + j * 2, y + 1 + j, 2, 9 - j * 2) }
+                Machines.write(canvasSurface, choice[0], 32, y, color, 2)
+                y += 16
+            })
+        } else if situation.time % 0.5 < 0.3 { rectangle(canvasSurface, self.TEXT_COLOR, 16, y, 8, 11) }
+        for let i = 0; i < 192; i += 2 { rectangle(canvasSurface, "rgba(0,10,30,.1)", 0, i, 320, 1) }
+    },
+    /// Keys, mouse and touch in the text game: moving the selection and choosing answers.
+    function textGameControls(gameCanvas, situation, choose, confirmChoice) {
+        let moveChoice = (step) => {
+            if situation.letterCount < situation.allLetters { return }
+            situation.choice = (situation.choice + step + situation.choices.length) % situation.choices.length
+            if Sound.on { play("click", 0.18, { tempo: 1.9 }) }
+        }
+        let onKeyDown = (incident) => {
+            if Game.paused { return }
+            if ["ArrowUp", "KeyW"].includes(incident.code) {
+                moveChoice(-1)
+            } else if ["ArrowDown", "KeyS"].includes(incident.code) {
+                moveChoice(1)
+            } else if ["Enter", "Space", "KeyE"].includes(incident.code) {
+                if not incident.repeat { confirmChoice() }
+            } else if regex(r"^Digit[1-3]$").test(incident.code) {
+                choose(+incident.code[5] - 1)
+            } else {
+                return
+            }
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+        }
+        let choiceUnderFinger = (screenPosY) => {
+            let frameBorder = gameCanvas.getBoundingClientRect()
+            let y = ((screenPosY - frameBorder.top) / frameBorder.height) * self.HEIGHT
+            let nr = Math.floor((y - self.choicesTop) / 16)
+            return nr >= 0 and nr < situation.choices.length ? nr : -1
+        }
+        let chooseHighlighted = (screenPosY) => {
+            let nr = choiceUnderFinger(screenPosY)
+            if situation.letterCount < situation.allLetters {
+                choose(0)
+            } else if nr >= 0 {
+                situation.choice = nr
+                choose(nr)
+            }
+        }
+        let onTouch = (incident) => {
+            incident.preventDefault()
+            chooseHighlighted(incident.changedTouches[0].clientY)
+        }
+        let onClickDone = (incident) => {
+            incident.stopPropagation()
+            if document.pointerLockElement { return confirmChoice() }
+            chooseHighlighted(incident.clientY)
+        }
+        return { onKeyDown, onClickDone, onTouch }
+    },
+    /// Starts the text game; the promise resolves when the player reaches the end.
+    function beginRide() {
+        return new Promise((resolve) => {
+            let overlay = self.overlay()
+            let gameCanvas = overlay.querySelector("canvas")
+            let canvasSurface = gameCanvas.getContext("2d")
+            let episode = Game.playthroughNo
+            let isEnd = 0
+            let previousMoment = performance.now()
+            let lightStrip = 0
+            let situation = (self.gameState = { spot: "start", letterCount: 0, choice: 0, time: 0 })
+            /// Entering the place of the given name; the text starts writing out from the beginning.
+            let enterInto = (title) => {
+                if title == 0 { return end() }
+                let spot = self.SPOTS[title]
+                situation.spot = title
+                situation.letterCount = 0
+                situation.choice = 0
+                situation.time = 0
+                if spot.afterEntering { spot.afterEntering() }
+                situation.rows = self.wrapLines(
+                    typeof(spot.description) == "function" ? spot.description() : spot.description,
+                    288
+                )
+                situation.allLetters = situation.rows.reduce((sum, row) => sum + row.length, 0)
+                situation.choices = spot.choices
+            }
+            let removeHandlers = () => {
+                removeEventListener("keydown", onKeyDown, true)
+                overlay.removeEventListener("mousedown", onClickDone)
+                overlay.removeEventListener("touchstart", onTouch)
+                if nextLine == confirmChoice { nextLine = null }
+                overlay.className = ""
+                self.gameState = null
+            }
+            let end = () => {
+                if isEnd { return }
+                isEnd = 1
+                removeHandlers()
+                resolve()
+            }
+            /// The first press finishes the writing out, only the next one chooses.
+            let choose = (nr) => {
+                if situation.letterCount < situation.allLetters {
+                    situation.letterCount = situation.allLetters
+                    return
+                }
+                if nr < 0 or nr >= situation.choices.length { return }
+                if Sound.on { play("click", 0.35, { tempo: 1.5 }) }
+                enterInto(situation.choices[nr][1])
+            }
+            let confirmChoice = () => choose(situation.choice)
+            let {
+                onKeyDown,
+                onClickDone,
+                onTouch
+            } = self.textGameControls(gameCanvas, situation, choose, confirmChoice)
+            addEventListener("keydown", onKeyDown, true)
+            overlay.addEventListener("mousedown", onClickDone)
+            overlay.addEventListener("touchstart", onTouch, { passive: false })
+            nextLine = confirmChoice
+            overlay.className = "on"
+            enterInto("start")
+            let frame = (timeNow) => {
+                if isEnd { return }
+                if episode != Game.playthroughNo {
+                    isEnd = 1
+                    removeHandlers()
+                    return
+                }
+                requestAnimationFrame(frame)
+                let dt = Math.min(0.05, (timeNow - previousMoment) / 1000) * (Game.tempo or 1)
+                previousMoment = timeNow
+                if Game.paused { return }
+                if nextLine != confirmChoice and not element("dialog").className { nextLine = confirmChoice }
+                situation.time += dt
+                let previousLetters = situation.letterCount
+                situation.letterCount = Math.min(situation.allLetters, situation.letterCount + dt * 42)
+                if Sound.on and Math.floor(situation.letterCount / 3) != Math.floor(previousLetters / 3) {
+                    play("zegar_tik", 0.05, { tempo: 2.4 })
+                }
+                self.drawRoomScreen(canvasSurface, situation)
+                lightStrip = (lightStrip + dt * 40) % 230
+                rectangle(canvasSurface, "rgba(180,220,255,.035)", 0, lightStrip - 30, 320, 24)
+            }
+            requestAnimationFrame(frame)
+        })
+    },
+}
+
+// ---------- flat ----------
+/// Lamps, the glow of the television and the Christmas tree.
+function lightFlatTwelve(scene) {
+    scene.halo(5.45, 0.78, 2.27, 1.1, [0.1, 0.26, 0.4], () => 1, 1)
+    scene.halo(5.75, 0.9, 0.55, 0.7, [0.4, 0.28, 0.1], () => 1)
+}
+
+/// The dog lies, and gets up when it is to bark.
+function layBajt(scene) {
+    let person = (scene.bajt = addAnimal(scene, "szarik", 2.55, 0, 1.75, 1.1, { pose: "isLying" }))
+    person.thought = (dt, player) => {
+        let isBarking = Atari.loading and Atari.loading.obstacle and Atari.loading.obstacle.dog
+        let playerDistance = person.lookAt(player, dt, isBarking ? 6 : 2.4)
+        person.pose = isBarking ? "standing" : "isLying"
+        person.wagging = playerDistance < 1.4 ? 1 : 0
+    }
+    letFollow(
+        scene.spot(
+            "bajt",
+            () => Atari.goToBajt(),
+            {
+                range: 1.6,
+                priority: () => (
+                    Atari.loading and Atari.loading.obstacle and Atari.loading.obstacle.dog ? 3 : 0
+                ),
+            }
+        ),
+        person,
+        0.4
+    )
+}
+
+/// A floor with creaky boards, walls and a window.
+function raiseTwelveWalls(scene, geometry) {
+    geometry.fineness = 0.6
+    scene.beams = 0
+    scene.tint = [0.98, 1, 1.08]
+}
+
+/// The door, the phone with the receiver on the hook or beside it, jackets and shoes.
+function furnishTwelveHall(scene) {
+    scene.propItem(model("handset"), {
+        x: 1.29,
+        y: 0.825,
+        z: 1.175,
+        condition: () => not State.flags.receiverPutDown or State.flags.atariStage,
+    })
+    scene.propItem(model("handset"), {
+        x: 1.24,
+        y: 0.765,
+        z: 1.4,
+        ry: 0.7,
+        condition: () => State.flags.receiverPutDown and not State.flags.atariStage,
+    })
+}
+
+/// Piotrek and Justyna's flat: the hall and the room with the television.
+scene("atari", (scene, geometry) => {
+    let WIDTH = 6.2
+    let DEPTH = 4.4
+    let HEIGHT = 2.5
+    raiseTwelveWalls(scene, geometry, WIDTH, DEPTH, HEIGHT)
+    furnishTwelveHall(scene, geometry, DEPTH)
+    lightFlatTwelve(scene, geometry, HEIGHT)
+
+    // people and dog
+    scene.person("piotrek", { action: () => Atari.talkWithPiotrek() })
+    scene.person("justyna", { action: () => Atari.talkWithJustyna() })
+    layBajt(scene)
+    /// The spot that is making noise right now takes precedence over others.
+    let precedence = (title) => () => (
+        Atari.loading and Atari.loading.obstacle and Atari.loading.obstacle.id == title ? 3 : 0
+    )
+    scene.addInteraction(
+        0.12,
+        1.2,
+        3.05,
+        () => precedence("dzw")() ? Texts.atari.captions.peephole : Texts.atari.captions.toStairwell,
+        () => Atari.goToDoor(),
+        { range: 1.6, priority: precedence("dzw") }
+    )
+    scene.spot("bathroom", () => Atari.peekInBathroom(), { range: 1.6, priority: precedence("tap") })
+    scene.spot("phone", () => Atari.goToPhone(), { range: 1.5, priority: precedence("tel") })
+    scene.addInteraction(
+        5.4,
+        0.8,
+        2.2,
+        () => State.flags.atariStage == 1 ? Texts.atari.captions.toPlay : Texts.atari.captions.television,
+        () => (
+            State.flags.atariStage == 1
+                ? Atari.playRoomGame()
+                : Atari.loading
+                    ? subtitle(Texts.atari.captions.stripesRunning, 3)
+                    : actOut(Talks.atari.television.ready)
+        ),
+        { range: 2 }
+    )
+
+    scene.spot("computer", null, { values: () => ({ isAtaL: not not Atari.loading }) })
+    shadowUnderThing(scene)
+})
+SOURCES.atari = [
+    {
+        position: [4.8, 0.3, 2.5],
+        range: 7,
+        volume: 0.5,
+        mainsPowered: 1,
+        condition: () => not not Atari.loading and Atari.loading.rewinding <= 0,
+        loops: [["ata_pisk", 1]],
+    },
+    {
+        position: [5.6, 0.8, 2.2],
+        range: 4,
+        volume: 0.2,
+        mainsPowered: 1,
+        loops: [["trafo", 0.5, { tempo: 1.6 }]],
+    },
+    {
+        position: [0.75, 1, -0.4],
+        range: 5,
+        volume: 0.5,
+        masonry: 900,
+        condition: () => State.flags.turonStage != 2 and not Atari.loading,
+        what: [12, 34],
+        noises: [
+            ["splash", 0.6, { tempo: [0.85, 0.95] }],
+            ["droplet", 0.5, { timesCount: [2, 4], from: [0.3, 0.8] }]
+        ],
+    },
+    {
+        livePosition: (player) => [clamp(player.x, 0.5, 5.5), 2.7, clamp(player.z, 0.5, 4)],
+        range: 6,
+        volume: 0.5,
+        masonry: 460,
+        condition: () => not Atari.loading,
+        what: [26, 60],
+        noises: [["kroki_gora", 0.8, { timesCount: [1, 2] }], ["blok_osiada", 0.6]],
+    }
+]
+Object.assign(Sound.PLACE_AMBIENCES, { atari: { home_amb: 0.15, wind: [0.04, 360] } })
+Sound.PLACE_REVERBS.atari = ["room", 0.16]
+Sound.PLACE_PRELOADS.atari = [
+    "step_wood",
+    "skrzyp_drewno",
+    "ata_pisk",
+    "ata_licz",
+    "telefon_dzwon",
+    "dzwonek_drzwi",
+    "woda_kran",
+    "dog_d",
+    "click",
+    "telegraph"
+]
+SoundSources.PAUSE.atari = [8, 18]
+SoundSources.power.atari = 2.4
+FilmCamera.WHERE.atari = Texts.atari.spot.numberTwelve
+appendToScene("stairwell", (scene) => {
+    scene.spawnPoints.twelve = [2.9, 3 * 2.8, 0.9, -PI / 2]
+    Customs.swapDoor(scene, 12, (plainKnocking) => Atari.knockNow(plainKnocking))
+})
+SOURCES.stairwell.push({
+    position: [3.7, 9.4, 0.9],
+    range: 4.6,
+    volume: 0.3,
+    mainsPowered: 1,
+    masonry: 1500,
+    condition: () => Atari.openOnes() and not State.flags.atariStage,
+    loops: [["ata_pisk", 1]],
+    cycle: [[7, 14], [9, 20]],
+})
+wrap story(dt) {
+    next(dt)
+    Atari.gameFrame(dt)
+}
+Epilogue.PANELS.splice(8, 0, [
+    "atariGameSave",
+    () => State.flags.atariGameSave == 1 ? Texts.atari.misc.epilogueSaved : Texts.atari.misc.epilogueNotSaved
+])
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.atariStage {
+        rows.push([
+            Texts.atari.tally.atariInTwelve,
+            flags.atariStage == 1
+                ? Texts.atari.tally.onlyLoaded
+                : flags.atariGameSave == 1
+                    ? Texts.atari.tally.saved
+                    : Texts.atari.tally.ready
+        ])
+    }
+    return rows
+}

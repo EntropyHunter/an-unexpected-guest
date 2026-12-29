@@ -1,0 +1,495 @@
+// The Kasprzak tape recorder from the windowsill. Tomek carries it around the estate and records silence: one has to stand and not
+// move for a while. On the spot nothing can be heard, but at home on the tape it is the same place, only not from today. At the end
+// there remains a cassette with grandpa's voice, which nobody has played. State.things.tapeRecorder: Tomek has it with him. Flags:
+// silenceRecordings (place: 1 recorded, 2 listened to), heardGrandpaTape (cassette played to the end),
+// mamaSlyszalaKasete (mum told about it).
+
+/// Tape hiss in the background, until the cassette is taken out.
+function startTapeHiss(cassette) {
+    if Sound.on and Sound.context {
+        let sounds = Sound.context
+        let noiseFill = sounds.createBufferSource()
+        let filterFn = sounds.createBiquadFilter()
+        let boost = sounds.createGain()
+        noiseFill.buffer = Sound.white
+        noiseFill.loop = true
+        filterFn.type = "bandpass"
+        filterFn.frequency.value = 3200
+        filterFn.Q.value = 0.4
+        boost.gain.value = 0
+        boost.gain.setTargetAtTime(0.045, sounds.currentTime, 0.12)
+        noiseFill.connect(filterFn)
+        filterFn.connect(boost)
+        boost.connect(Sound.effects)
+        noiseFill.start()
+        cassette.tapeHiss = [noiseFill, boost]
+    }
+}
+
+const TapeRecorder = {
+    /// The cassette now turning on the screen.
+    cassette: null,
+    /// The number of the playthrough in which listening is going on; -1 when it is not.
+    ongoingInPlaythrough: -1,
+    /// A recording in progress.
+    recording: null,
+    RECORDING_SECONDS: 9,
+    /// The place keys are in the game save. x y z is the spot (y above the floor), title is the writing on the cassette, dialogueLines are
+    /// successive pairs: sounds on the tape (an empty string is a pause) and Tomek's thought.
+    SPOTS: {
+        stairwell: {
+            scene: "stairwell",
+            x: 0.7,
+            y: -0.45,
+            z: 4.5,
+            heading: Texts.tapeRecorder.recordings.staircase,
+            dialogueLines: [
+                [["fluorescent_start"], Texts.tapeRecorder.recordings.stairwellFluorescent],
+                [
+                    ["step_concrete", "step_concrete", "", "step_concrete", "step_concrete"],
+                    Texts.tapeRecorder.recordings.stairwellSomeoneDescends
+                ],
+                [
+                    ["step_concrete", "step_concrete", "", "step_concrete"],
+                    Texts.tapeRecorder.recordings.stairwellLanding
+                ],
+                [[], Texts.tapeRecorder.recordings.stairwellFiveFloors]
+            ],
+        },
+        basement: {
+            scene: "basement",
+            x: 10.2,
+            y: 0.9,
+            z: 7.5,
+            heading: Texts.tapeRecorder.recordings.basement,
+            dialogueLines: [
+                [["rury_bulgot"], Texts.tapeRecorder.recordings.basementPipe],
+                [["padlock", "", "key"], Texts.tapeRecorder.recordings.basementPadlock],
+                [["glassCup", "", "glassCup"], Texts.tapeRecorder.recordings.basementJars],
+                [["padlock"], Texts.tapeRecorder.recordings.basementCloses]
+            ],
+        },
+        dryingRoom: {
+            scene: "dryingRoom",
+            x: 5.2,
+            y: 1,
+            z: 3.1,
+            heading: Texts.tapeRecorder.recordings.dryingRoom,
+            dialogueLines: [
+                [["wind"], Texts.tapeRecorder.recordings.dryingRoomSheets],
+                [["ubranie", "", "ubranie"], Texts.tapeRecorder.recordings.dryingRoomFolding],
+                [["ubranie"], Texts.tapeRecorder.recordings.dryingRoomZosia],
+                [[], Texts.tapeRecorder.recordings.dryingRoomAllHung]
+            ],
+        },
+        sand: {
+            scene: "yard",
+            x: 13.4,
+            y: 0.9,
+            z: 31.2,
+            heading: Texts.tapeRecorder.recordings.sandbox,
+            dialogueLines: [
+                [["wind"], Texts.tapeRecorder.recordings.sandpitSwing],
+                [["dzieci_smiech"], Texts.tapeRecorder.recordings.sandpitGirlCounts],
+                [["dzieci_smiech"], Texts.tapeRecorder.recordings.sandpitJanek],
+                [[], Texts.tapeRecorder.recordings.sandpitRye]
+            ],
+        },
+        prg: {
+            scene: "yard",
+            x: 0,
+            y: 0.9,
+            z: 0,
+            heading: Texts.tapeRecorder.recordings.iceRink,
+            dialogueLines: [
+                [["dog_d", "", "stuk_tepy", "", "stuk_tepy"], Texts.tapeRecorder.recordings.rinkDog],
+                [["drzwi_deska"], Texts.tapeRecorder.recordings.rinkWomanCalls],
+                [["step_wood", "step_wood", "step_wood"], Texts.tapeRecorder.recordings.rinkSteps],
+                [["drzwi_deska"], Texts.tapeRecorder.recordings.rinkDoor]
+            ],
+        },
+    },
+    /// How many places are in this state: 1 recorded, 2 listened to.
+    function placeCount(situation) {
+        let recordings = State.flags.silenceRecordings or {}
+        return Object.keys(recordings).filter((spot) => recordings[spot] == situation).length
+    },
+
+    /// Starts a recording at the spot where Tomek is standing.
+    function startRecording(spot) {
+        if self.recording or Game.lock { return }
+        play("click", 0.5, { tempo: 0.8 })
+        self.recording = {
+            spot,
+            time: 0,
+            x: Game.player.x,
+            z: Game.player.z,
+            scene: Game.scene,
+            secondNo: -1,
+        }
+        if not State.flags.recordingHint {
+            State.flags.recordingHint = 1
+            subtitle(Texts.tapeRecorder.hints.dontMove, 3)
+            self.recording.secondNo = 2
+        }
+    },
+    /// Watches the recording: moving or leaving the scene spoils it, and after nine seconds of silence it is ready.
+    function everyStairwell(dt) {
+        let recording = self.recording
+        if not recording or Game.paused or Game.menu { return }
+        if recording.scene != Game.scene {
+            self.recording = null
+            return
+        }
+        if distance(Game.player.x - recording.x, Game.player.z - recording.z) > 0.3 {
+            self.recording = null
+            play("click", 0.4)
+            subtitle(Texts.tapeRecorder.isRecordingNow.recordingSpoiled, 3)
+            return
+        }
+        recording.time += dt
+        let secondNo = Math.floor(recording.time)
+        if secondNo != recording.secondNo and
+            secondNo > recording.secondNo and
+            secondNo < self.RECORDING_SECONDS {
+            recording.secondNo = secondNo
+            subtitle("● 0:0${secondNo}", 1.4)
+        }
+        if recording.time < self.RECORDING_SECONDS { return }
+        self.recording = null
+        play("click", 0.5)
+        (State.flags.silenceRecordings or (State.flags.silenceRecordings = {}))[recording.spot] = 1
+        save()
+        let recordedCount = self.placeCount(1) + self.placeCount(2)
+        subtitle(
+            recordedCount == 1
+                ? Texts.tapeRecorder.isRecordingNow.firstRecording
+                : "Nagrane. Na kasecie: ${recordedCount} z ${Object.keys(self.SPOTS).length}.",
+            4.5
+        )
+    },
+
+    /// A layer with the cassette canvas; creates it on first use.
+    function tapeLayer() {
+        let tapeLayer = element("filmStrip")
+        if tapeLayer { return tapeLayer }
+        tapeLayer = document.createElement("div")
+        tapeLayer.id = "filmStrip"
+        tapeLayer.innerHTML = "<canvas width=\"300\" height=\"190\"></canvas>"
+        let dialogBox = element("dialog")
+        dialogBox.parentNode.insertBefore(tapeLayer, dialogBox)
+        return tapeLayer
+    },
+    /// Draws a cassette with a sticker and reels on which the tape decreases and increases.
+    function drawCassette(canvasSurface, cassette) {
+        canvasSurface.clearRect(0, 0, 300, 190)
+        canvasSurface.fillStyle = "rgba(0,0,0,.4)"
+        canvasSurface.fillRect(8, 10, 290, 180)
+        canvasSurface.fillStyle = "#26282c"
+        canvasSurface.fillRect(2, 2, 290, 180)
+        canvasSurface.fillStyle = "#34373d"
+        canvasSurface.fillRect(6, 6, 282, 5)
+        canvasSurface.fillStyle = cassette.labelTints[0]
+        canvasSurface.fillRect(18, 16, 258, 112)
+        canvasSurface.fillStyle = cassette.labelTints[1]
+        canvasSurface.fillRect(18, 58, 258, 7)
+        canvasSurface.fillRect(18, 118, 258, 10)
+        canvasSurface.fillStyle = "rgba(35,51,95,.35)"
+        for y in [30, 44] { canvasSurface.fillRect(28, y + 6, 238, 1) }
+        canvasSurface.fillStyle = "#23335f"
+        canvasSurface.font = "600 21px Caveat,cursive"
+        canvasSurface.textAlign = "center"
+        canvasSurface.textBaseline = "middle"
+        canvasSurface.fillText(cassette.subtitle, 147, 37)
+        canvasSurface.fillStyle = "#17181b"
+        canvasSurface.fillRect(62, 72, 170, 40)
+        let rewound = clamp(cassette.time / 40, 0, 1)
+        let reel = (x, radius, angle) => {
+            canvasSurface.fillStyle = "#4a2c1c"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, 92, radius, 0, FULL_TURN)
+            canvasSurface.fill()
+            canvasSurface.fillStyle = "#e8e2d0"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, 92, 12, 0, FULL_TURN)
+            canvasSurface.fill()
+            canvasSurface.fillStyle = "#17181b"
+            for i in 0..6 {
+                let toothAngle = angle + (i * FULL_TURN) / 6
+                canvasSurface.fillRect(
+                    x + Math.cos(toothAngle) * 8 - 2,
+                    92 + Math.sin(toothAngle) * 8 - 2,
+                    4,
+                    4
+                )
+            }
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, 92, 4, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+        canvasSurface.save()
+        canvasSurface.beginPath()
+        canvasSurface.rect(62, 72, 170, 40)
+        canvasSurface.clip()
+        reel(92, 30 - rewound * 10, cassette.angle)
+        reel(202, 18 + rewound * 10, cassette.angle * 1.3)
+        canvasSurface.restore()
+        canvasSurface.fillStyle = "#1b1d20"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(70, 182)
+        canvasSurface.lineTo(82, 140)
+        canvasSurface.lineTo(212, 140)
+        canvasSurface.lineTo(224, 182)
+        canvasSurface.fill()
+        canvasSurface.fillStyle = "#0c0d0f"
+        for x in [100, 147, 194] {
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, 164, 5, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+        for [x, y] in [[10, 12], [284, 12], [10, 172], [284, 172]] {
+            canvasSurface.fillStyle = "#6a6f78"
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y, 3, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+    },
+    /// Shows the cassette on the screen, turns on tape hiss and spins the reels until closing.
+    function insertCassette(cassetteLabel, labelTints) {
+        let tapeLayer = self.tapeLayer()
+        let canvasSurface = tapeLayer.firstChild.getContext("2d")
+        let cassette = (
+            self.cassette = {
+                subtitle: cassetteLabel,
+                labelTints,
+                time: 0,
+                angle: 0,
+                speed: 0,
+                targetSpeed: 1,
+                playthroughNo: Game.playthroughNo,
+            }
+        )
+        tapeLayer.className = "on"
+        play("click", 0.6, { tempo: 0.7 })
+        startTapeHiss(cassette)
+        let previousMoment = performance.now()
+        let frame = (timeNow) => {
+            if self.cassette != cassette { return }
+            if cassette.playthroughNo != Game.playthroughNo {
+                self.ejectCassette(cassette)
+                return
+            }
+            requestAnimationFrame(frame)
+            let dt = Math.min(0.05, (timeNow - previousMoment) / 1000)
+            previousMoment = timeNow
+            if Game.paused { return }
+            cassette.speed += (cassette.targetSpeed - cassette.speed) * Math.min(1, dt * 5)
+            cassette.time += dt * cassette.speed
+            cassette.angle -= dt * 2.6 * cassette.speed * (1 + Math.sin(cassette.time * 1.7) * 0.04)
+            self.drawCassette(canvasSurface, cassette)
+        }
+        requestAnimationFrame(frame)
+        return cassette
+    },
+    /// Removes the cassette from the screen and mutes the tape hiss.
+    function ejectCassette(cassette) {
+        if self.cassette != cassette { return }
+        self.cassette = null
+        element("filmStrip").className = ""
+        if cassette.tapeHiss {
+            let timeNow = Sound.context.currentTime
+            cassette.tapeHiss[1].gain.setTargetAtTime(0, timeNow, 0.04)
+            cassette.tapeHiss[0].stop(timeNow + 0.3)
+        }
+    },
+    /// Plays the successive sounds of the place together with what Tomek thinks about them; false when a new playthrough has started.
+    task playTrack(filePath) {
+        let playthroughNo = Game.playthroughNo
+        for [noises, description] in filePath {
+            noises.forEach((noise, i) => {
+                if noise {
+                    play(noise, noise == "dzieci_smiech" ? 0.16 : 0.3, { fadeInTime: i * 0.42, tempo: 0.94 })
+                }
+            })
+            wait Math.min(1.5, 0.3 + noises.length * 0.3)
+            if playthroughNo != Game.playthroughNo { return 0 }
+            wait for say("", description)
+            if playthroughNo != Game.playthroughNo { return 0 }
+        }
+        return 1
+    },
+    /// Tomek puts down the tape recorder and listens to all new recordings; after the third he finds grandpa's cassette.
+    task listenToRecordings() {
+        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        let playthroughNo = (self.ongoingInPlaythrough = Game.playthroughNo)
+        let flags = State.flags
+        let recordings = flags.silenceRecordings or {}
+        Game.lock += 1
+        let cassette
+        try {
+            let alreadyListenedCount = self.placeCount(2)
+            State.stuff.tapeRecorder = 0
+            cassette = self.insertCassette(Texts.tapeRecorder.tomekCassette.cassetteLabel, [
+                "#e6dcc0",
+                "#b8443a"
+            ])
+            wait 0.8
+            if playthroughNo != Game.playthroughNo { return }
+            if not alreadyListenedCount {
+                wait for actOut(Talks.tapeRecorder.recordingPlayback.tapeStart)
+                if playthroughNo != Game.playthroughNo { return }
+            }
+            for spot in Object.keys(self.SPOTS ?? {}) {
+                if recordings[spot] != 1 { continue }
+                cassette.subtitle = self.SPOTS[spot].heading
+                Breath.fear = Math.max(Breath.fear, 0.3)
+                if not wait for self.playTrack(self.SPOTS[spot].dialogueLines) { return }
+                recordings[spot] = 2
+                save()
+                play("click", 0.35, { tempo: 1.1 })
+                wait 0.7
+                if playthroughNo != Game.playthroughNo { return }
+            }
+            let listenedCount = self.placeCount(2)
+            let placeCount = Object.keys(self.SPOTS).length
+            cassette.targetSpeed = 0
+            wait for actOut(Talks.tapeRecorder.recordingPlayback.afterPlayback, {
+                allPlaces: listenedCount == placeCount,
+                moreThanOne: listenedCount > 1,
+            })
+            if playthroughNo != Game.playthroughNo { return }
+            if listenedCount >= 3 and not flags.foundGrandpaTape {
+                wait for actOut(Talks.tapeRecorder.recordingPlayback.findsGrandpaTape)
+            }
+        } finally {
+            if cassette { self.ejectCassette(cassette) }
+            self.ongoingInPlaythrough = -1
+            if playthroughNo == Game.playthroughNo {
+                Game.lock = Math.max(0, Game.lock - 1)
+                save()
+            }
+        }
+    },
+    /// Grandpa's cassette played to the end: grandpa watches over little Tomek's breathing.
+    task grandpaTape() {
+        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        let playthroughNo = (self.ongoingInPlaythrough = Game.playthroughNo)
+        let isInterrupted = () => playthroughNo != Game.playthroughNo
+        Game.lock += 1
+        let cassette
+        try {
+            cassette = self.insertCassette(Texts.tapeRecorder.grandpaTape.cassetteLabel, [
+                "#cfd6dc",
+                "#4c6b8a"
+            ])
+            wait 1.6
+            if isInterrupted() { return }
+            wait for actOut(Talks.tapeRecorder.grandpaTape.recordingStart)
+            if isInterrupted() { return }
+            play("drzwi_deska", 0.14)
+            wait 1.2
+            for i in 0..3 {
+                play("breath", 0.32, { tempo: 1.35, fadeInTime: i * 1.5 })
+            }
+            wait for actOut(Talks.tapeRecorder.grandpaTape.breathOnTape)
+            if isInterrupted() { return }
+            for i in 0..2 { play("breath", 0.3, { tempo: 1.35, fadeInTime: i * 1.5 }) }
+            wait for actOut(Talks.tapeRecorder.grandpaTape.sharedBreath)
+            if isInterrupted() { return }
+            wait for actOut(Talks.tapeRecorder.grandpaTape.grandpaWillSit)
+            if isInterrupted() { return }
+            play("skrzyp_drewno", 0.4)
+            wait 1.4
+            Breath.fear = Math.max(Breath.fear, 0.6)
+            wait for actOut(Talks.tapeRecorder.grandpaTape.chairCreaks)
+            if isInterrupted() { return }
+            cassette.targetSpeed = 0
+            play("click", 0.6, { tempo: 0.7 })
+            wait 2.2
+            if isInterrupted() { return }
+            wait for actOut(Talks.tapeRecorder.grandpaTape.cassetteStands)
+            if isInterrupted() { return }
+            State.flags.heardGrandpaTape = 1
+            save()
+        } finally {
+            if cassette { self.ejectCassette(cassette) }
+            self.ongoingInPlaythrough = -1
+            if playthroughNo == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+}
+
+// The ice rink: it appears by the stone from the glassViews, so the spot is taken from there.
+Object.assign(TapeRecorder.SPOTS.prg, { x: GlassViews.SPOTS[3][0] - 1.1, z: GlassViews.SPOTS[3][1] + 1.2 })
+for placeScene in ["stairwell", "basement", "dryingRoom", "yard"] {
+    appendToScene(placeScene, (scene) => {
+        for title in Object.keys(TapeRecorder.SPOTS ?? {}) {
+            let spot = TapeRecorder.SPOTS[title]
+            if spot.scene == placeScene {
+                scene.addInteraction(
+                    spot.x,
+                    spot.y,
+                    spot.z,
+                    Texts.tapeRecorder.misc.recordButton,
+                    () => TapeRecorder.startRecording(title),
+                    {
+                        range: 1.7,
+                        condition: () => (
+                            State.stuff.tapeRecorder and
+                            State.stage < 7 and
+                            not TapeRecorder.recording and
+                            not (State.flags.silenceRecordings or {})[title]
+                        ),
+                    }
+                )
+            }
+        }
+    })
+}
+appendToScene("house", (scene) => {
+    scene.propItem(model("tapeRecorder"), {
+        x: 5.9,
+        y: 0.74,
+        z: 6.95,
+        ry: PI,
+        condition: () => not State.stuff.tapeRecorder,
+    })
+    let tapeRecorder = scene.items.find((spot) => spot.label == "Magnetofon")
+    if not tapeRecorder {
+        console.warn("magnetofon.js: w mieszkaniu nie ma magnetofonu")
+        return
+    }
+    wrap task tapeRecorder.action() {
+        return actOut(Talks.tapeRecorder.recorderOnSill, {
+            browsesCassettes: () => next(),
+            hasNewRecordings: () => TapeRecorder.placeCount(1),
+            listenToRecordings: () => TapeRecorder.listenToRecordings(),
+            threePlacesHeard: () => TapeRecorder.placeCount(2) >= 3,
+            playsGrandpaTape: () => TapeRecorder.grandpaTape(),
+            allHeard: () => TapeRecorder.placeCount(2) == Object.keys(TapeRecorder.SPOTS).length,
+        })
+    }
+})
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        TapeRecorder.everyStairwell(dt)
+    }
+    wrap task Morning.mum(..args) {
+        return actOut(Talks.tapeRecorder.mumAfterTape, {
+            usualTalk: () => next(..args),
+        })
+    }
+})
+Epilogue.PANELS.splice(8, 0, ["heardGrandpaTape", () => Texts.tapeRecorder.misc.epilogue])
+wrap Effects.tally() {
+    let recordsList = next()
+    let recordedCount = TapeRecorder.placeCount(1) + TapeRecorder.placeCount(2)
+    if recordedCount {
+        recordsList.push([
+            Texts.tapeRecorder.tally.recordedSilence,
+            "${recordedCount} z ${Object.keys(TapeRecorder.SPOTS).length}"
+        ])
+    }
+    return recordsList
+}

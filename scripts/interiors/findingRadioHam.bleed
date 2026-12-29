@@ -1,0 +1,507 @@
+// The block H stairwell and the search for the radio ham, i.e. Mr Augustyn: Tomek taps the pipe with a teaspoon and listens on which floor
+// the answer is loudest. Methods of the RadioHam object (its beginning is in interiors/pipeKnocking.bleed) and the scene „stairwellH”.
+
+/// Breath vapour with every breath; Olek blows thicker, because he is “making smoke”.
+function coldTenantsSteam(scene, dt, player, flags) {
+    if not flags.turnedOnHeating {
+        for person in scene.coldOnes {
+            person.untilSteamPuff =
+                (person.untilSteamPuff == none ? Sound.randomly(0, 2) : person.untilSteamPuff) - dt
+            if person.untilSteamPuff > 0 or Math.abs(person.y - player.y) > 2.2 { continue }
+            person.untilSteamPuff = person.id == "rw_olek" ? 1.5 : Sound.randomly(2.2, 3.2)
+            let angle = person.yaw + person.headTurn
+            let mouthHeight = person.headHeight() - 0.02
+            let scaling = person.id == "rw_olek" ? 1.9 : 1
+            Incidents.releaseSmoke(
+                person.x + Math.sin(angle) * 0.2,
+                person.y + mouthHeight,
+                person.z + Math.cos(angle) * 0.2,
+                {
+                    sizing: 0.07 * scaling,
+                    increment: 0.34 * scaling,
+                    brightness: 0.26,
+                    lifetime: 1.7,
+                    motion: [Math.sin(angle) * 0.22, 0.1, Math.cos(angle) * 0.22],
+                }
+            )
+        }
+    }
+}
+
+// A game of hot and cold. State.flags.pipeTappingStage: 0 answer anywhere, 1 above the ground floor, 2 on III (there it
+// plays loudest, because number ten is empty), 3 on IV by thirteen, 4 door open.
+Object.assign(RadioHam, {
+    /// Tomek takes down the teaspoon hanging by the pipe on the ground floor.
+    task teaspoon() {
+        if State.flags.hasTeaspoon { return }
+        play("stuk_metal", 0.4, { tempo: 1.7, length: 0.3 })
+        let episode = Game.playthroughNo
+        State.flags.hasTeaspoon = 1
+        save()
+        badge(Texts.radioHam.teaspoon.badge)
+        if State.flags.turnedOnHeating { return }
+        wait for actOut(Talks.radioHam.teaspoon.mrsReginaKeepsake)
+        if episode == Game.playthroughNo { wait for actOut(Talks.radioHam.teaspoon.clueNearbyPipe) }
+    },
+    /// The camera by the pipe. Everything returns to its place even when someone leaves to the menu.
+    task kneelAtPipe(floorNo, danceParty) {
+        if self.gameAtPipe == Game.playthroughNo and self.beside { return }
+        let episode = (self.gameAtPipe = Game.playthroughNo)
+        let player = Game.player
+        let previousTurn = player.yaw
+        let previousLean = player.pitch
+        self.beside = 1
+        self.floorByPipe = floorNo
+        Game.lock += 1
+        let y = self.Y(floorNo)
+        Game.camera = {
+            x: self.pipeX + 0.52,
+            y: y + 1.46,
+            z: self.pipeZ + 0.66,
+            yaw: -0.72,
+            pitch: -0.14,
+            fov: 0.86,
+        }
+        try {
+            return wait for danceParty()
+        } finally {
+            if episode == Game.playthroughNo {
+                self.beside = 0
+                Game.lock -= 1
+                Game.camera = null
+                player.yaw = previousTurn
+                player.pitch = previousLean
+            }
+        }
+    },
+    /// What happens when Tomek puts his ear to the pipe on a given floor; depends on the stage of the game and on whether he has the
+    /// teaspoon.
+    task pipe(scene, floorNo) {
+        let flags = State.flags
+        let stage = flags.pipeTappingStage or 0
+        if flags.turnedOnHeating {
+            wait for actOut(Talks.radioHam.pipe.warmAfterOpening)
+        } else if not flags.hasTeaspoon {
+            wait for self.listenWithoutTeaspoon(floorNo)
+        } else if stage == 0 {
+            wait for self.replyFirstTime(floorNo)
+        } else if stage == 1 {
+            wait for self.replySecondTime(floorNo)
+        } else if stage == 2 {
+            wait for self.findLoudestFloor(scene, floorNo)
+        } else if stage == 3 {
+            wait for self.replyAtThirteen(floorNo)
+        } else {
+            wait for actOut(Talks.radioHam.pipe.pipeNowSilent)
+        }
+    },
+    /// Without the teaspoon you can only listen.
+    task listenWithoutTeaspoon(floorNo) {
+        let volume = self.pipeVolumeByFloor[floorNo]
+        let episode = Game.playthroughNo
+        let result = wait for self.kneelAtPipe(
+            floorNo,
+            () => self.transmit({
+                signal: self.pipeSignals[0],
+                power: volume,
+                isReplying: 0,
+                description: Texts.radioHam.signalDescriptions.withoutTeaspoon,
+            })
+        )
+        if result == none or episode == Game.playthroughNo {
+            wait for actOut(Talks.radioHam.pipe.nothingToTapWith, { isAboveGroundFloor: not not floorNo })
+        }
+    },
+    /// Stage 0: answer anywhere.
+    task replyFirstTime(floorNo) {
+        let flags = State.flags
+        let volume = self.pipeVolumeByFloor[floorNo]
+        let result = wait for self.kneelAtPipe(
+            floorNo,
+            () => self.transmit({
+                signal: self.pipeSignals[0],
+                power: volume,
+                description: Texts.radioHam.signalDescriptions.firstSignal,
+            })
+        )
+        if not result { return }
+        flags.pipeTappingStage = 1
+        save()
+        Game.lock += 1
+        wait 0.9
+        self.tapFromAfar(self.pipeX, self.Y(4) + 1, self.pipeZ, self.pipeSignals[1], 1, 30)
+        wait 2.4
+        Game.lock -= 1
+        wait for actOut(Talks.radioHam.pipe.firstReply, { isAboveGroundFloor: not not floorNo })
+    },
+    /// Stage 1: answer higher than the ground floor.
+    task replySecondTime(floorNo) {
+        let flags = State.flags
+        let volume = self.pipeVolumeByFloor[floorNo]
+        let episode = Game.playthroughNo
+        if not floorNo {
+            wait for self.kneelAtPipe(
+                floorNo,
+                () => self.transmit({
+                    signal: self.pipeSignals[1],
+                    power: 1,
+                    isReplying: 0,
+                    description: Texts.radioHam.signalDescriptions.onGroundFloor,
+                })
+            )
+            if episode == Game.playthroughNo { wait for actOut(Talks.radioHam.pipe.groundFloorQuietest) }
+            return
+        }
+        let result = wait for self.kneelAtPipe(
+            floorNo,
+            () => self.transmit({
+                signal: self.pipeSignals[1],
+                power: volume,
+                description: Texts.radioHam.signalDescriptions.secondSignal,
+            })
+        )
+        if not result { return }
+        flags.pipeTappingStage = 2
+        save()
+        Game.lock += 1
+        wait 0.6
+        self.tapFromAfar(self.pipeX, self.Y(3) + 1, self.pipeZ, self.pipeSignals[2], 1, 30)
+        wait 2.4
+        Game.lock -= 1
+        wait for actOut(Talks.radioHam.pipe.repliesSecondTime, { isThirdFloor: floorNo == 3 })
+    },
+    /// Stage 2: find the floor where the pipe plays loudest, i.e. the third.
+    task findLoudestFloor(scene, floorNo) {
+        let flags = State.flags
+        let volume = self.pipeVolumeByFloor[floorNo]
+        let episode = Game.playthroughNo
+        if floorNo != 3 {
+            wait for self.kneelAtPipe(
+                floorNo,
+                () => self.transmit({
+                    signal: self.pipeSignals[2],
+                    power: volume,
+                    isReplying: 0,
+                    description: Texts.radioHam.signalDescriptions.thirdSignalOnFloors[floorNo],
+                })
+            )
+            if episode == Game.playthroughNo {
+                wait for actOut(Talks.radioHam.pipe.wrongFloor, {
+                    isFourthFloor: floorNo > 3,
+                    isSecondFloor: floorNo == 2,
+                })
+            }
+            return
+        }
+        let result = wait for self.kneelAtPipe(
+            floorNo,
+            () => self.transmit({
+                signal: self.pipeSignals[2],
+                power: 5,
+                description: Texts.radioHam.signalDescriptions.thirdSignalLoudest,
+            })
+        )
+        if not result { return }
+        flags.pipeTappingStage = 3
+        save()
+        wait for self.fright(scene)
+    },
+    /// Stage 3: answer at the very top, by Mr Augustyn's door.
+    task replyAtThirteen(floorNo) {
+        let volume = self.pipeVolumeByFloor[floorNo]
+        let episode = Game.playthroughNo
+        if floorNo != 4 {
+            wait for self.kneelAtPipe(
+                floorNo,
+                () => self.transmit({
+                    signal: self.pipeSignals[0],
+                    power: volume,
+                    isReplying: 0,
+                    description:
+                        floorNo == 3
+                            ? Texts.radioHam.signalDescriptions.atTen
+                            : Texts.radioHam.signalDescriptions.onOtherFloor,
+                })
+            )
+            if episode == Game.playthroughNo {
+                wait for actOut(Talks.radioHam.pipe.higherThanTen, { isThirdFloor: floorNo == 3 })
+            }
+            return
+        }
+        let result = wait for self.kneelAtPipe(
+            floorNo,
+            () => self.transmit({
+                signal: self.pipeSignals[0],
+                power: 4,
+                memory: 1,
+                description: Texts.radioHam.signalDescriptions.atThirteen,
+            })
+        )
+        if result { wait for self.opens() }
+    },
+    /// Third floor: an answer from behind a door behind which nobody lives.
+    task fright(scene) {
+        let y = self.Y(3)
+        let episode = Game.playthroughNo
+        let tapsBehindDoor = (signal) => self.tapFromAfar(-1.25, y + 1.1, 0.95, signal, 1, 9)
+        Game.lock += 1
+        try {
+            let shouldScare = Director.freeOnes()
+            wait 0.9
+            if shouldScare {
+                scene.time = 0
+                play("stair_switch", 0.5, { tempo: 0.8 })
+                Breath.fear = Math.max(Breath.fear, 0.6)
+            }
+            wait 1.1
+            tapsBehindDoor("...")
+            wait for actOut(Talks.radioHam.fright.tapsFromBehindTen)
+            let choice = wait for ask(Talks.radioHam.fright.questionWhatToDo)
+            if not choice {
+                if Sound.knockKnock {
+                    Sound.knockKnock()
+                } else {
+                    play("puk_drzwi", 0.6)
+                }
+                wait 1.7
+                tapsBehindDoor("...")
+                wait for actOut(Talks.radioHam.fright.knocksThreeTimes)
+            } else {
+                wait 1.6
+                tapsBehindDoor(".")
+                wait for actOut(Talks.radioHam.fright.standsNotBreathing)
+            }
+            scene.time = self.TIMING
+            wait for actOut(Talks.radioHam.fright.lightAndExplanation)
+        } finally {
+            if episode == Game.playthroughNo {
+                Game.lock -= 1
+                Director.changePhase("breath", 60)
+            }
+        }
+    },
+    /// Knocking on the empty flat no. 10.
+    task ten(scene) {
+        let whichLine = (scene.whichRemark = ((scene.whichRemark == none ? -1 : scene.whichRemark) + 1) % 3)
+        wait for actOut(Talks.radioHam.ten, {
+            isFearOver: () => (State.flags.pipeTappingStage or 0) > 2,
+            hasKnockedAlready: () => whichLine,
+            isThereKnock: () => Sound.knockKnock,
+            saysEmpty: () => say("", Texts.radioHam.ten.emptyInTurn[whichLine]),
+        })
+    },
+    /// Mr Augustyn's door: before the end of the game nobody opens, then you go inside.
+    task thirteen() {
+        let flags = State.flags
+        if (flags.pipeTappingStage or 0) > 3 {
+            wait for goToScene("radioHam", "door", "door")
+            return
+        }
+        if self.knockingGame == Game.playthroughNo and self.knocks { return }
+        let episode = (self.knockingGame = Game.playthroughNo)
+        self.knocks = 1
+        Game.lock += 1
+        if Sound.knockKnock {
+            Sound.knockKnock()
+        } else {
+            play("puk_drzwi", 0.6)
+        }
+        wait 1.6
+        Game.lock -= 1
+        self.knocks = 0
+        if episode != Game.playthroughNo { return }
+        wait for actOut(Talks.radioHam.thirteen.nobodyOpens, {
+            onlyPipeLeft: (flags.pipeTappingStage or 0) == 3,
+        })
+    },
+    /// Mr Augustyn goes to the door, opens and invites Tomek.
+    task opens() {
+        wait for actOut(Talks.radioHam.opens, {
+            stepsBehindDoor: task () => {
+                let episode = Game.playthroughNo
+                let y = self.Y(4)
+                try {
+                    wait 0.7
+                    Incidents.dz(
+                        -1.5,
+                        y + 0.4,
+                        0.9,
+                        (moment, exit, transmitter) => {
+                            transmitter.playBack("skrzyp_drewno", moment, exit, 0.7)
+                            for nr in 0..6 {
+                                transmitter.playBack("step_wood", moment +
+                                    0.7 +
+                                    nr * 0.62, exit, 0.6, { tempo: 0.85 })
+                            }
+                        },
+                        10
+                    )
+                    wait 4.2
+                    play("key", 0.5, { tempo: 0.9 })
+                    wait 0.7
+                    play("doorHandle", 0.6)
+                    wait 0.4
+                } finally {
+                    if episode == Game.playthroughNo { Game.lock -= 1 }
+                }
+            },
+        })
+    },
+
+    /// Every frame on the stairs: the warmth reaches the pipes, the stair light goes out after a time, and breath vapour comes from the frozen tenants.
+    function step(scene, dt) {
+        let player = Game.player
+        let flags = State.flags
+        if Game.menu { return }
+        if flags.turnedOnHeating and not flags.warmthArrived {
+            self.warmth = Math.min(1, self.warmth + dt / 9)
+            if self.warmth >= 1 { flags.warmthArrived = 1 }
+        } else {
+            self.warmth = flags.turnedOnHeating ? 1 : 0
+        }
+        let warmth = self.warmth
+        let tint = scene.tint
+        // by the pipe the eye gets used to the dark
+        let eyeAdjustment = (
+            self.eye =
+                (self.eye or 0) +
+                (
+                    (
+                        self.beside and self.gameAtPipe == Game.playthroughNo and scene.lampBrightness < 0.5
+                            ? 1
+                            : 0
+                    ) -
+                        (self.eye or 0)
+                ) *
+                    Math.min(1, dt * 2.2)
+        )
+        let brightening = 1 + eyeAdjustment * (self.floorByPipe == 3 ? 1.1 : 2.2)
+        tint[0] = lerp(0.9, 1.16, warmth) * brightening
+        tint[1] = lerp(1.0, 1.04, warmth) * brightening
+        tint[2] = lerp(1.13, 0.9, warmth) * brightening
+        if scene.time > 0 {
+            if not Game.lock { scene.time -= dt }
+            scene.lampBrightness =
+                scene.time > 1.2
+                    ? 1
+                    : scene.time > 0
+                        ? Math.sin(scene.time * 43) * Math.sin(scene.time * 17) > -0.15 ? 0.85 : 0.08
+                        : 0
+            if scene.time <= 0 { Sound.click() }
+        } else {
+            scene.lampBrightness = 0
+        }
+        coldTenantsSteam(scene, dt, player, flags)
+        // vapour from the pipe downstairs
+        scene.toEvenNumber = (scene.toEvenNumber or 0) - dt
+        if scene.toEvenNumber < 0 {
+            scene.toEvenNumber = 0.7
+            if player.y < 3.4 {
+                Incidents.releaseSmoke(1.75 + Sound.randomly(-0.05, 0.05), 0.76, 0.5, {
+                    sizing: 0.1,
+                    increment: 0.42,
+                    brightness: 0.055,
+                    lifetime: 2.2,
+                    motion: [0, 0.3, 0.03],
+                })
+            }
+        }
+        self.echo(scene, dt)
+    },
+    /// The pipe repeats Tomek's steps between the second and third floor: Mr Augustyn keeps his fingers on it and taps back
+    /// “I hear you”.
+    function echo(scene, dt) {
+        let flags = State.flags
+        let player = Game.player
+        let floor2Y = self.Y(2)
+        let floor3Y = self.Y(3)
+        let trace =
+            self.stepsTrace or
+            (self.stepsTrace = { path: 0, stepCount: 0, standingTime: 0, x: player.x, z: player.z })
+        let offset = distance(player.x - trace.x, player.z - trace.z)
+        trace.x = player.x
+        trace.z = player.z
+        if flags.pipeTappingStage != 2 or flags.stepEchoInPipe or Game.lock {
+            trace.path = (trace.stepCount = 0)
+            return
+        }
+        let isBetweenFloors = player.z > 1.8 and player.y > floor2Y + 0.2 and player.y < floor3Y - 0.05
+        if not isBetweenFloors {
+            if trace.stepCount > 2 { flags.stepEchoInPipe = 1 }
+            return
+        }
+        if offset > 0.5 { return }
+        trace.path += offset
+        let tapBack = (lag, volume) => self.pauseFor(lag, () => {
+            if Game.scene == scene {
+                Incidents.dz(
+                    -0.2,
+                    player.y + 1,
+                    1.5,
+                    (moment, exit, transmitter) => transmitter.playBack("pipe_tapping", moment, exit, volume, {
+                        variant: 0,
+                        length: 0.3,
+                        decaying: 0.12,
+                        tempo: 0.9,
+                    }),
+                    14
+                )
+            }
+        })
+        if offset > dt * 0.15 {
+            trace.standingTime = 0
+            trace.echoHeard = 0
+            if trace.path > 0.78 {
+                trace.path = 0
+                trace.stepCount += 1
+                tapBack(300, 0.95)
+                if trace.stepCount == 3 {
+                    subtitle(Texts.radioHam.stepEcho.stepAndTap, 3.5)
+                    if Director.freeOnes() {
+                        Breath.fear = Math.max(Breath.fear, 0.5)
+                        scene.time = Math.min(scene.time, 1.3)
+                    }
+                }
+            }
+        } else {
+            trace.standingTime += dt
+            if trace.standingTime > 0.7 and not trace.echoHeard and trace.stepCount > 3 {
+                trace.echoHeard = 1
+                flags.stepEchoInPipe = 1
+                tapBack(500, 0.8)
+                subtitle(Texts.radioHam.stepEcho.pipeStopped, 5)
+            }
+        }
+    },
+})
+/// In the unheated block H stairwell your hands freeze.
+wrap Arms.cold() {
+    return (
+        next() or
+        (not not Game.scene and Game.scene.id == "stairwellH" and RadioHam.warmth < 0.5)
+    )
+}
+
+/// The block H stairwell: unheated, with lamps that go out after a while.
+scene("stairwellH", (scene, geometry) => {
+    geometry.fineness = 1
+    scene.ambientStrength = 0.32
+    scene.core = [0.5, 1.35]
+    scene.tint = [0.9, 1, 1.13]
+    scene.lampBrightness = 0
+    scene.time = 0
+    let place = placer(geometry)
+    RadioHam.lightList(scene, geometry)
+    RadioHam.frost(scene)
+    RadioHam.doorP(scene, geometry)
+    RadioHam.junk(scene, geometry, place)
+    RadioHam.people(scene)
+    WalczakBlock.occludeWithWalls(scene)
+    shadowUnderThing(scene)
+    scene.spawnPoints = {
+        door: [0.75, RadioHam.lobbyLevel, 5.2, 0],
+        outdoors: [0.75, RadioHam.lobbyLevel, 5.2, 0],
+        topPart: [-0.35, RadioHam.Y(4), 0.9, PI / 2],
+    }
+    scene.sceneStep = (dt) => RadioHam.step(scene, dt)
+})

@@ -1,0 +1,1231 @@
+// Course of the Peace Race with caps: talk with Sławek, cap choice, aiming, rivals' turns, results, camera
+// and screen. An interrupted race waits in State.raceResult { et – stage, fl – Tomek's flag, cz – times }. The cap motion
+// is computed by quests/bottleCaps.bleed.
+
+/// What the kids shout, by occasion: dobry – a good flick, wyp – fell off, stuk – bumped someone, oberw – someone bumped
+/// them, meta; tdobry and twyp – the same about Tomek.
+const RACE_COMMENTS = Texts.bottleCaps.kidsComments.byOccasion
+/// Each rival's flag, a spare one (when Tomek chose the first) and inaccuracy.
+const RIVALS = {
+    Gruby: { flag: 2, spareFlag: 17, failure: 0.085 },
+    Iza: { flag: 21, spareFlag: 7, failure: 0.062 },
+    Wojtek: { flag: 6, spareFlag: 13, failure: 0.076 },
+}
+/// Seconds as “minutes:seconds”.
+const labelDuration = (seconds) => (
+    ((seconds / 60) | 0) + ":" + String(Math.round(seconds % 60)).padStart(2, "0")
+)
+const STAGE_NAMES = Texts.bottleCaps.stageRoutes.fromTo
+
+/// Carries the positions from the calculations onto the picture: caps, the leader's yellow rim, dots and strength gauge.
+function showCapsOnRoute(dt, scene, course, tomekCap, bottleCaps) {
+    for bottleCap in bottleCaps {
+        let figurine = bottleCap.figurine
+        let speed = distance(bottleCap.vx, bottleCap.vz)
+        figurine.x = bottleCap.x
+        figurine.z = bottleCap.z
+        figurine.y = bottleCap.y
+        if not bottleCap.finishLine { figurine.ry += speed * dt * 3.2 }
+        figurine.rx = bottleCap.hasFallenOff ? bottleCap.spinInFlight : 0
+    }
+    let leader = bottleCaps.slice().sort((a, b) => a.totalTime - b.totalTime)[0]
+    let rim = scene.yellowRim
+    let inRim =
+        course.stageNo or State.raceResult
+            ? leader
+            : State.flags.racePlace == 1 and State.flags.championCap == tomekCap.flag
+                ? tomekCap
+                : null
+    rim.visible = inRim ? 1 : 0
+    if inRim {
+        Object.assign(rim, {
+            x: inRim.figurine.x,
+            y: inRim.figurine.y,
+            z: inRim.figurine.z,
+            rx: inRim.figurine.rx,
+            scaling: inRim.figurine.scaling,
+        })
+    }
+    let dots = scene.aimDots
+    let isAiming = course.phase == "goal" and course.nowFlicks == tomekCap
+    dots.visible = isAiming
+    if isAiming {
+        Object.assign(dots, {
+            x: tomekCap.x,
+            y: tomekCap.y,
+            z: tomekCap.z,
+            ry: PI - course.shotAngle,
+            scaling: (course.holding ? 0.22 + course.strength * 1.25 : 0.7) * tomekCap.params.aimRange,
+        })
+    }
+    if element("capsMap") {
+        element("capsMap").style.opacity = isAiming ? 1 : 0
+        element("capsPower").style.width = (course.strength * 100).toFixed(1) + "%"
+    }
+}
+
+Object.assign(Caps, {
+    kidsStandByRoute: 0,
+    course: null,
+    choice: null,
+    /// Flag numbers from the caps Tomek really has; the two special caps ('g1', 'w1') have their own flags.
+    function tomekFlags() {
+        let subsequent = 0
+        let flagNumbers = State.bottleCaps.map(
+            (bottleCap) => (
+                bottleCap == "g1"
+                    ? 18
+                    : bottleCap == "w1"
+                        ? 19
+                        : FLAG_NUMBERS[subsequent++ % FLAG_NUMBERS.length]
+            )
+        )
+        return [..new Set(flagNumbers)]
+    },
+    /// A random comment from a kid on what happened; no more often than every 2.6 seconds.
+    function comment(firstName, occasion, chance = 0.6) {
+        let moment = Game.time
+        if Math.random() > chance or
+            AdultVoices.someoneSpeaks() or
+            moment - (self.commentMoment or -9) < 2.6 or
+            typeof(RACE_COMMENTS[firstName]) == "undefined" {
+            return
+        }
+        let dialogueLines = RACE_COMMENTS[firstName][occasion]
+        self.commentMoment = moment
+        let line = dialogueLines[Sound.rng("kp" + firstName + occasion, dialogueLines.length)]
+        subtitle("${firstName}: „${line}”", 2.6)
+        AdultVoices.speak(firstName, line)
+    },
+    /// Sound at the cap, quieter far from the camera.
+    function playAtCap(title, volume, bottleCap, options) {
+        let listener = Game.camera or Game.player
+        let distanceFromListener = distance(bottleCap.x - listener.x, bottleCap.z - listener.z)
+        play(title, volume * clamp(1.25 - distanceFromListener * 0.16, 0.12, 1), options)
+    },
+    /// Talk with a kid by the route; they speak differently to the champion.
+    task accost(firstName) {
+        let racePlace = State.flags.racePlace
+        let dialogueLines =
+            racePlace == 1 ? Texts.bottleCaps.accost.toChampion : Texts.bottleCaps.accost.toRival
+        wait for say(firstName, dialogueLines[firstName][Sound.rng("kpg" + firstName, 2)])
+    },
+    /// Talk with Sławek: sign-up, cap choice and start. An interrupted race can be finished from the saved stage.
+    task signUpForRace() {
+        let flags = State.flags
+        if self.course { return }
+        let interruptedRace = State.raceResult and State.raceResult.stageKey < 3 ? State.raceResult : null
+        wait for actOut(Talks.bottleCaps.signUpForRace.firstMeeting)
+        let answers =
+            interruptedRace
+                ? [
+                    insert(Texts.bottleCaps.signUpForRace.carryOn, {
+                        n: ROUTES[interruptedRace.stageKey].title,
+                    }),
+                    Texts.bottleCaps.signUpForRace.fromStart,
+                    Texts.bottleCaps.signUpForRace.notNow
+                ]
+                : [
+                    flags.racePlace
+                        ? Texts.bottleCaps.signUpForRace.rematch
+                        : Texts.bottleCaps.signUpForRace.riding,
+                    Texts.bottleCaps.signUpForRace.notNow
+                ]
+        let chosen = wait for inquire(
+            "Sławek",
+            interruptedRace
+                ? Texts.bottleCaps.signUpForRace.finishQuestion
+                : flags.racePlace == 1
+                    ? Texts.bottleCaps.signUpForRace.championQuestion
+                    : flags.racePlace
+                        ? Texts.bottleCaps.signUpForRace.afterLossQuestion
+                        : Texts.bottleCaps.signUpForRace.firstTimeQuestion,
+            answers
+        )
+        if chosen == answers.length - 1 { return actOut(Talks.bottleCaps.signUpForRace.refusal) }
+        let flag = 8
+        let myFlags = self.tomekFlags()
+        if not interruptedRace or chosen == 1 {
+            if not myFlags.length { wait for actOut(Talks.bottleCaps.signUpForRace.lendsCap) }
+            State.raceResult = null
+        } else {
+            flag = interruptedRace.flagKey
+        }
+        Game.lock += 1
+        wait for fadeOut(1, 0.35)
+        play("gwizdanie", 0.35)
+        self.kidsStandByRoute = 1
+        self.buildScreen()
+        self.setKidsAtStart(interruptedRace and chosen == 0 ? interruptedRace.stageKey : 0)
+        wait 0.7
+        if (not interruptedRace or chosen == 1) and myFlags.length {
+            self.beginChoice(myFlags)
+            wait for fadeOut(0, 0.35)
+            flag = wait for new Promise((readyOnes) => {
+                self.finishChoosing = readyOnes
+            })
+            wait for fadeOut(1, 0.25)
+        }
+        self.endChoice()
+        self.course = self.newRun(interruptedRace and chosen == 0 ? interruptedRace : null, flag)
+        self.startStage()
+        wait for fadeOut(0, 0.35)
+        if not interruptedRace or chosen == 1 {
+            wait for actOut(Talks.bottleCaps.signUpForRace.toRaceStart, {
+                capCountry: CAP_DESCRIPTIONS[flag].split(".")[0],
+            })
+        }
+        Game.lock -= 1
+        wait for self.runRace()
+    },
+    /// Four racers; when Tomek has a rival's flag, the rival takes their spare.
+    function newRun(interruptedRace, flag) {
+        let bottleCaps = [self.newRacer(Texts.bottleCaps.racers.tomek, flag, 0.05)]
+        for firstName in Texts.bottleCaps.racers.rivals {
+            let rival = RIVALS[firstName]
+            bottleCaps.push(
+                self.newRacer(firstName, rival.flag == flag ? rival.spareFlag : rival.flag, rival.failure)
+            )
+        }
+        if interruptedRace {
+            bottleCaps.forEach((bottleCap, i) => {
+                bottleCap.totalTime = interruptedRace.cz[i] or 0
+            })
+        }
+        return {
+            bottleCaps: bottleCaps,
+            stageNo: interruptedRace ? interruptedRace.stageKey : 0,
+            phase: "stop",
+            time: 0,
+        }
+    },
+    /// Sets caps, obstacles, kids and camera at the start of a stage; the standings leader starts from second place.
+    function startStage() {
+        let course = self.course
+        let route = (course.route = ROUTES[course.stageNo])
+        let byTime = course.bottleCaps.slice().sort((a, b) => a.totalTime - b.totalTime)
+        let startOrder = byTime.length == 4 ? [byTime[1], byTime[0], byTime[2], byTime[3]] : byTime
+        self.setAtStart(route, startOrder)
+        course.gameRound = 0
+        course.finishedCount = 0
+        course.queue = []
+        course.phase = "stop"
+        for obstacle in route.obstacles {
+            obstacle.isStruck = 0
+            if obstacle.thing {
+                obstacle.thing.rx = 0
+                obstacle.thing.turnSpeed = 0
+            }
+        }
+        for figurine in self.capFigures { figurine.visible = 0 }
+        for bottleCap in course.bottleCaps {
+            bottleCap.figurine = self.capFigures[bottleCap.flag]
+            Object.assign(bottleCap.figurine, { visible: 1, ry: randomNumber(-0.5, 0.5), rx: 0, rz: 0 })
+        }
+        self.setKidsAtStart(course.stageNo)
+        Game.camera = self.cameraSetup(course.bottleCaps[0], Caps.routePoint(route, 0.6).point, 1.5, 0.8)
+        Game.race = { arm: 0, strength: 0, myCap: course.bottleCaps[0] }
+        document.body.classList.add("bottleCaps")
+        self.refreshList()
+    },
+    /// The kids crouch at the stage start, and Sławek stands to the side.
+    function setKidsAtStart(stageNo) {
+        let route = ROUTES[stageNo]
+        let start = self.routePoint(route, 0.1).point
+        self.youngsters.forEach((child, i) => {
+            let sideways = [-1.0, 0.98, 1.12][i]
+            let along = [0.45, 0.35, 1.0][i]
+            Object.assign(child, {
+                x: start.x - start.directionX * -along - start.directionZ * sideways,
+                z: start.z - start.directionZ * -along + start.directionX * sideways,
+                y: 0,
+                pose: "crouches",
+                side: i == 0 ? -1 : 1,
+            })
+            child.yaw = (
+                child.home = Math.atan2(
+                    start.x + start.directionX * 0.4 - child.x,
+                    start.z + start.directionZ * 0.4 - child.z
+                )
+            )
+            child.goalX = child.x
+            child.goalZ = child.z
+        })
+        let slawek = SceneList.yard.slawekByRoute
+        let slawekSpot = [[7.25, 4.75], [6.9, 5.7], [0.15, 11.75]][stageNo]
+        Object.assign(slawek, { x: TRACK_X + slawekSpot[0], z: TRACK_Z + slawekSpot[1] })
+        slawek.yaw = (slawek.home = [-2.2, -2.0, 0.6][stageNo])
+    },
+    /// Runs three stages in turn, then the ceremony. Saves the game after every stage.
+    task runRace() {
+        let episode = Game.playthroughNo
+        let flags = State.flags
+        Game.lock += 1
+        for ;; {
+            let course = self.course
+            let route = course.route
+            subtitle(
+                "${route.title}: ${STAGE_NAMES[course.stageNo]}. ${Texts.bottleCaps.runRace.stageDescriptions[course.stageNo]}",
+                4.5
+            )
+            if not flags.capHint {
+                flags.capHint = 1
+                setTimeout(
+                    () => {
+                        if self.course and episode == Game.playthroughNo {
+                            subtitle(
+                                forTouch
+                                    ? Texts.bottleCaps.runRace.touchPrompt
+                                    : Texts.bottleCaps.runRace.keyboardHint,
+                                8
+                            )
+                        }
+                    },
+                    4600
+                )
+            }
+            course.phase = "nxt"
+            course.time = 0
+            Sound.backdrop("k_wyscig", { volume: 0.7 })
+            let result = wait for new Promise((readyOnes) => {
+                self.endWaiting = readyOnes
+            })
+            if episode != Game.playthroughNo { return }
+            Sound.backdrop(null, { tail: 2 })
+            if result == "enough" {
+                self.clearAway()
+                Game.lock -= 1
+                wait for actOut(Talks.bottleCaps.runRace.withdraws, {
+                    completedStage: not not course.stageNo,
+                })
+                return
+            }
+            wait for self.showResults()
+            if episode != Game.playthroughNo { return }
+            if course.stageNo == 2 { break }
+            State.raceResult = {
+                stageKey: course.stageNo + 1,
+                flagKey: course.bottleCaps[0].flag,
+                cz: course.bottleCaps.map((bottleCap) => bottleCap.totalTime),
+            }
+            save()
+            wait for fadeOut(1, 0.3)
+            if episode != Game.playthroughNo { return }
+            course.stageNo += 1
+            self.startStage()
+            wait for fadeOut(0, 0.35)
+            if episode != Game.playthroughNo { return }
+        }
+        let standings = self.course.bottleCaps.slice().sort((a, b) => a.totalTime - b.totalTime)
+        let tomekPlace = standings.findIndex((bottleCap) => bottleCap.who == "Tomek") + 1
+        let flag = self.course.bottleCaps[0].flag
+        State.raceResult = null
+        self.clearAway()
+        let previousPlace = flags.racePlace
+        flags.racePlace = Math.min(flags.racePlace or 9, tomekPlace)
+        save()
+        if tomekPlace == 1 {
+            flags.championCap = flag
+            flags.racesWon = (flags.racesWon or 0) + 1
+            wait for actOut(Talks.bottleCaps.runRace.firstPlace)
+            if previousPlace != 1 { wait for actOut(Talks.bottleCaps.runRace.goldMedalBadge) }
+            play("dzieci_smiech", 0.5)
+            if previousPlace != 1 {
+                wait for actOut(Talks.bottleCaps.runRace.yellowJersey)
+            } else {
+                wait for actOut(Talks.bottleCaps.runRace.anotherWin)
+            }
+        } else if tomekPlace < 4 {
+            wait for actOut(Talks.bottleCaps.runRace.secondOrThirdPlace, {
+                whichPlace:
+                    tomekPlace == 2 ? Texts.bottleCaps.runRace.secondThing : Texts.bottleCaps.runRace.third,
+                winner: standings[0].who,
+                wordEnding: standings[0].who == "Iza" ? "a" : "y",
+                tomekIsSecond: tomekPlace == 2,
+            })
+            if not previousPlace or previousPlace > tomekPlace {
+                badge(
+                    tomekPlace == 2
+                        ? Texts.bottleCaps.runRace.silverMedal
+                        : Texts.bottleCaps.runRace.bronzeMedal
+                )
+            }
+        } else {
+            wait for actOut(Talks.bottleCaps.runRace.lastPlace, { winner: standings[0].who })
+        }
+        save()
+        refreshSheet()
+        Game.lock -= 1
+    },
+    /// Adds up the stage times (10 s per flick, 5 s penalty for falling off, bonuses for the first three) and shows
+    /// the table.
+    task showResults() {
+        let course = self.course
+        let results = course.bottleCaps.map((bottleCap) => ({
+            bottleCap: bottleCap,
+            stageTime:
+                bottleCap.flicks * 10 +
+                bottleCap.fallOffCount * 5 +
+                (bottleCap.finishLine ? 0 : 30) -
+                [0, 6, 4, 2, 0][bottleCap.finishLine ? bottleCap.finishPlace : 4],
+        }))
+        let byTime = (listing) => listing.slice().sort(
+            (a, b) => a.bottleCap.totalTime - b.bottleCap.totalTime
+        )
+        results.forEach((result) => {
+            result.bottleCap.totalTime += result.stageTime
+        })
+        let byStage = results.slice().sort((a, b) => a.stageTime - b.stageTime)
+        let standings = byTime(results)
+        let lookupTable = element("capsResults")
+        lookupTable.innerHTML =
+            "<h3>${course.route.title}</h3>" +
+            standings.map(
+                (result, i) => "<div class=\"${result.bottleCap.who == "Tomek" ? "me" : ""}\"><i>${i + 1}.</i><b style=\"${self.flagStyle(result.bottleCap.flag)}\"></b><span>${result.bottleCap.who}</span><em>${labelDuration(result.stageTime)}</em><strong>${labelDuration(result.bottleCap.totalTime)}</strong></div>"
+            ).join("") +
+            "<p>etap · razem</p>"
+        lookupTable.className = "on"
+        element("caption").className = ""
+        let winner = byStage[0].bottleCap.who
+        let tomekPlace = standings.findIndex((result) => result.bottleCap.who == "Tomek")
+        wait for say(
+            "Sławek",
+            course.stageNo == 2
+                ? Texts.bottleCaps.showResults.afterLastStage
+                : winner == "Tomek"
+                    ? Texts.bottleCaps.showResults.tomekWonStage[course.stageNo]
+                    : insert(Texts.bottleCaps.showResults.otherWonStage, {
+                        w: winner,
+                        x:
+                            tomekPlace == 0
+                                ? Texts.bottleCaps.showResults.tomekLeads
+                                : Texts.bottleCaps.showResults.otherLeads,
+                    })
+        )
+        lookupTable.className = ""
+    },
+    /// CSS style that cuts one flag out of the texture atlas.
+    flagStyle: (i) => "background-image:url(${Caps.flagImageUrl()});background-position:${-((i % 5) * 25 + 3) * 1.2}px ${-(((i / 5) | 0) * 25 + 5) * 1.2}px",
+    function flagImageUrl() {
+        return self.cachedFlagUrl or (self.cachedFlagUrl = textureCanvases[TEXTURE_INDEX.kpA].toDataURL())
+    },
+    /// Ends the race: hides caps and screen, returns the camera, and the kids stand around Tomek.
+    function clearAway() {
+        self.course = null
+        self.holding = 0
+        self.endChoice()
+        Game.race = null
+        Game.camera = null
+        for figurine in self.capFigures or [] { figurine.visible = 0 }
+        let yard = SceneList.yard
+        if yard.aimDots { yard.aimDots.visible = 0 }
+        if yard.yellowRim { yard.yellowRim.visible = 0 }
+        document.body.classList.remove("bottleCaps", "capChoosing")
+        if element("capsResults") { element("capsResults").className = "" }
+        let player = Game.player
+        let returnSpot = yard.spawnPoints.bottleCaps
+        Game.afterTalk = performance.now()
+        if returnSpot and Game.scene == yard {
+            Object.assign(player, { x: returnSpot[0], y: 0, z: returnSpot[2] })
+            let slawek = yard.slawekByRoute
+            player.yaw = Math.atan2(slawek.x - player.x, -(slawek.z - player.z))
+            player.pitch = -0.1
+        }
+        if self.youngsters {
+            self.setKidsAtStart(0)
+            self.sendSlawekAway()
+            [[4.5, -1.0], [4.95, -0.55], [3.2, -0.8]].forEach(([x, z], i) => {
+                let child = self.youngsters[i]
+                Object.assign(child, { x: TRACK_X + x, z: TRACK_Z + z, pose: "standing" })
+                child.yaw = (child.home = Math.atan2(player.x - child.x, player.z - child.z))
+            })
+        }
+    },
+    /// Sławek returns to his place at the entrance to the square.
+    function sendSlawekAway() {
+        let slawek = SceneList.yard.slawekByRoute
+        slawek.x = TRACK_X + 3.8
+        slawek.z = TRACK_Z - 1.25
+        slawek.yaw = (slawek.home = PI + 0.1)
+    },
+    /// Exit to menu during the race: finishes nothing off, Tomek stays where he was.
+    function abort() {
+        self.endWaiting = null
+        self.finishChoosing = null
+        if self.course or self.choice {
+            let tomekPosition = { ..Game.player }
+            self.clearAway()
+            Object.assign(Game.player, tomekPosition)
+        }
+        self.kidsStandByRoute = 0
+        if self.youngsters { self.sendSlawekAway() }
+    },
+
+    // ---- cap choice on the carton ----
+
+    /// Lays out Tomek's caps on the carton and looks at them from above.
+    function beginChoice(myFlags) {
+        self.choice = {
+            flagsToChoose: myFlags,
+            whichFlag: Math.max(0, myFlags.indexOf(State.flags.championCap ?? -1)),
+            time: 0,
+            mouseShift: 0,
+        }
+        let x0 = TRACK_X + 0.55
+        let z0 = TRACK_Z + 5.15
+        myFlags.forEach((flag, j) => {
+            Object.assign(self.capFigures[flag], {
+                visible: 1,
+                x0: x0 - 0.29 + (j % 5) * 0.145,
+                z0: z0 - 0.27 + ((j / 5) | 0) * 0.135,
+                y: 0.032,
+                ry: randomNumber(-0.3, 0.3),
+                rx: 0,
+                rz: 0,
+            })
+            let figurine = self.capFigures[flag]
+            figurine.x = figurine.x0
+            figurine.z = figurine.z0
+        })
+        document.body.classList.add("capChoosing")
+        Game.race = { arm: 0, strength: 0, myCap: { x: x0, z: z0 } }
+        Game.camera = { x: x0, y: 1, z: z0 + 0.5, yaw: 0, pitch: -1.1, fov: 0.85 }
+        self.describeSelected()
+    },
+    function endChoice() {
+        if not self.choice { return }
+        for flag in self.choice.flagsToChoose { self.capFigures[flag].visible = 0 }
+        self.choice = null
+        document.body.classList.remove("capChoosing")
+    },
+    /// Description of the chosen cap under the carton: country, joke and how it rides.
+    function describeSelected() {
+        let choice = self.choice
+        let flag = choice.flagsToChoose[choice.whichFlag]
+        let countryAndJoke = CAP_DESCRIPTIONS[flag].match(regex(r"^([^.]+)\.\s*(.*)$"))
+        element("capsStatus").textContent = Texts.bottleCaps.describeSelected.thisButton
+        self.isMyTurn = null
+        element(
+            "capsOptions"
+        ).innerHTML =
+            "<b>${countryAndJoke[1]}</b> ${countryAndJoke[2] or ""}<br><span>W trasie: ${CAP_FLAGS[flag][1]}.</span>"
+    },
+    /// Moves the choice by one sideways or by a row (five caps) in depth.
+    function moveChoice(dx, dz = 0) {
+        let choice = self.choice
+        if not choice { return }
+        let capCount = choice.flagsToChoose.length
+        let number = dz ? choice.whichFlag + dz * 5 : (choice.whichFlag + dx + capCount) % capCount
+        if number < 0 or number >= capCount { return }
+        choice.whichFlag = number
+        self.describeSelected()
+        play("bottleCap", 0.18)
+    },
+    function confirmPick() {
+        let choice = self.choice
+        let finish = self.finishChoosing
+        if not choice or not finish or choice.time < 0.4 { return }
+        self.finishChoosing = null
+        play("bottleCap", 0.6)
+        finish(choice.flagsToChoose[choice.whichFlag])
+    },
+
+    // ---- aiming and shot ----
+
+    /// Mouse or finger motion: turns the shot direction, and at the carton changes the cap.
+    function aim(dx) {
+        if self.choice {
+            self.choice.mouseShift += dx
+            if Math.abs(self.choice.mouseShift) > 70 {
+                self.moveChoice(Math.sign(self.choice.mouseShift))
+                self.choice.mouseShift = 0
+            }
+            return
+        }
+        let course = self.course
+        if course and course.phase == "goal" and course.nowFlicks.who == "Tomek" {
+            course.shotAngle += dx * (course.holding ? 0.0008 : 0.0019) * Settings.sensitivity
+        }
+    },
+    /// The flick button pressed or released; strength grows while it's held. In someone else's turn speeds things up.
+    function holdFlick(heldDown) {
+        if self.choice {
+            if heldDown { self.confirmPick() }
+            return
+        }
+        let course = self.course
+        if not course { return }
+        self.holding = heldDown
+        if course.phase != "goal" or course.nowFlicks.who != "Tomek" { return }
+        if heldDown {
+            if course.time > 0.15 and not course.holding {
+                course.holding = 1
+                course.holdTime = 0
+            }
+        } else if course.holding {
+            course.holding = 0
+            self.releaseCap(course, course.shotAngle, course.strength)
+        }
+    },
+    /// A released button that doesn't count: the window lost focus or the game is stopped.
+    function cancel() {
+        self.holding = 0
+        if self.course { self.course.holding = 0 }
+    },
+    /// End of aiming: everyone remembers where to return to, and the cap moves off.
+    function releaseCap(course, angle, strength) {
+        let bottleCap = course.nowFlicks
+        for everyOne in course.bottleCaps {
+            everyOne.from = {
+                x: everyOne.x,
+                z: everyOne.z,
+                y: everyOne.y,
+                routeMetre: everyOne.routeMetre,
+                sideways: everyOne.sideways,
+            }
+        }
+        self.flick(bottleCap, angle, strength)
+        bottleCap.startMetre = bottleCap.routeMetre
+        course.phase = "flight"
+        course.time = 0
+        self.playAtCap("bottleCap", 0.45 + strength * 0.4, bottleCap)
+        if bottleCap.who == "Tomek" {
+            Game.race.arm = 1
+            Game.race.strength = strength
+        }
+        self.refreshList()
+    },
+    /// The strength gauge oscillates from 0 to 1 and back while the button is held.
+    gaugeStrength: (time, tempo) => 0.5 - 0.5 * Math.cos(time * tempo * 3.3),
+    /// Reaction to an event on the route: sound, comment, and at the finish the place and setting the cap beyond the line.
+    function handleRaceEvent(incident, bottleCap, second) {
+        let course = self.course
+        if incident == "rails" {
+            self.playAtCap("stuk_tepy", 0.14, bottleCap)
+        } else if incident == "przeszk" {
+            self.playAtCap("puk_drewno", 0.16, bottleCap)
+        } else if incident == "lad" {
+            self.playAtCap("stuk_tepy", 0.2, bottleCap)
+        } else if incident == "knock" {
+            self.playAtCap("bottleCap", 0.5, bottleCap)
+            course.knocking = [bottleCap, second]
+        } else if incident == "wyp" {
+            self.playAtCap("upadek_snieg", 0.3, bottleCap)
+            if bottleCap.who == "Tomek" {
+                if not State.flags.capFellOff {
+                    State.flags.capFellOff = 1
+                    self.commentMoment = Game.time
+                    subtitle(Texts.bottleCaps.handleRaceEvent.firstFallOff, 3.4)
+                } else {
+                    self.comment(randomFrom(Texts.bottleCaps.racers.rivals), "twyp", 0.55)
+                }
+            } else {
+                self.comment(bottleCap.who, "wyp", 0.7)
+            }
+        } else if incident == "finishLine" {
+            bottleCap.finishPlace = ++course.finishedCount
+            bottleCap.finishLine = 1
+            bottleCap.vx = (bottleCap.vz = 0)
+            bottleCap.standing = 1
+            let finishPoint = course.route.points[course.route.points.length - 1]
+            let sideways = (bottleCap.finishPlace - 2.5) * 0.13
+            bottleCap.x = finishPoint.x + finishPoint.directionX * 0.13 - finishPoint.directionZ * sideways
+            bottleCap.z = finishPoint.z + finishPoint.directionZ * 0.13 + finishPoint.directionX * sideways
+            bottleCap.y = 0.02
+            self.playAtCap("bottleCap", 0.7, bottleCap)
+            if bottleCap.who == "Tomek" {
+                self.commentMoment = Game.time
+                subtitle(
+                    bottleCap.finishPlace == 1
+                        ? Texts.bottleCaps.handleRaceEvent.finishFirst
+                        : insert(Texts.bottleCaps.handleRaceEvent.finishWithPlace, {
+                            placeNo: bottleCap.finishPlace,
+                        }),
+                    3
+                )
+            } else {
+                self.comment(bottleCap.who, "finishLine", 0.9)
+            }
+        }
+    },
+    /// Everyone at the finish: runRace, which is waiting on this promise, shows the results.
+    function endStage() {
+        let finish = self.endWaiting
+        self.endWaiting = null
+        self.course.phase = "stop"
+        Game.race.arm = 0
+        if finish { finish("ok") }
+    },
+    /// Tomek has had enough; works only during a stage.
+    function withdraw() {
+        let course = self.course
+        if not course or not self.endWaiting or course.phase == "stop" { return }
+        let finish = self.endWaiting
+        self.endWaiting = null
+        course.phase = "stop"
+        finish("enough")
+    },
+    /// Camera behind the cap: the direction is the route tangent or the aim, then distance back and up and how far ahead of
+    /// the cap it looks.
+    function cameraSetup(bottleCap, direction, backwards, upward, forward = 0.55) {
+        let x = bottleCap.x - direction.directionX * backwards
+        let z = bottleCap.z - direction.directionZ * backwards
+        let y = bottleCap.y + upward
+        let goalX = bottleCap.x + direction.directionX * forward
+        let goalZ = bottleCap.z + direction.directionZ * forward
+        return {
+            x,
+            y,
+            z,
+            yaw: Math.atan2(goalX - x, -(goalZ - z)),
+            pitch: Math.atan2(bottleCap.y - y, distance(goalX - x, goalZ - z)),
+            fov: 0.95,
+        }
+    },
+    /// The camera glides toward the target one; when there's none yet, it gets into place at once.
+    function zoomCamera(goalValue, ratio) {
+        let camera = Game.camera
+        if not camera {
+            Game.camera = goalValue
+            return
+        }
+        for cellArea in [
+            "x",
+            "y",
+            "z",
+            "pitch",
+            "fov"
+        ] { camera[cellArea] += (goalValue[cellArea] - camera[cellArea]) * ratio }
+        camera.yaw +=
+            (((((goalValue.yaw - camera.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI) * ratio
+    },
+    /// Outside the race: whoever steps onto the route hears a warning, at most every 14 seconds.
+    function scoldForWalkingOnRoute(dt, player) {
+        if not Game.lock and
+            State.stage < 4 and
+            not self.kidsStandByRoute and
+            player.x > TRACK_X - 0.2 and
+            player.x < TRACK_X + 7.6 and
+            player.z > TRACK_Z and
+            player.z < TRACK_Z + 17.4 {
+            self.timeToWarning = (self.timeToWarning or 0) - dt
+            if self.timeToWarning < 0 {
+                for route in ROUTES {
+                    if route.points.some(
+                        (point, i) => (
+                            i % 6 == 0 and distance(point.x - player.x, point.z - player.z) < point.halfWidth
+                        )
+                    ) {
+                        self.timeToWarning = 14
+                        let { slawekWarns, someoneWarns } = Texts.bottleCaps.refresh
+                        let warning = State.flags.slawekWarned ? slawekWarns : someoneWarns
+                        subtitle(warning, 3)
+                        AdultVoices.quote(warning, State.flags.slawekWarned ? "Sławek" : "Gruby", 0.8)
+                        break
+                    }
+                }
+            }
+        }
+    },
+    /// After a flick: a comment from the bumped or the bumper, and praise after a long shot.
+    function remarkOnFlick(course, tomekCap) {
+        let bottleCap = course.nowFlicks
+        let drove = bottleCap.routeMetre - (bottleCap.startMetre or 0)
+        if course.knocking {
+            let [first, second] = course.knocking
+            if second.who != "Tomek" and first == bottleCap and first != second {
+                self.comment(second.who, "oberw", 0.5)
+            } else if bottleCap != tomekCap { self.comment(bottleCap.who, "knock", 0.7) }
+            course.knocking = null
+        }
+        if not bottleCap.finishLine and drove > 1.75 {
+            if bottleCap == tomekCap {
+                self.comment(randomFrom(Texts.bottleCaps.racers.rivals), "tdobry", 0.4)
+            } else {
+                self.comment(bottleCap.who, "dobry", 0.4)
+            }
+        }
+    },
+    /// The camera follows whoever flicks; when Tomek aims, it looks where he does, and with the W key from above.
+    function driveRaceCamera(dt, course, route, acceleration, tomekCap) {
+        let bottleCap = course.nowFlicks or tomekCap
+        let fromTop = pianoKey("KeyW") or pianoKey("ArrowUp") or self.isTopView
+        let goalValue
+        if bottleCap == tomekCap and course.phase == "goal" {
+            let direction = {
+                directionX: Math.sin(course.shotAngle),
+                directionZ: -Math.cos(course.shotAngle),
+            }
+            goalValue =
+                fromTop
+                    ? self.cameraSetup(bottleCap, direction, 1.0, 1.7, 0.9)
+                    : self.cameraSetup(bottleCap, direction, 0.66, 0.36)
+        } else {
+            let point =
+                route.points[self.pointNo(
+                    route,
+                    bottleCap.finishLine ? route.length : bottleCap.routeMetre + 0.15
+                )]
+            goalValue =
+                bottleCap == tomekCap
+                    ? self.cameraSetup(bottleCap, point, 0.85, 0.5)
+                    : self.cameraSetup(bottleCap, point, 1.0, 0.62, 0.4)
+        }
+        self.zoomCamera(
+            goalValue,
+            1 -
+                Math.exp(
+                    (-dt / acceleration) *
+                        (bottleCap == tomekCap and course.phase == "goal" ? 7 : 4.2) *
+                        (acceleration > 1 ? 1.8 : 1)
+                )
+        )
+    },
+    /// Tomek aims himself, a rival thinks a moment and flicks.
+    function aimOrPlan(dt, course, route, arm, tomekCap) {
+        if course.nowFlicks == tomekCap {
+            let steer =
+                (pianoKey("KeyD") or pianoKey("ArrowRight") ? 1 : 0) -
+                (pianoKey("KeyA") or pianoKey("ArrowLeft") ? 1 : 0)
+            course.aimMomentum = steer ? Math.min(1, (course.aimMomentum or 0) + dt * 1.6) : 0
+            course.shotAngle +=
+                (steer * (0.35 + course.aimMomentum * 1.1) + leftThumb.dx * 1.1) *
+                dt *
+                (course.holding ? 0.45 : 1)
+            if course.holding {
+                course.holdTime += dt
+                course.strength = self.gaugeStrength(course.holdTime, tomekCap.params.gaugeTempo)
+            } else {
+                course.strength = 0
+            }
+            arm.arm = 0.01
+            arm.strength = course.strength
+        } else {
+            arm.arm = 0
+            if not course.plan and course.time > 0.2 { course.plan = self.planFlick(route, course.nowFlicks) }
+            if course.time > (course.gameRound < 2 ? 0.8 : 0.5) and course.plan {
+                self.releaseCap(course, course.plan.angle, course.plan.strength)
+            }
+        }
+    },
+    /// The chosen cap rises over the carton and slowly sways, the camera follows it.
+    function showCapChoice(dt) {
+        let choice = self.choice
+        let selectedFlag = choice.flagsToChoose[choice.whichFlag]
+        choice.time += dt
+        for flag in choice.flagsToChoose {
+            let figurine = self.capFigures[flag]
+            let isSelected = flag == selectedFlag
+            figurine.y += ((isSelected ? 0.1 : 0.032) - figurine.y) * Math.min(1, dt * 12)
+            figurine.rx += ((isSelected ? 0.35 : 0) - figurine.rx) * Math.min(1, dt * 10)
+            if isSelected { figurine.ry = Math.sin(choice.time * 1.3) * 0.3 }
+        }
+        let selectedFigure = self.capFigures[selectedFlag]
+        self.zoomCamera(
+            {
+                x: lerp(TRACK_X + 0.55, selectedFigure.x0, 0.55),
+                y: 0.64,
+                z: selectedFigure.z0 + 0.33,
+                yaw: 0,
+                pitch: -1.02,
+                fov: 0.92,
+            },
+            1 - Math.exp(-dt * 7)
+        )
+    },
+    /// Computes motion in steps of 1/240 second until everything stops (at most 9 seconds).
+    function moveFlyingCaps(dt, course, route, tomekCap, bottleCaps) {
+        course.pendingTime = (course.pendingTime or 0) + dt
+        let isMoving = 1
+        let stepCount = 0
+        while course.pendingTime > 1 / 240 and stepCount < 90 {
+            course.pendingTime -= 1 / 240
+            stepCount += 1
+            isMoving = self.stepAll(
+                route,
+                bottleCaps,
+                1 / 240,
+                (incident, first, second) => self.handleRaceEvent(incident, first, second)
+            )
+        }
+        if stepCount >= 90 { course.pendingTime = 0 }
+        if stepCount and (not isMoving or course.time > 9) {
+            for another in bottleCaps {
+                if not another.finishLine and not another.hasFallenOff {
+                    another.vx = (another.vz = (another.vy = 0))
+                    another.standing = 1
+                }
+            }
+            if course.time > 9 {
+                for another in bottleCaps {
+                    if another.hasFallenOff { self.returnToRoute(route, another, bottleCaps) }
+                }
+            }
+            course.phase = "po"
+            course.time = 0
+            self.remarkOnFlick(course, tomekCap)
+            self.refreshList()
+        }
+    },
+    /// Called every frame. Order of phases: nast (next racer), cel (aiming), lot, po (a breather).
+    function refresh(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        if not scene or scene.id != "yard" { return }
+        if self.kidsStandByRoute and
+            not self.course and
+            not self.choice and
+            not Game.lock and
+            distance(player.x - TRACK_X - 4, player.z - TRACK_Z - 5) > 17 {
+            self.kidsStandByRoute = 0
+            self.sendSlawekAway()
+        }
+        if self.choice {
+            self.showCapChoice(dt)
+            return
+        }
+        let course = self.course
+        if not course {
+            self.scoldForWalkingOnRoute(dt, player)
+            return
+        }
+        let route = course.route
+        let arm = Game.race
+        if not arm { return }
+        let acceleration =
+            self.holding and course.nowFlicks and course.nowFlicks.who != "Tomek" and course.phase != "stop"
+                ? 3.2
+                : 1
+        dt *= acceleration
+        course.time += dt
+        let tomekCap = course.bottleCaps[0]
+        let bottleCaps = course.bottleCaps
+        if course.phase == "nxt" and course.time > 0.2 {
+            if not course.queue.length {
+                course.gameRound += 1
+                if bottleCaps.every((another) => another.finishLine) or course.gameRound > 24 {
+                    self.endStage()
+                    return
+                }
+                course.queue = bottleCaps.filter(
+                    (another) => not another.finishLine
+                ).sort((a, b) => a.totalTime - b.totalTime or bottleCaps.indexOf(a) - bottleCaps.indexOf(b))
+            }
+            let bottleCap = (course.nowFlicks = course.queue.shift())
+            if bottleCap.finishLine {
+                course.time = 0
+                return
+            }
+            course.phase = "goal"
+            course.time = 0
+            course.holding = 0
+            course.strength = 0
+            course.plan = null
+            let beforeCap = self.routePoint(route, bottleCap.routeMetre + 0.75)
+            course.shotAngle = Math.atan2(beforeCap.x - bottleCap.x, -(beforeCap.z - bottleCap.z))
+            if bottleCap != tomekCap { self.walkAfterCap(bottleCap) }
+            self.refreshList()
+        }
+        if course.phase == "goal" {
+            self.aimOrPlan(dt, course, route, arm, tomekCap)
+        } else if course.phase == "flight" {
+            self.moveFlyingCaps(dt, course, route, tomekCap, bottleCaps)
+        } else if course.phase == "po" and course.time > (course.nowFlicks == tomekCap ? 0.32 : 0.16) {
+            course.phase = "nxt"
+            course.time = 0
+            if course.nowFlicks != tomekCap and not course.nowFlicks.finishLine {
+                self.walkAfterCap(course.nowFlicks)
+            }
+        }
+        if arm.arm >= 1 {
+            arm.arm += dt * 4
+            if arm.arm >= 3 { arm.arm = 0 }
+        }
+        showCapsOnRoute(dt, scene, course, tomekCap, bottleCaps)
+        self.driveRaceCamera(dt, course, route, acceleration, tomekCap)
+        self.moveKids(dt)
+    },
+    /// Each walks beside their cap, as long as not on another route and not in front of the lens.
+    function walkAfterCap(bottleCap) {
+        let i = Texts.bottleCaps.racers.rivals.indexOf(bottleCap.who)
+        if i < 0 { return }
+        let child = self.youngsters[i]
+        let route = self.course.route
+        let tomekCap = self.course.bottleCaps[0]
+        let bestOne = null
+        for sideways in [-0.72, 0.72, -1.0, 1.0] {
+            for along in [0, 0.35, -0.35] {
+                let spot = self.routePoint(
+                    route,
+                    bottleCap.routeMetre + along,
+                    sideways * (1 + 0.3 * self.routePoint(route, bottleCap.routeMetre).y)
+                )
+                // the higher the score, the better the spot: on their own side, away from Tomek, other kids and routes
+                let score = Math.sign(sideways) == child.side ? 0.3 : 0
+                score -= Math.max(0, 1.05 - distance(spot.x - tomekCap.x, spot.z - tomekCap.z)) * 3
+                for others in self.youngsters {
+                    if others != child {
+                        score -=
+                            Math.max(0, 0.55 - distance(spot.x - others.goalX, spot.z - others.goalZ)) * 4
+                    }
+                }
+                for otherRoute in ROUTES {
+                    for let j = 0; j < otherRoute.points.length; j += 5 {
+                        let point = otherRoute.points[j]
+                        let reserve = distance(point.x - spot.x, point.z - spot.z) - point.halfWidth
+                        if reserve < 0.18 { score -= (0.18 - reserve) * 1.2 }
+                    }
+                }
+                score -= distance(spot.x - child.x, spot.z - child.z) * 0.08
+                if not bestOne or score > bestOne.score { bestOne = { ..spot, score: score } }
+            }
+        }
+        child.goalX = bestOne.x
+        child.goalZ = bestOne.z
+    },
+    /// The kids waddle squatting after their caps and watch the one that's moving.
+    function moveKids(dt) {
+        let course = self.course
+        let bottleCap = course.nowFlicks or course.bottleCaps[0]
+        for person in self.youngsters {
+            let dx = person.goalX - person.x
+            let dz = person.goalZ - person.z
+            let distanceToGoal = distance(dx, dz)
+            let direction = null
+            if distanceToGoal > 0.06 {
+                let step = Math.min(distanceToGoal, 1.9 * dt)
+                person.x += (dx / distanceToGoal) * step
+                person.z += (dz / distanceToGoal) * step
+                person.pose = distanceToGoal > 0.25 ? "isWalking" : "crouches"
+                if distanceToGoal > 0.25 { direction = Math.atan2(dx, dz) }
+            } else {
+                person.pose = "crouches"
+            }
+            if direction == null { direction = Math.atan2(bottleCap.x - person.x, bottleCap.z - person.z) }
+            person.yaw +=
+                (((((direction - person.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI) *
+                Math.min(1, dt * 7)
+            person.home = person.yaw
+        }
+        let slawek = SceneList.yard.slawekByRoute
+        slawek.home = (slawek.yaw = Math.atan2(bottleCap.x - slawek.x, bottleCap.z - slawek.z))
+    },
+    /// List of racers in the screen corner, from the leader.
+    function refreshList() {
+        let course = self.course
+        let listing = element("capsList")
+        if not listing or not course { return }
+        let myTurn = course.nowFlicks == course.bottleCaps[0] and course.phase == "goal"
+        if self.isMyTurn != myTurn {
+            self.isMyTurn = myTurn
+            element(
+                "capsStatus"
+            ).textContent = myTurn ? Texts.bottleCaps.refreshList.click : Texts.bottleCaps.refreshList.faster
+            element(
+                "capsSpaceHint"
+            ).textContent = myTurn ? Texts.bottleCaps.refreshList.holdAndRelease : "przytrzymaj: szybciej"
+        }
+        let order = course.bottleCaps.slice().sort(
+            (a, b) => (
+                b.finishLine - a.finishLine or
+                (a.finishLine ? a.finishPlace - b.finishPlace : b.routeMetre - a.routeMetre)
+            )
+        )
+        listing.innerHTML =
+            "<h4>${course.route.title}</h4>" +
+            order.map(
+                (bottleCap) => "<div class=\"${bottleCap == course.nowFlicks and course.phase != "stop" ? "ak" : ""}\"><b style=\"${self.flagStyle(bottleCap.flag)}\"></b><span>${bottleCap.who}</span><em>${bottleCap.finishLine ? "finishLine" : bottleCap.flicks}</em></div>"
+            ).join("")
+    },
+    /// Creates once the race screen elements: list, strength gauge, cap description, results table and touch buttons.
+    function buildScreen() {
+        if element("capsList") { return }
+        let newElement = (tagName, identifier, contents) => {
+            let newOne = document.createElement(tagName)
+            newOne.id = identifier
+            if contents { newOne.innerHTML = contents }
+            return newOne
+        }
+        let buttons = newElement("div", "capsDetails")
+        let flickButton = newElement("button", "capsStatus", Texts.bottleCaps.buttons.click)
+        let enoughButton = newElement("button", "capsClose", Texts.bottleCaps.buttons.enough)
+        let topViewButton = newElement("button", "capsGame", Texts.bottleCaps.buttons.fromTop)
+        buttons.append(flickButton, enoughButton, topViewButton)
+        let hud = element("touch")
+        for fraction in [
+            newElement("div", "capsList"),
+            newElement("div", "capsMap", "<div id=\"capsPower\"></div>"),
+            newElement("div", "capsOptions"),
+            newElement(
+                "div",
+                "capsHints",
+                "<div class=\"g1\"><b>A D</b> celuj</div><div class=\"g1\"><b>Spacja</b> <span id=\"capsSpaceHint\">przytrzymaj i puść</span></div><div class=\"g1\"><b>W</b> z góry</div><div class=\"g1\"><b>Q</b> dość</div><div class=\"w1\"><b>A D</b> wybierz</div><div class=\"w1\"><b>E</b> ten</div>"
+            ),
+            newElement("div", "capsResults"),
+            buttons
+        ] {
+            hud.before(fraction)
+        }
+        if forTouch { document.body.classList.add("fingersOn") }
+        /// Hooks up an on-screen button: an action on press and another on release.
+        let hookUp = (pressButton, pressedDown, released) => {
+            pressButton.addEventListener(
+                "touchstart",
+                (tap) => {
+                    tap.preventDefault()
+                    tap.stopPropagation()
+                    Sound.init()
+                    if Game.paused { return }
+                    pressButton.classList.add("on")
+                    pressedDown()
+                },
+                { passive: false }
+            )
+            for eventName in ["touchend", "touchcancel"] {
+                pressButton.addEventListener(
+                    eventName,
+                    (tap) => {
+                        tap.preventDefault()
+                        tap.stopPropagation()
+                        pressButton.classList.remove("on")
+                        if released { released() }
+                    },
+                    { passive: false }
+                )
+            }
+        }
+        hookUp(flickButton, () => self.holdFlick(1), () => self.holdFlick(0))
+        hookUp(
+            topViewButton,
+            () => {
+                self.isTopView = 1
+            },
+            () => {
+                self.isTopView = 0
+            }
+        )
+        enoughButton.addEventListener("click", (click) => {
+            click.stopPropagation()
+            if not Game.paused { self.withdraw() }
+        })
+    },
+})
+
+// ---------- keys and mouse ----------
+{
+    /// Whether keys and mouse currently belong to the race.
+    let isControllingRace = () => (
+        ((Caps.course and Caps.course.phase != "stop") or Caps.choice) and
+        not Game.paused and
+        not Game.menu and
+        not nextLine
+    )
+    let FLICK_KEYS = { Space: 1, KeyE: 1, Enter: 1 }
+    addEventListener(
+        "keydown",
+        (incident) => {
+            if not isControllingRace() or incident.metaKey or incident.ctrlKey or incident.altKey { return }
+            let pianoKey = incident.code
+            if FLICK_KEYS[pianoKey] {
+                incident.preventDefault()
+                incident.stopImmediatePropagation()
+                if not incident.repeat { Caps.holdFlick(1) }
+            } else if pianoKey == "KeyQ" or pianoKey == "Tab" {
+                incident.preventDefault()
+                incident.stopImmediatePropagation()
+                if not incident.repeat and not Caps.choice { Caps.withdraw() }
+            } else if Caps.choice and regex(r"^(Key[ADWS]|Arrow)").test(pianoKey) {
+                incident.preventDefault()
+                incident.stopImmediatePropagation()
+                let x = regex(r"D$|Right").test(pianoKey) ? 1 : regex(r"A$|Left").test(pianoKey) ? -1 : 0
+                Caps.moveChoice(x, x ? 0 : regex(r"S$|Down").test(pianoKey) ? 1 : -1)
+            } else if pianoKey == "KeyR" or pianoKey == "KeyF" {
+                incident.stopImmediatePropagation()
+            }
+        },
+        true
+    )
+    addEventListener(
+        "keyup",
+        (incident) => {
+            if not FLICK_KEYS[incident.code] { return }
+            if isControllingRace() {
+                Caps.holdFlick(0)
+            } else {
+                Caps.cancel()
+            }
+        },
+        true
+    )
+    addEventListener("blur", () => Caps.cancel())
+    addEventListener(
+        "mousedown",
+        (incident) => {
+            if not isControllingRace() or incident.target != gameCanvas { return }
+            incident.stopPropagation()
+            if incident.button { return }
+            Sound.init()
+            if not mouseBtn { blockIt() }
+            Caps.holdFlick(1)
+        },
+        true
+    )
+    addEventListener(
+        "mouseup",
+        (incident) => {
+            if incident.button { return }
+            if isControllingRace() {
+                Caps.holdFlick(0)
+            } else {
+                Caps.cancel()
+            }
+        },
+        true
+    )
+    addEventListener("mousemove", (incident) => {
+        if not mouseBtn and isControllingRace() { Caps.aim(clamp(incident.movementX, -160, 160)) }
+    })
+}
+
+// ---------- hooking into the rest of the game ----------
+// Race is a separate cap game on the chalk track (story/grandpaNotebook.bleed); during the Peace Race the mouse and flick
+// belong to the Caps object
+wrap Race.aim(dx) {
+    return Caps.course or Caps.choice ? Caps.aim(dx) : next(dx)
+}
+wrap Race.click() {
+    if Caps.course or Caps.choice { return }
+    return next()
+}
+wrap Race.abort() {
+    Caps.abort()
+    return next()
+}
+wrap story(dt) {
+    next(dt)
+    Caps.refresh(dt)
+}
+/// Adds the won medal to the inventory in the notebook.
+wrap Notebook.show(..args) {
+    let result = next(..args)
+    let racePlace = State.flags.racePlace
+    let inventory = element("inventory")
+    let medal = Texts.bottleCaps.medalsInNotebook.byPlace[racePlace - 1]
+    if medal and not inventory.textContent.includes(medal) {
+        inventory.textContent =
+            (inventory.textContent == "puste kieszenie" ? "" : inventory.textContent + ", ") + medal
+    }
+    return result
+}
+// after the race the kids talk a bit differently, each once
+wrap task Actions.hideout(..args) {
+    return actOut(Talks.bottleCaps.championAtBase, {
+        usualBaseTalk: () => next(..args),
+    })
+}
+wrap task Actions.youngsters(who, ..rest) {
+    return actOut(Talks.bottleCaps.fattyOnRaceChampion, {
+        fattyAccosted: () => who == "Gruby",
+        usualTalk: () => next(who, ..rest),
+    })
+}

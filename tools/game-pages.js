@@ -3,6 +3,7 @@
  * that makes a game repeatable.
  */
 'use strict';
+const fs = require('fs');
 const path = require('path');
 
 /** The repository, whose root holds the old game. */
@@ -98,4 +99,9 @@ function harness(seed) {
     };
 }
 
-module.exports = { ROOT, OLD_URL, newUrl, playwright, harness };
+/** Gives the new game `window.Jump`, once its scripts have run (jump.bleed). */
+const giveJump = (page) => page.evaluate((code) => {
+    Game.machine.run('jump.bleed', code);
+}, fs.readFileSync(path.join(__dirname, 'jump.bleed'), 'utf8'));
+
+module.exports = { ROOT, OLD_URL, newUrl, playwright, harness, giveJump };

@@ -1,0 +1,109 @@
+/// The sleigh ride in the yard: its route and how the car drives, see data/sleigh_ride.json.
+const SleighData = {}
+/// Poses of people by name, see data/poses.json.
+const Poses = {}
+/// Animals: species, coats and what each of them does, see data/animals.json.
+const AnimalData = {}
+// Game boot: first all the data from JSON files (the data folder), then the code in the order given in spis.json, and at the end
+// launchGame(). The code files are plain scripts that see each other's objects, so the order matters.
+
+/// Talks: Talks.<file>.<who or where>.<name>. They are played by actOut() from talks/talkPlayback.bleed.
+const Talks = {}
+/// Story stages and the goals on the note. goalList() from talks/goalNote.js reads them.
+const Story = {}
+/// Scene descriptions: Scenes.<scene>. Loaded by Scene.loadDescription() from talks/sceneDescriptions.bleed.
+const Scenes = {}
+/// What prints in the snow look like, how often walkers step and how the prints fade: data/tracks.json.
+const TrackData = {}
+const WeatherData = {}
+/// Field and flag names from old game saves: { fields, flags, things } → new names. engine/oldSaves.bleed reads them.
+const OldSaves = {}
+/// When an action makes the arm reach out: { push, reach } → spot captions. Arms.reachFor() reads this.
+const ArmMotion = {}
+/// The remaining texts (signs, newspapers, letters, labels): Texts.<file>.<place>.<name>.
+const Texts = {}
+/// Variants of texts that appear in several places: { "tekst": ["inna wersja", …] }.
+const TextVariants = {}
+
+/// Puts values into the {nazwa} places in the text.
+const insert = (text, values = {}) => text.replace(regex(r"\{(\w+)\}", "g"), (entire, title) => {
+    if not (has(values, title)) { return entire }
+    return typeof(values[title]) == "function" ? values[title]() : values[title]
+})
+
+/// Deeds collected by afterLoad().
+const afterLoadActions = []
+
+/// Registers a deed for the moment when all the code is loaded and the game is just starting.
+const afterLoad = (activity) => afterLoadActions.push(activity)
+
+/// Reads one JSON file from the data folder.
+task loadFile(filePath) {
+    let reply = wait for fetch("data/${filePath}.json")
+    if not reply.ok {
+        throw new Error("Nie ma pliku dane/${filePath}.json (${reply.status})")
+    }
+    return reply.json()
+}
+
+/// A model of the library as the building function of a prop.
+function model(title) {
+    return (mesh) => { Geo.model(mesh, title) }
+}
+
+/// Reads scene and model files. The engine keeps solids and lamps; scripts get what is left of a file.
+task loadLevel(directory, titles, goal) {
+    let texts = wait for Promise.all(
+        titles.map((title) => fetch("data/${directory}/${title}.json").then((reply) => {
+            if not reply.ok { throw new Error("Nie ma pliku ${directory}/${title}.json (${reply.status})") }
+            return reply.text()
+        }))
+    )
+    titles.forEach((title, i) => {
+        goal[title] = Geo.load("${directory}/${title}", texts[i])
+    })
+}
+
+/// Loads the JSON files from one folder into the given object, each under its own name.
+task loadData(directory, titles, goal) {
+    let loaded = wait for Promise.all(titles.map((title) => loadFile("${directory}/${title}")))
+    titles.forEach((title, i) => {
+        goal[title] = loaded[i]
+    })
+}
+
+
+/// Fetches scripts in parallel but runs them in the order of the list.
+function loadCode(paths) {
+    return runScripts(paths)
+}
+
+(
+    task () => {
+        try {
+            let registry = wait for (wait for fetch("scripts.json")).json()
+            wait for Promise.all([
+                loadFile("story").then((story) => Object.assign(Story, story)),
+                loadFile("oldSaves").then((oldNames) => Object.assign(OldSaves, oldNames)),
+                loadFile("armMotion").then((captions) => Object.assign(ArmMotion, captions)),
+                loadFile("sleigh_ride").then((data) => Object.assign(SleighData, data)),
+                loadFile("poses").then((poses) => Object.assign(Poses, poses)),
+                loadFile("animals").then((animals) => Object.assign(AnimalData, animals)),
+                loadFile("tracks").then((tracks) => Object.assign(TrackData, tracks)),
+                loadFile("weather").then((weather) => Object.assign(WeatherData, weather)),
+                loadData("talks", registry.talks, Talks),
+                loadLevel("scenes", registry.scenes, Scenes),
+                loadLevel("models", registry.models, {}),
+                loadData("texts", registry.texts, Texts),
+                loadFile("variants").then((variants) => Object.assign(TextVariants, variants))
+            ])
+            wait for loadCode(registry.codeList)
+            fillInScreenTexts()
+            launchGame()
+            afterLoadActions.forEach((activity) => activity())
+        } catch failure {
+            console.error(failure)
+            document.getElementById("loading").textContent = "Nie udało się wczytać gry. Odśwież stronę."
+        }
+    }
+)()

@@ -1,0 +1,2287 @@
+// Hockey on the estate ice rink: State.stage from 2 to 4 (without the four), an optional game. The children are one short,
+// so they take Tomek. Hazel sticks, a girl in goal with a broom, a goalie with a carpet beater, and instead of a puck
+// a shoe polish can. To three goals or until someone has to go home. In the middle of the ice, by the boards, house
+// number seven once stood („pokój”): the can always stops there in one spot, and the children knock before they go in for it.
+// Flags: hockeyPassed, matchScore (w / r / p), matchGoals (e.g. 3:2), canAfterMatch (1 in the pocket, 2 in the kitchen),
+// knowsRoomRule, leftMatch, canWasWarm, canRattledAtNight. A match in progress doesn't go into the save.
+
+
+// ---------- children's looks ----------
+personFace("gHokR", { hairColor: "#a8642a", freckles: 1, fringe: 42, eyes: 4, blush: 0.7 })
+personFace("gHokE", {
+    hairColor: "#3a2a1e",
+    isWoman: 1,
+    fringe: 50,
+    eyes: 4.4,
+    blush: 0.55,
+    irisColor: "#4a6a4a",
+})
+personFace("gHokP", { hairColor: "#c8a868", fringe: 40, eyes: 3.6, blush: 0.9 })
+personFace("gHokK", {
+    hairColor: "#7a4a24",
+    isWoman: 1,
+    glassesColor: "#5a3a2a",
+    fringe: 46,
+    eyes: 4,
+    blush: 0.5,
+})
+personFace("gHokM", { hairColor: "#d8bc80", fringe: 52, eyes: 4.8, blush: 0.8, irisColor: "#5a7a9a" })
+overcoat("hok_kr", "#b5702a", { quilted: 1, scarf: "#2f4a3a" })
+overcoat("hok_ke", "#5a3f6e", { buttonColor: "#e0d8c0", stripes: [[78, 8, "#c8b060"]] })
+overcoat("hok_kp", "#3a5a52", { quilted: 1, stripes: [[60, 12, "#c8c0a8"]], scarf: "#8a3a2a" })
+overcoat("hok_kk", "#a03a44", { buttonColor: "#2b1c16", pocket: 1 })
+overcoat("hok_km", "#c9a23a", { quilted: 1, scarf: "#3a4f7a" })
+Object.assign(PEOPLE, {
+    hock_Rafal: {
+        face: "gHokR",
+        coat: "hok_kr",
+        legs: "dzins",
+        hat: "uszanka",
+        sleeve: "#b5702a",
+        stature: 0.78,
+        headScale: 1.12,
+    },
+    hock_Edyta: {
+        face: "gHokE",
+        coat: "hok_ke",
+        legs: "trousers2",
+        hat: "pompon",
+        hatColor: "#c8b060",
+        sleeve: "#5a3f6e",
+        stature: 0.76,
+        headScale: 1.13,
+    },
+    hock_Przem: {
+        face: "gHokP",
+        coat: "hok_kp",
+        legs: "trousers",
+        hat: "pompon",
+        hatColor: "#d8d2c0",
+        sleeve: "#3a5a52",
+        stature: 0.77,
+        headScale: 1.12,
+        girth: 1.2,
+    },
+    hock_Karol: {
+        face: "gHokK",
+        coat: "hok_kk",
+        legs: "dzins",
+        hat: "pompon",
+        hatColor: "#3a5a7a",
+        sleeve: "#a03a44",
+        stature: 0.74,
+        headScale: 1.14,
+    },
+    hock_Kamil: {
+        face: "gHokM",
+        coat: "hok_km",
+        legs: "trousers2",
+        hat: "uszanka",
+        sleeve: "#c9a23a",
+        stature: 0.62,
+        headScale: 1.2,
+    },
+})
+Object.assign(VOICE_PITCH, { Rafał: 300, Edyta: 325, Przemek: 280, Karolina: 338, Kamil: 372 })
+Object.assign(FACES, {
+    Rafał: "hock_Rafal",
+    Edyta: "hock_Edyta",
+    Przemek: "hock_Przem",
+    Karolina: "hock_Karol",
+    Kamil: "hock_Kamil",
+})
+
+// ---------- match ----------
+/// Counts down for each child the time to the next play, to a pass and since Tomek's call.
+function countDownPauses(dt, kids) {
+    for child in kids.playing {
+        child.intermission = Math.max(0, child.intermission - dt)
+        child.timeToPass = Math.max(0, (child.timeToPass or 0) - dt)
+        child.calls = Math.max(0, (child.calls or 0) - dt)
+    }
+}
+
+/// Rafał goes round Tomek and by the goal cuts to the middle.
+function chooseRafalLane(rafal, player, tomekCanDistance, distanceToGoal) {
+    let dodgeSide = player.z > rafal.person.z ? -1 : 1
+    return (
+        distanceToGoal < 5
+            ? 84.8
+            : clamp(
+                (rafal.person.x > -26 ? lerp(rafal.person.z, 84.6, 0.5) : rafal.person.z) +
+                    (tomekCanDistance < 3 and player.x > rafal.person.x ? dodgeSide * 1.6 : 0) +
+                    Math.sin(Game.time * 0.9) * 0.6,
+                83.7,
+                89.7
+            )
+    )
+}
+
+/// The whole match. States: ustaw (skating to halves), gra, pokoj, gol, gada (talk).
+const Hockey = {
+    /// Rink boards: from X0 to X1 and from Z0 to Z1.
+    X0: -37.94,
+    X1: -16.06,
+    Z0: 77.46,
+    Z1: 90.94,
+    /// The goal Tomek shoots at, and the one ours defend (x coordinate).
+    rivalsGoal: -36,
+    ourGoal: -18.6,
+    fromPosts: [83.2, 85.2],
+    iceCenter: [-27.3, 86],
+    /// The spot of the stove: here stops every can that falls into the „pokój”.
+    STOVE: [-25.3, 79.4],
+    CAN_RADIUS: 0.062,
+    /// The match in progress ({numerRozgrywki, los}) or null.
+    on: null,
+    situation: "",
+    /// Children on the ice; quests/rinkHockey.bleed creates them together with the yard scene.
+    kids: null,
+    /// Can: position, speed and who holds it ('ja' = Tomek).
+    tin: { x: -29.5, z: 88, vx: 0, vz: 0, whoHolds: null, rate: 0 },
+    /// Our goal and the rivals' goal.
+    my: 0,
+    they: 0,
+    gameTime: 0,
+    stateTime: 0,
+    /// How many seconds until Tomek can catch the can again.
+    catchingPause: 0,
+    /// Swing of Tomek's stick: from 1 at the start to 0.
+    windup: 0,
+    /// How much the camera looks at the can (0–1).
+    lookingDownward: 0,
+    /// What has already been said in this match; onlyOnce and nextSentence mind it.
+    alreadyHappened: {},
+    whenICalled: 0,
+    timeOfDay: () => State.stage >= 2 and State.stage < 4,
+    /// „Pokój”: outline of house number seven, as much of it as got under the rink.
+    room: (x, z, reserve = 0) => x > -31 - reserve and x < -23 + reserve and z < 83 + reserve and z > 77,
+    onIce: (
+        spot,
+        reserve = 0
+    ) => (
+        spot.x > -38 - reserve and
+        spot.x < -16 + reserve and
+        spot.z > 77.4 - reserve and
+        spot.z < 91 + reserve
+    ),
+    /// Whether Tomek is playing now: a match is on, he stands on the ice and nothing else takes up the screen.
+    function game() {
+        return (
+            not not self.on and
+            not Game.lock and
+            not Game.camera and
+            not Game.menu and
+            not Game.paused and
+            Game.scene and
+            Game.scene.id == "yard" and
+            self.onIce(Game.player, 0.3)
+        )
+    },
+    /// Sound from a place on the ice.
+    function dz(title, x, z, volume, options, range = 22) {
+        if Sound.on {
+            Incidents.dz(x, 0.15, z, (t, w, N) => N.playBack(title, t, w, volume, options or {}), range)
+        }
+    },
+    /// True only the first time in a match.
+    function onlyOnce(key) {
+        if self.alreadyHappened[key] { return false }
+        self.alreadyHappened[key] = 1
+        return true
+    },
+    /// Each sentence at most once per match; when they run out, returns `spares` or null (the sound is enough).
+    function nextSentence(key, sentences, spares) {
+        let whichOnes = self.alreadyHappened[key] | 0
+        if whichOnes >= sentences.length { return spares or null }
+        if Game.time < (self.quietUntil or 0) and not spares { return null }
+        self.alreadyHappened[key] = whichOnes + 1
+        return sentences[(whichOnes + (self.on ? self.on.rng : 0)) % sentences.length]
+    },
+    /// Caption of what someone shouted, provided the previous one has faded.
+    function speak(text, seconds = 3) {
+        if not text or Game.time < (self.quietUntil or 0) { return }
+        self.quietUntil = Game.time + 1.3
+        self.write(text, seconds)
+    },
+    /// Caption in which someone calls out: the quotes are heard from where that child stands, one after another.
+    function write(text, seconds) {
+        subtitle(text, seconds)
+        self.callOut([..text.matchAll(regex(r"„([^”]+)”", "g"))].map(([_pomin, exclamation]) => exclamation))
+    },
+    task callOut(shouts) {
+        if not shouts.length { return }
+        if self.calling { self.calling.stop() }
+        let number = (self.callNumber = (self.callNumber | 0) + 1)
+        for exclamation in shouts {
+            if number != self.callNumber { return }
+            let [
+                who
+            ] =
+                Object.entries(
+                    Texts.hockey.whoCalls
+                ).find(([_pomin2, calls]) => calls.includes(exclamation)) or
+                []
+            let child = Object.values(
+                self.kids
+            ).find((others) => others and others.person and others.person.options.name == who)
+            if not who or not child { continue }
+            // waits a moment until someone else finishes speaking
+            let untilWhen = Game.time + 2.5
+            while AdultVoices.someoneSpeaks() and Game.time < untilWhen { wait 0.1 }
+            if number != self.callNumber { return }
+            let { x, z } = child.person
+            let voice = (self.calling = Incidents.speaksRecording(who, exclamation, x, z))
+            if not voice { continue }
+            child.person.talk = 1 + exclamation.length * 0.05
+            while voice.game { wait 0.1 }
+        }
+    },
+
+    // ---------- arranging ----------
+    /// Talk across the whole rink: whoever stands too far for a normal shot has their own, so one sees who speaks.
+    /// A line is [who speaks, text, who is seen]; '' in third place means Tomek's eyes.
+    task talkScene(..dialogueLines) {
+        let episode = Game.playthroughNo
+        let player = Game.player
+        TalkCamera.previousEnd = performance.now()
+        for line in dialogueLines { AdultVoices.getReady(line[0], line[1]) }
+        for [whoSpeaks, text, whoIsVisible] in dialogueLines {
+            let child = Object.values(
+                self.kids
+            ).find(
+                (others) => (
+                    others and
+                    others.person and
+                    others.person.options and
+                    others.person.options.name == (whoIsVisible or whoSpeaks)
+                )
+            )
+            let person = child and child.person
+            let distanceFromTomek = person ? distance(person.x - player.x, person.z - player.z) : 0
+            let shot = null
+            self.whoSpeaks = child
+            if whoIsVisible == "" { TalkCamera.tidyUp() }
+            if person and (whoIsVisible or distanceFromTomek >= 4.5) and not Game.camera {
+                TalkCamera.tidyUp()
+                person.yaw = (person.home = Math.atan2(player.x - person.x, player.z - person.z))
+                let cameraAngle = person.yaw + 0.35
+                let y = person.headHeight()
+                shot = (
+                    Game.camera = {
+                        x: person.x + Math.sin(cameraAngle) * 1.7,
+                        y,
+                        z: person.z + Math.cos(cameraAngle) * 1.7,
+                        yaw: Math.atan2(-Math.sin(cameraAngle), Math.cos(cameraAngle)),
+                        pitch: -0.05,
+                        fov: 0.7,
+                        roll: 0,
+                    }
+                )
+            }
+            try {
+                wait for say(whoSpeaks, text)
+            } finally {
+                self.whoSpeaks = null
+                if shot {
+                    if Game.camera == shot { Game.camera = null }
+                    TalkCamera.previousEnd = performance.now()
+                }
+            }
+            if episode != Game.playthroughNo { return }
+        }
+        TalkCamera.returnCamera(1)
+    },
+    /// Talk before the match. After a played match the children have only single sentences.
+    task invite() {
+        if self.on { return }
+        let flags = State.flags
+        let episode = Game.playthroughNo
+        let talkScene = (..dialogueLines) => self.talkScene(..dialogueLines)
+        if flags.hockeyPassed { return self.afterGameEnd() }
+        if not flags.leftMatch {
+            wait for talkScene(Texts.hockey.inviteToPlay.oneShort, Texts.hockey.inviteToPlay.beaterIsAtOurs)
+        } else {
+            wait for talkScene(Texts.hockey.inviteToPlay.afterLeavingMatch)
+        }
+        if episode != Game.playthroughNo { return }
+        let reply = wait for ask(Talks.hockey.inviteToPlay.areYouPlaying)
+        if episode != Game.playthroughNo { return }
+        if reply == 1 {
+            wait for talkScene(
+                Texts.hockey.inviteToPlay.rafalReferee,
+                Texts.hockey.inviteToPlay.tomekWonders,
+                Texts.hockey.inviteToPlay.rafalExplains,
+                Texts.hockey.inviteToPlay.kamilHalf,
+                Texts.hockey.inviteToPlay.edytaAboutRoom,
+                Texts.hockey.inviteToPlay.tomekAsksWhere,
+                Texts.hockey.inviteToPlay.edytaShowsRoom
+            )
+            if episode != Game.playthroughNo { return }
+            flags.knowsRoomRule = 1
+            reply = wait for ask(Talks.hockey.inviteToPlay.playByRules) ? 2 : 0
+            if episode != Game.playthroughNo { return }
+        }
+        if reply == 2 { return actOut(Talks.hockey.inviteToPlay.refusal) }
+        if not self.timeOfDay() { return }
+        self.start()
+    },
+    sentenceNumber: 0,
+    /// One sentence from Rafał, Marek or Kamil, each time the next one.
+    task afterGameEnd() {
+        let result = State.flags.matchScore
+        let sentences = [
+            [
+                Texts.hockey.chatAfterMatch.rafalName,
+                result == "w"
+                    ? Texts.hockey.chatAfterMatch.rafalAfterLoss
+                    : Texts.hockey.chatAfterMatch.rafalAfterWin
+            ],
+            Texts.hockey.chatAfterMatch.marekAboutKarolina,
+            Texts.hockey.chatAfterMatch.kamilStillHalf
+        ]
+        wait for say(..sentences[self.sentenceNumber++ % sentences.length])
+    },
+    /// Starts the match: resets score and counters, gives Tomek a stick and puts the sled behind the gate.
+    function start() {
+        let kids = self.kids
+        if not kids { return }
+        self.on = { playthroughNo: Game.playthroughNo, rng: (Math.random() * 6) | 0 }
+        self.my = (
+            self.they = (
+                self.gameTime = (
+                    self.isLastCan = (
+                        self.isGoldenGoal = (
+                            self.catchingPause = (
+                                self.timeOffIce = (
+                                    self.wasThereDispute = (
+                                        self.didWeConcedeGoal = (
+                                            self.quietUntil = (
+                                                self.timesInRoom = (
+                                                    self.passedByReflex = (
+                                                        self.canProtection = (self.windup = 0)
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        self.alreadyHappened = {}
+        self.captionAfterShot = 0
+        for child in kids.playing {
+            Object.assign(child, { vx: 0, vz: 0, intermission: 0, windup: 0, goal: null })
+        }
+        document.body.classList.add("hockey")
+        self.labelButtons(1)
+        self.showResult(1)
+        Director.changePhase("breath", 60)
+        self.action = { type: "hokkij", time: 0, lastingTime: 9 }
+        if Sound.on {
+            play("takeIt", 0.4)
+            SoundPlayer.reserve(["hok_puszka", "hok_groch", "hok_slizg", "puk_drewno"], 3)
+        }
+        // the sled waits behind the gate, because one doesn't shoot from a sled
+        if Sled.dolly { Sled.standUp() }
+        if Sled.isHoldingString() and not Sled.passenger {
+            Object.assign(Sled.position, { x: -15.1, z: 87.5, ry: 0.4 })
+            State.flags.whereSled = ["yard", -15.1, 87.5, 0.4]
+            Sled.pathWithoutTomek = 0
+        }
+        self.fromHalf("my")
+        self.quietUntil = 0
+        subtitle(forTouch ? Texts.hockey.startMatch.touchPrompt : Texts.hockey.startMatch.keyboardHint, 7)
+    },
+    /// Everyone to their halves. whoStarts: 'my' or 'oni'; after a goal the side that conceded it.
+    function fromHalf(whoStarts) {
+        self.situation = "arrange"
+        self.stateTime = 0
+        self.whoStarts = whoStarts
+        let tin = self.tin
+        tin.whoHolds = null
+        tin.vx = (tin.vz = 0)
+        tin.isReturning = 1
+        for child in self.kids.playing { child.windup = 0 }
+    },
+    /// Cleans up after the match, without words.
+    function gameOver() {
+        if not self.on { return }
+        self.on = null
+        self.situation = ""
+        document.body.classList.remove("hockey")
+        self.labelButtons(0)
+        self.showResult(0)
+        if Arms.action == self.action { Arms.action = null }
+        self.tin.whoHolds = null
+        Game.afterTalk = performance.now()
+        if self.kids {
+            for child in self.kids.playing {
+                child.windup = 0
+                child.knockSound = 0
+                child.inRoom = 0
+            }
+        }
+    },
+    /// Tomek leaves the ice during the match. The score is lost, one can start over.
+    task leaving() {
+        State.flags.leftMatch = 1
+        let result = "${self.my}:${self.they}"
+        self.gameOver()
+        save()
+        self.write(
+            self.they > self.my
+                ? insert(Texts.hockey.leaveMatch.whenLosing, { result })
+                : Texts.hockey.leaveMatch.heyLeaveTheStick,
+            4
+        )
+        self.dz("dzieci_krzyk", -20, 85, 0.4)
+        Arms.gesture("reachFor", 0.6, { x: 0.1, y: -0.1, z: -0.4 })
+    },
+
+    // ---------- buttons ----------
+    /// During the match the touch buttons are called „Strzał” and „Podaj”.
+    function labelButtons(isMatch) {
+        for [identifier, buttonLabel] in Texts.hockey.buttons.forMatchDuration {
+            let pressButton = element(identifier)
+            if not pressButton { continue }
+            if isMatch {
+                if not pressButton.dataset.usualLabel {
+                    pressButton.dataset.usualLabel = pressButton.textContent
+                }
+                pressButton.textContent = buttonLabel
+            } else if pressButton.dataset.usualLabel {
+                pressButton.textContent = pressButton.dataset.usualLabel
+                delete pressButton.dataset.usualLabel
+            }
+        }
+    },
+    /// Scoreboard at the top of the screen; creates it on first use.
+    function showResult(isShown) {
+        let board = element("hockeyScore")
+        if not board {
+            if not isShown { return }
+            board = document.createElement("div")
+            board.id = "hockeyScore"
+            element("hud").append(board)
+        }
+        board.className = isShown ? "on" : ""
+        let inscriptions = Texts.hockey.scoreboard
+        if isShown {
+            board.innerHTML =
+                "<i>${inscriptions.my}</i><b>${self.my}</b><i>:</i><b>${self.they}</b><i>${inscriptions.they}</i>"
+        }
+    },
+
+    // ---------- Tomek ----------
+    /// Point in front of Tomek: aheadward metres ahead of him and sideways metres to the side.
+    function forward(aheadward = 1.32, sideways = 0) {
+        let player = Game.player
+        let sine = Math.sin(player.yaw)
+        let cosine = Math.cos(player.yaw)
+        return [
+            player.x + sine * aheadward + cosine * sideways,
+            player.z - cosine * aheadward + sine * sideways
+        ]
+    },
+    /// Tomek shoots at goal; whoever aims more or less at it gets help from the game to hit.
+    function shootAtGoal() {
+        let tin = self.tin
+        self.windup = 1
+        self.swingDirection = 1
+        let angle = Game.player.yaw
+        let karolinaDeviation = self.kids.karolina.person.z - 84.2
+        if Math.abs(karolinaDeviation) < 0.12 { self.shotSide = -(self.shotSide or 1) }
+        let goalX = self.rivalsGoal
+        let goalZ = clamp(
+            84.2 - karolinaDeviation * 1.6 + (Math.abs(karolinaDeviation) < 0.12 ? self.shotSide * 0.5 : 0),
+            83.68,
+            84.72
+        )
+        let angleToGoal = Math.atan2(goalX - tin.x, -(goalZ - tin.z))
+        let angleDifference = ((angleToGoal - angle + PI * 5) % FULL_TURN) - PI
+        let distanceToGoal = distance(goalX - tin.x, goalZ - tin.z)
+        if Math.abs(angleDifference) < 0.3 { angle += angleDifference * 0.75 }
+        angle += Sound.randomly(-1, 1) * clamp((distanceToGoal - 3) * 0.012, 0, 0.12)
+        let speed = 10.2 + Math.min(1.8, distance(Game.speedX or 0, Game.speedZ or 0) * 0.35)
+        self.launch(Math.sin(angle) * speed, -Math.cos(angle) * speed, "me")
+        self.catchingPause = 0.55
+        self.dz("hok_puszka", tin.x, tin.z, 1, { tempo: Sound.randomly(0.94, 1.06) })
+        self.dz("stuk_tepy", tin.x, tin.z, 0.3, { tempo: 1.5 })
+        Incidents.scatterParticles(tin.x, 0.05, tin.z, 7, {
+            momentum: 0.9,
+            upwardToss: 0.6,
+            lifetime: 0.5,
+            scaling: 0.45,
+            kind: "ice",
+            dx: Math.sin(angle) * 1.5,
+            dz: -Math.cos(angle) * 1.5,
+        })
+    },
+    /// Shot, knocking away someone's can or knocking, depending on where the can is.
+    function gunShot() {
+        if self.windup > 0.05 { return }
+        let tin = self.tin
+        let player = Game.player
+        if self.situation == "room" and
+            not self.hasKnocked and
+            player.z < 85.2 and
+            player.x > -32 and
+            player.x < -22 and
+            tin.whoHolds != "me" {
+            return self.knockNow()
+        }
+        if tin.whoHolds == "me" { return self.shootAtGoal() }
+        self.windup = 1
+        self.swingDirection = 0.7
+        let [x, z] = self.forward(1.25)
+        let distanceToCan = distance(tin.x - x, tin.z - z)
+        if distanceToCan < 1.05 and self.situation == "game" and not self.room(tin.x, tin.z) {
+            if tin.whoHolds {
+                self.answer(tin.whoHolds)
+            } else {
+                let angle = player.yaw
+                self.launch(Math.sin(angle) * 7.5 + tin.vx * 0.2, -Math.cos(angle) * 7.5 + tin.vz * 0.2, "me")
+                self.catchingPause = 0.3
+                self.dz("hok_puszka", tin.x, tin.z, 0.8)
+            }
+        } else if Sound.on { play("step_ice", 0.22, { tempo: 1.5 }) }
+    },
+    /// Tomek knocks the can from under someone's stick and for a moment nobody can take it from him.
+    function answer(child) {
+        let tin = self.tin
+        self.dz("hok_puszka", tin.x, tin.z, 0.75, { tempo: 1.1 })
+        child.intermission = 1.3
+        tin.whoHolds = "me"
+        self.canProtection = 1.2
+        tin.lastPlayerOn = "me"
+        Incidents.scatterParticles(tin.x, 0.05, tin.z, 4, {
+            momentum: 0.8,
+            lifetime: 0.4,
+            scaling: 0.4,
+            kind: "ice",
+        })
+    },
+    /// Pass to Marek. Without the can Tomek calls for a pass; once per match even Rafał passes to him by reflex.
+    function passCan() {
+        let tin = self.tin
+        let marek = self.kids.marek
+        if self.situation != "game" { return }
+        if tin.whoHolds == "me" {
+            let distanceToMarek = distance(marek.person.x - tin.x, marek.person.z - tin.z)
+            let flightTime = distanceToMarek / 7
+            let x = marek.person.x + marek.vx * flightTime * 0.8 + Math.sin(marek.person.yaw) * 0.5
+            let z = marek.person.z + marek.vz * flightTime * 0.8 + Math.cos(marek.person.yaw) * 0.5
+            let distanceToGoal = distance(x - tin.x, z - tin.z) or 1
+            let speed = clamp(4.6 + distanceToMarek * 0.45, 5, 8.5)
+            self.windup = 1
+            self.swingDirection = 0.55
+            self.launch(((x - tin.x) / distanceToGoal) * speed, ((z - tin.z) / distanceToGoal) * speed, "me")
+            self.catchingPause = 0.7
+            marek.timeToPass = 1.4
+            self.dz("hok_puszka", tin.x, tin.z, 0.7, { tempo: 1.05 })
+            return
+        }
+        if Game.time - (self.whenICalled or 0) < 1.2 { return }
+        self.whenICalled = Game.time
+        if Sound.on { play("syl_d", 0.5, { tempo: 1.05 }) }
+        let gripper = tin.whoHolds
+        if gripper and
+            gripper == self.kids.rafal and
+            not self.passedByReflex and
+            distance(gripper.person.x - Game.player.x, gripper.person.z - Game.player.z) < 9 {
+            self.passedByReflex = 1
+            let [x, z] = self.forward(1)
+            let distanceToGoal = distance(x - tin.x, z - tin.z) or 1
+            self.launch(((x - tin.x) / distanceToGoal) * 6, ((z - tin.z) / distanceToGoal) * 6, gripper)
+            gripper.intermission = 2
+            self.dz("hok_puszka", tin.x, tin.z, 0.7)
+            self.write(Texts.hockey.passCan.rafalPassesByReflex, 4)
+            self.quietUntil = Game.time + 3
+            return
+        }
+        if gripper == marek { marek.calls = 2 }
+        self.alreadyHappened.callCount = (self.alreadyHappened.callCount | 0) + 1
+        if self.alreadyHappened.callCount < 3 { self.speak(Texts.hockey.passCan.toMe, 1.6) }
+    },
+    /// The can leaves the stick with the given speed; remembers who played it.
+    function launch(vx, vz, whoPlayed) {
+        let tin = self.tin
+        tin.whoHolds = null
+        tin.vx = vx
+        tin.vz = vz
+        tin.lastPlayerOn = whoPlayed
+        tin.startedInRoom = self.room(tin.x, tin.z) ? 1 : 0
+    },
+    /// Knocking with the stick on the ice before the „pokój”, as on a door.
+    function knockNow() {
+        self.hasKnocked = 1
+        self.windup = 1
+        self.swingDirection = -1
+        let [x, z] = self.forward(1.25)
+        self.dz("puk_drewno", x, z, 0.8, { tempo: 0.9 })
+        setTimeout(
+            () => {
+                if self.on { self.dz("puk_drewno", x, z, 0.75, { tempo: 0.93 }) }
+            },
+            330
+        )
+        if self.onlyOnce("pukT") { subtitle(Texts.hockey.knockNow.firstKnocking, 3.4) }
+        self.quietUntil = Game.time + 2
+    },
+
+    // ---------- can ----------
+    /// Can motion in one frame: at the stick it chases the stick tip, free it rolls in small steps.
+    function moveCan(dt) {
+        let tin = self.tin
+        tin.rolling = (tin.rolling or 0) + tin.rate * dt * 3
+        let previousX = tin.x
+        let previousZ = tin.z
+        if tin.whoHolds {
+            let gripper = tin.whoHolds
+            let isTomek = gripper == "me"
+            let [
+                goalX,
+                goalZ
+            ] =
+                isTomek
+                    ? self.forward(1.34 - self.windup * 0.1, Math.sin(Game.swaying * 0.5) * 0.1)
+                    : [
+                        gripper.person.x +
+                            Math.sin(gripper.person.yaw) * (gripper.isGoalkeeper ? 0.55 : 1.24) +
+                            Math.cos(gripper.person.yaw) * Math.sin(Game.time * 5 + gripper.number) * 0.09,
+                        gripper.person.z +
+                            Math.cos(gripper.person.yaw) * (gripper.isGoalkeeper ? 0.55 : 1.24) -
+                            Math.sin(gripper.person.yaw) * Math.sin(Game.time * 5 + gripper.number) * 0.09
+                    ]
+            let pullSpeed = Math.min(1, dt * (isTomek ? 15 : 11))
+            tin.x += (goalX - tin.x) * pullSpeed
+            tin.z += (goalZ - tin.z) * pullSpeed
+            let radius = self.CAN_RADIUS
+            tin.x = clamp(tin.x, self.X0 + radius, self.X1 - radius)
+            tin.z = clamp(tin.z, self.Z0 + radius, self.Z1 - radius)
+            self.bounceOffPosts(tin, 1)
+            tin.vx = (tin.x - previousX) / Math.max(dt, 0.004)
+            tin.vz = (tin.z - previousZ) / Math.max(dt, 0.004)
+            if self.room(tin.x, tin.z) and self.situation == "game" and not gripper.inRoom {
+                tin.whoHolds = null
+                let previousSpeed = distance(tin.vx, tin.vz) or 1
+                let speed = Math.min(previousSpeed, 4)
+                tin.vx *= speed / previousSpeed
+                tin.vz *= speed / previousSpeed
+                if tin.vz > -0.6 { tin.vz = -0.6 }
+                self.toRoom()
+            }
+        } else if tin.isReturning {
+            tin.rate = 0
+            return
+        } else {
+            let speed = distance(tin.vx, tin.vz)
+            let stepCount = Math.max(1, Math.ceil((speed * dt) / 0.07))
+            let step = dt / stepCount
+            for i in 0..stepCount {
+                if self.canStep(step) { break }
+            }
+        }
+        tin.rate =
+            tin.whoHolds
+                ? clamp(distance(tin.x - previousX, tin.z - previousZ) / Math.max(dt, 0.004), 0, 9)
+                : distance(tin.vx, tin.vz)
+    },
+    /// Clink of the can, the louder, the harder the bounce.
+    function bounceOff(strength, volume = 1) {
+        if strength < 0.5 { return }
+        let tin = self.tin
+        self.dz(
+            "hok_puszka",
+            tin.x,
+            tin.z,
+            clamp(strength * 0.11, 0.12, 0.9) * volume,
+            {
+                tempo: Sound.randomly(0.92, 1.08),
+            }
+        )
+    },
+    /// Bounce off the school bag and crates that act as posts. Returns the hit strength; `quietly` = no sound.
+    function bounceOffPosts(tin, quiet) {
+        let radius = self.CAN_RADIUS
+        let hitStrength = 0
+        for x in [self.rivalsGoal, self.ourGoal] {
+            for z in self.fromPosts {
+                let nearestX = clamp(tin.x, x - 0.22, x + 0.22)
+                let nearestZ = clamp(tin.z, z - 0.15, z + 0.15)
+                let dx = tin.x - nearestX
+                let dz = tin.z - nearestZ
+                let distanceFromPost = distance(dx, dz)
+                if distanceFromPost >= radius { continue }
+                if distanceFromPost < 1e-5 {
+                    dx = tin.x < x ? -1 : 1
+                    dz = 0
+                    distanceFromPost = 1
+                    tin.x = dx < 0 ? x - 0.22 - radius : x + 0.22 + radius
+                } else {
+                    tin.x = nearestX + (dx / distanceFromPost) * radius
+                    tin.z = nearestZ + (dz / distanceFromPost) * radius
+                }
+                dx /= distanceFromPost
+                dz /= distanceFromPost
+                let speedFromPost = tin.vx * dx + tin.vz * dz
+                if speedFromPost < 0 {
+                    tin.vx -= 1.55 * speedFromPost * dx
+                    tin.vz -= 1.55 * speedFromPost * dz
+                    hitStrength = -speedFromPost
+                }
+            }
+        }
+        if hitStrength and not quiet {
+            self.bounceOff(hitStrength)
+            self.dz("stuk_tepy", tin.x, tin.z, clamp(hitStrength * 0.06, 0.1, 0.5), { tempo: 1.2 })
+            if hitStrength >
+                4 { self.speak(self.nextSentence("hokS", Texts.hockey.bounceOffPosts.postHit), 2) }
+        }
+        return hitStrength
+    },
+    /// The can bounces off someone's legs; Kamil and Kaśka say something when hit hard.
+    function bounceOffHuman(tin, child, dx, dz, speedFromPerson) {
+        if speedFromPerson < 0 {
+            tin.vx -= 1.35 * speedFromPerson * dx
+            tin.vz -= 1.35 * speedFromPerson * dz
+            self.bounceOff(-speedFromPerson, 0.7)
+            if -speedFromPerson > 2.2 {
+                if child == self.kids.kamil {
+                    self.speak(self.nextSentence("hokK", Texts.hockey.canStep.kamilHit), 2.4)
+                } else if child == self.kids.kaska and self.onlyOnce("kas") {
+                    self.speak(Texts.hockey.canStep.kaskaHit, 2.4)
+                }
+            }
+        }
+    },
+    /// Bounce off the boards. The snowdrift by the gate almost stops the can.
+    function bounceOffBoards(tin, radius) {
+        let hitStrength = 0
+        if tin.x < self.X0 + radius {
+            hitStrength = -tin.vx
+            tin.x = self.X0 + radius
+            tin.vx = Math.abs(tin.vx) * 0.74
+        }
+        if tin.z < self.Z0 + radius {
+            hitStrength = -tin.vz
+            tin.z = self.Z0 + radius
+            tin.vz = Math.abs(tin.vz) * 0.74
+        }
+        if tin.z > self.Z1 - radius {
+            hitStrength = tin.vz
+            tin.z = self.Z1 - radius
+            tin.vz = -Math.abs(tin.vz) * 0.74
+        }
+        if tin.x > self.X1 - radius {
+            if tin.z > 83.6 and tin.z < 86.4 {
+                Incidents.scatterParticles(tin.x, 0.06, tin.z, 8, {
+                    momentum: 1,
+                    upwardToss: 0.8,
+                    lifetime: 0.6,
+                    scaling: 0.5,
+                })
+                tin.x = self.X1 - radius - 0.02
+                tin.vx = -Math.min(1.6, tin.vx * 0.16)
+                tin.vz *= 0.2
+                self.dz("sniezka_traf", tin.x, tin.z, 0.4)
+                self.speak(self.nextSentence("hokF", Texts.hockey.canStep.snowdriftByGate), 2.4)
+            } else {
+                hitStrength = tin.vx
+                tin.x = self.X1 - radius
+                tin.vx = -Math.abs(tin.vx) * 0.74
+            }
+        }
+        if hitStrength > 0 {
+            self.bounceOff(hitStrength)
+            if hitStrength > 2.5 {
+                self.dz(
+                    "stuk_tepy",
+                    tin.x,
+                    tin.z,
+                    clamp(hitStrength * 0.06, 0.1, 0.55),
+                    {
+                        tempo: Sound.randomly(0.85, 1),
+                    }
+                )
+                if tin.x > self.X0 + 0.2 {
+                    Incidents.scatterParticles(tin.x, 0.1, tin.z, 3, {
+                        momentum: 0.6,
+                        lifetime: 0.4,
+                        scaling: 0.4,
+                    })
+                }
+            }
+        }
+    },
+    /// One small step of the free can. Returns 1 when the motion is over (stove, goal, save).
+    function canStep(step) {
+        let tin = self.tin
+        let radius = self.CAN_RADIUS
+        let speed = distance(tin.vx, tin.vz)
+        let x0 = tin.x
+        let z0 = tin.z
+        tin.x += tin.vx * step
+        tin.z += tin.vz * step
+        let isRoom = self.room(tin.x, tin.z)
+        if isRoom and not self.room(x0, z0) and not tin.startedInRoom { self.toRoom() }
+        if not isRoom { tin.startedInRoom = 0 }
+        if isRoom {
+            // always the same spot, whichever side it falls in from
+            let dx = self.STOVE[0] - tin.x
+            let dz = self.STOVE[1] - tin.z
+            let distanceFromStove = distance(dx, dz)
+            let targetSpeed = Math.min(1.5, 0.28 + distanceFromStove * 0.62)
+            let ratio = Math.min(1, step * 2.1)
+            let newSpeed = lerp(
+                speed,
+                Math.min(speed, targetSpeed) < targetSpeed ? targetSpeed : lerp(speed, targetSpeed, 0.9),
+                ratio
+            )
+            let directionX = lerp(
+                tin.vx / (speed or 1),
+                dx / (distanceFromStove or 1),
+                Math.min(1, step * 2.6)
+            )
+            let directionZ = lerp(
+                tin.vz / (speed or 1),
+                dz / (distanceFromStove or 1),
+                Math.min(1, step * 2.6)
+            )
+            let length = distance(directionX, directionZ) or 1
+            tin.vx = (directionX / length) * newSpeed
+            tin.vz = (directionZ / length) * newSpeed
+            if distanceFromStove < 0.1 {
+                tin.x = self.STOVE[0]
+                tin.z = self.STOVE[1]
+                if speed > 0.05 {
+                    self.dz("stuk_tepy", tin.x, tin.z, 0.22, { tempo: 0.7 })
+                    self.dz("hok_groch", tin.x, tin.z, 0.5)
+                }
+                tin.vx = (tin.vz = 0)
+                return 1
+            }
+        } else if speed > 0 {
+            let newSpeed = Math.max(0, speed * Math.exp(-step * 0.3) - step * 0.42)
+            tin.vx *= newSpeed / speed
+            tin.vz *= newSpeed / speed
+        }
+        self.bounceOffBoards(tin, radius)
+        if self.bounceOffPosts(tin) { return 0 }
+        // goal: from the front, between the school bag and the crate
+        if self.situation == "game" and tin.z > 83.35 + radius * 0.5 and tin.z < 85.05 - radius * 0.5 {
+            if x0 >= self.rivalsGoal and tin.x < self.rivalsGoal {
+                self.pigeon("my")
+                return 1
+            }
+            if x0 <= self.ourGoal and tin.x > self.ourGoal {
+                self.pigeon("they")
+                return 1
+            }
+        }
+        if self.situation != "game" { return 0 }
+        // people
+        speed = distance(tin.vx, tin.vz)
+        for child in self.kids.everyone {
+            let person = child.person
+            let bodyRadius = child.isGoalkeeper ? 0.33 : 0.2
+            let dx = tin.x - person.x
+            let dz = tin.z - person.z
+            let distanceFromPerson = distance(dx, dz)
+            if distanceFromPerson > bodyRadius + radius { continue }
+            if child.isGoalkeeper and self.defense(child, speed) { return 1 }
+            dx /= distanceFromPerson or 1
+            dz /= distanceFromPerson or 1
+            let speedFromPerson = tin.vx * dx + tin.vz * dz
+            tin.x = person.x + dx * (bodyRadius + radius)
+            tin.z = person.z + dz * (bodyRadius + radius)
+            self.bounceOffHuman(tin, child, dx, dz, speedFromPerson)
+        }
+        return 0
+    },
+    /// The goalkeeper catches a can flying at them, unless the shot was strong and went under the broom. Chances even out
+    /// the score.
+    function defense(goalkeeper, speed) {
+        let tin = self.tin
+        let ours = goalkeeper == self.kids.przemek
+        let isBehind = (tin.x - goalkeeper.person.x) * (ours ? -1 : 1) < -0.05
+        if isBehind or goalkeeper.intermission > 0 { return 0 }
+        let saveChance = ours ? 0.68 + (self.they - self.my) * 0.08 : 0.84 - (self.they - self.my) * 0.1
+        if speed > 5 and Math.random() > saveChance {
+            // went under the broom
+            goalkeeper.intermission = 0.5
+            self.bounceOff(3)
+            tin.vx *= 0.55
+            tin.vz = tin.vz * 0.5 + Sound.randomly(-1, 1)
+            return 0
+        }
+        self.dz("hok_puszka", tin.x, tin.z, 0.5, { tempo: 0.85 })
+        tin.whoHolds = goalkeeper
+        tin.vx = (tin.vz = 0)
+        goalkeeper.holds = 0
+        if speed > 4.5 {
+            self.speak(
+                ours
+                    ? self.nextSentence("hokOp", Texts.hockey.tryToSave.przemekSaved)
+                    : self.nextSentence("hokOk", Texts.hockey.tryToSave.karolinaSaved),
+                2.6
+            )
+        }
+        return 1
+    },
+
+    // ---------- room ----------
+    entrySentences: Texts.hockey.entrySentences.byChild,
+    /// The can fell into the „pokój”: everyone stops, and Rafał or someone nearest goes for the can.
+    function toRoom() {
+        if self.situation != "game" { return }
+        let tin = self.tin
+        self.situation = "room"
+        self.stateTime = 0
+        self.timesInRoom += 1
+        self.hasKnocked = 0
+        self.enteredWithoutKnocking = 0
+        tin.whoHolds = null
+        let speed = distance(tin.vx, tin.vz) or 1
+        let newSpeed = Math.max(1.2, speed * 0.42)
+        tin.vx *= newSpeed / speed
+        tin.vz *= newSpeed / speed
+        self.dz("stuk_tepy", tin.x, tin.z, 0.5, { tempo: 0.62 })
+        self.dz("step_wood", tin.x, tin.z, 0.3, { tempo: 0.8 })
+        self.dz("hok_groch", tin.x, tin.z, 0.5)
+        let kids = self.kids
+        let fromNearest = [
+            kids.rafal,
+            kids.edyta,
+            kids.marek
+        ].sort(
+            (a, b) => (
+                distance(a.person.x - tin.x, a.person.z - 84.2) -
+                distance(b.person.x - tin.x, b.person.z - 84.2)
+            )
+        )
+        self.whoIsWalking = self.timesInRoom == 1 ? kids.rafal : fromNearest[0]
+        self.phase = "waits"
+        self.phaseTime = 0
+        if not State.flags.knowsRoomRule {
+            State.flags.knowsRoomRule = 1
+            self.write(Texts.hockey.canFliesIntoRoom.firstTimeInGame, 4)
+        } else if self.timesInRoom == 1 {
+            self.write(Texts.hockey.canFliesIntoRoom.firstTimeInMatch, 2.6)
+        } else {
+            self.speak(
+                self.nextSentence(
+                    "hokPk",
+                    Texts.hockey.canFliesIntoRoom.anotherTime,
+                    Texts.hockey.canFliesIntoRoom.briefly
+                ),
+                2.4
+            )
+        }
+        self.quietUntil = Game.time + 2.4
+    },
+    /// Scrapes their shoes as on a doormat and only then goes in.
+    function wipeShoesBeforeRoom(dt, entering, person, newPhase) {
+        self.turnAround(person, PI, dt, 9)
+        let legMotion = Math.sin(self.phaseTime * 13)
+        entering.wiping = legMotion
+        if self.phaseTime > 0.95 {
+            entering.wiping = none
+            entering.inRoom = 1
+            newPhase("entersNow")
+            if not self.shotInProgress or self.timesInRoom > 1 {
+                if self.onlyOnce(
+                    "wchodzi " + entering.id
+                ) { self.speak(self.entrySentences[entering.id], 2.6) }
+            }
+        } else if ((self.phaseTime * 4) | 0) != (((self.phaseTime - dt) * 4) | 0) {
+            self.dz("step_wood", person.x, person.z, 0.16, { tempo: 1.5 })
+        }
+    },
+    /// Two knocks in the air, where the door once was.
+    function knockOnRoom(dt, entering, person, newPhase) {
+        self.turnAround(person, PI, dt, 9)
+        entering.knockSound = self.phaseTime < 1 ? Math.max(0, Math.sin(self.phaseTime * PI * 2.6)) : 0
+        for [whichKnock, when] in [[1, 0.32], [2, 0.74]] {
+            if self.phaseTime > when and (entering.knockNumber or 0) < whichKnock {
+                entering.knockNumber = whichKnock
+                self.dz("puk_drewno", person.x, 82.9, 0.8, { tempo: 0.9 + whichKnock * 0.02 })
+            }
+        }
+        if self.phaseTime > 1.15 {
+            entering.knockNumber = 0
+            entering.knockSound = 0
+            newPhase("shoes")
+        }
+    },
+    /// Comes out with the can and passes it towards the middle of the ice.
+    function leaveRoom(dt, tin, entering, person, doorX) {
+        let hasArrived = self.drive(entering, doorX, 84.7, 2, dt, 1)
+        self.turnAround(person, Math.atan2(doorX - person.x, 85.4 - person.z), dt, 4)
+        if self.room(person.x, person.z) { self.stomp(entering, dt) }
+        if (hasArrived or self.phaseTime > 7) and not self.room(tin.x, tin.z) {
+            entering.inRoom = 0
+            self.situation = "game"
+            let angle = Math.atan2(self.iceCenter[0] - tin.x, 87.4 - tin.z)
+            tin.whoHolds = entering
+            entering.intermission = 0
+            self.launch(Math.sin(angle) * 3.2, Math.cos(angle) * 3.2, entering)
+            entering.intermission = 1.4
+            self.dz("hok_puszka", tin.x, tin.z, 0.5)
+        } else if self.phaseTime > 9 {
+            entering.inRoom = 0
+            tin.whoHolds = null
+            self.fromHalf("my")
+        }
+    },
+    /// Tomek can also go in for the can; without knocking someone will tell him off.
+    function letTomekInForCan(tin, entering, player, isCanStill, phase) {
+        if tin.whoHolds != entering and
+            self.room(player.x, player.z) and
+            phase != "bierze" and
+            phase != "sticksOut" {
+            if not self.hasKnocked and not self.enteredWithoutKnocking {
+                self.enteredWithoutKnocking = 1
+                self.speak(self.nextSentence("hokBp", Texts.hockey.runRoomVisit.tomekDidntKnock), 2.6)
+            }
+            let [x, z] = self.forward(1.3)
+            if isCanStill and
+                (
+                    distance(tin.x - x, tin.z - z) < 0.75 or
+                        distance(tin.x - player.x, tin.z - player.z) < 0.8
+                ) {
+                tin.whoHolds = "me"
+                tin.inRoom = 1
+                self.phase = "tomek"
+                self.phaseTime = 0
+                // a child who already knocked or went in for the can returns to the ice
+                if entering {
+                    Object.assign(entering, { inRoom: 0, knockSound: 0, knockNumber: 0, wiping: none })
+                }
+                self.dz("hok_groch", tin.x, tin.z, 0.5)
+                if not State.flags.canWasWarm {
+                    State.flags.canWasWarm = 1
+                    setTimeout(
+                        () => {
+                            if self.on {
+                                subtitle(Texts.hockey.runRoomVisit.canIsWarm, 4.2)
+                                self.quietUntil = Game.time + 3
+                            }
+                        },
+                        700
+                    )
+                }
+            }
+        }
+    },
+    /// Who goes for the can: walks up, knocks, wipes shoes, goes in, takes it and comes out. Phase „tomek” is done by the player.
+    function roomStep(dt) {
+        let tin = self.tin
+        let entering = self.whoIsWalking
+        let person = entering.person
+        let player = Game.player
+        let doorX = clamp(tin.x, -30, -24)
+        let isCanStill = distance(tin.vx, tin.vz) < 0.02
+        self.stateTime += dt
+        self.phaseTime += dt
+        let phase = self.phase
+        let newPhase = (phaseName) => {
+            self.phase = phaseName
+            self.phaseTime = 0
+        }
+        self.letTomekInForCan(tin, entering, player, isCanStill, phase)
+        if self.phase == "tomek" {
+            if tin.whoHolds != "me" {
+                self.situation = "game"
+                return
+            }
+            if not self.room(tin.x, tin.z) and not self.room(player.x, player.z) {
+                self.situation = "game"
+                self.canProtection = 1.6
+            }
+            return
+        }
+        if phase == "waits" {
+            if isCanStill and self.phaseTime > (self.timesInRoom == 1 ? 0.6 : 0.8) {
+                if self.timesInRoom == 1 {
+                    newPhase("isWalking")
+                    self.shot()
+                } else if self.phaseTime > 3.6 or
+                    distance(player.x + 27, player.z - 84) > 5 { newPhase("isWalking") }
+            }
+            return
+        }
+        if phase == "isWalking" {
+            if self.drive(entering, doorX, 84.35, 3, dt, 1) or self.phaseTime > 6 {
+                newPhase("knocks")
+                entering.vx = (entering.vz = 0)
+            }
+            self.turnAround(person, PI, dt, 7)
+            return
+        }
+        if phase == "knocks" {
+            self.knockOnRoom(dt, entering, person, newPhase)
+            return
+        }
+        if phase == "shoes" {
+            self.wipeShoesBeforeRoom(dt, entering, person, newPhase)
+            return
+        }
+        if phase == "entersNow" {
+            let distanceToCan = distance(tin.x - person.x, tin.z - person.z)
+            if distanceToCan < 1.28 or self.phaseTime > 6 {
+                newPhase("bierze")
+                entering.vx = (entering.vz = 0)
+                return
+            }
+            self.drive(entering, tin.x, tin.z, self.timesInRoom > 1 ? 1.9 : 1.4, dt, 1)
+            self.turnAround(person, Math.atan2(tin.x - person.x, tin.z - person.z), dt, 6)
+            self.stomp(entering, dt)
+            return
+        }
+        if phase == "bierze" {
+            if self.captionAfterShot {
+                subtitle(self.captionAfterShot, 5)
+                self.quietUntil = Game.time + 3
+                self.captionAfterShot = 0
+            }
+            self.turnAround(person, Math.atan2(tin.x - person.x, tin.z - person.z), dt, 6)
+            if self.phaseTime > 0.35 {
+                tin.whoHolds = entering
+                self.dz("hok_groch", tin.x, tin.z, 0.5)
+                newPhase("sticksOut")
+            }
+            return
+        }
+        if phase == "sticksOut" {
+            self.leaveRoom(dt, tin, entering, person, doorX)
+        }
+    },
+    /// Steps in the „pokój” sound as on a floor.
+    function stomp(child, dt) {
+        child.distanceSinceStep = (child.distanceSinceStep or 0) + distance(child.vx, child.vz) * dt
+        if child.distanceSinceStep > 0.5 {
+            child.distanceSinceStep = 0
+            self.dz(
+                "step_wood",
+                child.person.x,
+                child.person.z,
+                0.5,
+                { tempo: Sound.randomly(1.1, 1.25) },
+                26
+            )
+        }
+    },
+    /// The only shot: the first time, from ice level, from behind the can.
+    task shot() {
+        if Shots.z or State.flags.hockeyShotShown { return }
+        State.flags.hockeyShotShown = 1
+        let matchGame = self.on
+        let knowsAboutHome =
+            State.flags.keyUnderThreshold or
+            State.flags.sawGrandpaPlan or
+            State.flags.glassViewsCompleted or
+            State.flags.dugUpGlassViews
+        self.shotInProgress = 1
+        try {
+            wait for Sequences.shot("hockey-shot")
+        } finally {
+            self.shotInProgress = 0
+        }
+        if self.on == matchGame and matchGame {
+            self.captionAfterShot =
+                knowsAboutHome
+                    ? Texts.hockey.showRoomEntry.whenTomekKnowsHome
+                    : Texts.hockey.showRoomEntry.whenTomekDoesntKnow
+        }
+    },
+
+    // ---------- goal ----------
+    /// Counts a goal. At „ostatnia puszka” a goal gives the lead right away.
+    function pigeon(forWhom) {
+        let tin = self.tin
+        self.situation = "pigeon"
+        self.stateTime = 0
+        tin.whoHolds = null
+        tin.vx *= 0.25
+        tin.vz *= 0.25
+        self.whoScored = forWhom
+        let opponentGoals = forWhom == "my" ? self.they : self.my
+        let equalizesByCount = self.isLastCan and self[forWhom] < opponentGoals
+        if self.isLastCan { self.isGoldenGoal = 1 }
+        self[forWhom] = equalizesByCount ? opponentGoals + 1 : self[forWhom] + 1
+        self.showResult(1)
+        element("hockeyScore").classList.add("pigeon")
+        self.dz(forWhom == "my" ? "dzieci_krzyk" : "dzieci_smiech", tin.x, tin.z, 0.7, {}, 40)
+        self.dz("stuk_tepy", tin.x, tin.z, 0.5)
+        let isTomek = tin.lastPlayerOn == "me"
+        if equalizesByCount {
+            self.write(Texts.hockey.countGoal.lastGoal, 4)
+        } else if forWhom == "my" {
+            self.write(
+                isTomek
+                    ? self.nextSentence(
+                        "hokGj",
+                        Texts.hockey.countGoal.tomekGoal,
+                        Texts.hockey.countGoal.tomekGoalShort
+                    )
+                    : self.nextSentence(
+                        "hokGm",
+                        Texts.hockey.countGoal.marekGoal,
+                        Texts.hockey.countGoal.marekGoalShort
+                    ),
+                3.6
+            )
+        } else {
+            self.write(
+                isTomek
+                    ? Texts.hockey.countGoal.ownGoal
+                    : self.nextSentence(
+                        "hokGo",
+                        Texts.hockey.countGoal.opponentGoal,
+                        Texts.hockey.countGoal.opponentGoalShort
+                    ),
+                3.6
+            )
+        }
+        self.quietUntil = Game.time + 3
+    },
+    /// After a goal Rafał may argue: once about our third goal, and when Tomek gives in, he later gives him his own back.
+    task afterGoal() {
+        let matchGame = self.on
+        let episode = Game.playthroughNo
+        let isLastCan = self.isLastCan
+        element("hockeyScore").classList.remove("pigeon")
+        let ours = self.whoScored == "my"
+        if ours and self.my == 2 and not self.wasThereDispute and not isLastCan {
+            self.wasThereDispute = 1
+            self.situation = "isChattering"
+            let reply = wait for ask(Talks.hockey.goalDispute.rafalDisallows)
+            if episode != Game.playthroughNo or self.on != matchGame { return }
+            if reply == 0 {
+                wait for self.talkScene(
+                    Texts.hockey.talkAfterGoal.karolinaConfirms,
+                    Texts.hockey.talkAfterGoal.rafalProtests,
+                    Texts.hockey.talkAfterGoal.karolinaHasBroom
+                )
+            } else {
+                self.my -= 1
+                self.didWeConcedeGoal = 1
+                self.showResult(1)
+                wait for self.talkScene(
+                    Texts.hockey.talkAfterGoal.rafalSurprised,
+                    Texts.hockey.talkAfterGoal.kamilFromHalf
+                )
+            }
+            if episode != Game.playthroughNo or self.on != matchGame { return }
+        } else if not ours and self.didWeConcedeGoal and not isLastCan {
+            self.didWeConcedeGoal = 0
+            self.situation = "isChattering"
+            wait for self.talkScene(
+                Texts.hockey.talkAfterGoal.rafalGrantsGoal,
+                Texts.hockey.talkAfterGoal.edytaBristles,
+                Texts.hockey.talkAfterGoal.rafalMustBeEven
+            )
+            if episode != Game.playthroughNo or self.on != matchGame { return }
+            self.they -= 1
+            self.showResult(1)
+        }
+        if self.my >= 3 or self.they >= 3 or isLastCan { return self.finishPhase() }
+        self.fromHalf(ours ? "they" : "my")
+    },
+    /// Talk at the end: depending on whether we won and whether time ran out. Tomek gets the can for the night.
+    task finishPhase() {
+        let matchGame = self.on
+        let episode = Game.playthroughNo
+        let flags = State.flags
+        let result = self.my > self.they ? "w" : self.my < self.they ? "p" : "r"
+        let isTimeUp = self.my < 3 and self.they < 3
+        let isGoldenGoalRound = isTimeUp and self.isGoldenGoal
+        self.situation = "isChattering"
+        self.tin.vx = (self.tin.vz = 0)
+        if isTimeUp and not isGoldenGoalRound {
+            wait for self.talkScene(
+                Texts.hockey.matchEnding.edytaGoesHome,
+                [
+                    Texts.hockey.matchEnding.rafalName,
+                    result == "r"
+                        ? Texts.hockey.matchEnding.drawnGame
+                        : result == "w"
+                            ? Texts.hockey.matchEnding.rafalRejectsScore
+                            : Texts.hockey.matchEnding.rafalWon
+                ],
+                ..result == "w" ? Texts.hockey.matchEnding.kamilSaw : []
+            )
+        } else if isGoldenGoalRound and result == "w" {
+            wait for self.talkScene(
+                Texts.hockey.matchEnding.goldenRafal,
+                Texts.hockey.matchEnding.goldenMarek,
+                Texts.hockey.matchEnding.goldenRafalAboutSelf
+            )
+        } else if result == "w" {
+            wait for self.talkScene(
+                Texts.hockey.matchEnding.winRafal,
+                Texts.hockey.matchEnding.winMarek,
+                Texts.hockey.matchEnding.winRafalExplains
+            )
+        } else {
+            wait for self.talkScene(
+                Texts.hockey.matchEnding.lossRafal,
+                Texts.hockey.matchEnding.lossMarek,
+                Texts.hockey.matchEnding.lossRafalShakesHands
+            )
+        }
+        if episode != Game.playthroughNo or self.on != matchGame { return }
+        wait for self.talkScene(
+            Texts.hockey.matchEnding.rafalGivesCan,
+            Texts.hockey.matchEnding.tomekAsksWhatInside,
+            Texts.hockey.matchEnding.rafalAboutCan,
+            Texts.hockey.matchEnding.kamilInRoom,
+            ["", Texts.hockey.matchEnding.canDescription, ""]
+        )
+        if episode != Game.playthroughNo or self.on != matchGame { return }
+        flags.hockeyPassed = 1
+        flags.matchScore = result
+        flags.matchGoals = "${self.my}:${self.they}"
+        flags.canAfterMatch = 1
+        if Sound.on { play("hok_groch", 0.5) }
+        self.gameOver()
+        save()
+        refreshSheet()
+    },
+
+    // ---------- skating and brain ----------
+    function turnAround(person, angle, dt, rate = 6) {
+        person.yaw +=
+            (((((angle - person.yaw + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI) *
+            Math.min(1, dt * rate)
+        person.home = person.yaw
+    },
+    /// Speeding up and slowing down as on ice; in the room one walks normally. Returns true when arrived.
+    function drive(child, x, z, topSpeed, dt, maybeToRoom) {
+        let person = child.person
+        if not child.inRoom and not (self.situation == "room" and maybeToRoom) {
+            if self.room(x, z, 0.45) { z = 83.5 }
+        }
+        x = clamp(x, -37.3, -16.7)
+        z = clamp(z, 77.9, 90.4)
+        let dx = x - person.x
+        let dz = z - person.z
+        let distanceToGoal = distance(dx, dz)
+        let speed = Math.min(topSpeed, distanceToGoal * 2.6)
+        let biggestChange = (child.inRoom ? 12 : 5.2) * dt
+        let wantedX = distanceToGoal > 0.02 ? (dx / distanceToGoal) * speed : 0
+        let wantedZ = distanceToGoal > 0.02 ? (dz / distanceToGoal) * speed : 0
+        let changeX = wantedX - child.vx
+        let changeZ = wantedZ - child.vz
+        let change = distance(changeX, changeZ)
+        let ratio = change > biggestChange ? biggestChange / change : 1
+        child.vx += changeX * ratio
+        child.vz += changeZ * ratio
+        person.x += child.vx * dt
+        person.z += child.vz * dt
+        return distanceToGoal < 0.16
+    },
+    /// Nobody into anybody: children among themselves, Tomek, Kaśka, goals, boards and the room.
+    function spreadApart(dt) {
+        for i in 0..3 { self.spreadOnce(dt, i) }
+    },
+    /// One pass of pushing apart; sticks give way only in the third, last one.
+    function spreadOnce(dt, whichPass) {
+        let everyone = self.kids.everyone
+        let player = Game.player
+        for child in everyone {
+            let person = child.person
+            if not child.fixedOne {
+                for others in everyone {
+                    if others != child {
+                        let dx = person.x - others.person.x
+                        let dz = person.z - others.person.z
+                        let distanceBetweenThem = distance(dx, dz) or 0.01
+                        let minimumGap = child.isGoalkeeper or others.isGoalkeeper ? 0.8 : 0.74
+                        if distanceBetweenThem < minimumGap {
+                            let pushAwayAmount =
+                                (minimumGap - distanceBetweenThem) *
+                                (others.fixedOne or others.isGoalkeeper ? 1 : 0.5)
+                            person.x += (dx / distanceBetweenThem) * pushAwayAmount
+                            person.z += (dz / distanceBetweenThem) * pushAwayAmount
+                        }
+                    }
+                }
+                let dx = person.x - player.x
+                let dz = person.z - player.z
+                let distanceFromTomek = distance(dx, dz) or 0.01
+                if distanceFromTomek < 0.74 and Math.abs(player.y - person.y) < 1 {
+                    person.x += (dx / distanceFromTomek) * (0.74 - distanceFromTomek)
+                    person.z += (dz / distanceFromTomek) * (0.74 - distanceFromTomek)
+                }
+                if not child.isGoalkeeper {
+                    for x in [self.rivalsGoal, self.ourGoal] {
+                        for z in self.fromPosts {
+                            let fromPostX = person.x - clamp(person.x, x - 0.22, x + 0.22)
+                            let fromPostZ = person.z - clamp(person.z, z - 0.15, z + 0.15)
+                            let distanceFromPost = distance(fromPostX, fromPostZ)
+                            if distanceFromPost < 0.3 and distanceFromPost > 1e-4 {
+                                person.x += (fromPostX / distanceFromPost) * (0.3 - distanceFromPost)
+                                person.z += (fromPostZ / distanceFromPost) * (0.3 - distanceFromPost)
+                            }
+                        }
+                    }
+                }
+                person.x = clamp(person.x, -37.55, -16.45)
+                person.z = clamp(person.z, 77.85, 90.55)
+                if not child.inRoom and
+                    self.room(person.x, person.z, 0.2) and
+                    not (self.situation == "room" and self.whoIsWalking == child) {
+                    let toDoor = 83.2 - person.z
+                    let toLeft = person.x + 31.2
+                    let toRight = -22.8 - person.x
+                    if toDoor <= toLeft and toDoor <= toRight {
+                        person.z += Math.min(toDoor, dt * 1.4)
+                        if child.vz < 0 { child.vz = 0 }
+                    } else if toLeft < toRight {
+                        person.x -= Math.min(toLeft, dt * 1.4)
+                    } else {
+                        person.x += Math.min(toRight, dt * 1.4)
+                    }
+                }
+            }
+            // stick: if someone stands before it, it goes aside, not through the person
+            if child.hockeyStick and whichPass == 2 {
+                let ajar = 0
+                let forward = [Math.sin(person.yaw), Math.cos(person.yaw)]
+                let dodgeWithStick = (x, z) => {
+                    let dx = x - person.x
+                    let dz = z - person.z
+                    let distanceFromPerson = distance(dx, dz)
+                    if distanceFromPerson > 1.75 or distanceFromPerson < 0.05 { return }
+                    let straightAhead = (dx * forward[0] + dz * forward[1]) / distanceFromPerson
+                    let sideways = (dx * forward[1] - dz * forward[0]) / distanceFromPerson
+                    if straightAhead > 0.3 and Math.abs(sideways) < 0.62 {
+                        let neededLean = (sideways > 0 ? -1 : 1) * (1.75 - distanceFromPerson) * 1.5
+                        if Math.abs(neededLean) > Math.abs(ajar) { ajar = neededLean }
+                    }
+                }
+                for others in everyone {
+                    if others != child { dodgeWithStick(others.person.x, others.person.z) }
+                }
+                dodgeWithStick(player.x, player.z)
+                let tipX = person.x + forward[0] * 1.4
+                let tipZ = person.z + forward[1] * 1.4
+                let sticksPastBoards = Math.max(
+                    self.X0 - tipX,
+                    tipX - self.X1,
+                    self.Z0 - tipZ,
+                    tipZ - self.Z1
+                )
+                child.liftTarget =
+                    sticksPastBoards > -0.05 ? clamp((sticksPastBoards + 0.05) * 1.1, 0, 0.55) : 0
+                child.side =
+                    (child.side or 0) + (clamp(ajar, -1.15, 1.15) - (child.side or 0)) * Math.min(1, dt * 8)
+                child.liftUp =
+                    (child.liftUp or 0) + (child.liftTarget - (child.liftUp or 0)) * Math.min(1, dt * 9)
+            }
+        }
+    },
+    /// A child's shot or pass. Children remember where the room is and pass around it.
+    function shootsK(child, goalX, goalZ, speed) {
+        let tin = self.tin
+        for i in 0..12 {
+            let isThroughRoom = 0
+            for let pathPart = 0.1; pathPart < 1.3; pathPart += 0.1 {
+                if self.room(lerp(tin.x, goalX, pathPart), lerp(tin.z, goalZ, pathPart), 0.12) {
+                    isThroughRoom = 1
+                }
+            }
+            if not isThroughRoom { break }
+            goalZ += 0.35
+        }
+        let distanceToGoal = distance(goalX - tin.x, goalZ - tin.z) or 1
+        child.windup = 1
+        self.launch(
+            ((goalX - tin.x) / distanceToGoal) * speed,
+            ((goalZ - tin.z) / distanceToGoal) * speed,
+            child
+        )
+        child.intermission = 0.8
+        self.dz("hok_puszka", tin.x, tin.z, clamp(
+            speed * 0.1,
+            0.4,
+            0.9
+        ), { tempo: Sound.randomly(0.94, 1.06) })
+    },
+    /// Tomek has the can: Marek skates to the free side closer to the goal.
+    function getOpenForPass(dt, tin, marek, skatingSpeed, watchCan) {
+        marek.timeWithCan = 0
+        let freeSide = tin.z > 86.6 ? 84.4 : 88.6
+        self.drive(marek, clamp(tin.x - 3.4, -33.4, -20.6), freeSide, skatingSpeed + 0.3, dt)
+        watchCan(marek)
+    },
+    /// Edyta skates out with the can and looks for Rafał.
+    function bringCanOutEdyta(dt, rafal, edyta, skatingSpeed, lookAhead) {
+        edyta.timeWithCan = (edyta.timeWithCan or 0) + dt
+        self.drive(edyta, -30.6, clamp(edyta.person.z, 84, 89), skatingSpeed - 0.5, dt)
+        lookAhead(edyta)
+        if edyta.timeWithCan > 0.9 and rafal.person.x > edyta.person.x - 1 {
+            self.shootsK(edyta, rafal.person.x + 0.8, rafal.person.z, 6)
+        }
+    },
+    /// Two ways of looking: at the can or where one is skating.
+    function lookingOnIce(dt, tin) {
+        let watchCan = (child) => {
+            self.turnAround(child.person, Math.atan2(tin.x - child.person.x, tin.z - child.person.z), dt, 7)
+        }
+        let lookAhead = (child) => {
+            if distance(child.vx, child.vz) > 0.5 {
+                self.turnAround(child.person, Math.atan2(child.vx, child.vz), dt, 5)
+            } else {
+                watchCan(child)
+            }
+        }
+        return { watchCan, lookAhead }
+    },
+    /// Rafał shoots from close to the goal, and when pressed sometimes passes to Edyta.
+    function shootOrPassRafal(dt, rafal, edyta, textAlignment, isGuarded, distanceToGoal) {
+        if distanceToGoal < 4.6 or
+            (distanceToGoal < 6.5 and isGuarded(rafal) and rafal.timeWithCan > 1.2) or
+            (distanceToGoal < 8 and rafal.timeWithCan > 3.5) {
+            rafal.goal = (rafal.goal or 0) + dt
+            self.turnAround(
+                rafal.person,
+                Math.atan2(self.ourGoal - rafal.person.x, 84.2 - rafal.person.z),
+                dt,
+                9
+            )
+            if rafal.goal > 0.55 {
+                rafal.goal = 0
+                self.shootsK(
+                    rafal,
+                    self.ourGoal + 0.5,
+                    84.2 + Sound.randomly(-1, 1) * (1 + textAlignment * 0.3),
+                    7.5 - textAlignment * 0.9
+                )
+            }
+        } else {
+            rafal.goal = 0
+            if isGuarded(rafal) and
+                rafal.timeWithCan > 1.4 and
+                Math.random() < dt * 0.8 and
+                edyta.person.x < rafal.person.x {
+                self.shootsK(rafal, edyta.person.x, edyta.person.z + 0.6, 5)
+            }
+        }
+    },
+    /// Tomek catches what he has in front of his stick.
+    function catchCanWithStick(dt, tin, player) {
+        self.catchingPause = Math.max(0, self.catchingPause - dt)
+        self.canProtection = Math.max(0, (self.canProtection or 0) - dt)
+        if not tin.whoHolds and
+            not tin.isReturning and
+            self.catchingPause <= 0 and
+            self.onIce(player) and
+            not self.room(tin.x, tin.z) {
+            let [x, z] = self.forward(1.15)
+            if distance(tin.x - x, tin.z - z) < 0.68 or distance(tin.x - player.x, tin.z - player.z) < 0.62 {
+                tin.whoHolds = "me"
+                tin.lastPlayerOn = "me"
+                self.canProtection = 1.1
+                self.dz("hok_puszka", tin.x, tin.z, clamp(0.25 + tin.rate * 0.06, 0.25, 0.6), { tempo: 1.12 })
+            }
+        }
+    },
+    /// First someone takes the free can; returns a function that tries to take it from whoever has it.
+    function canCatching(tin, marek, rafal, edyta, distanceFromCan, isFree_f) {
+        if isFree_f and not tin.isReturning {
+            for child in [rafal, edyta, marek] {
+                if child.intermission <= 0 {
+                    let canOffStick = distance(
+                        tin.x - child.person.x - Math.sin(child.person.yaw) * 1.1,
+                        tin.z - child.person.z - Math.cos(child.person.yaw) * 1.1
+                    )
+                    if (canOffStick < 0.5 or distanceFromCan(child) < 0.75) and
+                        tin.rate < (child == marek and child.timeToPass > 0 ? 9 : 5.5) {
+                        tin.whoHolds = child
+                        tin.lastPlayerOn = child
+                        child.timeWithCan = 0
+                        self.dz("hok_puszka", tin.x, tin.z, 0.35, { tempo: 1.1 })
+                        break
+                    }
+                }
+            }
+        }
+        return (child, chance) => {
+            if child.intermission > 0 or not tin.whoHolds { return }
+            if distance(
+                tin.x - child.person.x - Math.sin(child.person.yaw) * 1.05,
+                tin.z - child.person.z - Math.cos(child.person.yaw) * 1.05
+            ) >
+                0.55 and
+                distanceFromCan(child) > 0.85 {
+                return
+            }
+            if tin.whoHolds == "me" and self.canProtection > 0 { return }
+            child.intermission = 1.15
+            child.windup = 0.6
+            self.dz("stuk_tepy", tin.x, tin.z, 0.22, { tempo: 1.7 })
+            if Math.random() < chance {
+                let angle = Sound.randomly(0, FULL_TURN)
+                tin.lastPlayerOn = child
+                if tin.whoHolds == "me" {
+                    self.catchingPause = 0.7
+                } else {
+                    tin.whoHolds.intermission = 1
+                }
+                tin.whoHolds = null
+                tin.vx = Math.sin(angle) * 2.6
+                tin.vz = Math.abs(Math.cos(angle)) * 2 + 0.4
+                tin.startedInRoom = 0
+                self.dz("hok_puszka", tin.x, tin.z, 0.6)
+            }
+        }
+    },
+    /// Marek plays with Tomek: passes to him when he calls or is free, and shoots only from close to the goal.
+    function marekBrain(dt, situation) {
+        let {
+            marek,
+            rafal,
+            tin,
+            player,
+            gripper,
+            textAlignment,
+            skatingSpeed,
+            distanceFromCan,
+            tomekCanDistance,
+            isFree_f,
+            theyHaveIt,
+            watchCan,
+            lookAhead,
+            tryToSteal
+        } = situation
+        if gripper == marek {
+            marek.timeWithCan = (marek.timeWithCan or 0) + dt
+            let goalX = -33.2
+            let distanceToGoal = distance(marek.person.x - self.rivalsGoal, marek.person.z - 84.2)
+            let isTomekFree =
+                player.x < marek.person.x + 2 and
+                distance(rafal.person.x - player.x, rafal.person.z - player.z) > 1.2
+            self.drive(
+                marek,
+                goalX,
+                clamp(86.2 + Math.sin(Game.time * 0.7) * 1.6, 83.7, 89.6),
+                skatingSpeed + 0.1 + textAlignment * 0.4,
+                dt
+            )
+            lookAhead(marek)
+            if (marek.calls > 0 and marek.timeWithCan > 0.25) or
+                (isTomekFree and marek.timeWithCan > 1.7 and tomekCanDistance < 10 and self.onIce(player)) {
+                let [x, z] = self.forward(1.1)
+                self.shootsK(
+                    marek,
+                    x + (Game.speedX or 0) * 0.3,
+                    z + (Game.speedZ or 0) * 0.3,
+                    clamp(4.4 + tomekCanDistance * 0.4, 4.8, 7.5)
+                )
+                marek.calls = 0
+            } else if distanceToGoal < 5.6 and marek.timeWithCan > 1.1 {
+                self.turnAround(
+                    marek.person,
+                    Math.atan2(self.rivalsGoal - marek.person.x, 84.2 - marek.person.z),
+                    dt,
+                    9
+                )
+                if marek.timeWithCan > 1.6 {
+                    self.shootsK(
+                        marek,
+                        self.rivalsGoal - 0.5,
+                        84.2 + Sound.randomly(-1.05, 1.05) * (1.05 - textAlignment * 0.3),
+                        8
+                    )
+                }
+            }
+        } else if theyHaveIt {
+            let opponent = gripper.person
+            self.drive(
+                marek,
+                clamp(opponent.x + 1.7, -34, -20.4),
+                clamp(lerp(tin.z, 84.6, 0.25), 83.6, 89.8),
+                skatingSpeed,
+                dt
+            )
+            watchCan(marek)
+            tryToSteal(marek, 0.4 + textAlignment * 0.15)
+        } else if gripper == "me" {
+            self.getOpenForPass(dt, tin, marek, skatingSpeed, watchCan)
+        } else if isFree_f and
+            (
+                marek.timeToPass > 0 or
+                    distanceFromCan(marek) < tomekCanDistance * 0.75 or
+                    tomekCanDistance > 5.5
+            ) {
+            self.drive(marek, tin.x + tin.vx * 0.35, tin.z + tin.vz * 0.35, skatingSpeed + 0.2, dt)
+            watchCan(marek)
+        } else {
+            self.drive(marek, clamp(tin.x + 2, -32, -21), tin.z > 87 ? 84.6 : 88.4, skatingSpeed - 0.4, dt)
+            watchCan(marek)
+        }
+    },
+    /// Rafał: forward, referee and owner of the can.
+    function rafalBrain(dt, situation) {
+        let {
+            marek,
+            rafal,
+            edyta,
+            karolina,
+            tin,
+            player,
+            gripper,
+            textAlignment,
+            skatingSpeed,
+            distanceFromCan,
+            tomekCanDistance,
+            oursHaveIt,
+            watchCan,
+            lookAhead,
+            tryToSteal
+        } = situation
+        let isGuarded = (child) => (
+            tomekCanDistance < 1.7 or
+            distance(marek.person.x - child.person.x, marek.person.z - child.person.z) < 1.3
+        )
+        if gripper == rafal {
+            rafal.timeWithCan = (rafal.timeWithCan or 0) + dt
+            let distanceToGoal = distance(rafal.person.x - self.ourGoal, rafal.person.z - 84.2)
+            let laneZ = chooseRafalLane(rafal, player, tomekCanDistance, distanceToGoal)
+            self.drive(rafal, -21.6, laneZ, skatingSpeed - 0.25, dt)
+            lookAhead(rafal)
+            self.shootOrPassRafal(dt, rafal, edyta, textAlignment, isGuarded, distanceToGoal)
+        } else if oursHaveIt {
+            self.drive(
+                rafal,
+                tin.x - (gripper == "me" ? Math.sin(player.yaw) * -0.5 : 0) - 0.7,
+                tin.z,
+                gripper == "me" ? skatingSpeed - 0.1 : skatingSpeed,
+                dt
+            )
+            watchCan(rafal)
+            tryToSteal(rafal, gripper == "me" ? 0.44 - textAlignment * 0.16 : 0.4)
+        } else if gripper == edyta or gripper == karolina {
+            self.drive(rafal, -26.2, clamp(tin.z > 86.5 ? 84.6 : 88.2, 83.7, 89.6), skatingSpeed, dt)
+            watchCan(rafal)
+        } else if distanceFromCan(rafal) <= distanceFromCan(edyta) or tin.x > -29 {
+            self.drive(rafal, tin.x + tin.vx * 0.25, tin.z + tin.vz * 0.25, skatingSpeed - 0.1, dt)
+            watchCan(rafal)
+        } else {
+            self.drive(rafal, -26.5, 86.5, skatingSpeed - 0.5, dt)
+            watchCan(rafal)
+        }
+    },
+    /// Edyta: defender, stands between the can and the goal and waits for someone to come close.
+    function edytaBrain(dt, situation) {
+        let {
+            rafal,
+            edyta,
+            tin,
+            gripper,
+            textAlignment,
+            skatingSpeed,
+            distanceFromCan,
+            isFree_f,
+            oursHaveIt,
+            watchCan,
+            lookAhead,
+            tryToSteal
+        } = situation
+        if gripper == edyta {
+            self.bringCanOutEdyta(dt, rafal, edyta, skatingSpeed, lookAhead)
+        } else {
+            let fromGoalX = tin.x - self.rivalsGoal
+            let fromGoalZ = tin.z - 84.2
+            let canGoalDistance = distance(fromGoalX, fromGoalZ) or 1
+            let howFarOut = Math.min(3.1, canGoalDistance * 0.55)
+            if oursHaveIt and distanceFromCan(edyta) < 2.3 and tin.x < -29.6 {
+                self.drive(edyta, tin.x - 0.7, tin.z, skatingSpeed - 0.55, dt)
+                watchCan(edyta)
+                tryToSteal(edyta, 0.55 - textAlignment * 0.2)
+            } else if isFree_f and distanceFromCan(edyta) < distanceFromCan(rafal) and tin.x < -29 {
+                self.drive(edyta, tin.x, tin.z, skatingSpeed - 0.2, dt)
+                watchCan(edyta)
+            } else {
+                self.drive(
+                    edyta,
+                    clamp(self.rivalsGoal + (fromGoalX / canGoalDistance) * howFarOut, -33.6, -31.4),
+                    clamp(84.2 + (fromGoalZ / canGoalDistance) * howFarOut, 83.5, 87),
+                    skatingSpeed - 0.7,
+                    dt
+                )
+                watchCan(edyta)
+            }
+        }
+    },
+    /// Everyone's decisions on the ice in one frame. When we are losing, opponents weaken a bit, when we are winning,
+    /// they speed up.
+    function mind(dt) {
+        let { marek, rafal, edyta, przemek, karolina } = self.kids
+        let tin = self.tin
+        let player = Game.player
+        let gripper = tin.whoHolds
+        let textAlignment = clamp((self.they - self.my) * 0.3, -0.8, 0.7)
+        countDownPauses(dt, self.kids)
+        let distanceFromCan = (child) => distance(tin.x - child.person.x, tin.z - child.person.z)
+        let isFree_f = not gripper
+        let situation = {
+            marek,
+            rafal,
+            edyta,
+            karolina,
+            tin,
+            player,
+            gripper,
+            textAlignment,
+            distanceFromCan,
+            isFree_f,
+            skatingSpeed: 3.3 - textAlignment * 0.4,
+            tomekCanDistance: distance(tin.x - player.x, tin.z - player.z),
+            ..self.lookingOnIce(dt, tin),
+            tryToSteal: self.canCatching(tin, marek, rafal, edyta, distanceFromCan, isFree_f),
+            oursHaveIt: gripper == "me" or gripper == marek or gripper == przemek,
+            theyHaveIt: gripper == rafal or gripper == edyta or gripper == karolina,
+        }
+        self.marekBrain(dt, situation)
+        self.rafalBrain(dt, situation)
+        self.edytaBrain(dt, situation)
+        for goalkeeper in [przemek, karolina] { self.goalkeeper(goalkeeper, dt, textAlignment) }
+        self.catchCanWithStick(dt, tin, player)
+    },
+    /// The goalkeeper keeps to the goal line, and after a second clears a caught can to their own.
+    function goalkeeper(goalkeeper, dt, textAlignment = 0) {
+        let person = goalkeeper.person
+        let tin = self.tin
+        let ours = goalkeeper == self.kids.przemek
+        let goalLine = ours ? self.ourGoal - 0.72 : self.rivalsGoal + 0.72
+        let canDistance = Math.abs(tin.x - goalLine)
+        let isFlying = not tin.whoHolds and tin.rate > 2 and (ours ? tin.vx > 0 : tin.vx < 0)
+        let z = clamp(
+            isFlying
+                ? tin.z + tin.vz * clamp(canDistance / Math.max(1, Math.abs(tin.vx)), 0, 0.5)
+                : lerp(84.2, tin.z, canDistance < 6 ? 0.55 : 0.25),
+            83.55,
+            84.85
+        )
+        let rate = (ours ? 1.02 + textAlignment * 0.25 : 1.36 - textAlignment * 0.26) * (isFlying ? 1 : 0.6)
+        goalkeeper.vz = clamp((z - person.z) * 5, -rate, rate)
+        person.z += goalkeeper.vz * dt
+        person.x += (goalLine - person.x) * Math.min(1, dt * 4)
+        self.turnAround(person, ours ? -PI / 2 : PI / 2, dt, 6)
+        if tin.whoHolds == goalkeeper {
+            goalkeeper.holds = (goalkeeper.holds or 0) + dt
+            if goalkeeper.holds > 1 {
+                let whomToPass =
+                    ours
+                        ? distance(Game.player.x - person.x, Game.player.z - person.z) < 8 and
+                            self.onIce(Game.player) and
+                            Math.abs(Game.player.x - person.x) > 1.4
+                            ? {
+                                x: Game.player.x + Math.sin(Game.player.yaw),
+                                z: Game.player.z - Math.cos(Game.player.yaw),
+                            }
+                            : self.kids.marek.person
+                        : self.kids.edyta.person
+                let x = whomToPass.x
+                let z = whomToPass.z
+                if self.room(x, z, 0.3) { z = 85 }
+                self.shootsK(goalkeeper, x, z, 5.4)
+                goalkeeper.intermission = 1
+            }
+        } else if not tin.whoHolds and
+            goalkeeper.intermission <= 0 and
+            tin.rate < 2.5 and
+            distance(tin.x - person.x, tin.z - person.z) < 1 {
+            tin.whoHolds = goalkeeper
+            goalkeeper.holds = 0
+        }
+    },
+
+    /// A moment of joy; then the talk after the goal.
+    function waitAfterGoal(dt, kids) {
+        self.stateTime += dt
+        self.moveCan(dt)
+        for child in [kids.rafal, kids.edyta, kids.marek] {
+            self.drive(child, child.person.x + child.vx * 0.5, child.person.z + child.vz * 0.5, 0.6, dt)
+        }
+        if self.stateTime > 2.3 {
+            self.situation = "isChattering"
+            self.afterGoal().catch((failure) => console.error(failure))
+        }
+    },
+    /// Counts match time; after 165 seconds announces the last goal.
+    function runGame(dt, tin) {
+        self.gameTime += dt
+        self.mind(dt)
+        if self.situation == "game" { self.moveCan(dt) }
+        if tin.whoHolds or tin.rate > 0.3 {
+            self.howLongStill = 0
+        } else if (self.howLongStill = (self.howLongStill or 0) + dt) > 9 {
+            self.howLongStill = 0
+            self.fromHalf("my")
+        }
+        if self.gameTime > 165 and not self.isLastCan and self.my != 3 and self.they != 3 {
+            self.isLastCan = 1
+            self.dz("wola_mama", -8, 60, 0.8, {}, 60)
+            self.write(Texts.hockey.refresh.lastCan, 5.5)
+            self.quietUntil = Game.time + 4
+        }
+        if self.gameTime > 215 { self.finishPhase() }
+    },
+    /// One person goes for the can, the rest stand and watch.
+    function runRoom(dt, kids, tin) {
+        if not tin.whoHolds { self.moveCan(dt) }
+        self.roomStep(dt)
+        if tin.whoHolds { self.moveCan(dt) }
+        for child in [kids.rafal, kids.edyta, kids.marek] {
+            if child != self.whoIsWalking or self.phase == "waits" or self.phase == "tomek" {
+                let spot =
+                    child == kids.rafal ? [-29.6, 85] : child == kids.edyta ? [-32.3, 85.2] : [-23.6, 86.2]
+                if distance(child.person.x - spot[0], child.person.z - spot[1]) > 2.6 {
+                    self.drive(child, spot[0], spot[1], 1.6, dt)
+                } else {
+                    child.vx *= 1 - Math.min(1, dt * 3)
+                    child.vz *= 1 - Math.min(1, dt * 3)
+                    child.person.x += child.vx * dt
+                    child.person.z += child.vz * dt
+                }
+                self.turnAround(
+                    child.person,
+                    Math.atan2(tin.x - child.person.x, tin.z - child.person.z),
+                    dt,
+                    4
+                )
+            }
+        }
+        for goalkeeper in [kids.przemek, kids.karolina] { self.goalkeeper(goalkeeper, dt) }
+    },
+    /// Everyone skates to their halves, and the can returns to the middle; then someone plays it.
+    function setOnHalves(dt, kids, player, tin) {
+        self.stateTime += dt
+        let places = [
+            [kids.rafal, self.whoStarts == "they" ? -28.7 : -30.2, 86.2],
+            [kids.edyta, -32.6, 84.6],
+            [kids.marek, -24.4, 88.4]
+        ]
+        let isEveryoneInPlace = 1
+        for [child, x, z] in places {
+            if not self.drive(child, x, z, 3.2, dt) { isEveryoneInPlace = 0 }
+            if distance(child.vx, child.vz) > 0.7 {
+                self.turnAround(child.person, Math.atan2(child.vx, child.vz), dt, 5)
+            } else {
+                self.turnAround(
+                    child.person,
+                    Math.atan2(tin.x - child.person.x, tin.z - child.person.z),
+                    dt,
+                    6
+                )
+            }
+        }
+        for goalkeeper in [kids.przemek, kids.karolina] { self.goalkeeper(goalkeeper, dt) }
+        let center = self.iceCenter
+        let ratio = Math.min(1, dt * 2.6)
+        tin.x += (center[0] - tin.x) * ratio
+        tin.z += (center[1] - tin.z) * ratio
+        tin.vx = (tin.vz = 0)
+        tin.rate = distance(center[0] - tin.x, center[1] - tin.z) * 2.6
+        if tin.rate < 0.05 { tin.rate = 0 }
+        if self.room(tin.x, tin.z) { tin.z += dt * 4 }
+        if ((isEveryoneInPlace and self.stateTime > 1.8) or self.stateTime > 4.5) and tin.rate < 0.1 {
+            self.situation = "game"
+            tin.isReturning = 0
+            tin.lastPlayerOn = null
+            if self.whoStarts == "my" {
+                let [x, z] = self.onIce(player) ? [player.x, player.z] : [-24, 86]
+                let distanceToTomek = distance(x - tin.x, z - tin.z) or 1
+                self.launch(
+                    ((x - tin.x) / distanceToTomek) * Math.min(3.4, distanceToTomek),
+                    ((z - tin.z) / distanceToTomek) * Math.min(3.4, distanceToTomek),
+                    null
+                )
+                kids.rafal.intermission = 1.2
+            } else {
+                kids.marek.intermission = 0.8
+            }
+            self.dz("hok_puszka", tin.x, tin.z, 0.5)
+            self.dz("dzieci_krzyk", kids.rafal.person.x, kids.rafal.person.z, 0.3)
+            if not (self.my + self.they) and
+                self.onlyOnce("pol") { self.speak(Texts.hockey.refresh.matchStart, 1.8) }
+        }
+    },
+
+    // ---------- every frame ----------
+    /// Called every frame: minds whether the match is still on and runs its states.
+    function step(dt) {
+        let scene = Game.scene
+        let kids = self.kids
+        if self.on and
+            (
+                self.on.playthroughNo != Game.playthroughNo or
+                    not scene or
+                    scene.id != "yard" or
+                    not self.timeOfDay()
+            ) {
+            self.gameOver()
+        }
+        self.view(dt)
+        if not kids or
+            not scene or
+            scene.id != "yard" or
+            Game.paused or
+            Game.menu or
+            not kids.exists() { return }
+        self.windup = Math.max(0, self.windup - dt * 3.4)
+        for child in kids.playing { child.windup = Math.max(0, child.windup - dt * 2.8) }
+        if not self.on { return self.playOutsideMatch(dt) }
+        let player = Game.player
+        let tin = self.tin
+        if Game.lock and not self.shotInProgress {
+            if self.situation != "isChattering" {
+                self.spreadApart(dt)
+                return
+            }
+        } else if Arms.action != self.action { Arms.action = self.action }
+        self.action.time = 0
+        Ruch.runAmount = 0
+        Arms.untilHandBlow = 30
+        Tumble.legSplay = 0
+        Breath.strength = Math.min(1, Breath.strength + dt * 0.055)
+        if not self.onIce(player, 0.5) and not Game.lock {
+            self.timeOffIce += dt
+            if self.timeOffIce > 1.6 or not self.onIce(player, 4) { return self.leaving() }
+            if self.onlyOnce("ost") { self.write(Texts.hockey.refresh.tomekLeavesIce, 2) }
+        } else {
+            self.timeOffIce = 0
+        }
+        if self.situation == "arrange" {
+            self.setOnHalves(dt, kids, player, tin)
+        } else if self.situation == "game" {
+            self.runGame(dt, tin)
+        } else if self.situation == "room" {
+            self.runRoom(dt, kids, tin)
+        } else if self.situation == "pigeon" {
+            self.waitAfterGoal(dt, kids)
+        }
+        self.spreadApart(dt)
+    },
+    /// Before and after the match: Rafał and Edyta pass the can to each other, because one is missing for a game.
+    function playOutsideMatch(dt) {
+        let kids = self.kids
+        let tin = self.tin
+        let isAfterMatch = State.flags.hockeyPassed
+        if distance(Game.player.x + 27, Game.player.z - 84) > 44 { return }
+        let places = [[kids.rafal, -30.6, 87.6], [kids.edyta, -25.4, 88.2]]
+        if not isAfterMatch {
+            tin.time = (tin.time or 0) - dt
+            if self.room(tin.x, tin.z, 0.2) or tin.isReturning {
+                tin.x = -28
+                tin.z = 88
+                tin.vx = (tin.vz = 0)
+                tin.isReturning = 0
+                tin.whoHolds = null
+            }
+        }
+        for [child, x, z] in places {
+            let secondThing = child == kids.rafal ? kids.edyta.person : kids.rafal.person
+            let isLookingAtTomek =
+                self.whoSpeaks == child or
+                distance(Game.player.x - child.person.x, Game.player.z - child.person.z) < 2.2
+            self.drive(child, x, z, 2, dt)
+            self.turnAround(
+                child.person,
+                isLookingAtTomek
+                    ? Math.atan2(Game.player.x - child.person.x, Game.player.z - child.person.z)
+                    : Math.atan2(secondThing.x - child.person.x, secondThing.z - child.person.z),
+                dt,
+                4
+            )
+            if isAfterMatch or isLookingAtTomek { continue }
+            if tin.whoHolds == child {
+                child.timeWithCan = (child.timeWithCan or 0) + dt
+                if child.timeWithCan > 1.3 {
+                    child.timeWithCan = 0
+                    self.shootsK(
+                        child,
+                        secondThing.x - ((secondThing.x - child.person.x) / 5) * 1.1,
+                        secondThing.z,
+                        4.6
+                    )
+                }
+            } else if not tin.whoHolds and
+                child.intermission <= 0 and
+                distance(tin.x - child.person.x, tin.z - child.person.z) < 1.5 {
+                tin.whoHolds = child
+                child.timeWithCan = 0
+            }
+            child.intermission = Math.max(0, child.intermission - dt)
+        }
+        if not isAfterMatch {
+            if not tin.whoHolds and tin.rate < 0.1 {
+                tin.z = 87.9
+                let whoTakes = tin.x < -28 ? kids.rafal : kids.edyta
+                whoTakes.intermission = 0
+                if distance(tin.x - whoTakes.person.x, tin.z - whoTakes.person.z) > 1.4 {
+                    tin.x += (whoTakes.person.x - tin.x) * dt
+                    tin.z += (whoTakes.person.z - tin.z) * dt
+                }
+            }
+            self.moveCan(dt)
+        }
+        for goalkeeper in [kids.przemek, kids.karolina] {
+            let person = goalkeeper.person
+            let ours = goalkeeper == kids.przemek
+            person.x +=
+                ((ours ? self.ourGoal - 0.72 : self.rivalsGoal + 0.72) - person.x) * Math.min(1, dt * 3)
+            person.z +=
+                (84.2 + Math.sin(Game.time * 0.6 + goalkeeper.number) * 0.35 - person.z) * Math.min(1, dt)
+            self.turnAround(person, ours ? -PI / 2 : PI / 2, dt)
+        }
+        self.spreadApart(dt)
+    },
+    /// During the game the eye goes lower, onto the can, and sees a bit wider.
+    function view(dt) {
+        self.lookingDownward += ((self.game() ? 1 : 0) - self.lookingDownward) * Math.min(1, dt * 4)
+        if self.lookingDownward < 0.003 { self.lookingDownward = 0 }
+    },
+    stickMesh: null,
+    /// How long Tomek has been at home at night with the can in the kitchen (Hockey.night).
+    nightTime: 0,
+    /// Own stick: right before the camera, two-handed, its end on the ice next to the can.
+    function drawStick(scene, surroundTint, lampsTint) {
+        if not self.game() or not Graphics.forward { return }
+        let player = Game.player
+        if not self.stickMesh {
+            self.stickMesh = meshFrom((builder) => self.buildStick(builder, [1.5, 1.2, 0.8])).geometry
+        }
+        let windup = self.windup
+        let progress = 1 - windup
+        let swingAngle =
+            self.swingDirection > 0
+                ? (
+                    progress < 0.25
+                        ? (progress / 0.25) * 0.75
+                        : lerp(0.75, -0.65, clamp((progress - 0.25) / 0.3, 0, 1)) *
+                            (1 - clamp((progress - 0.6) / 0.4, 0, 1))
+                ) *
+                    self.swingDirection *
+                    (windup > 0 ? 1 : 0)
+                : 0
+        let liftWhenKnocking =
+            self.swingDirection < 0 and windup > 0 ? Math.abs(Math.sin(progress * PI * 2.4)) * 0.12 : 0
+        let stickSway =
+            Math.sin(Game.swaying * 0.5) * 0.07 * (self.tin.whoHolds == "me" ? 1 : 0.5) * Arms.amplitude
+        let sine = Math.sin(player.yaw)
+        let cosine = Math.cos(player.yaw)
+        let relativeToTomek = (aheadward, toRight, y) => [
+            player.x + sine * aheadward + cosine * toRight,
+            player.y + y,
+            player.z - cosine * aheadward + sine * toRight
+        ]
+        let shaft = relativeToTomek(0.3, 0.3, 0.87 + liftWhenKnocking)
+        let stickDirection = [Math.sin(swingAngle + stickSway), Math.cos(swingAngle + stickSway)]
+        let tip = relativeToTomek(
+            0.3 + 0.74 * stickDirection[1] + 0.1 * stickDirection[0],
+            0.3 - 0.1 * stickDirection[1] - 0.16 * stickDirection[1] - 0.74 * stickDirection[0],
+            0.055 + liftWhenKnocking
+        )
+        let dx = tip[0] - shaft[0]
+        let dz = tip[2] - shaft[2]
+        let horizontally = distance(dx, dz)
+        let vertically = shaft[1] - tip[1]
+        let scaling = distance(horizontally, vertically) / 1.087
+        let matrix = Matrix.multiply(
+            Matrix.multiply(
+                Matrix.multiply(Matrix.offset(..shaft), Matrix.rotationY(Math.atan2(dx, dz))),
+                Matrix.rotationX(-(Math.atan2(horizontally, vertically) - 0.2606))
+            ),
+            Matrix.scaling(scaling, scaling, scaling)
+        )
+        let light = scene.lightAtPoint(
+            player.x,
+            player.y + 1,
+            player.z,
+            surroundTint,
+            lampsTint
+        ).map((component) => component * 1.1 + 0.02)
+        Draw.inFront()
+        Graphics.nofog(1)
+        Graphics.draw(self.stickMesh, matrix, light, [1, 1, 1])
+        let handSpot = (alongStick, dx, dy, dz) => {
+            let onStick = [0, -1.05 * alongStick, 0.28 * alongStick]
+            let fromEye = [
+                0,
+                1,
+                2
+            ].map(
+                (os) => (
+                    matrix[os] * onStick[0] +
+                    matrix[4 + os] * onStick[1] +
+                    matrix[8 + os] * onStick[2] +
+                    matrix[12 + os] -
+                    Graphics.eye[os]
+                )
+            )
+            let throwAt = (os) => fromEye[0] * os[0] + fromEye[1] * os[1] + fromEye[2] * os[2]
+            return [throwAt(Graphics.X) + dx, throwAt(Graphics.upward) + dy, -throwAt(Graphics.forward) + dz]
+        }
+        Arms.palm(
+            1,
+            handSpot(0.04, 0.03, 0.03, 0.055),
+            [-0.15, 0.5, 0.5],
+            "gripHand",
+            false,
+            light,
+            lampsTint
+        )
+        Arms.palm(
+            -1,
+            handSpot(0.34, -0.045, 0.035, 0.05),
+            [-0.35, 0.45, 0.35],
+            "gripHand",
+            false,
+            light,
+            lampsTint
+        )
+        Graphics.nofog(0)
+    },
+    /// Hazel stick: long shaft, bent blade and a strip of insulating tape.
+    function buildStick(geometry, tint = [1.3, 1.1, 0.8]) {
+        geometry.tube([0, 0.06, 0], [0, -0.5, 0.128], 0.0135, "wood", { color: tint, sides: 6 })
+        geometry.tube(
+            [0, -0.5, 0.128],
+            [0, -1.05, 0.28],
+            0.0145,
+            "wood",
+            {
+                color: tint.map((component) => component * 0.9),
+                sides: 6,
+            }
+        )
+        geometry.tube(
+            [0, -1.05, 0.28],
+            [0, -1.196, 0.519],
+            0.02,
+            "wood",
+            {
+                color: tint.map((component) => component * 0.8),
+                sides: 6,
+            }
+        )
+        geometry.tube([0, -0.3, 0.083], [0.03, -0.27, 0.1], 0.006, "wood", { color: tint, sides: 4 })
+        geometry.lathe(
+            [{ y: -0.12, radius: 0.017, offsetZ: 0.032 }, { y: 0.0, radius: 0.017, offsetZ: 0 }],
+            6,
+            "whiteness",
+            { color: [0.35, 0.35, 0.4], lid: true }
+        )
+    },
+}

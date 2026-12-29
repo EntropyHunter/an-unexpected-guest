@@ -1,0 +1,830 @@
+// Where and when the sounds of the new places are heard. Adds sources to the old lists so that every time of day and every corner
+// sounds different: hammers and the carpet frame in the morning, rooks and the bedtime cartoon at dusk, almost nothing at supper.
+{
+    let isMorning = () => State.stage < 2
+    let isDaytime = () => State.stage < 2.5
+    let isDusk = () => State.stage >= 2 and State.stage < 4
+    let isCartoonOn = () => State.stage >= 2.5 and State.stage <= 3
+    let isBeforeSupper = () => State.stage < 5
+    let isNight = () => State.stage >= 5.5 and State.stage < 7
+    // Appends sound sources to the scene with the given name. freshScale: 1 has to be set here, because the loop
+    // in sound/soundSourceList.bleed that does it has already run.
+    let addSources = (sceneId, ..freshSources) => {
+        let listing = SOURCES[sceneId] or (SOURCES[sceneId] = [])
+        for source in freshSources { listing.push({ freshScale: 1, ..source }) }
+    }
+    // One programme in many windows: they all play the same spot of the tape (computed from the clock), each receiver
+    // late by its own „delay”. Three rounds of the melody, then the voice-over, then silence. Otherwise after a minute it would be
+    // unbearable to listen to
+    let CARTOON_LENGTH = 13.44
+    let tvBehindWindow = (spot, lag, options = {}) => ({
+        position: spot,
+        range: 24,
+        volume: 0.5,
+        masonry: 1500,
+        reverbStrength: 0.9,
+        mainsPowered: 1,
+        constant: 1,
+        condition: isCartoonOn,
+        ..options,
+        function what(moment, source) {
+            if typeof(Antenna) != "undefined" and Antenna.hasRecordings("bedtime") {
+                return Antenna.playSound("bedtime", moment, source, 0.75, lag)
+            }
+            let tapePosition = moment + 60 - lag
+            let whichTurn = Math.floor(tapePosition / CARTOON_LENGTH) % 8
+            let inCartoon = tapePosition % CARTOON_LENGTH
+            let title = whichTurn < 3 ? "bedtimeCartoon" : "tv_mruk"
+            if whichTurn > 5 { return CARTOON_LENGTH - inCartoon }
+            let soundLength = SoundPlayer.debt(title, 0)
+            let inSound = inCartoon % soundLength
+            let lastingTime = Math.min(CARTOON_LENGTH - inCartoon, soundLength - inSound)
+            if lastingTime < 0.25 { return lastingTime }
+            SoundPlayer.playSound(title, {
+                moment: moment,
+                exit: source.exit,
+                variant: 0,
+                from: inSound,
+                volume: whichTurn < 3 ? 0.8 : 0.45,
+                length: lastingTime,
+                fadeInTime: 0.05,
+                decaying: 0.06,
+            })
+            return lastingTime
+        },
+    })
+    // a dog on a balcony and a second one, from another block, which has to have the last word
+    let twoDogs = (spot, whereOther, options = {}) => ({
+        position: spot,
+        range: 50,
+        volume: 0.6,
+        reverbStrength: 0.9,
+        onlyFromAfar: 1,
+        condition: isBeforeSupper,
+        what: [26, 64],
+        ..options,
+        noises: [
+            (moment, source, sources) => {
+                let lastingTime = SoundPlayer.playSound("dog_balcony", {
+                    moment: moment,
+                    exit: source.exit,
+                    volume: 0.8,
+                    tempo: Sound.randomly(0.96, 1.04),
+                })
+                let otherSpot = whereOther[Sound.rng("psyB", whereOther.length)]
+                let elapsed = lastingTime * 0.7 + Sound.randomly(0.3, 1.4)
+                if Math.random() < 0.75 {
+                    elapsed +=
+                        sources.where("dog_balcony", otherSpot, 0.42, 78, {
+                            moment: moment + elapsed,
+                            tempo: Sound.randomly(0.78, 0.88),
+                            masonry: 1700,
+                            reverbStrength: 1,
+                        }) *
+                        0.8
+                    if Math.random() < 0.4 {
+                        elapsed += SoundPlayer.playSound("dog_balcony", {
+                            moment: moment + elapsed,
+                            exit: source.exit,
+                            volume: 0.6,
+                            tempo: 1.03,
+                        })
+                    }
+                }
+                return elapsed
+            }
+        ],
+    })
+
+    addSources(
+        "yard",
+        // Rooks gather on the poplars.
+        {
+            position: [-14, 13, 77],
+            range: 66,
+            volume: 0.8,
+            reverbStrength: 0.7,
+            onlyFromAfar: 1,
+            condition: isDusk,
+            what: [12, 30],
+            noises: [
+                ["gawrony", 0.8],
+                ["gawrony", 0.7, { tempo: [0.88, 0.96] }],
+                ["crow", 0.4, { timesCount: [1, 3], from: [0.9, 1.7] }]
+            ],
+        },
+        {
+            position: [16, 14, 109],
+            range: 50,
+            volume: 0.6,
+            reverbStrength: 0.8,
+            onlyFromAfar: 1,
+            condition: () => State.stage >= 2.5 and State.stage < 4,
+            what: [18, 46],
+            noises: [["gawrony", 0.7, { tempo: [0.86, 0.95] }]],
+        },
+        twoDogs([-22, 10, 57.5], [[48, 15, 70], [-61, 14, 70], [20, 9, 0.5]]),
+        twoDogs([-62, 17, 76], [[-98, 4, 100], [-22, 10, 57.5]], { volume: 0.5, what: [44, 110] }),
+        // The carpet frame; the echo comes back off the block.
+        {
+            position: [8, 1.1, 22],
+            range: 44,
+            volume: 0.7,
+            reverbStrength: 0.4,
+            onlyFromAfar: 1,
+            condition: isMorning,
+            what: [18, 48],
+            noises: [
+                (moment, source, sources) => {
+                    let elapsed = sources.burst(moment, source.exit, [
+                        "trzepak_echo",
+                        0.8,
+                        { timesCount: [5, 12], from: [0.52, 0.8], tempo: [0.94, 1.05] }
+                    ])
+                    if Math.random() < 0.5 {
+                        elapsed +=
+                            1.6 +
+                            sources.burst(moment + elapsed + 1.6, source.exit, [
+                                "trzepak_echo",
+                                0.85,
+                                { timesCount: [3, 6], from: [0.45, 0.6], tempo: [0.96, 1.08] }
+                            ])
+                    }
+                    return elapsed
+                }
+            ],
+        },
+        // One drill, heard in four stairwells.
+        {
+            livePosition: (listener) => [clamp(listener.x - 8, -32, 32), 7, 0],
+            range: 40,
+            volume: 0.55,
+            onlyFromAfar: 1,
+            condition: isMorning,
+            what: [45, 110],
+            noises: [["wiertarka_blok", 0.7, { timesCount: [1, 3], from: [5.6, 7.5] }]],
+        },
+        tvBehindWindow([7, 3.6, 0], 0),
+        tvBehindWindow([-13, 6.6, 0], 0.21, { volume: 0.42, masonry: 1250 }),
+        tvBehindWindow([25, 9.4, 0], 0.38, { volume: 0.42, masonry: 1100 }),
+        tvBehindWindow([-19, 6.6, 57.6], 0.55, { masonry: 1000 }),
+        // Someone already has guests.
+        {
+            livePosition: (listener) => [listener.x < 0 ? -21 : 16, 4, 0],
+            range: 19,
+            volume: 0.6,
+            masonry: 1700,
+            reverbStrength: 0.9,
+            humanVoice: 1,
+            condition: () => State.stage >= 1.5 and State.stage < 4,
+            what: [24, 60],
+            noises: [["uproar_window", 0.8]],
+        },
+        // The aerial cable on the roof.
+        {
+            position: [-11, 17, -4],
+            range: 52,
+            volume: 0.5,
+            reverbStrength: 0.9,
+            onlyFromAfar: 1,
+            what: [12, 34],
+            noises: [
+                ["linka_maszt", 0.7],
+                ["linka_maszt", 0.5, { timesCount: [1, 2], from: [2, 3.4], tempo: [0.9, 1.05] }]
+            ],
+        },
+        {
+            livePosition: (listener) => [listener.x - 7, 2, listener.z + 10],
+            range: 16,
+            volume: 0.9,
+            masonry: 1500,
+            reverbStrength: 1.6,
+            onlyFromAfar: 1,
+            condition: () => State.stage < 5 or isNight(),
+            what: [80, 200],
+            noises: [["syrena_dal", 0.55]],
+        },
+        // With a good wind you can hear the railway station.
+        {
+            livePosition: (listener) => [listener.x - 6, 2, listener.z - 11],
+            range: 17,
+            volume: 0.9,
+            masonry: 1200,
+            reverbStrength: 1.8,
+            onlyFromAfar: 1,
+            condition: isBeforeSupper,
+            what: [90, 220],
+            noises: [
+                (moment, source) => {
+                    let lastingTime = SoundPlayer.playSound("gong_station", {
+                        moment: moment,
+                        exit: source.exit,
+                        volume: 0.4,
+                    })
+                    return (
+                        lastingTime +
+                        SoundPlayer.playSound("megaphone", {
+                            moment: moment + lastingTime * 0.8,
+                            exit: source.exit,
+                            volume: 0.45,
+                        })
+                    )
+                }
+            ],
+        },
+        // The garage roofs.
+        {
+            livePosition: near([[36.5, 35], [68, 17], [84, 31]], 2.7),
+            range: 30,
+            volume: 0.55,
+            onlyFromAfar: 1,
+            what: [16, 42],
+            noises: [["blacha_dach", 0.6], ["blacha_dach", 0.5, { tempo: [0.8, 0.92] }]],
+        },
+        // Foil on the stalls.
+        {
+            position: [17, 2.3, 80.4],
+            range: 15,
+            volume: 0.4,
+            reverbStrength: 0.4,
+            loops: [["foil_wind", 0.8]],
+        },
+        // Someone is finishing a dress.
+        {
+            position: [18.6, 1.6, 0],
+            range: 13,
+            volume: 0.6,
+            masonry: 1500,
+            condition: isDaytime,
+            what: [12, 34],
+            noises: [["maszyna_szycia", 0.7, { timesCount: [2, 5], from: [2.7, 4] }]],
+        },
+        // The last load of washing before Christmas.
+        {
+            position: [-27, 6.4, 0],
+            range: 15,
+            volume: 0.55,
+            masonry: 1100,
+            reverbStrength: 0.8,
+            condition: isDaytime,
+            loops: [["franiaWasher", 0.7]],
+            cycle: [[24, 45], [16, 40]],
+            what: [40, 90],
+            noises: [["spinDryer2", 0.7]],
+        },
+        // Lines of laundry.
+        {
+            livePosition: near([[-17, 32.4], [66, 79.6], [-96, 89], [-79, 92.4]], 1.6),
+            range: 12,
+            volume: 0.5,
+            what: [10, 28],
+            noises: [
+                ["ubranie", 0.7, { timesCount: [1, 3], from: [0.4, 1], tempo: [0.5, 0.66] }],
+                ["skrzyp_metal", 0.25, { tempo: [1.2, 1.4] }],
+                ["linka_maszt", 0.22, { tempo: [1.35, 1.5] }]
+            ],
+        },
+        // Wind on the corner of the high-rise.
+        {
+            livePosition: (listener) => listener.x < 0 ? [-60, 9, 54] : [48, 9, 53],
+            range: 30,
+            volume: 0.34,
+            reverbStrength: 0.9,
+            loops: [["wind_panel", 1]],
+        },
+        {
+            position: [16, 16, 117],
+            range: 210,
+            volume: 0.7,
+            reverbStrength: 1,
+            onlyFromAfar: 1,
+            condition: () => State.stage == 3 or State.stage == 5.5,
+            what: [50, 110],
+            noises: [["dzwon_daleki", 0.6, { timesCount: [5, 9], from: [2, 2.3] }]],
+        },
+        // Christmas Eve supper: only cutlery from behind the windows.
+        {
+            livePosition: (listener) => [clamp(listener.x + 5, -32, 32), 3.4, 0],
+            range: 13,
+            volume: 0.5,
+            masonry: 900,
+            condition: () => State.stage == 5,
+            what: [30, 80],
+            noises: [["sztucce", 0.4, { timesCount: [1, 2], from: [0.8, 1.6] }]],
+        }
+    )
+    for source in SOURCES.yard {
+        if source.position and source.position[0] == -38 and source.loops { source.loops = [["trafo", 1]] }
+        // The old one played from empty snow; behind the high-rise there really is a carpet frame.
+        if source.noises and source.noises[0][0] == "carpetFrame" {
+            source.position = [65, 1, 74.6]
+            source.range = 32
+        }
+        if source.humanVoice and source.masonry == 850 { source.condition = () => State.stage != 5 }
+    }
+
+    // ---------- stairwell: a flat's programme depends on the time of day and on the power ----------
+    HOUSEHOLD.sewing = (moment, source, sources) => sources.burst(moment, source.exit, [
+        "maszyna_szycia",
+        0.9,
+        { timesCount: [2, 4], from: [2.7, 3.6] }
+    ])
+    HOUSEHOLD.uproar = (moment, source, sources) => {
+        sources.hadVoice = 1
+        return SoundPlayer.playSound("uproar_window", { moment: moment, exit: source.exit, volume: 1 })
+    }
+    AUDIBLE.uproar = Texts.newPlacesSounds.uproar.whatIsHeard
+    HOUSEHOLD.eveSupper = (moment, source, sources) => (
+        Math.random() < 0.7
+            ? sources.burst(moment, source.exit, ["sztucce", 0.5, { timesCount: [1, 3], from: [0.7, 1.8] }]) +
+                4
+            : sources.isChattering(
+                moment,
+                source.exit,
+                Sound.rng("wiecz", 2) ? 112 : 204,
+                (4 + Sound.randomly(0, 5)) | 0,
+                0.45
+            ) +
+                5
+    )
+    AUDIBLE.eveSupper = Texts.newPlacesSounds.eveSupper.whatIsHeard
+    /// Noises from the flats that go quiet when there's no power.
+    let ELECTRIC = ["television", "drill", "gramophone", "discoParty", "film"]
+    let NIGHT_NOISES = ["silence", "cough", "silence", "tap", "parquet", "steps", "cistern"]
+    let withoutPower = (program) => program.filter((noise) => not ELECTRIC.includes(noise))
+    /// Adds to a flat a programme for supper, for the night and for the time without power.
+    let addTimesOfDay = (source) => {
+        if not source.prg or source.timesOfDay { return }
+        let program = source.prg
+        let programWithoutPower = withoutPower(program)
+        let previousWhat = source.what
+        source.timesOfDay = 1
+        if program.includes("phone") { return }
+        source.what = function (moment, source, sources) {
+            let timeOfDayProgram =
+                State.stage == 5
+                    ? ["eveSupper", "silence", "silence"]
+                    : isNight()
+                        ? NIGHT_NOISES
+                        : Game.electricity < 0.5
+                            ? programWithoutPower.length ? programWithoutPower : ["silence"]
+                            : 0
+            if not timeOfDayProgram { return previousWhat.call(self, moment, source, sources) }
+            let noise = (source.currentNoise = timeOfDayProgram[(Math.random() * timeOfDayProgram.length) | 0])
+            return HOUSEHOLD[noise](moment, source, sources) + Sound.randomly(4, 11)
+        }
+    }
+    /// At supper and without power the washing machines and vacuum cleaners go quiet, and the flats change their programme.
+    let hushAtSupper = (sourceList) => {
+        for source in sourceList {
+            addTimesOfDay(source)
+            if source.appliance {
+                let previousCondition = source.condition
+                source.condition = () => (
+                    State.stage < 5 and
+                    Game.electricity > 0.5 and
+                    (not previousCondition or previousCondition())
+                )
+            }
+        }
+    }
+    {
+        let behindFlatTen = SOURCES.stairwell.find((source) => source.nr == 10)
+        if behindFlatTen { behindFlatTen.prg.push("uproar") }
+    }
+    hushAtSupper(SOURCES.stairwell)
+    addSources(
+        "stairwell",
+        {
+            livePosition: (listener) => [1.3, (floorNo(listener) + 1) * 2.8 + 0.3, -1.2],
+            range: 6,
+            volume: 0.7,
+            masonry: 560,
+            reverbStrength: 0.9,
+            onlyFromAfar: 1,
+            condition: () => State.stage != 5,
+            what: [24, 60],
+            noises: [["kroki_nad", 0.9, { timesCount: [1, 2] }], ["pipe_tapping", 0.6]],
+        },
+        // Drills, and a neighbour answers with a spoon on the radiator.
+        {
+            livePosition: (listener) => [1.3, floorNo(listener) * 2.8 + 4.5, -1.5],
+            range: 8,
+            volume: 0.7,
+            masonry: 900,
+            reverbStrength: 1.1,
+            onlyFromAfar: 1,
+            condition: isMorning,
+            what: [40, 100],
+            noises: [
+                (moment, source, sources) => {
+                    let elapsed = sources.burst(moment, source.exit, [
+                        "wiertarka_blok",
+                        0.9,
+                        { timesCount: [1, 2], from: [5.6, 7] }
+                    ])
+                    if Math.random() < 0.6 {
+                        elapsed =
+                            5.4 +
+                            elapsed * 0.1 +
+                            sources.burst(moment +
+                                5.2, source.exit, [
+                                "pipe_tapping",
+                                0.9,
+                                { timesCount: [1, 2], from: [2.2, 2.8] }
+                            ])
+                    }
+                    return elapsed
+                }
+            ],
+        },
+        {
+            position: [-1.3, 6.8, -0.5],
+            range: 5.4,
+            volume: 0.7,
+            masonry: 620,
+            reverbStrength: 0.8,
+            onlyFromAfar: 1,
+            condition: () => State.stage < 4,
+            what: [50, 120],
+            noises: [["spinDryer2", 0.9]],
+        },
+        // The higher up, the louder in the panel joints.
+        {
+            position: [1.3, 11.6, 5.8],
+            range: 8.5,
+            volume: 0.4,
+            reverbStrength: 1.3,
+            loops: [["wind_panel", 1]],
+        },
+        tvBehindWindow([3.7, 1.2, 0.9], 0.12, { mainsPowered: 0, range: 6, volume: 0.6, masonry: 900 }),
+        tvBehindWindow([-1.1, 6.8, 0.9], 0.3, { mainsPowered: 0, range: 6, volume: 0.6, masonry: 760 }),
+        tvBehindWindow([1.3, 9.6, -0.2], 0.47, { mainsPowered: 0, range: 6, volume: 0.55, masonry: 820 })
+    )
+
+    addSources(
+        "basement",
+        // The pressure pump switches on by itself.
+        {
+            position: [7.5, 0.5, 0.7],
+            range: 10,
+            volume: 0.5,
+            reverbStrength: 1.3,
+            what: [45, 110],
+            noises: [["hydrofor", 0.8], ["hydrofor", 0.8], ["valve", 0.5]],
+        },
+        {
+            livePosition: (listener) => [listener.x < 6 ? 3.4 : 9.4, 2.2, listener.z < 6 ? 0.5 : 11.3],
+            range: 8,
+            volume: 0.6,
+            masonry: 900,
+            reverbStrength: 1.2,
+            condition: () => State.stage != 5,
+            what: [34, 90],
+            noises: [["pipe_tapping", 0.7], ["kroki_nad", 0.8, { timesCount: [1, 2] }]],
+        },
+        {
+            position: [5.6, 2.4, 9],
+            range: 9,
+            volume: 0.6,
+            masonry: 380,
+            reverbStrength: 1.2,
+            condition: () => State.stage < 4,
+            what: [60, 140],
+            noises: [["spinDryer2", 0.9], ["wiertarka_blok", 0.8]],
+        }
+    )
+
+    addSources(
+        "house",
+        // The bedtime cartoon at the neighbours' on the left and at those above us.
+        tvBehindWindow([-0.4, 1.3, 5.6], 0.33, { range: 6.4, volume: 0.5, masonry: 700, reverbStrength: 1 }),
+        tvBehindWindow([5.6, 2.9, 5.4], 0.52, { range: 6, volume: 0.4, masonry: 520, reverbStrength: 1 }),
+        {
+            livePosition: (listener) => [clamp(listener.x, 1, 7), 2.9, clamp(listener.z, 1, 6.5)],
+            range: 6.4,
+            volume: 0.6,
+            masonry: 520,
+            onlyFromAfar: 1,
+            condition: isMorning,
+            what: [70, 170],
+            noises: [
+                (moment, source, sources) => {
+                    let lastingTime = SoundPlayer.playSound("wiertarka_blok", {
+                        moment: moment,
+                        exit: source.exit,
+                        volume: 0.8,
+                    })
+                    return (
+                        Math.random() < 0.5
+                            ? lastingTime +
+                                0.4 +
+                                sources.burst(moment + lastingTime + 0.4, source.exit, ["pipe_tapping", 0.7])
+                            : lastingTime
+                    )
+                }
+            ],
+        },
+        {
+            livePosition: (listener) => [clamp(listener.x + 1.4, 1, 7), 2.9, clamp(listener.z - 1, 1, 6.5)],
+            range: 6,
+            volume: 0.6,
+            masonry: 620,
+            onlyFromAfar: 1,
+            condition: () => State.stage != 5,
+            what: [40, 100],
+            noises: [["kroki_nad", 0.8, { timesCount: [1, 2] }]],
+        },
+        // The washing machine behind the bathroom wall.
+        {
+            position: [4.3, 1.2, -0.3],
+            range: 5.4,
+            volume: 0.5,
+            masonry: 520,
+            reverbStrength: 0.9,
+            condition: isDaytime,
+            loops: [["franiaWasher", 0.8]],
+            cycle: [[20, 40], [25, 60]],
+            what: [60, 130],
+            noises: [["spinDryer2", 0.8]],
+        },
+        // The neighbour below us is sewing.
+        {
+            position: [5.8, -0.2, 4.8],
+            range: 5.6,
+            volume: 0.5,
+            masonry: 640,
+            condition: isDaytime,
+            what: [30, 80],
+            noises: [["maszyna_szycia", 0.8, { timesCount: [2, 4], from: [2.7, 3.8] }]],
+        },
+        // Through double glazing.
+        {
+            position: [1.7, 2, 8.6],
+            range: 9,
+            volume: 0.5,
+            masonry: 1300,
+            onlyFromAfar: 1,
+            condition: () => State.stage < 4,
+            what: [30, 80],
+            noises: [
+                (moment, source, sources) => (
+                    State.stage >= 2
+                        ? sources.burst(moment, source.exit, ["gawrony", 0.6])
+                        : sources.burst(moment, source.exit, [
+                            "trzepak_echo",
+                            0.6,
+                            { timesCount: [4, 8], from: [0.55, 0.8] }
+                        ])
+                ),
+                ["dog_balcony", 0.45]
+            ],
+        },
+        {
+            position: [6.3, 1.7, 7.1],
+            range: 5,
+            volume: 0.22,
+            reverbStrength: 1,
+            condition: () => State.stage >= 4,
+            loops: [["wind_panel", 0.9]],
+        },
+        // Four people and an extra plate.
+        {
+            position: [2.3, 0.8, 5],
+            range: 5,
+            volume: 0.45,
+            reverbStrength: 0.5,
+            condition: () => State.stage == 5 and not Game.lock,
+            what: [16, 40],
+            noises: [
+                ["sztucce", 0.3, { timesCount: [1, 2], from: [0.9, 2] }],
+                ["glassCup", 0.2],
+                ["ubranie", 0.25],
+                ["skrzyp_drewno", 0.2]
+            ],
+        }
+    )
+    // Our television plays the same at this hour.
+    {
+        let ourTv = SOURCES.house.find(
+            (source) => source.mainsPowered and source.constant and source.masonry == 2100
+        )
+        let playCartoon = tvBehindWindow([0, 0, 0], 0).what
+        if ourTv {
+            wrap ourTv.what(moment, source, sources) {
+                return (
+                    isCartoonOn()
+                        ? playCartoon(moment, source, sources)
+                        : next(moment, source, sources)
+                )
+            }
+        }
+    }
+    // At the opłatek even the wall goes quiet.
+    for source in SOURCES.house {
+        if (source.masonry == 520 and source.humanVoice) or source.masonry == 460 {
+            let previousCondition = source.condition
+            source.condition = () => State.stage != 5 and (not previousCondition or previousCondition())
+        }
+    }
+
+    addSources(
+        "dryingRoom",
+        {
+            position: [4, 3.2, 1.5],
+            range: 9,
+            volume: 0.6,
+            masonry: 2200,
+            reverbStrength: 1.1,
+            what: [14, 38],
+            noises: [["linka_maszt", 0.7], ["blacha_dach", 0.6]],
+        },
+        { position: [0.6, 1.8, 6], range: 8, volume: 0.4, reverbStrength: 1.3, loops: [["wind_panel", 1]] }
+    )
+
+    /// Noises of the high-rise: a lift that travels by itself, the rubbish chute, the entrance door and televisions behind doors.
+    function addHighRiseSources() {
+        let isUpstairs = (listener) => listener.x > 20
+        addSources(
+            "highRise",
+            // It travels by itself, someone calls it on another floor.
+            {
+                livePosition: (listener) => [isUpstairs(listener) ? 41.9 : 1.9, 1.4, 7.2],
+                range: 7,
+                volume: 0.3,
+                masonry: 1500,
+                reverbStrength: 1.4,
+                condition: () => {
+                    let lift = Game.scene.lift
+                    return not lift or (lift.opening < 0.05 and not lift.dolly)
+                },
+                loops: [["lift_shaft", 1]],
+                cycle: [[14, 30], [20, 50]],
+                what: [30, 80],
+                noises: [["lift_chain", 0.7], ["lift_flap", 0.7], ["winda_pusta", 0.9]],
+            },
+            {
+                livePosition: (listener) => [
+                    isUpstairs(listener) ? 46.3 : 5.4,
+                    1.3,
+                    isUpstairs(listener) ? 5 : 2
+                ],
+                range: 9,
+                volume: 0.7,
+                masonry: 1300,
+                reverbStrength: 1.3,
+                condition: () => State.stage != 5,
+                what: [36, 90],
+                noises: [["zsyp_lomot", 0.9], ["zsyp_lomot", 0.8, { tempo: [0.86, 0.94] }]],
+            },
+            {
+                position: [35, 1.7, 0.2],
+                range: 10,
+                volume: 0.5,
+                reverbStrength: 1.3,
+                loops: [["wind_panel", 1]],
+            },
+            {
+                position: [2.5, 1.1, 0.1],
+                range: 8,
+                volume: 0.6,
+                reverbStrength: 1.4,
+                condition: () => State.stage != 5,
+                what: [40, 100],
+                noises: [["brama_sprezyna", 0.7]],
+            },
+            {
+                livePosition: (listener) => [isUpstairs(listener) ? 44.4 : 3, 1.2, 6.4],
+                range: 6,
+                volume: 0.6,
+                masonry: 1000,
+                reverbStrength: 1.1,
+                condition: isBeforeSupper,
+                what: [35, 90],
+                noises: [
+                    ["intercom_ringing", 0.5, { timesCount: [1, 2], from: [2.2, 3] }],
+                    ["kroki_nad", 0.8],
+                    ["maszyna_szycia", 0.7, { timesCount: [2, 4], from: [2.7, 3.6] }]
+                ],
+            },
+            tvBehindWindow([35.6, 1.2, 2.8], 0.15, { mainsPowered: 0, range: 7, volume: 0.6, masonry: 950 }),
+            tvBehindWindow([43.2, 1.2, 2.8], 0.4, { mainsPowered: 0, range: 7, volume: 0.55, masonry: 800 }),
+            tvBehindWindow([3.4, 2.7, 1], 0.6, { mainsPowered: 0, range: 6, volume: 0.45, masonry: 480 })
+        )
+    }
+
+    /// Noises beyond the tracks: rooks, the unfinished building site, dogs and trains at the station.
+    function addZatorzeSources() {
+        addSources(
+            "beyondTracks",
+            {
+                position: [-24, 9, 70],
+                range: 60,
+                volume: 0.8,
+                reverbStrength: 0.7,
+                onlyFromAfar: 1,
+                condition: () => State.stage >= 1.5 and State.stage < 4,
+                what: [22, 55],
+                noises: [["gawrony", 0.8, { tempo: [0.86, 1] }]],
+            },
+            {
+                position: [40, 8, 40],
+                range: 44,
+                volume: 0.6,
+                reverbStrength: 1.4,
+                onlyFromAfar: 1,
+                what: [30, 75],
+                noises: [["dzwigary", 0.8], ["linka_maszt", 0.5, { tempo: [0.7, 0.85] }]],
+            },
+            // A building site with nobody on it.
+            {
+                position: [36, 2, 33],
+                range: 14,
+                volume: 0.45,
+                reverbStrength: 0.5,
+                loops: [["foil_wind", 0.8]],
+            },
+            twoDogs([-44, 2, 92], [[-14, 3, 118], [44, 5, 100]], { what: [40, 100] }),
+            {
+                position: [-44, 6, 74],
+                range: 24,
+                volume: 0.55,
+                onlyFromAfar: 1,
+                what: [24, 60],
+                noises: [["blacha_dach", 0.7]],
+            },
+            // The train stopped at the semaphore and is setting off.
+            {
+                livePosition: (listener) => [clamp(listener.x - 9, -50, 50), 2, -7],
+                range: 34,
+                volume: 0.6,
+                reverbStrength: 1.1,
+                onlyFromAfar: 1,
+                what: [45, 110],
+                noises: [
+                    ["semafor", 0.7],
+                    ["zwrotnica", 0.6],
+                    (moment, source) => (
+                        SoundPlayer.playSound("pociag_hamuje", {
+                            moment: moment,
+                            exit: source.exit,
+                            volume: 0.7,
+                        }) +
+                        3 +
+                        SoundPlayer.playSound("pociag_rusza", {
+                            moment: moment + 9,
+                            exit: source.exit,
+                            volume: 0.7,
+                        })
+                    )
+                ],
+            },
+            {
+                livePosition: (listener) => [listener.x + 13, 3, listener.z - 8],
+                range: 19,
+                volume: 0.8,
+                masonry: 1500,
+                reverbStrength: 1.8,
+                onlyFromAfar: 1,
+                condition: () => State.stage != 5,
+                what: [70, 170],
+                noises: [
+                    (moment, source) => {
+                        let lastingTime = SoundPlayer.playSound("gong_station", {
+                            moment: moment,
+                            exit: source.exit,
+                            volume: 0.5,
+                        })
+                        return (
+                            lastingTime +
+                            SoundPlayer.playSound("megaphone", {
+                                moment: moment + lastingTime * 0.8,
+                                exit: source.exit,
+                                volume: 0.55,
+                            })
+                        )
+                    }
+                ],
+            }
+        )
+    }
+
+    // the rest of the places get their lists only in the following files
+    afterLoad(() => {
+        hushAtSupper(SOURCES.highRise or [])
+        addHighRiseSources()
+        addZatorzeSources()
+        // at supper the estate falls silent: the pauses between anything become several times longer
+        for sceneId in ["house", "stairwell", "basement", "yard", "highRise", "beyondTracks"] {
+            let intermission = SoundSources.PAUSE[sceneId] or [2, 7]
+            Object.defineProperty(SoundSources.PAUSE, sceneId, {
+                enumerable: true,
+                configurable: true,
+                get: () => State.stage == 5 ? [14, 38] : intermission,
+                set: (freshPause) => {
+                    intermission = freshPause
+                },
+            })
+        }
+    })
+}

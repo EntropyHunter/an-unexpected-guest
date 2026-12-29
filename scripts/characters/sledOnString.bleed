@@ -1,0 +1,938 @@
+// A sled on a string. The string goes from the mitten to the front of the runners, goes taut when Tomek pulls, and lies when
+// he stands. The sled has its own momentum: downhill it rolls up to his heels, and released on a slope it goes by itself. Everything is done
+// with E: whoever looks at the prow releases the string, whoever looks at the boards sits down, and a released sled is picked
+// up again. On the flat you can push off with your legs, and on a slope set off anywhere. Sometimes someone wants a ride. State.flags.whereSled is [scene, x, z, turn] of the released
+// sled or 0; Sled.position is its spot in the current scene. The Sled object itself begins in
+// estate/sledRide.bleed; here come the string, sitting down, the passenger and drawing.
+
+Object.assign(Sled, {
+    winding: 0,
+    handVisibility: 0,
+    dolly: null,
+    passenger: null,
+    stepSlowdown: 1,
+    heavyFor: 0,
+    vx: 0,
+    vz: 0,
+    lastHeelBump: 0,
+    timeBehindBack: 0,
+    pathWithoutTomek: 0,
+    /// Whether Tomek has the sled and holds the string.
+    function isHoldingString() {
+        return self.hasSled() and not State.flags.whereSled
+    },
+    /// Whether the sled is in the same scene as Tomek, released or on the string, no matter which.
+    function isSledInScene() {
+        let whereReleased = State.flags.whereSled
+        let scene = Game.scene
+        return (
+            self.hasSled() and
+            scene and
+            scene.littleSled and
+            (not whereReleased or whereReleased[0] == scene.id)
+        )
+    },
+    /// Like the check whether Tomek holds the string, but picks it up itself when the sled stands at most 6 metres away.
+    function onHand() {
+        let whereReleased = State.flags.whereSled
+        let position = self.position
+        let player = Game.player
+        if not whereReleased { return true }
+        if Game.scene and
+            whereReleased[0] == Game.scene.id and
+            distance(position.x - player.x, position.z - player.z) < 6 {
+            State.flags.whereSled = 0
+            return true
+        }
+        return false
+    },
+    /// Whether it is allowed to do something with the sled at this moment.
+    function canPull() {
+        return (
+            not (
+                Game.menu or
+                    Game.paused or
+                    Game.lock or
+                    Game.camera or
+                    Game.descent or
+                    Game.inBathroom or
+                    Game.race
+            ) and
+            self.hasSled() and
+            Game.scene and
+            Game.scene.littleSled
+        )
+    },
+    function forward(forwardAmount = 1) {
+        let position = self.position
+        return [
+            position.x + Math.sin(position.ry) * forwardAmount,
+            position.z + Math.cos(position.ry) * forwardAmount
+        ]
+    },
+    function playBeside(x, y, z, volume = 0.5, options = {}, recording = "skrobanie") {
+        Director.game(recording, x, y, z, volume, options, 16)
+    },
+
+    /// Releases the string or picks it up again; from afar only says where the sled was left.
+    function string() {
+        if self.dolly { return self.standUp() }
+        if not self.canPull() { return }
+        let position = self.position
+        let player = Game.player
+        if self.isHoldingString() {
+            if self.passenger {
+                Incidents.speaks(
+                    "Bartuś",
+                    Texts.sledOnString.toggleString.passengerProtests,
+                    position.x,
+                    player.y + 0.8,
+                    position.z,
+                    345,
+                    6
+                )
+                return
+            }
+            State.flags.whereSled = [Game.scene.id, position.x, position.z, position.ry]
+            self.pathWithoutTomek = 0
+            play("ubranie", 0.25, { tempo: 1.2 })
+            if not State.flags.releasedSledString {
+                State.flags.releasedSledString = 1
+                subtitle(Texts.sledOnString.toggleString.releasedString, 4.5)
+            }
+            save()
+            return
+        }
+        if not self.isSledInScene() {
+            subtitle(
+                State.flags.whereSled[0] == "beyondTracks"
+                    ? Texts.sledOnString.toggleString.sledLeftOnHill
+                    : State.flags.whereSled[0] == "tunnel"
+                        ? Texts.sledOnString.toggleString.sledLeftInUnderpass
+                        : Texts.sledOnString.toggleString.sledLeftInYard,
+                3
+            )
+            return
+        }
+        if distance(position.x - player.x, position.z - player.z) > 2.6 {
+            subtitle(
+                insert(Texts.sledOnString.toggleString.howFarItStands, {
+                    whichSide: Thoughts.whichSide([position.x, player.y, position.z]),
+                    stepCount: Math.max(
+                        4,
+                        Math.round(distance(position.x - player.x, position.z - player.z) / 0.6 / 5) * 5
+                    ),
+                    noteAboutMap:
+                        distance(position.x - player.x, position.z - player.z) > 15
+                            ? Texts.sledOnString.toggleString.noteAboutMap
+                            : "",
+                }),
+                3.5
+            )
+            return
+        }
+        self.takeIt()
+    },
+    /// Takes the string in hand.
+    function takeIt() {
+        State.flags.whereSled = 0
+        self.pathWithoutTomek = 0
+        Arms.gesture("reachFor", 0.62, { x: 0.05, y: -0.24, z: -0.42 })
+        play("ubranie", 0.3, { tempo: 1.1 })
+        save()
+    },
+
+    /// Tomek goes inside: the sled stays at the door, not in the doorway itself but beside it, along the wall.
+    function toTheDoor(whereTo) {
+        let scene = Game.scene
+        let position = self.position
+        let player = Game.player
+        if not scene or
+            not scene.littleSled or
+            ["yard", "beyondTracks", "tunnel"].includes(whereTo) or
+            not self.isHoldingString() or
+            position.sceneId != scene.id or
+            distance(position.x - player.x, position.z - player.z) > 4 {
+            return
+        }
+        let sideX = Math.cos(player.yaw)
+        let sideZ = Math.sin(player.yaw)
+        let isFree = (x, z) => (
+            not scene.builder.obstacles.some(
+                (obstacle) => (
+                    obstacle.y1 > player.y + 0.15 and
+                    obstacle.y0 < player.y + 0.8 and
+                    distance(x - clamp(x, obstacle.x0, obstacle.x1), z - clamp(z, obstacle.z0, obstacle.z1)) <
+                        0.42
+                )
+            ) and
+            Math.abs((scene.floorY(x, z, player.y + 0.6) or { y: 99 }).y - player.y) < 0.2
+        )
+        lookFor: for gap in [1.5, 1.8, 2.2, 1.25] {
+            for setback in [0, 0.35, 0.7] {
+                for whichSide in [1, -1] {
+                    let x = player.x + sideX * gap * whichSide - Math.sin(player.yaw) * setback
+                    let z = player.z + sideZ * gap * whichSide + Math.cos(player.yaw) * setback
+                    if isFree(x, z) and isFree(x + sideX * 0.5 * whichSide, z + sideZ * 0.5 * whichSide) {
+                        Object.assign(position, {
+                            x,
+                            z,
+                            ry: Math.atan2(sideX * whichSide, sideZ * whichSide),
+                        })
+                        break lookFor
+                    }
+                }
+            }
+        }
+        self.vx = (self.vz = 0)
+        State.flags.whereSled = [scene.id, position.x, position.z, position.ry]
+        self.passenger = null
+        self.awayDuration = 0
+        let whichTime = (State.flags.sledAtDoorCount = (State.flags.sledAtDoorCount or 0) + 1)
+        if whichTime < 3 {
+            pause(1.3).then(task () => {
+                wait for actOut(Talks.sledOnString.leaveAtDoor, {
+                    waitForCalm: task () => {
+                        for let i = 0; i < 12 and Game.lock; i += 1 { wait 0.4 }
+                    },
+                    hasGoneInside: () => Game.scene != scene,
+                    isTalkOngoing: () => Game.lock,
+                    isMenuOpen: () => Game.menu,
+                    isFirstTime: () => whichTime == 1,
+                })
+            })
+        }
+    },
+    /// Once in the game: whoever left the sled for a longer time finds it set differently.
+    function turnWithoutTomek(dt, scene, player, distanceFromTomek) {
+        let flags = State.flags
+        let position = self.position
+        if flags.someoneTurnedSled == 2 or
+            not Darkness.fearStrength() or
+            not scene.isOutdoors or
+            Game.lock or
+            distance(self.vx, self.vz) > 0.02 {
+            return
+        }
+        if flags.someoneTurnedSled == 1 {
+            if distanceFromTomek < 3 and angleTo(position.x, position.z) < 0.5 {
+                flags.someoneTurnedSled = 2
+                Thoughts.show(Texts.sledOnString.turnWhileAway.standsDifferently)
+                save()
+            }
+            return
+        }
+        if distanceFromTomek > 15 {
+            self.awayDuration = (self.awayDuration or 0) + dt
+        } else if self.awayDuration > 45 and distanceFromTomek > 7 and angleTo(position.x, position.z) > 1.1 {
+            position.ry = Math.atan2(player.x - position.x, player.z - position.z)
+            flags.whereSled = [scene.id, position.x, position.z, position.ry]
+            flags.someoneTurnedSled = 1
+            self.playBeside(
+                position.x,
+                player.y + 0.1,
+                position.z,
+                0.35,
+                { length: 0.4, fadeInTime: 0.1, decaying: 0.2, tempo: 0.8 },
+                "sled"
+            )
+        }
+    },
+
+    /// Tomek sits down on the sled: from this moment his legs steer it, not ordinary walking.
+    function sitDown() {
+        if not self.canPull() or self.dolly or self.passenger { return }
+        let position = self.position
+        let player = Game.player
+        State.flags.whereSled = 0
+        position.y0 = player.y
+        self.dolly = {
+            speed: 0,
+            prowAngle: PI - position.ry,
+            time: 0,
+            untilPushEnds: 0,
+            whichLeg: 0,
+            braking: 0,
+            nod: 0,
+            scene: Game.scene,
+            haltTime: 0,
+        }
+        player.x = position.x
+        player.z = position.z
+        stepWithCollisions(player, Game.scene, 0, 0)
+        position.x = player.x
+        position.z = player.z
+        player.yaw = self.dolly.prowAngle
+        play("ubranie", 0.35)
+        self.playBeside(player.x, 0.2, player.z, 0.3, { tempo: 0.7, length: 0.25, decaying: 0.1 })
+        if not State.flags.satOnSled {
+            State.flags.satOnSled = 1
+            subtitle(
+                forTouch
+                    ? Texts.sledOnString.sitDown.howToRideOnPhone
+                    : Texts.sledOnString.sitDown.howToRideOnKeyboard,
+                5
+            )
+        }
+    },
+    /// Tomek gets up and steps forward, and the sled rides on with the rest of its momentum.
+    function standUp() {
+        let dolly = self.dolly
+        let player = Game.player
+        if not dolly { return }
+        self.dolly = null
+        let position = self.position
+        position.ry = PI - dolly.prowAngle
+        if Game.scene == dolly.scene {
+            for i in 0..5 {
+                stepWithCollisions(
+                    player,
+                    Game.scene,
+                    Math.sin(dolly.prowAngle) * 0.16,
+                    -Math.cos(dolly.prowAngle) * 0.16
+                )
+            }
+        }
+        let direction = dolly.rideAngle == none ? dolly.prowAngle : dolly.rideAngle
+        self.vx = Math.sin(direction) * dolly.speed * 0.8
+        self.vz = -Math.cos(direction) * dolly.speed * 0.8
+        play("ubranie", 0.3)
+    },
+    /// Riding seated on the flat: the keys turn the head, push off and brake; the engine moves (`Ride.push`). On a
+    /// slope control goes over to the real ride down.
+    function pushOff(dt) {
+        let dolly = self.dolly
+        let player = Game.player
+        Game.speedX = (Game.speedZ = 0)
+        player.yaw += ((Keys.ArrowRight ? 1 : 0) - (Keys.ArrowLeft ? 1 : 0)) * dt * 2.1
+        if Game.lock or Game.paused {
+            dolly.speed *= Math.exp(-dt * 3)
+            return
+        }
+        let ahead = clamp(
+            (Keys.KeyW or Keys.ArrowUp ? 1 : 0) - (Keys.KeyS or Keys.ArrowDown ? 1 : 0) - leftThumb.dy,
+            -1,
+            1
+        )
+        Breath.saveMotion(0, 0, dt)
+        // a drop towards the prow: on a hill they already go on by themselves
+        let drop = Game.scene.id == "beyondTracks" ? -terrainSlope(player.x, player.z, dolly.prowAngle) : 0
+        Ride.push(dolly, {
+            game: Game,
+            walk: stepWithCollisions,
+            happened: (what, onSnow) => self.whilePushing(what, onSnow),
+        }, dt, ahead, drop)
+    },
+    /// What is heard while pushing off, and what ends it.
+    function whilePushing(what, onSnow) {
+        let dolly = self.dolly
+        let player = Game.player
+        if what == "downhill" {
+            self.slideRide(dolly.prowAngle, dolly.speed)
+        } else if what == "stands" {
+            self.standUp()
+        } else if what == "braced" {
+            self.legOnGround(onSnow)
+        } else if what == "skid" {
+            play(onSnow ? "sled" : "skrobanie", 0.24, { length: 0.3, fadeInTime: 0.05, decaying: 0.18, tempo: 0.7 })
+        } else if what == "bump" {
+            self.playBeside(player.x, 0.3, player.z, 0.6, { tempo: 0.7, length: 0.2, decaying: 0.08 }, "puk_drewno")
+            Incidents.jolted(0.12)
+        } else if what == "glide" {
+            play(onSnow ? "sled" : "skrobanie", onSnow ? 0.2 : 0.14, {
+                length: 0.4,
+                fadeInTime: 0.1,
+                decaying: 0.2,
+                tempo: Sound.randomly(0.85, 1.05),
+            })
+        }
+    },
+    /// The leg braces against the ground: a step in snow or scraping on concrete.
+    function legOnGround(onSnow) {
+        if onSnow {
+            Sound.step(Game.surface or "snow", 0.7)
+            return
+        }
+        play("skrobanie", 0.3, { tempo: 0.8, length: 0.3, decaying: 0.1 })
+        if not State.flags.sledOnConcrete {
+            State.flags.sledOnConcrete = 1
+            subtitle(Texts.sledOnString.pushOffWithLegs.onBareConcrete, 3.5)
+        }
+    },
+    /// From this spot an ordinary ride down the hill goes on, only without a starting point; after a tumble someone comments.
+    task slideRide(angle, speed) {
+        let player = Game.player
+        self.dolly = null
+        let result = wait for SledRun.drive(Math.cos(angle) > 0 ? 1 : -1, {
+            fromHere: { x: player.x, z: player.z, angle, speed },
+        })
+        let whatWasHit = result.ranInto
+        if whatWasHit and whatWasHit != "hay" and whatWasHit != "nasyp" {
+            wait for say(
+                KidsOnHill.sledders.some((sledder) => sledder.person.options.name == whatWasHit)
+                    ? whatWasHit
+                    : "",
+                whatWasHit == "tree"
+                    ? Texts.sledOnString.rideDownSlope.hitTree
+                    : takeText(Texts.sledOnString.rideDownSlope.hitPerson, "sanK")
+            )
+        } else if not State.flags.rodeOffTheHill and result.max > 3 {
+            wait for actOut(Talks.sledOnString.rideDownSlope.afterFirstRide)
+        }
+    },
+
+    /// Hints once that the sled doesn't have to be pulled everywhere.
+    function hintReleaseString(dt, onString) {
+        if onString and
+            not State.flags.releasedSledString and
+            not State.flags.sledHint and
+            not Game.lock and
+            (self.pullTime = (self.pullTime or 0) + (self.winding > 0.1 ? dt : 0)) > 14 {
+            State.flags.sledHint = 1
+            subtitle(forTouch ? Texts.sledOnString.step.phoneHint : Texts.sledOnString.step.keyboardPrompt, 5)
+        }
+    },
+    /// When Tomek is sitting, the sled keeps to him, and not the other way round.
+    function setSledUnderTomek(scene, player, position) {
+        let dolly = self.dolly
+        position.sceneId = scene.id
+        position.ry = PI - dolly.prowAngle
+        position.x = player.x + Math.sin(dolly.prowAngle) * 0.26
+        position.z = player.z - Math.cos(dolly.prowAngle) * 0.26
+        Ride.lay(self, scene, scene.sledUnderTomek, player.y)
+        self.handVisibility = 0
+        self.stepSlowdown = 1
+    },
+    /// After a scene change puts the sled where it was released, or just behind Tomek.
+    function determineSledSpot(scene, player, position, onString) {
+        if not onString {
+            if position.sceneId != scene.id {
+                let whereReleased = State.flags.whereSled
+                Object.assign(position, {
+                    sceneId: scene.id,
+                    x: whereReleased[1],
+                    z: whereReleased[2],
+                    ry: whereReleased[3],
+                })
+                self.vx = (self.vz = 0)
+            }
+        } else if position.sceneId != scene.id or distance(position.x - player.x, position.z - player.z) > 6 {
+            self.placeBehindTomek()
+            self.vx = (self.vz = 0)
+        }
+    },
+    /// What the engine tells while the sled is pulled or rides by itself (`Ride.pull`).
+    function whileAlong(dt, scene, player, what, strength) {
+        let position = self.position
+        if what == "runners" {
+            self.playRunners(player, position, strength)
+        } else if what == "left" {
+            self.turnWithoutTomek(dt, scene, player, strength)
+        } else if what == "seat" {
+            Ruch.onSled(self.passenger, scene.littleSled, { aheadOfCenter: -0.08 })
+            self.passenger.armPair = [[-0.75, -0.5], [-0.75, -0.5]]
+        } else if what == "heels" {
+            self.playBeside(
+                position.x,
+                player.y + 0.2,
+                position.z,
+                0.5,
+                { tempo: 0.8, length: 0.16, decaying: 0.06 },
+                "puk_drewno"
+            )
+            Tumble.unbalance(0.3)
+            Incidents.jolted(0.16)
+            subtitle(takeText(Texts.sledOnString.step.rolledToHeels, "sanPi"), 3)
+        } else if what == "knock" {
+            self.playBeside(
+                position.x,
+                strength + 0.3,
+                position.z,
+                0.7,
+                { tempo: 0.75, length: 0.25, decaying: 0.08 },
+                "puk_drewno"
+            )
+        } else if what == "alone" {
+            subtitle(takeText(Texts.sledOnString.step.rodeAlone, "sanS"), 3.5)
+        } else if what == "stopped" {
+            State.flags.whereSled = [scene.id, position.x, position.z, position.ry]
+            save()
+        }
+    },
+    /// The sound of runners: a rustle on snow, a grating on concrete; with a load lower and louder.
+    function playRunners(player, position, heaviness) {
+        if not Sound.on { return }
+        let surface = Game.surface
+        if surface == "snow" or surface == "packed" {
+            self.playBeside(
+                position.x,
+                player.y + 0.1,
+                position.z,
+                0.3 * heaviness,
+                {
+                    length: 0.35,
+                    fadeInTime: 0.1,
+                    decaying: 0.18,
+                    tempo: Sound.randomly(0.85, 1.05) / Math.sqrt(heaviness),
+                },
+                "sled"
+            )
+        } else {
+            self.playBeside(position.x, player.y + 0.1, position.z, 0.26 * heaviness, {
+                length: 0.3,
+                fadeInTime: 0.05,
+                decaying: 0.12,
+                tempo: Sound.randomly(1.2, 1.5) / Math.sqrt(heaviness),
+            })
+        }
+    },
+    /// Motion of the sled in every frame, whatever is happening to it: on the string, released or with Tomek on top.
+    function step(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        let position = self.position
+        let sled = scene and scene.littleSled
+        if self.dolly and
+            (self.dolly.scene != scene or Game.descent or not self.hasSled()) { self.dolly = null }
+        if self.passenger and (not self.passenger.visible or not sled) { self.passenger = null }
+        if sled and scene.sledUnderTomek { scene.sledUnderTomek.visible = self.dolly ? 1 : 0 }
+        if not sled {
+            self.handVisibility = (self.winding = 0)
+            self.stepSlowdown = 1
+            return
+        }
+        let onString = self.isHoldingString()
+        sled.visible = self.isSledInScene() and not Game.descent and not self.dolly ? 1 : 0
+        if not self.hasSled() {
+            self.handVisibility = 0
+            self.stepSlowdown = 1
+            return
+        }
+        if self.dolly {
+            self.setSledUnderTomek(scene, player, position)
+            return
+        }
+        if not sled.visible {
+            self.handVisibility *= 0.8
+            self.winding = 0
+            self.stepSlowdown = 1
+            return
+        }
+        self.determineSledSpot(scene, player, position, onString)
+        Ride.pull(self, {
+            game: Game,
+            arms: Arms,
+            height: scene.id == "beyondTracks" ? terrainHeight : null,
+            happened: (what, strength) => self.whileAlong(dt, scene, player, what, strength),
+        }, onString, dt)
+        self.heavy(dt, onString)
+        self.hintReleaseString(dt, onString)
+    },
+    /// How much the snow raises the drawn sled and legs: as much as every thing on runners (engine/gameLoop.bleed). The eyes of Tomek,
+    /// who sits on them, have to go up by just as much.
+    function liftOnSnow(x, y, z) {
+        return Game.scene.deepSnow and y < 1 ? Snowdrifts.depth(x, z) * 0.9 : 0
+    },
+    /// Once in the game: the sled gets heavier until Tomek looks back.
+    function heavy(dt, onString) {
+        let flags = State.flags
+        let position = self.position
+        let player = Game.player
+        if not self.heavyFor {
+            if flags.sledGotHeavier or
+                not onString or
+                self.passenger or
+                Game.lock or
+                not Game.scene.isOutdoors or
+                Game.night < 0.42 or
+                not Darkness.fearStrength() or
+                Director.phase == "peak" {
+                self.timeBehindBack = 0
+                return
+            }
+            self.timeBehindBack =
+                angleTo(position.x, position.z) > 1.6 and self.winding > 0.3
+                    ? self.timeBehindBack + dt
+                    : Math.max(0, self.timeBehindBack - dt * 0.4)
+            if self.timeBehindBack < 16 { return }
+            flags.sledGotHeavier = 1
+            self.timeBehindBack = 0
+            self.heavyFor = 0.01
+            self.playBeside(position.x, player.y +
+                0.2, position.z, 0.8, { tempo: 0.55, length: 0.5, decaying: 0.2 })
+            Incidents.jolted(0.1)
+            Thoughts.show(Texts.sledOnString.scareWithWeight.gettingHeavier)
+            return
+        }
+        self.heavyFor += dt
+        if self.heavyFor > 6 and not self.isSecondThought {
+            self.isSecondThought = 1
+            Breath.fear = Math.max(Breath.fear, 0.6)
+            Thoughts.show(Texts.sledOnString.scareWithWeight.doesNotLookBack)
+        }
+        if self.heavyFor > 11 { Breath.fear = Math.max(Breath.fear, 0.75) }
+        let lookedBack = angleTo(position.x, position.z) < 0.55
+        if not lookedBack and onString and self.heavyFor < 38 { return }
+        self.heavyFor = 0
+        self.isSecondThought = 0
+        save()
+        if lookedBack {
+            flags.lookedBackAtSled = 1
+            setTimeout(() => Thoughts.show(Texts.sledOnString.scareWithWeight.afterLookingBack), 900)
+        } else {
+            Thoughts.show(Texts.sledOnString.scareWithWeight.lightAgain)
+        }
+    },
+
+    /// The string's solids: a thin thread of unit length and three coils around the hand.
+    function meshes() {
+        if self.readyMeshes { return self.readyMeshes }
+        let tint = [1.7, 1.4, 0.95]
+        return (
+            self.readyMeshes = {
+                sewingThread: meshFrom(
+                    (geometry) => geometry.tube(
+                        [0, 0, 0],
+                        [0, 0, 1],
+                        1,
+                        "rod",
+                        { sides: 5, color: tint, pieceSide: 9 }
+                    )
+                ).geometry,
+                looping: meshFrom((geometry) => {
+                    for [z, radius] in [[-0.036, 1], [-0.05, 1.03], [-0.064, 1]] {
+                        for i in 0..9 {
+                            let coilPoint = (i) => [
+                                Math.cos((i / 9) * FULL_TURN) * 0.051 * radius,
+                                Math.sin((i / 9) * FULL_TURN) * 0.032 * radius - 0.004,
+                                z + Math.sin((i / 9) * FULL_TURN) * 0.006
+                            ]
+                            geometry.tube(coilPoint(
+                                i
+                            ), coilPoint(i + 1), 0.0062, "rod", { sides: 4, color: tint, pieceSide: 9 })
+                        }
+                    }
+                }).geometry,
+            }
+        )
+    },
+    // The spot of the hand in the camera frame: thumb up, the string wound around the hand comes out at the bottom of the fist and goes
+    // straight to the sled. When Tomek pulls, the arm straightens a bit, and when looking down it stays closer to the body.
+    HAND_TURN: [0.12, 0.3, -1.05],
+    function handSpot() {
+        let phase = Game.swaying * 0.5
+        let amplitude = Arms.amplitude
+        let winding = self.winding
+        let tilting = -Game.player.pitch * 0.45
+        let y = -0.182 - winding * 0.01 - (1 - self.handVisibility) * 0.3 + Math.sin(phase) * 0.01 * amplitude
+        let z = -0.4 + winding * 0.035 + Math.cos(phase * 2) * 0.008 * amplitude * winding
+        let cosine = Math.cos(tilting)
+        let sine = Math.sin(tilting)
+        return [0.165 + Math.sin(phase) * 0.008 * amplitude, y * cosine - z * sine, z * cosine + y * sine]
+    },
+    /// The hand holding the string. The arms are drawn on top, so the bit of string right by the hand is drawn a second
+    /// time.
+    function hands(armPair, warmth, light, cameraB) {
+        armPair.palm(
+            1,
+            self.handSpot(),
+            self.HAND_TURN,
+            "gripHand",
+            warmth,
+            light,
+            cameraB,
+            self.meshes().looping,
+            [0, 0, 0]
+        )
+        Ride.stringAtHand(self.meshes().sewingThread, light)
+    },
+})
+/// What the engine draws after the scene: the legs of whoever sits on a sled and the string to Tomek's hand.
+const SledDrawing = { sled: Sled, game: null, arms: null }
+wrap Arms.paint(scene, cameraA, cameraB) {
+    if scene {
+        SledDrawing.game = Game
+        SledDrawing.arms = Arms
+        Ride.paint(SledDrawing, cameraA, cameraB)
+    }
+    return next(scene, cameraA, cameraB)
+}
+wrap Breath.stepMultiplier() {
+    return next() * Sled.stepSlowdown
+}
+for sceneId in ["yard", "beyondTracks", "tunnel"] {
+    appendToScene(sceneId, (scene) => {
+        scene.sledUnderTomek = scene.propItem(
+            (geometry) => grandpasSled(geometry, 1),
+            {
+                x: 0,
+                y: -50,
+                z: 0,
+                large: 1,
+                visible: 0,
+                tomekLegs: 1,
+            }
+        )
+        scene.sledUnderTomek.condition = () => not not scene.sledUnderTomek.visible and not Game.camera
+        let boards = scene.addInteraction(
+            0,
+            -50,
+            0,
+            () => (
+                Sled.isHoldingString()
+                    ? Texts.sledOnString.sledInteractions.sitOnSled
+                    : Texts.sledOnString.sledInteractions.takeString
+            ),
+            () => Sled.isHoldingString() ? Sled.sitDown() : Sled.takeIt(),
+            {
+                range: 1.9,
+                condition: () => (
+                    Sled.isSledInScene() and not Sled.dolly and not Sled.passenger and not Game.descent
+                ),
+            }
+        )
+        let prow = scene.addInteraction(
+            0,
+            -50,
+            0,
+            Texts.sledOnString.sledInteractions.leaveSled,
+            () => Sled.string(),
+            {
+                range: 1.9,
+                condition: () => (
+                    Sled.isSledInScene() and Sled.isHoldingString() and not Sled.dolly and not Game.descent
+                ),
+            }
+        )
+        // both interactions ride along with the sled: one above the boards, the other at the prow, where the string is
+        let sled = scene.littleSled
+        for [interaction, forwardAmount] in [[boards, -0.15], [prow, 0.6]] {
+            Object.defineProperties(interaction, {
+                x: { get: () => sled.x + Math.sin(Sled.position.ry) * forwardAmount },
+                y: { get: () => sled.y + 0.3 },
+                z: { get: () => sled.z + Math.cos(Sled.position.ry) * forwardAmount },
+            })
+        }
+    })
+}
+afterLoad(() => {
+    // when pushing off the head goes forward and a bit towards the leg, when braking backward
+    wrap Graphics.begin(camera, ..rest) {
+        let dolly = Sled.dolly
+        if dolly and not Game.camera {
+            let pushOff = dolly.nod
+            let braking = dolly.braking
+            camera.pitch -= pushOff * 0.045 - braking * 0.03
+            camera.roll = (camera.roll or 0) + (dolly.whichLeg ? 1 : -1) * pushOff * 0.016
+            if camera.position {
+                camera.position = [
+                    camera.position[0] + Math.sin(dolly.prowAngle) * (pushOff * 0.05 - braking * 0.05),
+                    camera.position[1] - pushOff * 0.035,
+                    camera.position[2] - Math.cos(dolly.prowAngle) * (pushOff * 0.05 - braking * 0.05)
+                ]
+            }
+        }
+        return next(camera, ..rest)
+    }
+    // whoever sits on the sled looks from the height of the boards: in a snowdrift the eyes go up with it, smoothly when getting up
+    {
+        let previousEyes = Ruch.setTomekEyes
+        let liftUp = 0
+        Ruch.setTomekEyes = function (camera, player, ..rest) {
+            previousEyes.call(self, camera, player, ..rest)
+            let goal = Sled.dolly ? Sled.liftOnSnow(Sled.position.x, player.y + 0.02, Sled.position.z) : 0
+            liftUp += (goal - liftUp) * Math.min(1, (Game.dt or 0.016) * 10)
+            camera.position[1] += liftUp
+        }
+    }
+    // going from the yard inside leaves the sled at the door
+    wrap goToScene(whereTo, ..rest) {
+        Sled.toTheDoor(whereTo)
+        return next(whereTo, ..rest)
+    }
+    // whoever sits on a sled doesn't walk, only pushes off
+    wrap movePlayer(dt) {
+        return Sled.dolly ? Sled.pushOff(dt) : next(dt)
+    }
+    wrap toMenu(..args) {
+        Sled.dolly = (Sled.passenger = null)
+        Sled.heavyFor = (Sled.timeBehindBack = (Sled.pathWithoutTomek = (Sled.handVisibility = 0)))
+        Sled.position.sceneId = ""
+        return next(..args)
+    }
+    // rides down the hill: you have to hold the string or have a released sled at hand
+    let { rideToEstate, rideToAllotments } = Texts.chainLetter.hill
+    for interaction in SceneList.beyondTracks.items {
+        if interaction.label == rideToEstate or interaction.label == rideToAllotments {
+            wrap interaction.condition() {
+                return (
+                next() and
+                not Sled.dolly and
+                not Sled.passenger and
+                (
+                    Sled.isHoldingString() or
+                        (
+                            Sled.isSledInScene() and
+                                distance(Sled.position.x - interaction.x, Sled.position.z - interaction.z) < 4
+                        )
+                )
+            )
+            }
+        }
+    }
+    element("touchString").ontouchstart = (incident) => {
+        incident.preventDefault()
+        Sound.init()
+        Sled.string()
+    }
+    {
+        let previouslyVisible = null
+        wrap story(dt) {
+            next(dt)
+            let isButtonVisible =
+                not not Sled.hasSled() and not not (Game.scene and Game.scene.littleSled) and not Game.descent
+            if isButtonVisible != previouslyVisible {
+                previouslyVisible = isButtonVisible
+                document.body.classList.toggle("hasSled", isButtonVisible)
+            }
+        }
+    }
+})
+
+// ---------- passenger ----------
+
+Object.assign(PEOPLE, {
+    bartus: {
+        face: "gMaly",
+        coat: "kurtkaz",
+        legs: "trousers",
+        hat: "uszanka",
+        sleeve: "#4f7a3a",
+        stature: 0.56,
+        headScale: 1.24,
+        girth: 1.15,
+    },
+})
+VOICE_PITCH["Bartuś"] = 345
+FACES["Bartuś"] = "bartus"
+/// Bartuś wants a ride on the sled: comes up, asks, and on the way talks stranger and stranger. Along the way pays for the ticket.
+SCENES.lift_ride = {
+    group: "lud",
+    stages: [1, 1.99],
+    function condition() {
+        return (
+            Sled.isHoldingString() and
+            not Sled.passenger and
+            not Sled.dolly and
+            not Sled.heavyFor and
+            not State.flags.gaveBartusARide and
+            Game.night < 0.6
+        )
+    },
+    generator course(scene) {
+        let player = Game.player
+        let route = self.stroll()
+        if not route { return }
+        let person = scene.person("bartus", {
+            x: route[0][0],
+            z: route[0][1],
+            y: 0,
+            small: 1,
+            title: Texts.sledOnString.lift_ride.bartus,
+        })
+        let sayFromSpot = (
+            text,
+            range = 9
+        ) => self.speaks("Bartuś", text, person.x, person.y + 1, person.z, 345, range)
+        let moment = 0
+        let stage = 0
+        let travelled = 0
+        let whichLine = 0
+        let standstillSeconds = 0
+        person.chatter = task () => {
+            wait for actOut(Talks.sledOnString.askForRide, {
+                isTalkOver: () => stage != 1,
+                hasSledNow: () => Sled.isHoldingString(),
+                getsOnSled: () => {
+                    stage = 2
+                },
+                givesUpRide: () => {
+                    stage = 9
+                },
+            })
+        }
+        while stage < 2 and moment < 45 {
+            let dt = yield
+            moment += dt
+            let distanceFromTomek = distance(person.x - player.x, person.z - player.z)
+            if not Sled.isHoldingString() or Sled.dolly {
+                stage = 9
+                break
+            }
+            if distanceFromTomek > 1.9 and person.looksAtTomek <= 0 {
+                stride(person, player.x, player.z, 1.75, dt)
+            } else {
+                person.pose = "standing"
+                person.home = Math.atan2(player.x - person.x, player.z - person.z)
+                if not stage {
+                    stage = 1
+                    sayFromSpot(Texts.sledOnString.lift_ride.accosts)
+                }
+            }
+        }
+        if stage == 2 {
+            person.chatter = null
+            Sled.passenger = person
+            State.flags.gaveBartusARide = 1
+            let x = player.x
+            let z = player.z
+            let LINES = [
+                [7, Texts.sledOnString.lift_ride.moves],
+                [17, Texts.sledOnString.lift_ride.womanOvertakes],
+                [28, Texts.sledOnString.lift_ride.dontLookBack],
+                [38, Texts.sledOnString.lift_ride.grandpaPulledMe],
+                [47, Texts.sledOnString.lift_ride.jokes]
+            ]
+            while travelled < 56 and
+                standstillSeconds < 9 and
+                Sled.passenger == person and
+                Sled.isHoldingString() {
+                let dt = yield
+                let distanceCovered = distance(player.x - x, player.z - z)
+                x = player.x
+                z = player.z
+                if distanceCovered < 1 { travelled += distanceCovered }
+                standstillSeconds = distanceCovered > 0.003 or Game.lock ? 0 : standstillSeconds + dt
+                if whichLine < LINES.length and travelled > LINES[whichLine][0] {
+                    sayFromSpot(LINES[whichLine++][1], 11)
+                }
+            }
+            Sled.passenger = null
+            Ruch.fromSled(person)
+            person.pose = "standing"
+            person.x += Math.cos(Sled.position.ry) * 0.55
+            person.z -= Math.sin(Sled.position.ry) * 0.55
+            let talkEnd = 0
+            moment = 0
+            while Game.lock and moment < 20 { moment += yield }
+            if distance(person.x - player.x, person.z - player.z) < 5 {
+                (
+                    task () => {
+                        wait for actOut(Talks.sledOnString.passEnd.paysFare, {
+                            rodeLong: () => travelled > 40,
+                        })
+                    }
+                )().finally(() => (talkEnd = 1))
+                moment = 0
+                while not talkEnd and moment < 40 { moment += yield }
+            }
+        }
+        person.title = ""
+        person.chatter = null
+        let returnRoute = self.stroll() or route
+        yield ..self.lead(scene, person, returnRoute, 1.5)
+        self.hatchLid(person.x, person.z)
+    },
+}
+INCIDENT_CONDITIONS.yard.vignettes.push("lift_ride")
+INCIDENT_LIMITS.lift_ride = 2

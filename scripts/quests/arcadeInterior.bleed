@@ -1,0 +1,471 @@
+// Interior of the trailer with the arcade: textures of cabinets and cards, faces of mr Waldek, Seba and Arek,
+// cabinets with machines, the whole wagon inside and the talks at the counter and at the cabinets.
+// The wagon from the yard side and the arcade sounds are in quests/arcadeWagon.bleed, and the games themselves in quests/arcadeMachines.bleed and quests/truckSkisAndBricks.bleed.
+
+// Screens of the four cabinets; at first they show only the game title.
+for number in 0..4 {
+    texture("autE" + number)
+}
+
+/// Cabinet texture: four backlit signs 64×24, two panels 64×20, coin door, four sides 22×60.
+texture("autA")
+/// Arcade texture: the sign over the door, cards and the letter on the keyring.
+texture("autB")
+personFace("gWaldek", {
+    hairColor: "#4a3220",
+    complexion: "#cf9a78",
+    wrinkles: 1,
+    moustacheColor: "#3a2618",
+    blush: 0.5,
+    stubble: 1,
+    fringe: 32,
+    eyes: 3,
+    brows: "#2e1e12",
+    browThickness: 4,
+})
+personFace("gSeba", {
+    hairColor: "#b08a4a",
+    complexion: "#deb096",
+    blush: 0.5,
+    fringe: 54,
+    eyes: 4,
+    irisColor: "#4a6a5a",
+})
+personFace("gArek", {
+    hairColor: "#1e1814",
+    complexion: "#d0a080",
+    glassesColor: "#3a2a20",
+    fringe: 40,
+    eyes: 4.2,
+})
+Object.assign(PEOPLE, {
+    waldek: {
+        face: "gWaldek",
+        coat: "skorzana",
+        legs: "dzins",
+        hat: "flatCap",
+        sleeve: "#2a2421",
+        stature: 1.0,
+        girth: 1.18,
+    },
+    seba: { face: "gSeba", coat: "kurtkaj", legs: "dzins", sleeve: "#3f7a4a", stature: 0.84, headScale: 1.1 },
+    arek: {
+        face: "gArek",
+        coat: "kurtkan",
+        legs: "trousers",
+        hat: "pompon",
+        hatColor: "#a03a30",
+        sleeve: "#24365a",
+        stature: 0.8,
+        headScale: 1.12,
+    },
+})
+Object.assign(VOICE_PITCH, { "Pan Waldek": 114, Seba: 252, Arek: 280 })
+Object.assign(FACES, { "Pan Waldek": "waldek", Seba: "seba", Arek: "arek" })
+
+// ---------- cabinet; the front faces +z ----------
+Object.assign(Machines, {
+    /// Cabinet screen: width, middle of the bottom edge and tilt.
+    SCREEN: { width: 0.46, y: 1.06, z: 0.185, tilting: 0.22 },
+    /// A slice of a 128 by 128 texture given in pixels.
+    cutout: (x, y, width, height) => [
+        (x + 0.5) / 128,
+        (y + 0.5) / 128,
+        (x + width - 0.5) / 128,
+        (y + height - 0.5) / 128
+    ],
+    /// Front up to screen height: coin door, shelf and panel.
+    function placeCabinetFront() {},
+    /// Top with speaker grille and sign, plywood back and the solids you can't walk through.
+    function placeCabinetTop() {},
+    /// Builds the whole cabinet; the last one (number 3) is old, without a stick and backlight.
+    function placeCabinet() {},
+    /// Bulb on a cable; `glowing` is 1 or the blinking lamp's number plus 10.
+    function hangBulb(geometry, x, y, z, tint, glowing = 1) {},
+})
+
+/// Five wisps of smoke under the ceiling; sceneStep lazily sways them.
+function hangCigaretteSmoke(scene) {
+    for i in 0..5 {
+        scene.halo(1.1 + i * 1.35, 1.78, 1.25, 1.7, [0.05, 0.046, 0.055], () => 1, 1)
+        let streak = scene.halos[scene.halos.length - 1]
+        streak.smoke = 1
+        streak.x0 = streak.x
+        streak.intensity = i
+    }
+    scene.bubbles = scene.halos.filter((streak) => streak.smoke)
+}
+
+/// Cartons on the last cabinet, a brush and bucket beside it, litter on the floor, and finally Seba and Arek.
+function placeJunkAndBoys(scene) {
+    scene.seba = scene.person("seba", {
+        brightness: 0.5,
+        action: () => Machines.talkToBoys(),
+    })
+    scene.arek = scene.person("arek", {
+        brightness: 0.5,
+        action: () => Machines.talkToBoys(),
+    })
+}
+
+/// Little window with curtains, door and a pair of winter boots.
+function placeWagonWindowAndDoor(scene) {
+    scene.addLamp(2.42, 1.35, 0.5, [0.5, 0.6, 0.8], 1.9, 0.5, { withShadows: 0, condition: 1 })
+}
+
+/// Heater with a pipe, coal, stool, mr Waldek and what hangs behind them.
+function placeHeaterAndWaldek(scene) {
+    scene.halo(6.95, 0.36, 0.68, 0.7, [0.7, 0.28, 0.08], () => 1, 1)
+    scene.waldek = scene.person("panWaldek", { action: () => Machines.talkToWaldek() })
+}
+
+/// Token between the cabinets; can be picked up once.
+function layTokenOnFloor(scene) {
+    let isLyingDown = () => not State.flags.floorToken
+    scene.propItem(model("layTokenOnFloor"), {
+        x: 2.24,
+        y: 0.003,
+        z: 1.72,
+        condition: isLyingDown,
+        highlight: 0.16,
+    })
+    scene.spot(
+        "cosPodSzafa",
+        task () => {
+            wait for actOut(Talks.arcadeMachines.pickUpFloorToken, {
+                addToken: () => {
+                    State.flags.tokens = (State.flags.tokens or 0) + 1
+                },
+            })
+        },
+        { range: 1.7, condition: isLyingDown }
+    )
+}
+
+/// Bulbs on a cable running zigzag under the ceiling; three colors blink in turn.
+function hangWagonBulbs(scene, geometry, wagonWidth, wagonHeight) {
+    let bulbColors = [[1.5, 0.42, 0.3], [0.45, 1.25, 0.55], [1.45, 1.0, 0.4]]
+    let bulbBlinking = bulbColors.map(
+        (_, i) => (t) => {
+            let phase = (t * 0.55 + i / 3) % 1
+            return 0.35 + 0.65 * (phase < 0.5 ? 1 : 0)
+        }
+    )
+    let lampNumbers = [
+        [2.3, 1.2],
+        [4.6, 0.8],
+        [5.4, 1.7]
+    ].map(
+        (
+            [x, z],
+            i
+        ) => scene.addFlickeringLamp(
+            x,
+            wagonHeight - 0.22,
+            z,
+            bulbColors[i].map((component) => component * 0.7),
+            3.6,
+            2.6,
+            bulbBlinking[i],
+            { withShadows: 0 }
+        )
+    )
+    for let i = 0; i <= 30; i += 1 {}
+}
+
+/// Four cabinets, each with a flickering screen glow; scene.cabinetScreens says where the screens are.
+function setWagonCabinets(scene) {
+    let cabinetLayout = [[1.72, 2.19, PI], [2.76, 2.19, PI], [3.8, 2.19, PI], [0.42, 0.92, PI / 2]]
+    let screenView = Machines.SCREEN
+    let halfScreen = (screenView.width * 112) / 256
+    scene.cabinetScreens = []
+    cabinetLayout.forEach(([x, z, cabinetTurn], number) => {
+        let y = screenView.y + Math.cos(screenView.tilting) * halfScreen
+        let screenFromCenter = screenView.z - Math.sin(screenView.tilting) * halfScreen
+        scene.cabinetScreens[number] = {
+            x: x + Math.sin(cabinetTurn) * screenFromCenter,
+            y,
+            z: z + Math.cos(cabinetTurn) * screenFromCenter,
+            ry: cabinetTurn,
+            tilting: screenView.tilting,
+            width: screenView.width,
+        }
+        let afterglowColor =
+            [[0.42, 0.95, 0.62], [1.05, 0.62, 0.34], [0.62, 0.92, 1.15], [0.95, 0.62, 0.42]][number]
+        let beforeScreen = 0.42
+        scene.addFlickeringLamp(
+            x + Math.sin(cabinetTurn) * (screenFromCenter + beforeScreen),
+            y + 0.06,
+            z + Math.cos(cabinetTurn) * (screenFromCenter + beforeScreen),
+            afterglowColor,
+            2.6,
+            number == 3 ? 2.2 : 3.2,
+            (t) => (
+                0.82 +
+                0.1 * Math.sin(t * (5 + number) + number * 2) * Math.sin(t * 1.7 + number) +
+                0.08 * Math.sin(t * 13 + number)
+            ),
+            { withShadows: 0 }
+        )
+        if number < 3 {
+            scene.halo(
+                x,
+                1.66,
+                1.92,
+                0.7,
+                [[0.05, 0.16, 0.08], [0.2, 0.07, 0.03], [0.07, 0.13, 0.18]][number],
+                () => 1,
+                1
+            )
+        }
+        scene.addInteraction(
+            x + Math.sin(cabinetTurn) * 0.4,
+            1.2,
+            z + Math.cos(cabinetTurn) * 0.4,
+            ARCADE_GAMES[number].heading
+                .join(" ")
+                .replace(regex(r"\S+", "g"), (word) => word[0] + word.slice(1).toLowerCase())
+                .replace("Sznurek", "sznurek")
+                .replace("Kolejka", "kolejka")
+                .replace("Krechę", "krechę")
+                .replace("Bazar", "bazar"),
+            () => Machines.approachCabinet(number),
+            { range: 1.75, priority: 1 }
+        )
+    })
+}
+
+/// Wagon interior: three cabinets by the wall, the fourth separately, mr Waldek's corner.
+scene("arcadeMachines", (scene, geometry) => {
+    let wagonLength = 7.6
+    let wagonWidth = 2.6
+    let wagonHeight = 2.2
+    let place = placer(geometry)
+    geometry.fineness = 0.5
+    scene.ambientStrength = 0.6
+    scene.tint = [1.1, 1.02, 1.03]
+    scene.beams = 0
+    placeWagonWindowAndDoor(scene, geometry, place)
+    setWagonCabinets(scene, geometry)
+    hangWagonBulbs(scene, geometry, wagonWidth, wagonHeight)
+    placeHeaterAndWaldek(scene, geometry, wagonLength, wagonHeight, place)
+    placeJunkAndBoys(scene, geometry, place)
+
+    layTokenOnFloor(scene)
+    hangCigaretteSmoke(scene)
+    scene.sceneStep = (dt) => {
+        for streak in scene.bubbles {
+            streak.x = streak.x0 + Math.sin(Game.time * 0.11 + streak.intensity * 2) * 0.4
+            streak.y = 1.78 + Math.sin(Game.time * 0.17 + streak.intensity) * 0.07
+        }
+        scene.untilPuff = (scene.untilPuff or 0) - dt
+        if scene.untilPuff < 0 {
+            scene.untilPuff = Sound.randomly(0.5, 1.1)
+            Incidents.releaseSmoke(6.42, 1.06, 1.98, {
+                sizing: 0.05,
+                increment: 0.16,
+                brightness: 0.07,
+                lifetime: 2.6,
+                motion: [-0.03, 0.2, 0],
+            })
+        }
+        Machines.moveBoys(scene, dt)
+    }
+    /// Places the boys at their cabinet; on the first visit Tomek speaks up.
+    scene.arrange = () => {
+        let boysLayout = [[scene.seba, 3.74, 1.42, 0], [scene.arek, 3.2, 1.36, 0.5]]
+        for [lad, x, z, rotation] in boysLayout {
+            Object.assign(lad, { x, z, yaw: rotation, home: rotation, pose: "standing" })
+        }
+        Machines.fansCabinet = -1
+        if not State.flags.beenToArcade {
+            State.flags.beenToArcade = 1
+            save()
+            setTimeout(
+                () => {
+                    if Game.scene == scene and
+                        not Game.menu { subtitle(Texts.arcadeMachines.parlor.firstVisit, 4) }
+                },
+                900
+            )
+        }
+    }
+})
+
+// ---------- talks ----------
+Object.assign(Machines, {
+    /// How much Tomek can spend: enough must remain for a battery and matches.
+    spareMoney: () => (
+        (State.zlotys or 0) -
+        (State.stuff.battery or State.stage > 4 ? 0 : 3000) -
+        (State.stuff.matchsticks or State.stuff.poppySeed ? 0 : 500)
+    ),
+    /// Adds tokens to the pocket, with a jingle and a badge.
+    function giveTokens(tokenCount) {
+        State.flags.tokens = (State.flags.tokens or 0) + tokenCount
+        play("coin", 0.5)
+        badge(
+            tokenCount > 1
+                ? insert(Texts.arcadeMachines.tokenBadge.tokens, { n: tokenCount })
+                : Texts.arcadeMachines.tokenBadge.token
+        )
+        save()
+        refreshSheet()
+    },
+    /// Mr Waldek behind the counter: first token free, a prize for a record, then sales and questions about STA.
+    task talkToWaldek() {
+        let flags = State.flags
+        if not flags.tokenFromWaldek {
+            wait for actOut(Talks.arcadeMachines.talkToWaldek.firstTokenFree)
+            flags.tokenFromWaldek = 1
+            self.giveTokens(1)
+            return
+        }
+        if flags.arcadeRecord and not State.stuff.keyring {
+            let whichRecord = flags.arcadeRecord
+            wait for actOut(Talks.arcadeMachines.talkToWaldek.recordPrize, {
+                isOnLastCabinet: whichRecord > 1,
+            })
+            wait for actOut(Talks.arcadeMachines.talkToWaldek.getsKeyring)
+            return
+        }
+        let results = arcadeSave().t[3]
+        // `meanings` says what the answer with the same number means:
+        // 0 one token, 1 three tokens, 2 question about STA, 3 question about the beaten record, 9 nothing
+        let answers = [..Texts.arcadeMachines.talkWithWaldek.buysToken]
+        let meanings = [0]
+        if self.spareMoney() >= 1500 {
+            answers.push(Texts.arcadeMachines.talkWithWaldek.buysThreeTokens)
+            meanings.push(1)
+        }
+        if flags.sawLastMachine and not flags.askedWhoIsSTA {
+            answers.push(Texts.arcadeMachines.talkWithWaldek.asksAboutSTA)
+            meanings.push(2)
+        } else if arcadeSave().now and
+            flags.askedWhoIsSTA and
+            (arcadeSave().sta or 0) > (flags.discussedRecordsSTA or 0) and
+            (results[0][0] == "STA" or (results[1][0] == "STA" and results[1][1] == results[0][1])) {
+            // until Tomek himself beats the record again
+            answers.push(Texts.arcadeMachines.talkWithWaldek.asksAboutBeatenRecord)
+            meanings.push(3)
+        }
+        answers.push(Texts.arcadeMachines.talkWithWaldek.justLooking)
+        meanings.push(9)
+        let choice =
+            meanings[wait for inquire(
+                "Pan Waldek",
+                Texts.arcadeMachines.talkWithWaldek.waldekQuestion[Sound.rng("wal", 3)],
+                answers
+            )]
+        if choice == 0 {
+            if self.spareMoney() >= 500 {
+                State.zlotys -= 500
+                self.giveTokens(1)
+            } else {
+                wait for self.giveTokenOnCredit()
+            }
+        } else if choice == 1 {
+            State.zlotys -= 1500
+            self.giveTokens(3)
+        } else if choice == 2 {
+            flags.askedWhoIsSTA = 1
+            wait for actOut(Talks.arcadeMachines.talkToWaldek.questionAboutSTA, {
+                isSTAFirst: arcadeSave().t[3][0][0] == "STA",
+            })
+            save()
+        } else if choice == 3 {
+            let previouslyDiscussed = flags.discussedRecordsSTA
+            flags.discussedRecordsSTA = arcadeSave().sta
+            wait for dialog(
+                ..Texts.arcadeMachines.talkWithWaldek.aboutBeatenRecord[arcadeSave().sta > 2
+                    ? 2
+                    : previouslyDiscussed
+                        ? 1
+                        : 0]
+            )
+            save()
+        }
+    },
+    /// No money: a token on credit, written down in the notebook.
+    task giveTokenOnCredit() {
+        let flags = State.flags
+        let whichTick = (flags.creditCount = (flags.creditCount or 0) + 1)
+        wait for actOut(Talks.arcadeMachines.giveTokenOnCredit, {
+            isFirstTick: () => whichTick == 1,
+            hasFiveHundredZlotys: () => (State.zlotys or 0) >= 500,
+            waldekGrumbles: () => say(
+                "Pan Waldek",
+                Texts.arcadeMachines.tokenOnCredit.waldekGrumbles[whichTick % 3]
+            ),
+            dashCount: () => whichTick,
+            giveToken: () => {
+                self.giveTokens(1)
+            },
+        })
+    },
+    /// Seba and Arek: the first time a little scene, then small talk in turn.
+    task talkToBoys() {
+        let flags = State.flags
+        if not flags.metSebaAndArek {
+            wait for actOut(Talks.arcadeMachines.talkToBoys.firstMeeting)
+            return
+        }
+        let smallTalk = Texts.arcadeMachines.boysSmallTalk.listing
+        wait for dialog(..smallTalk[Sound.rng("chl", smallTalk.length)])
+    },
+    /// The player uses a cabinet: without a token nothing happens, with a token the game starts.
+    task approachCabinet(number) {
+        wait for actOut(Talks.arcadeMachines.approachCabinet, {
+            isLastCabinet: () => number == 3,
+            playAtCabinet: () => self.startGame(number),
+        })
+    },
+    /// The boys play at theirs, and when Tomek plays, they come to watch. They don't go up to the last cabinet.
+    function moveBoys(scene, dt) {
+        let wardrobe = self.playerCabinet
+        if wardrobe and wardrobe.number < 3 {
+            self.fansCabinet = wardrobe.number
+        } else if self.fansCabinet >= 0 {
+            let screenView = scene.cabinetScreens[self.fansCabinet]
+            if distance(Game.player.x - screenView.x, Game.player.z - 1.3) > 1.35 or
+                wardrobe { self.fansCabinet = -1 }
+        }
+        let onScreenX = self.fansCabinet >= 0 ? scene.cabinetScreens[self.fansCabinet].x : 0
+        let boysSpots =
+            self.fansCabinet >= 0
+                ? [[scene.seba, onScreenX + 0.62, 1.32, -0.32], [scene.arek, onScreenX - 0.62, 1.3, 0.32]]
+                : [[scene.seba, 3.74, 1.42, 0], [scene.arek, 3.2, 1.36, 0.5]]
+        for [person, x, z, rotation] in boysSpots {
+            let dx = x - person.x
+            let dz = z - person.z
+            let toPassage = distance(dx, dz)
+            if toPassage > 0.04 {
+                let step = Math.min(toPassage, 0.95 * dt)
+                person.x += (dx / toPassage) * step
+                person.z += (dz / toPassage) * step
+                if toPassage > 0.12 {
+                    person.pose = "isWalking"
+                    person.yaw +=
+                        (((Math.atan2(dx, dz) - person.yaw + PI * 5) % FULL_TURN) - PI) * Math.min(1, dt * 8)
+                }
+                person.home = person.yaw
+            } else {
+                person.home = rotation
+                if person.pose == "isWalking" { person.pose = "standing" }
+            }
+            let isPlaying =
+                person == scene.seba and
+                self.fansCabinet < 0 and
+                person.pose == "standing" and
+                not (person.looksAtTomek > 0)
+            person.armPair =
+                isPlaying
+                    ? [
+                        [-0.82 + Math.sin(Game.time * 9) * 0.05, -0.62],
+                        [-0.86, -0.58 + Math.sin(Game.time * 13) * 0.06]
+                    ]
+                    : none
+            person.tiltIt = isPlaying ? 0.1 : none
+        }
+    },
+})

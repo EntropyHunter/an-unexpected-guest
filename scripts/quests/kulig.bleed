@@ -1,0 +1,712 @@
+// A sleigh ride behind a maluch: State.stage from 2 to 3, from the street before the gap around the estate. The first sled is Zbychu's, then
+// Ewka, Sylwek and Tomek. Grandpa always tied on one sled too many. The loop is about 290 m, and everyone's positions
+// are computed from one travelled road (engine/ride/, data/sleigh_ride.json); only Tomek's sled swings sideways. Flags: sleighRideCompleted (after the ride),
+// lookedBackOnRide (Tomek looked back during the ride), fallsOnRide (how many times he fell off).
+Object.assign(PEOPLE, {
+    ku_dad: {
+        face: "gZbych",
+        coat: "kurtkar",
+        legs: "dzins",
+        hat: "uszanka",
+        sleeve: "#8a2f2a",
+        stature: 1,
+        girth: 1.12,
+    },
+})
+
+/// The flame of Ewka's torch.
+texture("ku_plom")
+
+const SleighRide = {
+    /// During the ride { playthroughNo }, outside it 0.
+    lasts: 0,
+    /// What is happening during the sleigh ride: 'czeka', 'jazda', 'spadl' or 'gada' (after the return).
+    situation: "",
+    /// Metres from the start; everyone's positions are computed from them.
+    travelled: 0,
+    speed: 0,
+    time: 0,
+    /// Tomek's sled: how many metres it is to the side of the route's middle, how fast it moves there and how it leans.
+    sideSway: 0,
+    sideSpeed: 0,
+    tiltSideways: 0,
+    /// 0–1: how hard Zbychu is “snaking”.
+    snakeStrength: 0,
+    /// Tomek looking around: relative to the direction of travel.
+    gazeTurn: 0,
+    gazeTilt: 0,
+    /// Models and people from the yard: car, lights, obstacles, littleSled, ropes, legsPair, flare, passengers, dad…
+    stuff: null,
+    /// The number of the route around the estate (`Ride.route`).
+    route: Ride.route(SleighData.route.corners, SleighData.route.bendRadius),
+    isItTime: () => State.stage >= 2 and State.stage < 3,
+
+    /// Position and direction (like camera yaw) on the route; sideways shifts right from its middle.
+    function pointOnRoute(meterUnit, sideways = 0) {
+        return Ride.alongRoute(self.route, meterUnit, sideways)
+    },
+    /// Places the maluch, sleds, ropes, torch and people according to the distance travelled.
+    function setEverything() {
+        if not self.stuff { return }
+        Ride.placeSleighs(self, self.route, SleighData, {
+            waiting: self.isItTime() and not self.lasts,
+            scene: SceneList.yard,
+            clock: Game.time,
+            seat: Ruch.onSled,
+        })
+    },
+    /// Zbych's dad stands on the snow, not up to his calves in a drift.
+    function placeDad(x, z) {
+        let dip = 0.06
+        Object.assign(self.stuff.dad, { x, z, y: Math.max(0, Snowdrifts.depth(x, z, SceneList.yard) - dip) })
+    },
+    /// Captions shown after that many metres. When there is “kto”, that person's recorded shout is heard; for the
+    /// others the children shout; “zakret” is a hint on how to lean.
+    inscriptions: [
+        { meterUnit: 12, text: Texts.kulig.routeCaptions.holdOn, who: "Tata Zbycha" },
+        { meterUnit: 27, kind: "zakret" },
+        { meterUnit: 62, text: Texts.kulig.routeCaptions.curb, who: "Tata Zbycha" },
+        { meterUnit: 92, text: Texts.kulig.routeCaptions.watchFromWindows },
+        { meterUnit: 142, text: Texts.kulig.routeCaptions.zbychuSnakes, who: "Ewka" },
+        { meterUnit: 214, text: Texts.kulig.routeCaptions.fifthSledCreaks, kind: "fifthSled" },
+        { meterUnit: 262, text: Texts.kulig.routeCaptions.onceMore, who: "Zbychu" }
+    ],
+    /// Side shots: from which metre to which, where the camera looks from and how many metres behind the car it aims.
+    takes: [
+        { fromMetre: 0, toMetre: 9.5, whereFrom: [-25.5, 1.05, 53.4], behindCar: 5 },
+        { fromMetre: 132, toMetre: 152, whereFrom: [-1.5, 0.95, 106.6], behindCar: 9 }
+    ],
+    /// Tomek has to look behind for half a second to see the cord.
+    function checkTomekLookedBack(dt, shot) {
+        if Math.abs(self.gazeTurn) > 2 and self.travelled > 60 and not shot {
+            self.lookBackDuration = (self.lookBackDuration or 0) + dt
+            if self.lookBackDuration > 0.5 and not State.flags.lookedBackOnRide {
+                State.flags.lookedBackOnRide = 1
+                if Sound.on { play("sub", 0.35) }
+                subtitle(Texts.kulig.hints.cordBehindSled, 5.5)
+            }
+        } else {
+            self.lookBackDuration = 0
+        }
+    },
+    /// The next caption from the list when the sleigh ride has reached it, together with its sound.
+    function showRideCaption() {
+        let routeCaption = self.inscriptions[self.captionNumber]
+        if not routeCaption or self.travelled < routeCaption.meterUnit { return }
+        self.captionNumber += 1
+        if routeCaption.kind == "zakret" {
+            subtitle(forTouch ? Texts.kulig.hints.turnByTouch : Texts.kulig.hints.turnByKeyboard, 5)
+            return
+        }
+        subtitle(routeCaption.text, 3.6)
+        if not Sound.on { return }
+        if routeCaption.kind == "fifthSled" {
+            play("sled", 0.3, { length: 1.6, fadeInTime: 0.3, decaying: 0.6, tempo: 0.8 })
+            play("skrzyp_drewno", 0.4, { tempo: 0.8, length: 0.8 })
+            Director.changePhase("breath", 30)
+        } else {
+            let recording = AdultVoices.speak(routeCaption.who, routeCaption.text, null, 0.85)
+            play(self.captionNumber % 2 ? "dzieci_krzyk" : "dzieci_smiech", recording ? 0.2 : 0.4)
+        }
+    },
+    /// Snow from under the runners of Tomek's sled (more on a bend) and fumes behind the maluch.
+    function sprayRunnerSnow(dt) {
+        let mySpot = self.mySledSpot or self.pointOnRoute(self.travelled - SleighData.behindCar[3])
+        self.untilNextSpray = (self.untilNextSpray or 0) - dt
+        if self.untilNextSpray < 0 and self.speed > 3 {
+            self.untilNextSpray = Math.abs(self.sideSway) > 0.7 ? 0.06 : 0.16
+            Incidents.scatterParticles(
+                mySpot.x + Math.cos(mySpot.direction) * Math.sign(self.sideSway) * 0.3,
+                0.1,
+                mySpot.z + Math.sin(mySpot.direction) * Math.sign(self.sideSway) * 0.3,
+                Math.abs(self.sideSway) > 0.7 ? 3 : 1,
+                { momentum: 1.2, lifetime: 0.5, scatter: 0.3 }
+            )
+            let behindCar = self.pointOnRoute(self.travelled - 1.7)
+            if Math.random() < 0.5 {
+                Incidents.releaseSmoke(behindCar.x, 0.3, behindCar.z, {
+                    sizing: 0.2,
+                    increment: 0.8,
+                    brightness: 0.06,
+                    lifetime: 1.5,
+                    motion: [0, 0.25, 0],
+                    color: [0.8, 0.8, 0.85],
+                })
+            }
+        }
+    },
+    /// The player leans and the engine drives the maluch and Tomek's sled. After two falls the bends throw less hard.
+    function rideSleighTrain(dt, shot) {
+        let fromKeys =
+            (pianoKey("KeyD") or pianoKey("ArrowRight") ? 1 : 0) -
+            (pianoKey("KeyA") or pianoKey("ArrowLeft") ? 1 : 0) +
+            clamp(leftThumb.dx * 1.2, -1, 1)
+        let attenuation = (State.flags.fallsOnRide | 0) - self.fallsBeforeStart >= 2 ? 0.35 : 1
+        Ride.drive(self, self.route, SleighData, dt, clamp(fromKeys, -1, 1), attenuation, shot)
+    },
+    /// One frame of the sleigh ride: driving, captions, camera and the end of the route.
+    function everyStairwell(dt) {
+        let scene = Game.scene
+        if self.lasts and self.lasts.playthroughNo != Game.playthroughNo { return self.abort() }
+        if not self.stuff or not scene or scene.id != "yard" {
+            if self.lasts { self.abort() }
+            return
+        }
+        if Game.paused or Game.menu { return }
+        if not self.isItTime() and not self.lasts {
+            if self.isShown != 0 {
+                self.isShown = 0
+                self.setEverything()
+            }
+            return
+        }
+        self.isShown = 1
+        self.time += dt
+        if not self.lasts { return self.setEverything() }
+        let routeLength = Ride.routeLength(self.route)
+        let camera = Game.camera
+        let shot =
+            self.situation == "dolly" and
+            self.takes.find(
+                (checked) => self.travelled >= checked.fromMetre and self.travelled < checked.toMetre
+            )
+        if self.situation == "dolly" {
+            self.rideSleighTrain(dt, shot)
+            self.sprayRunnerSnow(dt)
+            self.showRideCaption()
+            self.checkTomekLookedBack(dt, shot)
+            if Math.abs(self.sideSway) > 1.5 { return self.fallDown(Math.sign(self.sideSway)) }
+            if self.travelled >= routeLength - 0.06 or
+                (self.speed < 0.55 and self.travelled > routeLength - 1.5) {
+                self.travelled = routeLength
+                self.speed = 0
+                self.rideEnd()
+            }
+        }
+        self.setEverything()
+        if not camera or self.situation == "isChattering" {
+            self.setView(0)
+            return
+        }
+        self.setView(shot ? 1 : 0)
+        let mySpot = self.mySledSpot
+        if shot {
+            let cameraTarget = self.pointOnRoute(self.travelled - shot.behindCar)
+            let cameraAngle = Shots.angle(shot.whereFrom, [cameraTarget.x, 0.75, cameraTarget.z])
+            let [x, y, z] = shot.whereFrom
+            Object.assign(camera, { x, y, z, ..cameraAngle, fov: 0.82, roll: 0 })
+        } else if self.situation == "dolly" or self.situation == "waits" {
+            let vibrations = Math.min(1, self.speed / 6)
+            let sledAngle = mySpot.direction - clamp(self.sideSpeed * -0.1, -0.3, 0.3)
+            camera.x = mySpot.x - Math.sin(mySpot.direction) * 0.2
+            camera.z = mySpot.z + Math.cos(mySpot.direction) * 0.2
+            camera.y =
+                0.94 + (Math.sin(Game.time * 43) * 0.006 + Math.sin(Game.time * 29) * 0.007) * vibrations
+            camera.yaw = sledAngle + self.gazeTurn
+            camera.pitch = self.gazeTilt - 0.2
+            camera.fov = 1.12 + vibrations * 0.1
+            camera.roll = self.tiltSideways * Math.cos(self.gazeTurn)
+        }
+    },
+    /// Switches between the view through Tomek's eyes and a side shot showing the whole of Tomek.
+    function setView(isFromOutside) {
+        if self.outsideView == isFromOutside { return }
+        self.outsideView = isFromOutside
+        let stuff = self.stuff
+        stuff.tomekCharacter.visible = isFromOutside
+        stuff.legsPair.visible = isFromOutside ? 0 : self.lasts ? 1 : 0
+        Shots.letterboxBars().className = isFromOutside ? "on" : ""
+        document.body.classList.toggle("frameShot", not not isFromOutside)
+    },
+    /// Mouse or finger during the ride: Tomek turns his head, not the sled.
+    function keepLooking(dx, dy) {
+        let sensitivity = 0.0024 * Settings.sensitivity
+        self.gazeTurn = clamp(self.gazeTurn + dx * sensitivity, -2.75, 2.75)
+        self.gazeTilt = clamp(self.gazeTilt - dy * sensitivity, -0.9, 0.7)
+    },
+    /// Zbych's dad asks whether to tie it on; after consent the ride starts, and the promise ends only after it.
+    task talkWithDad() {
+        let flags = State.flags
+        let dad = (line) => [Texts.kulig.beforeRide.zbychuDad, line]
+        let tomek = (line) => [Texts.kulig.beforeRide.tomek, line]
+        if flags.sleighRideCompleted {
+            return say(
+                Texts.kulig.beforeRide.zbychuDad,
+                Texts.kulig.beforeRide.afterRide[(self.answerNo = ((self.answerNo | 0) + 1) % 2)]
+            )
+        }
+        let reply = wait for ask(Talks.kulig.talkWithDad.invitation)
+        if reply == 1 {
+            wait for dialog(dad(Texts.kulig.beforeRide.isItSafe), dad(Texts.kulig.beforeRide.howToBrake))
+            reply = wait for ask(Talks.kulig.talkWithDad.asksAgain) ? 2 : 0
+        }
+        if reply == 2 { return actOut(Talks.kulig.talkWithDad.tomekRefuses) }
+        wait for dialog(tomek(Texts.kulig.beforeRide.fetchingSled), dad(Texts.kulig.beforeRide.grandpasSled))
+        let episode = Game.playthroughNo
+        if self.lasts { return }
+        Game.lock += 1
+        try {
+            wait for fadeOut(1, 0.35)
+            if episode != Game.playthroughNo { return }
+            Incidents.clearAll()
+            self.lasts = { playthroughNo: episode }
+            self.travelled = 0
+            self.speed = 0
+            self.snakeStrength = 0
+            self.straightenSledAndGaze()
+            self.captionNumber = 0
+            self.stuff.ropes[4].isSlack = 0
+            self.fallsBeforeStart = flags.fallsOnRide | 0
+            self.situation = "waits"
+            Game.descent = 1
+            self.stuff.dad.visible = 0
+            self.setEverything()
+            Game.camera = { x: 0, y: 1, z: 0, yaw: 0, pitch: 0, fov: 1.12 }
+            // neither of the two views, so that setView switches for sure
+            self.outsideView = none
+            self.everyStairwell(0)
+            play("maluch_zapal", 0.6)
+            wait for fadeOut(0, 0.45)
+            wait for dialog(
+                dad(Texts.kulig.beforeRide.countOff),
+                ..Texts.kulig.beforeRide.childrenCountOff,
+                tomek(Texts.kulig.beforeRide.four),
+                dad(Texts.kulig.beforeRide.weSetOff)
+            )
+            if episode != Game.playthroughNo or not self.lasts { return }
+            play("dzieci_krzyk", 0.5)
+            Sound.backdrop("k_kulig", { volume: 0.9 })
+            self.situation = "dolly"
+            wait for new Promise((finish) => {
+                self.endTalk = finish
+            })
+        } finally {
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// Tomek's sled returns to the route's middle, and he looks ahead.
+    function straightenSledAndGaze() {
+        self.sideSway = 0
+        self.sideSpeed = 0
+        self.tiltSideways = 0
+        self.gazeTurn = 0
+        self.gazeTilt = 0
+    },
+    /// Tomek falls off the sled and gets back on; after two falls the bends throw less hard.
+    task fallDown(whichSide) {
+        let episode = Game.playthroughNo
+        let camera = Game.camera
+        self.situation = "spadl"
+        self.speed = 0
+        State.flags.fallsOnRide = (State.flags.fallsOnRide | 0) + 1
+        if Sound.on {
+            play("upadek_snieg", 1, { tempo: 0.85 })
+            Sound.step("snow", 1.6)
+        }
+        Incidents.scatterParticles(self.mySledSpot.x, 0.4, self.mySledSpot.z, 26, {
+            momentum: 2.4,
+            lifetime: 1.2,
+            scatter: 0.5,
+        })
+        // Tomek rolls onto the snow beside the sled, so he is seen from the side, not from inside
+        let ahead = { x: camera.x, y: camera.y, z: camera.z, yaw: camera.yaw, pitch: camera.pitch }
+        let { x, z, direction } = self.mySledSpot
+        let nextTo = 1.25 * whichSide
+        let isLying = {
+            x: x + Math.cos(direction) * nextTo - Math.sin(direction) * 0.5,
+            z: z + Math.sin(direction) * nextTo + Math.cos(direction) * 0.5,
+        }
+        // looks at the child on the sled ahead and the maluch's lights
+        let sledAheadOf = self.pointOnRoute(self.travelled - SleighData.behindCar[2])
+        let toSleighRide = Shots.angle([isLying.x, 0.34, isLying.z], [sledAheadOf.x, 0.4, sledAheadOf.z])
+        let rotation = Math.atan2(
+            Math.sin(toSleighRide.yaw - ahead.yaw),
+            Math.cos(toSleighRide.yaw - ahead.yaw)
+        )
+        self.stuff.legsPair.visible = 0
+        for let i = 1; i <= 16; i += 1 {
+            let progress = i / 16
+            camera.roll = progress * 0.6 * whichSide
+            camera.yaw = ahead.yaw + rotation * progress
+            camera.x = lerp(ahead.x, isLying.x, progress)
+            camera.z = lerp(ahead.z, isLying.z, progress)
+            camera.y = lerp(ahead.y, 0.34, progress * progress)
+            camera.pitch = lerp(ahead.pitch, toSleighRide.pitch - 0.1, progress)
+            wait 0.022
+            if episode != Game.playthroughNo or not self.lasts { return }
+        }
+        wait 0.4
+        let whichFall = State.flags.fallsOnRide - self.fallsBeforeStart
+        wait for actOut(Talks.kulig.fall.tailFellOff, { firstFall: whichFall == 1 })
+        if episode != Game.playthroughNo or not self.lasts { return }
+        wait for fadeOut(1, 0.3)
+        self.straightenSledAndGaze()
+        self.stuff.legsPair.visible = 1
+        self.situation = "dolly"
+        wait for fadeOut(0, 0.4)
+    },
+    /// After the return the children count off and someone at the back says “five”; Tomek turns round and sees only the cord.
+    task rideEnd() {
+        let episode = Game.playthroughNo
+        let flags = State.flags
+        let dad = (line) => [Texts.kulig.afterTheRide.zbychuDad, line]
+        let tomek = (line) => [Texts.kulig.afterTheRide.tomek, line]
+        let camera = Game.camera
+        self.situation = "isChattering"
+        // the count-off is to be heard in silence: someone at the back will say “five”
+        Sound.backdrop(null, { tail: 2 })
+        self.sideSway = (self.sideSpeed = 0)
+        self.setEverything()
+        let mySpot = self.mySledSpot
+        let stuff = self.stuff
+        Object.assign(camera, {
+            x: mySpot.x - Math.sin(mySpot.direction) * 0.2,
+            y: 0.94,
+            z: mySpot.z + Math.cos(mySpot.direction) * 0.2,
+            yaw: mySpot.direction,
+            pitch: -0.04,
+            roll: 0,
+            fov: 1.1,
+        })
+        wait 0.5
+        stuff.dad.visible = 1
+        let byCar = self.pointOnRoute(self.travelled - 1.2)
+        self.placeDad(byCar.x, byCar.z + 1.5)
+        stuff.dad.yaw = (stuff.dad.home = PI / 2)
+        wait for dialog(
+            dad(Texts.kulig.afterTheRide.terminus),
+            ..Texts.kulig.afterTheRide.childrenCountOff,
+            tomek(Texts.kulig.afterTheRide.four)
+        )
+        if episode != Game.playthroughNo { return }
+        wait 0.9
+        if Sound.on { play("mumble_c", 0.6, { tempo: 0.92, variant: 3, length: 0.5, decaying: 0.12 }) }
+        wait for dialog(..Texts.kulig.afterTheRide.voiceFromBehind, dad(Texts.kulig.afterTheRide.itAddsUp))
+        if episode != Game.playthroughNo { return }
+        wait 1.1
+        wait for dialog(
+            ..Texts.kulig.afterTheRide.dadFreezes,
+            dad(Texts.kulig.afterTheRide.howManyOfYou),
+            ..Texts.kulig.afterTheRide.foursome
+        )
+        if episode != Game.playthroughNo { return }
+        if Sound.on { play("sub", 0.3) }
+        stuff.ropes[4].isSlack = 1
+        self.setEverything()
+        let angleBefore = camera.yaw
+        for let i = 1; i <= 40; i += 1 {
+            let ratio = i / 40
+            let progress = ratio * ratio * (3 - 2 * ratio)
+            camera.yaw = angleBefore - PI * progress
+            camera.pitch = lerp(-0.04, -0.7, progress)
+            camera.fov = lerp(1.1, 0.95, progress)
+            wait 0.03
+            if episode != Game.playthroughNo { return }
+        }
+        wait 1.3
+        wait for dialog(
+            [
+                "",
+                flags.lookedBackOnRide
+                    ? Texts.kulig.afterTheRide.knownCord
+                    : Texts.kulig.afterTheRide.unknownCord
+            ],
+            ..Texts.kulig.afterTheRide.krzysIsHome,
+            dad(Texts.kulig.afterTheRide.toHomes),
+            ..Texts.kulig.afterTheRide.thereIsFuel
+        )
+        if episode != Game.playthroughNo { return }
+        flags.sleighRideCompleted = 1
+        save()
+        wait for fadeOut(1, 0.3)
+        if episode != Game.playthroughNo { return }
+        let player = Game.player
+        Object.assign(player, { x: mySpot.x - 0.3, y: 0, z: mySpot.z + 1.7, yaw: -1.2, pitch: -0.1 })
+        self.cleanUp()
+        self.travelled = 0
+        self.setEverything()
+        let finish = self.endTalk
+        self.endTalk = null
+        wait for fadeOut(0, 0.35)
+        if finish { finish() }
+    },
+    /// End of the sleigh ride: Tomek gets up from the sled, and the player walks again.
+    function cleanUp() {
+        self.setView(0)
+        self.lasts = 0
+        self.situation = ""
+        self.speed = 0
+        Game.descent = 0
+        Game.camera = null
+        if self.stuff {
+            self.stuff.legsPair.visible = 0
+            self.stuff.tomekCharacter.visible = 0
+            self.stuff.dad.visible = 1
+            self.stuff.dad.yaw = (self.stuff.dad.home = 0)
+        }
+        self.outsideView = none
+        Game.afterTalk = performance.now()
+    },
+    /// Cuts off the sleigh ride when a new playthrough has started or the scene has changed.
+    function abort() {
+        let rideCutShort = self.lasts
+        if not rideCutShort { return }
+        self.setView(0)
+        self.lasts = 0
+        self.situation = ""
+        self.speed = 0
+        self.travelled = 0
+        self.endTalk = null
+        self.outsideView = none
+        Game.descent = 0
+        if self.stuff {
+            self.stuff.legsPair.visible = (self.stuff.tomekCharacter.visible = 0)
+            self.stuff.dad.visible = 1
+        }
+        if rideCutShort.playthroughNo == Game.playthroughNo { Game.camera = null }
+    },
+}
+
+/// A yellow maluch with lights on and an obstacle that setCar moves together with it.
+function placeRideMaluch(scene, geometry, isItTime, stuff, sharedOptions) {
+    stuff.car = scene.propItem(
+        (geometry) => {
+            car(geometry, "maluch", { paintwork: [0.92, 0.72, 0.2], on: 1, snow: 0 })
+            geometry.tube([0, 0.3, -1.5], [0, 0.27, -1.62], 0.02, "metal", { sides: 4 })
+        },
+        { ..sharedOptions }
+    )
+    geometry.solid(-999, -999, -998, -998, 0, 1.4)
+    stuff.obstacles = geometry.obstacles[geometry.obstacles.length - 1]
+    stuff.lightList = [0, 1, 2, 3].map((i) => {
+        scene.halo(
+            0,
+            i < 2 ? 0.62 : 0.64,
+            0,
+            i < 2 ? 1.5 : 0.55,
+            i < 2 ? [0.62, 0.52, 0.3] : [0.5, 0.05, 0.03],
+            isItTime,
+            1
+        )
+        return scene.halos[scene.halos.length - 1]
+    })
+}
+
+/// A tar-paper torch, its flame and glow.
+function lightRideFlares(scene, isItTime, stuff, sharedOptions) {
+    stuff.flare = scene.propItem(model("lightRideFlares"), { ..sharedOptions })
+    // Ewka's other hand on the handle
+    stuff.flareGrip = { thing: stuff.flare, hands: [null, [0, 0.1, 0]] }
+    scene.propItem(model("lightRideFlares-2"), {
+        ..sharedOptions,
+        glowing: () => [1, 1, 1],
+        refresh: (flame) => {
+            let flare = stuff.flare
+            let shimmer = Math.sin(Game.time * 17) * 0.5 + Math.sin(Game.time * 29) * 0.5
+            flame.x = flare.x
+            flame.z = flare.z
+            flame.y = flare.y + 0.5
+            flame.ry = Math.floor(Game.time * 9) * 1.3
+            flame.scaling = 1 + shimmer * 0.12
+            flame.rx = SleighRide.speed * -0.05
+        },
+    })
+    scene.halo(0, 1.2, 0, 1.9, [0.75, 0.42, 0.14], isItTime, 1)
+    stuff.flareGlow = scene.halos[scene.halos.length - 1]
+}
+
+/// Four pairs of sleds, five ropes, the trail of the fifth sled and Tomek's legs seen through his eyes.
+function placeSledsAndRopes(scene, isItTime, stuff, sharedOptions) {
+    stuff.littleSled = [0, 1, 2, 3].map(
+        (i) => scene.propItem(
+            (geometry) => i == 3 ? grandpasSled(geometry, 2) : Props.sled(geometry),
+            {
+                ..sharedOptions,
+                // Tomek's sled only during the ride and only when it is not seen through his eyes (together with the legs)
+                condition: () => (
+                    isItTime() and (i < 3 or (not not SleighRide.lasts and not stuff.legsPair.visible))
+                ),
+            }
+        )
+    )
+    for sled in stuff.littleSled { sled.runners = 1 }
+    // the fifth rope, behind Tomek's sled, shows only after 58 metres
+    stuff.ropes = [0, 1, 2, 3, 4].map(
+        (i) => scene.propItem(
+            (geometry) => geometry.tube(
+                [0, 0, 0],
+                [0, i ? 0.02 : 0.05, i ? 1.4 : 1.25],
+                0.011,
+                "rod",
+                {
+                    sides: 4,
+                    color: [1.7, 1.4, 0.95],
+                    pieceSide: 9,
+                }
+            ),
+            {
+                ..sharedOptions,
+                condition: () => (
+                    isItTime() and
+                    (
+                        i < 3 or
+                            (
+                                not not SleighRide.lasts and
+                                    (i < 4 or (not stuff.ropes[4].isSlack and SleighRide.travelled > 58))
+                            )
+                    )
+                ),
+            }
+        )
+    )
+    stuff.ropes[4].isSlack = 0
+    // after the sleigh ride: the same cord, loose, coiled on the snow and empty at the end
+    stuff.slackCord = scene.propItem(model("placeSledsAndRopes"), {
+        ..sharedOptions,
+        glowing: () => [0.42, 0.33, 0.18],
+        condition: () => not not SleighRide.lasts and not not stuff.ropes[4].isSlack,
+    })
+    // the fifth sled cannot be seen (a speck under the ground), but it leaves runner trails
+    stuff.fifthSled = scene.propItem(model("invisibleSpeck"), {
+        ..sharedOptions,
+        condition: () => not not SleighRide.lasts and SleighRide.travelled > 58,
+    })
+    stuff.fifthSled.runners = 1
+    stuff.legsPair = scene.propItem(
+        (geometry) => grandpasSled(geometry, 1),
+        {
+            ..sharedOptions,
+            visible: 0,
+            tomekLegs: 1,
+            refresh: (legsPair) => {
+                let mySled = stuff.littleSled[3]
+                legsPair.x = mySled.x
+                legsPair.y = mySled.y
+                legsPair.z = mySled.z
+                legsPair.ry = mySled.ry
+                legsPair.rz = mySled.rz
+            },
+        }
+    )
+    stuff.legsPair.condition = () => not not stuff.legsPair.visible
+}
+
+/// The sleigh ride in the yard: things, children on sleds and Zbych's dad by the car.
+appendToScene("yard", (scene, geometry) => {
+    let isItTime = () => SleighRide.isItTime()
+    let stuff = (SleighRide.stuff = {})
+    let sharedOptions = { x: 0, y: 0, z: 0, large: 1, condition: isItTime }
+    // a child on a sled one can talk to
+    let seatOnSled = (id, firstName, dialogueLines) => {
+        let person = scene.addCharacter(id, 0, 0, 50, 0, {
+            name: firstName,
+            condition: isItTime,
+            action: successiveLines(firstName, dialogueLines),
+        })
+        person.small = 1
+        letFollow(scene.items.find((spot) => spot.character == person), person, 0.8)
+        return person
+    }
+    let beforeAndAfterRide = (ahead, afterRide) => () => State.flags.sleighRideCompleted ? afterRide : ahead
+    SleighRide.travelled = 0
+    SleighRide.isShown = 1
+    placeRideMaluch(scene, geometry, isItTime, stuff, sharedOptions)
+    placeSledsAndRopes(scene, isItTime, stuff, sharedOptions)
+    lightRideFlares(scene, isItTime, stuff, sharedOptions)
+    stuff.passengers = [
+        seatOnSled(
+            "zbych",
+            "Zbychu",
+            beforeAndAfterRide(Texts.kulig.kids.zbychuBefore, Texts.kulig.kids.zbychuAfter)
+        ),
+        seatOnSled(
+            "ewka",
+            "Ewka",
+            beforeAndAfterRide(Texts.kulig.kids.ewkaBefore, Texts.kulig.kids.ewkaAfter)
+        ),
+        seatOnSled(
+            "sylwek",
+            "Sylwek",
+            beforeAndAfterRide(Texts.kulig.kids.sylwekBefore, Texts.kulig.kids.sylwekAfter)
+        )
+    ]
+    stuff.tomekCharacter = scene.person("tomek", {
+        look: false,
+        condition: () => not not stuff.tomekCharacter.visible,
+    })
+    stuff.tomekCharacter.visible = 0
+    stuff.passengers.push(stuff.tomekCharacter)
+    stuff.dad = scene.person("zbychuDad", {
+        condition: () => isItTime() and stuff.dad.visible != 0,
+        action: () => SleighRide.talkWithDad(),
+    })
+    stuff.dad.small = 1
+    let dadSpot = scene.items.find((spot) => spot.character == stuff.dad)
+    letFollow(dadSpot, stuff.dad, 1.25)
+    dadSpot.priority = 1
+    scene.spot("sladyPloz", null, { condition: () => isItTime() and not not State.flags.sleighRideCompleted })
+    SleighRide.setEverything()
+})
+
+SOURCES.yard.push(
+    {
+        key: "kuAuto",
+        livePosition: () => {
+            let car = SleighRide.stuff and SleighRide.stuff.car
+            return car ? [car.x, 0.6, car.z] : [0, -99, 0]
+        },
+        range: 32,
+        volume: 0.55,
+        constant: 1,
+        condition: () => SleighRide.isItTime(),
+        loops: [
+            ["maluch_loop", () => SleighRide.lasts ? 0.4 + 0.5 * Math.min(1, SleighRide.speed / 6) : 0.22]
+        ],
+    },
+    {
+        key: "kuSanki",
+        livePosition: (player) => (
+            SleighRide.mySledSpot
+                ? [SleighRide.mySledSpot.x, 0.2, SleighRide.mySledSpot.z]
+                : [player.x, 0, player.z]
+        ),
+        range: 6,
+        volume: 0.8,
+        constant: 1,
+        condition: () => not not SleighRide.lasts,
+        loops: [["sled", () => Math.min(0.7, SleighRide.speed * 0.1)]],
+    }
+)
+
+// the sleigh ride hooks into the game loop and during the ride takes over looking around
+afterLoad(() => {
+    wrap story(dt) {
+        next(dt)
+        SleighRide.everyStairwell(dt)
+    }
+    wrap lookAt(dx, dy) {
+        return (
+        SleighRide.lasts ? Game.paused or SleighRide.keepLooking(dx, dy) : next(dx, dy)
+    )
+    }
+})
+
+// what remains of the sleigh ride in mum's gossip, in the talk with Janek, in the summary and in the epilogue
+Effects.newsItems.mum.push(["sleighRideCompleted", () => Texts.kulig.consequences.mumGossip])
+wrap Effects.janek() {
+    let dialogueLines = next()
+    if State.flags.sleighRideCompleted {
+        dialogueLines.push(
+            Texts.kulig.janek.sledDream,
+            Texts.kulig.janek.tomekAsks,
+            Texts.kulig.janek.iShoutedFive
+        )
+    }
+    return dialogueLines
+}
+wrap Effects.tally() {
+    let recordsList = next()
+    if State.flags.sleighRideCompleted { recordsList.push(Texts.kulig.tally.kulig) }
+    return recordsList
+}
+Epilogue.PANELS.splice(4, 0, ["sleighRideCompleted", () => Texts.kulig.consequences.epilogue])

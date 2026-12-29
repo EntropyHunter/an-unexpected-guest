@@ -1,0 +1,1337 @@
+// Tomek's map: a squared sheet, a pencil and crayons. The M key, on a phone a second tap on “Kartka”. Buildings
+// and roads appear where one has been (State.flags.uncoveredMap: 8 × 8 m quadrants), and the captions by whatever something
+// happened next to (State.flags.knownPlaces). On the back is grandpa's plan: the village from before the estate, in flat pencil.
+// It can be seen only against torch light. House no. 7 stood where the ice rink is today (GlassViews.HOUSE), and the threshold is the same
+// stone by which the last glass view lies. The most important object: TomekMap.
+/// Returns a function that says whether a caption frame fits on the sheet and does not overlap others.
+function preparePlaceCheck(width, height) {
+    return (frameBorder, obstacles) => (
+        frameBorder[0] > 6 and
+        frameBorder[2] < width - 6 and
+        frameBorder[1] > 40 and
+        frameBorder[3] < height - 6 and
+        not obstacles.some(
+            (obstacle) => (
+                frameBorder[0] < obstacle[2] and
+                frameBorder[2] > obstacle[0] and
+                frameBorder[1] < obstacle[3] and
+                frameBorder[3] > obstacle[1]
+            )
+        )
+    )
+}
+
+/// A place caption with a light outline, so that it is readable on crayon.
+function writeSignature(canvasSurface, write, title, color, sizing, frameBorder) {
+    canvasSurface.lineWidth = 4
+    canvasSurface.strokeStyle = "rgba(238,234,217,.85)"
+    canvasSurface.textAlign = "left"
+    canvasSurface.textBaseline = "middle"
+    canvasSurface.strokeText(title, frameBorder[0], (frameBorder[1] + frameBorder[3]) / 2)
+    write(title, frameBorder[0], (frameBorder[1] + frameBorder[3]) / 2, sizing, color, "left")
+}
+
+/// Returns a function that writes by hand on the given canvas.
+function prepareWriting(canvasSurface) {
+    return (subtitle, x, y, sizing, color, textAlignment = "center") => {
+        canvasSurface.font = "600 ${sizing}px Caveat, cursive"
+        canvasSurface.textAlign = textAlignment
+        canvasSurface.textBaseline = "middle"
+        canvasSurface.fillStyle = color
+        canvasSurface.fillText(subtitle, x, y)
+    }
+}
+
+/// Squared paper with two creases.
+function drawSquare(canvasSurface, width, height) {
+    canvasSurface.fillStyle = "#eeead9"
+    canvasSurface.fillRect(0, 0, width, height)
+    canvasSurface.fillStyle = "#b9cbd8"
+    for let x = 0; x < width; x += 16 { canvasSurface.fillRect(x, 0, 1, height) }
+    for let y = 0; y < height; y += 16 { canvasSurface.fillRect(0, y, width, 1) }
+    for [x, y, creaseWidth, creaseHeight] in [
+        [width / 2 - 1, 0, 2, height],
+        [0, height / 2 - 1, width, 2]
+    ] {
+        canvasSurface.fillStyle = "rgba(120,100,70,.28)"
+        canvasSurface.fillRect(x, y, creaseWidth, creaseHeight)
+        canvasSurface.fillStyle = "rgba(255,255,255,.35)"
+        canvasSurface.fillRect(
+            x + (creaseHeight > creaseWidth ? 2 : 0),
+            y + (creaseWidth > creaseHeight ? 2 : 0),
+            creaseWidth,
+            creaseHeight
+        )
+    }
+}
+
+/// Circle: the pear tree on grandpa's plan.
+function drawPearTree(polyline) {
+    for i in 0..11 {
+        let angleFrom = (i / 11) * FULL_TURN
+        let angleTo = ((i + 1) / 11) * FULL_TURN
+        polyline(
+            [
+                [-15 + Math.cos(angleFrom) * 3, 76 + Math.sin(angleFrom) * 3],
+                [-15 + Math.cos(angleTo) * 3, 76 + Math.sin(angleTo) * 3]
+            ],
+            2.4
+        )
+    }
+}
+
+/// Oval: the pond on grandpa's plan.
+function drawPond(polyline) {
+    for i in 0..12 {
+        let angleFrom = (i / 12) * FULL_TURN
+        let angleTo = ((i + 1) / 12) * FULL_TURN
+        polyline(
+            [
+                [-60 + Math.cos(angleFrom) * 17, 62 + Math.sin(angleFrom) * 9],
+                [-60 + Math.cos(angleTo) * 17, 62 + Math.sin(angleTo) * 9]
+            ],
+            2.6
+        )
+    }
+}
+
+/// The map drawn on a canvas: what Tomek has learned, the sheet of each colonia and grandpa's plan on the back.
+const TomekMap = {
+    WIDTH: 1120,
+    HEIGHT: 765,
+    /// Side of a map quadrant in metres.
+    QUADRANT_SIDE: 8,
+    opened: 0,
+    sceneOnMap: "yard",
+    x: 0,
+    z: 2,
+    tomekHeading: 0,
+    untilRefresh: 0,
+    readySheets: {},
+    /// What is on each colonia's map, in scene metres. boundaries, streetList and paths = rectangles (x0, z0, x1, z1), houses =
+    /// rectangle, name and crayon, strokes = pipes, tracks = a line, water and hill = center and radii, exits = x, z, name,
+    /// direction (x, z), where to, places = to be captioned: x, z, name, kind ('x' = dangerous, 's' = old), condition.
+    AREAS: {
+        yard: {
+            boundaries: [-112, -13, 112, 140],
+            heading: Texts.townMap.mapCaptions.ourEstate,
+            streetList: [[-108, 5.4, 108, 11.2], [-108, 45, 108, 51], [-108, 99, 108, 105]],
+            paths: [
+                [-1.4, 11, 1.4, 45],
+                [-50, 12, -47.6, 98],
+                [-61, 12, -58.6, 99],
+                [41.5, 51, 45, 96],
+                [60.5, 51, 63, 99],
+                [-50, 72, 39, 74],
+                [-1.4, 74, 1.4, 99],
+                [-31, 27, 24, 29.4],
+                [-68, 26, -46, 29.4],
+                [-90.6, 53, -88, 73],
+                [-90.6, 105, -88, 120],
+                [-5, 105, -3, 134],
+                [15, 105, 17.4, 112],
+                [-33, 105, -30.6, 112],
+                [49, 11, 57, 45],
+                [-104, 24, -68, 36]
+            ],
+            houses: [
+                [-37.5, -10, 37.5, 0, Texts.townMap.mapCaptions.ourBlock, "r"],
+                [-107, -10, -71, 0, Texts.townMap.mapCaptions.blockG, "z"],
+                [60, -10, 105, 0, "blok 10", "z"],
+                [-70, 53, -62, 95, "hotel", "n"],
+                [48, 52, 59, 94, Texts.townMap.mapCaptions.highRise, "n"],
+                [-39, 58, -3, 69, "blockOfFlats", "z"],
+                [3, 58, 39, 69, "blockOfFlats", "z"],
+                [-41, 22, -33, 36, "shop", "c"],
+                [-104, 15, -81, 22, "pavilion", "c"],
+                [-102, 74, -78, 83, "kindergarten", "z"],
+                [-50, 113, -14, 122, Texts.townMap.mapCaptions.school, "c"],
+                [7.3, 114, 24.7, 134, Texts.townMap.mapCaptions.church, "b"],
+                [-94.5, 121, -85.5, 126, "", "b"],
+                [33, 31, 48, 36, "", "s"],
+                [58, 14, 97, 19, Texts.townMap.mapCaptions.garages, "s"],
+                [58, 29, 97, 39, Texts.townMap.mapCaptions.garages, "s"],
+                [80, 66, 98, 88, Texts.townMap.mapCaptions.boilerHouse, "b"],
+                [36, 113, 56, 129, Texts.townMap.mapCaptions.hill, "k"],
+                [75, 113, 93, 125, Texts.townMap.mapCaptions.loop114, "k"],
+                [-38, 77, -16, 91, Texts.townMap.mapCaptions.ice, "n"],
+                [12, 77, 33, 92, "bazaar", "k"]
+            ],
+            strokes: [
+                [[-56, 94.3], [-50.5, 94.3]],
+                [[-47, 94.3], [-2, 94.3]],
+                [[2, 94.3], [41, 94.3]],
+                [[45, 94.3], [78, 94.3]]
+            ],
+            rails: [[-108, 137.4], [108, 137.4]],
+            exits: [
+                [50, -3, Texts.townMap.mapCaptions.coloniaB, 0, -1, "north"],
+                [106, 48, Texts.townMap.mapCaptions.coloniaC, 1, 0, "railStation"],
+                [106, 102, Texts.townMap.mapCaptions.coloniaC, 1, 0, "railStation"],
+                [-4, 133, Texts.townMap.mapCaptions.acrossTracks, 0, 1, "beyondTracks"]
+            ],
+            places: [
+                [0, 2, Texts.townMap.mapCaptions.stairwellIii],
+                [-21, 20, "kiosk"],
+                [8, 22, "carpetFrame"],
+                [23, 33, "rocket"],
+                [-26, 17, Texts.townMap.mapCaptions.deadBooth],
+                [-13, 38, "kapliczka"],
+                [-38, 42, Texts.townMap.mapCaptions.doNotTouch, "x"],
+                [-7, 37, "ping-pong"],
+                [-52, 21, Texts.townMap.mapCaptions.pigeons],
+                [-96, 2, "clinic"],
+                [-83, 23, "mail"],
+                [-92, 32, "fontanna"],
+                [-73, 31, "christmasTree"],
+                [-98, 63, Texts.townMap.mapCaptions.sun],
+                [-84, 114, "studnia"],
+                [-100, 122, Texts.townMap.mapCaptions.krasula],
+                [90, 60, Texts.townMap.mapCaptions.spoilHeap],
+                [99, 72, "chimney"],
+                [74, 29, Texts.townMap.mapCaptions.mrZenek],
+                [73, 14, "baza (tajne)"],
+                [53, 29, Texts.townMap.mapCaptions.race],
+                [-23, 70, "wideo"],
+                [-3, 65, "klub"],
+                [0, 60, "bottleCaps"],
+                [-17, 10, Texts.townMap.mapCaptions.szarik],
+                [31, 116, "cemetery"],
+                [18, 99, "bus"],
+                [-60, 70, "portiernia"],
+                [
+                    -8,
+                    50,
+                    Texts.townMap.mapCaptions.sleighRideWasHere,
+                    "s",
+                    () => State.flags.sleighRideCompleted
+                ],
+                [41, 41, Texts.townMap.mapCaptions.wolga, "x", () => State.stage >= 4],
+                [-27, 76, Texts.townMap.mapCaptions.prg, "s", () => State.flags.keyUnderThreshold]
+            ],
+        },
+        north: {
+            boundaries: [-82, -150, 104, 2],
+            heading: Texts.townMap.mapCaptions.coloniaB,
+            streetList: [[-82, -88.6, 104, -81.5], [-82, -71.8, 104, -64.6]],
+            paths: [
+                [-59, -61, -57, -12],
+                [-58, -25.5, 44, -22.5],
+                [43.5, -61, 48.5, -10],
+                [-37, -39.4, 44, -37],
+                [60, -40, 63, -20],
+                [49, -21.5, 80, -19.8],
+                [47, -57, 52, -53],
+                [-63, -145, -59, -92],
+                [-58, -121, -41, -118],
+                [-42, -127, -16, -120],
+                [-16, -124.6, 12, -122.8],
+                [10.5, -145, 13, -112],
+                [-18, -111, 18, -91],
+                [20, -108, 80, -105],
+                [48, -105, 52, -91]
+            ],
+            houses: [
+                [-37.5, -10, 37.5, 0, Texts.townMap.mapCaptions.ourBlockBack, "r"],
+                [60, -10, 104, 0, "blok 10", "z"],
+                [-66, -52, -60, 0, "", "z"],
+                [-40, -51, 35, -40, "blockOfFlats", "z"],
+                [-60, -108, -20, -93, Texts.townMap.mapCaptions.alone, "c"],
+                [-13, -121.5, 5, -112.5, "mail", "c"],
+                [19.5, -121, 80, -110, Texts.townMap.mapCaptions.block11, "n"],
+                [-80, -150, -62, -138, Texts.townMap.mapCaptions.school9, "c"],
+                [52, -61, 84, -51, Texts.townMap.mapCaptions.cinema, "c"],
+                [84, -118, 97, -96, "", "z"],
+                [-34, -138, -21, -130, Texts.townMap.mapCaptions.icePNorth, "n"]
+            ],
+            strokes: [],
+            rails: [[-82, -76.6], [104, -76.6]],
+            exits: [[49.5, -11, Texts.townMap.mapCaptions.toOurs, 0, 1, "yard"]],
+            places: [
+                [20, -61.6, Texts.townMap.mapCaptions.kioskReversed],
+                [28, -73, "sixteen"],
+                [9, -110.4, Texts.townMap.mapCaptions.isRunning],
+                [72, -33, Texts.townMap.mapCaptions.slide],
+                [66, -42, "rocket"],
+                [-49, -46, "trafo", "x"],
+                [34, -39, "drogowskaz"],
+                [-17, -104, "karpie"],
+                [43, -109, Texts.townMap.mapCaptions.mrsStefania],
+                [-8, -30, "sandbox"],
+                [-56, -101, "zaplecze"]
+            ],
+        },
+        railStation: {
+            boundaries: [106, -2, 324, 146],
+            heading: Texts.townMap.mapCaptions.coloniaC,
+            streetList: [
+                [106, 45.4, 324, 51.4],
+                [106, 99.4, 324, 105.2],
+                [191, 27, 197, 100],
+                [126, 26.4, 238, 31]
+            ],
+            paths: [
+                [139, 31, 141, 45],
+                [159.5, 31, 162, 45],
+                [214.6, 31, 216.4, 45],
+                [255, 37, 258, 45],
+                [112, 52.4, 322, 54],
+                [197, 86, 316, 88.4],
+                [236.6, 88, 239.6, 99],
+                [112, 106.6, 322, 108.4],
+                [144, 108, 146.6, 131],
+                [197, 108, 199.4, 129],
+                [222, 108, 225, 124],
+                [249, 108, 251.4, 128],
+                [190, 128, 300, 134]
+            ],
+            houses: [
+                [129, 9, 189, 20, "blok 14", "z"],
+                [204, 9, 234, 20, "blok 15", "z"],
+                [253, 8, 276, 24, Texts.townMap.mapCaptions.block17Endless, "s"],
+                [131, 72, 145, 79.5, Texts.townMap.mapCaptions.cpn, "c"],
+                [162, 75, 178, 82, "buyback", "s"],
+                [202.5, 64.5, 212.5, 74.5, "", "b"],
+                [222, 64.5, 232, 74.5, "", "b"],
+                [241, 64.5, 251, 74.5, "", "b"],
+                [260, 64.5, 270, 74.5, "", "b"],
+                [279.5, 64.5, 289.5, 74.5, "", "b"],
+                [298.5, 64.5, 308.5, 74.5, "", "s"],
+                [226, 112, 246, 122, Texts.townMap.mapCaptions.railStation, "c"],
+                [282, 118, 289, 126, "", "s"]
+            ],
+            strokes: [[[112, 90.3], [189, 90.3]], [[197.5, 90.3], [322, 90.3]]],
+            rails: [[106, 140], [324, 140]],
+            exits: [
+                [107, 48, Texts.townMap.mapCaptions.toOurs, -1, 0, "yard"],
+                [107, 102, Texts.townMap.mapCaptions.toOurs, -1, 0, "yard"]
+            ],
+            places: [
+                [160, 22, Texts.townMap.mapCaptions.mrWalczak],
+                [150, 37, "carpetFrame"],
+                [147, 42, Texts.townMap.mapCaptions.snowman],
+                [204, 107, "114"],
+                [240, 131, Texts.townMap.mapCaptions.platform],
+                [225, 125, Texts.townMap.mapCaptions.taxi],
+                [175, 73, "weight"],
+                [251, 58, "plate"],
+                [147, 119, Texts.townMap.mapCaptions.gardens],
+                [163, 126, "fright", "x"],
+                [265, 114, Texts.townMap.mapCaptions.spoilHeap],
+                [256, 36, Texts.townMap.mapCaptions.watchman]
+            ],
+        },
+        beyondTracks: {
+            boundaries: [-60, -4, 60, 130],
+            heading: Texts.townMap.mapCaptions.pastTracks,
+            streetList: [],
+            paths: [[-1.3, 0, 1.3, 21]],
+            houses: [
+                [28, 16, 54, 27, "structure", "s"],
+                [-52.5, 59, -44.5, 72, "familok", "b"],
+                [-52.5, 95, -44.5, 108, "familok", "b"],
+                [14, 117.5, 18.6, 121.2, "", "c"],
+                [10.6, 98.5, 14, 101.4, "", "s"],
+                [20.4, 99.6, 23.6, 102.2, "", "s"],
+                [29.8, 98.8, 32.8, 101, "", "s"],
+                [-25.7, 98.3, -22.4, 101.6, "", "s"],
+                [-15, 100, -12.4, 102, "", "s"],
+                [-6.6, 99, -3.4, 101.8, "", "s"],
+                [-23.4, 116.8, -20.6, 119.4, "", "s"],
+                [-13.4, 117.8, -10.6, 120.2, "", "s"],
+                [32.6, 111.6, 35.4, 114.6, "", "s"]
+            ],
+            strokes: [[[-30, 90.6], [2, 90.6]], [[5.6, 90.6], [38, 90.6]]],
+            rails: [[-60, -2.4], [60, -2.4]],
+            water: [-38, 48, 13.5, 12],
+            hill: [4, 60, 20, 22],
+            exits: [[0, 1.5, Texts.townMap.mapCaptions.toEstate, 0, -1, "yard"]],
+            places: [
+                [4, 60, Texts.townMap.mapCaptions.hillPastTracks],
+                [-21, 14, "wrak"],
+                [12, 10, "hay"],
+                [-26, 45, Texts.townMap.mapCaptions.keepOut, "x"],
+                [16, 115, "47"],
+                [30, 15, Texts.townMap.mapCaptions.watchman],
+                [-44, 78, "familoki"],
+                [9.6, 97, "fright", "x"]
+            ],
+        },
+    },
+    /// Crayon colors: red, green, blue, orange, brown, grey, yellow.
+    CRAYONS: {
+        r: "#c8463a",
+        z: "#8a9a5a",
+        n: "#4a78b0",
+        c: "#d08a2c",
+        b: "#8a5a38",
+        s: "#8c8a86",
+        k: "#c9b060",
+    },
+    // ---------- what is remembered ----------
+    /// Quadrants uncovered in a given scene as a string of zeros and ones; the first time it creates an empty one.
+    function quadrants(whichScene) {
+        let flags = State.flags
+        let uncovered = flags.uncoveredMap or (flags.uncoveredMap = {})
+        let area = self.AREAS[whichScene]
+        let quadrantSide = self.QUADRANT_SIDE
+        let columns = Math.ceil((area.boundaries[2] - area.boundaries[0]) / quadrantSide)
+        let rows = Math.ceil((area.boundaries[3] - area.boundaries[1]) / quadrantSide)
+        if not uncovered[whichScene] {
+            uncovered[whichScene] = "0".repeat(columns * rows)
+            if whichScene == "yard" { self.discover(whichScene, 0, 12, 26) }
+        }
+        return { columns, rows, uncovered: uncovered[whichScene] }
+    },
+    /// Uncovers quadrants within the given radius; returns how many were added.
+    function discover(whichScene, x, z, radius) {
+        let area = self.AREAS[whichScene]
+        let quadrantSide = self.QUADRANT_SIDE
+        let { columns, rows, uncovered: quadrants } = self.quadrants(whichScene)
+        let fresh = quadrants.split("")
+        let newCount = 0
+        for j in 0..rows {
+            for i in 0..columns {
+                if fresh[j * columns + i] == "0" and
+                    distance(
+                        area.boundaries[0] + (i + 0.5) * quadrantSide - x,
+                        area.boundaries[1] + (j + 0.5) * quadrantSide - z
+                    ) <
+                        radius {
+                    fresh[j * columns + i] = "1"
+                    newCount += 1
+                }
+            }
+        }
+        if newCount { State.flags.uncoveredMap[whichScene] = fresh.join("") }
+        return newCount
+    },
+    /// Whether Tomek has been in this quadrant.
+    function hasBeen(whichScene, x, z) {
+        let area = self.AREAS[whichScene]
+        let quadrantSide = self.QUADRANT_SIDE
+        let { columns, rows, uncovered: quadrants } = self.quadrants(whichScene)
+        let i = Math.floor((x - area.boundaries[0]) / quadrantSide)
+        let j = Math.floor((z - area.boundaries[1]) / quadrantSide)
+        return i >= 0 and j >= 0 and i < columns and j < rows and quadrants[j * columns + i] == "1"
+    },
+    /// Whether Tomek has already stood by the place with this number from the scene's place list.
+    function isDiscovered(whichScene, number) {
+        return not not (State.flags.knownPlaces and State.flags.knownPlaces[whichScene + number])
+    },
+    /// Whether Tomek has seen at least a bit of the building: checks its area every 7 metres.
+    function hasSeenHouse(whichScene, building) {
+        for let x = building[0];; x = Math.min(building[2], x + 7) {
+            for let z = building[1];; z = Math.min(building[3], z + 7) {
+                if self.hasBeen(whichScene, x, z) { return 1 }
+                if z >= building[3] { break }
+            }
+            if x >= building[2] { break }
+        }
+        return 0
+    },
+    /// How many places are captioned on all maps together.
+    function describedCount() {
+        let howMany = 0
+        for whichScene in Object.keys(self.AREAS ?? {}) {
+            self.AREAS[whichScene].places.forEach((spot, number) => {
+                if (not spot[4] or spot[4]()) and self.isDiscovered(whichScene, number) { howMany += 1 }
+            })
+        }
+        return howMany
+    },
+    /// Every 0,4 seconds uncovers the surroundings, saves the known places and refreshes the open map.
+    function step(dt) {
+        let scene = Game.scene
+        let player = Game.player
+        if not scene or Game.menu or not State.flags { return }
+        if self.AREAS[scene.id] and not Game.descent {
+            self.sceneOnMap = scene.id
+            self.x = player.x
+            self.z = player.z
+            self.tomekHeading = player.yaw
+        }
+        self.untilRefresh -= dt
+        if self.untilRefresh > 0 { return }
+        self.untilRefresh = 0.4
+        if self.AREAS[scene.id] and Game.brightness > 0.5 {
+            let known = State.flags.knownPlaces or (State.flags.knownPlaces = {})
+            let newCount = self.discover(scene.id, player.x, player.z, 15)
+            self.AREAS[scene.id].places.forEach(([x, z, _pomin, _pomin2, condition], number) => {
+                if not known[scene.id + number] and
+                    (not condition or condition()) and
+                    distance(x - player.x, z - player.z) < 9 and
+                    Math.abs(player.y) < 4 {
+                    known[scene.id + number] = 1
+                    newCount += 1
+                }
+            })
+            if newCount { self.readySheets[scene.id] = null }
+        }
+        if self.opened and (Shots.z or Game.descent or Game.race) { self.show(0) }
+        // on a phone the map closes by itself when Tomek moves from the spot
+        if forTouch and self.opened {
+            if not self.whereOpened {
+                self.whereOpened = [player.x, player.z]
+            } else if distance(player.x - self.whereOpened[0], player.z - self.whereOpened[1]) >
+                1 { self.show(0) }
+        } else {
+            self.whereOpened = null
+        }
+        if self.opened {
+            if Game.lock and not Game.camera and element("dialog").className { return }
+            self.paint()
+        }
+    },
+    // ---------- drawing ----------
+    /// Seeded random: the same sheet always trembles the same way.
+    pickRandom: null,
+    /// A freehand line: two trembling pencil strokes.
+    function drawLine(canvasSurface, x0, y0, x1, y1, color, lineThickness = 1.4, tremor = 1.1) {
+        let randomFn = self.pickRandom
+        let segments = Math.max(2, Math.ceil(distance(x1 - x0, y1 - y0) / 34))
+        canvasSurface.strokeStyle = color
+        canvasSurface.lineCap = "round"
+        for passage in 0..2 {
+            canvasSurface.globalAlpha = passage ? 0.45 : 0.9
+            canvasSurface.lineWidth = lineThickness * (passage ? 0.7 : 1)
+            canvasSurface.beginPath()
+            for let i = 0; i <= segments; i += 1 {
+                let progress = i / segments
+                let pointX = x0 + (x1 - x0) * progress + (randomFn() - 0.5) * 2 * tremor
+                let pointY = y0 + (y1 - y0) * progress + (randomFn() - 0.5) * 2 * tremor
+                if i {
+                    canvasSurface.lineTo(pointX, pointY)
+                } else {
+                    canvasSurface.moveTo(pointX, pointY)
+                }
+            }
+            canvasSurface.stroke()
+        }
+        canvasSurface.globalAlpha = 1
+    },
+    /// A rectangle filled with slanted crayon strokes.
+    function crayonFill(canvasSurface, x0, y0, x1, y1, color, coverage = 0.55, gap = 4.2) {
+        let randomFn = self.pickRandom
+        canvasSurface.save()
+        canvasSurface.beginPath()
+        canvasSurface.rect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2)
+        canvasSurface.clip()
+        canvasSurface.strokeStyle = color
+        canvasSurface.lineCap = "round"
+        let dashLength = x1 - x0 + y1 - y0
+        for let offset = 0; offset < dashLength; offset += gap {
+            canvasSurface.globalAlpha = coverage * (0.55 + randomFn() * 0.6)
+            canvasSurface.lineWidth = 2 + randomFn() * 2.4
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(x0 + offset + randomFn() * 3, y0 - 2)
+            canvasSurface.lineTo(x0 + offset - (y1 - y0) + randomFn() * 5, y1 + 2)
+            canvasSurface.stroke()
+        }
+        canvasSurface.restore()
+        canvasSurface.globalAlpha = 1
+    },
+    /// A rectangle outline in pencil.
+    function drawRect(canvasSurface, x0, y0, x1, y1, color, lineThickness) {
+        self.drawLine(canvasSurface, x0, y0, x1, y0, color, lineThickness)
+        self.drawLine(canvasSurface, x1, y0, x1, y1, color, lineThickness)
+        self.drawLine(canvasSurface, x1, y1, x0, y1, color, lineThickness)
+        self.drawLine(canvasSurface, x0, y1, x0, y0, color, lineThickness)
+    },
+    /// Zoom and conversion of scene metres to sheet points.
+    function recalculation(whichScene) {
+        let boundaries = self.AREAS[whichScene].boundaries
+        let magnification = Math.min(
+            (self.WIDTH - 50) / (boundaries[2] - boundaries[0]),
+            (self.HEIGHT - 62) / (boundaries[3] - boundaries[1])
+        )
+        return {
+            magnification,
+            X: (x) => (
+                (self.WIDTH - (boundaries[2] - boundaries[0]) * magnification) / 2 +
+                (x - boundaries[0]) * magnification
+            ),
+            Y: (z) => (
+                46 +
+                (self.HEIGHT - 62 - (boundaries[3] - boundaries[1]) * magnification) / 2 +
+                (z - boundaries[1]) * magnification
+            ),
+        }
+    },
+    /// An empty canvas the size of the sheet.
+    function newCanvas() {
+        let image = document.createElement("canvas")
+        image.width = self.WIDTH
+        image.height = self.HEIGHT
+        return image
+    },
+    /// An arrow at the edge of the sheet: this way one leaves for another scene.
+    function drawExitArrow(canvasSurface, dx, dz, arrowX, arrowY, color) {
+        self.drawLine(
+            canvasSurface,
+            arrowX - dx * 16,
+            arrowY - dz * 16,
+            arrowX + dx * 10,
+            arrowY + dz * 10,
+            color,
+            3
+        )
+        self.drawLine(
+            canvasSurface,
+            arrowX + dx * 10,
+            arrowY + dz * 10,
+            arrowX + dx - dz * 8,
+            arrowY + dz - dx * 8,
+            color,
+            3
+        )
+        self.drawLine(
+            canvasSurface,
+            arrowX + dx * 10,
+            arrowY + dz * 10,
+            arrowX + dx + dz * 8,
+            arrowY + dz + dx * 8,
+            color,
+            3
+        )
+    },
+    /// The sheet title, the number of described places and a note about grandpa's plan.
+    function writeHeader(whichScene, area, width, write) {
+        write(area.heading, 28, 24, 36, "#c8463a", "left")
+        let describedCount = self.describedCount()
+        write(
+            describedCount ? "opisane: ${describedCount}" : Texts.townMap.mapHeader.nothingYet,
+            width - 26,
+            22,
+            23,
+            "#6a6258",
+            "right"
+        )
+        if whichScene == "yard" and not State.flags.sawGrandpaPlan {
+            write(Texts.townMap.mapHeader.somethingOnBack, width / 2 + 40, 22, 21, "#8a8272")
+        }
+    },
+    /// A dot by a place, and by a dangerous one a cross.
+    function drawPlaceMark(canvasSurface, kind, signX2, signY2, color) {
+        if kind == "x" {
+            self.drawLine(canvasSurface, signX2 - 6, signY2 - 6, signX2 + 6, signY2 + 6, color, 2.6)
+            self.drawLine(canvasSurface, signX2 + 6, signY2 - 6, signX2 - 6, signY2 + 6, color, 2.6)
+        } else {
+            canvasSurface.fillStyle = color
+            canvasSurface.beginPath()
+            canvasSurface.arc(signX2, signY2, 3.6, 0, FULL_TURN)
+            canvasSurface.fill()
+        }
+    },
+    /// Paths, streets and tracks.
+    function drawRoadsAndTracks(area, convertX, convertY, PENCIL, terrainCanvas) {
+        for [x0, z0, x1, z1] in area.paths {
+            self.crayonFill(
+                terrainCanvas,
+                convertX(x0),
+                convertY(z0),
+                convertX(x1),
+                convertY(z1),
+                "#b7a98c",
+                0.4,
+                5
+            )
+        }
+        for [x0, z0, x1, z1] in area.streetList {
+            self.crayonFill(
+                terrainCanvas,
+                convertX(x0),
+                convertY(z0),
+                convertX(x1),
+                convertY(z1),
+                "#7f7d84",
+                0.42,
+                5
+            )
+            if x1 - x0 > z1 - z0 {
+                self.drawLine(terrainCanvas, convertX(x0), convertY(z0), convertX(x1), convertY(z0), PENCIL)
+                self.drawLine(terrainCanvas, convertX(x0), convertY(z1), convertX(x1), convertY(z1), PENCIL)
+            } else {
+                self.drawLine(terrainCanvas, convertX(x0), convertY(z0), convertX(x0), convertY(z1), PENCIL)
+                self.drawLine(terrainCanvas, convertX(x1), convertY(z0), convertX(x1), convertY(z1), PENCIL)
+            }
+        }
+        let [[x0, z0], [x1, z1]] = area.rails
+        self.drawLine(
+            terrainCanvas,
+            convertX(x0),
+            convertY(z0) - 4,
+            convertX(x1),
+            convertY(z1) - 4,
+            PENCIL,
+            1.6
+        )
+        self.drawLine(
+            terrainCanvas,
+            convertX(x0),
+            convertY(z0) + 4,
+            convertX(x1),
+            convertY(z1) + 4,
+            PENCIL,
+            1.6
+        )
+        for let x = convertX(x0); x < convertX(x1); x += 11 {
+            self.drawLine(terrainCanvas, x, convertY(z0) - 7, x + 1, convertY(z0) + 7, PENCIL, 1.2, 0.5)
+        }
+    },
+    /// A canvas on which only the uncovered quadrants are visible, with soft edges.
+    function makeUncoveredMask(whichScene, area, magnification, convertX, convertY) {
+        let mask = self.newCanvas()
+        let maskCanvas = mask.getContext("2d")
+        let { columns, rows, uncovered: quadrants } = self.quadrants(whichScene)
+        let stainRadius = self.QUADRANT_SIDE * magnification
+        let randomFn = self.pickRandom
+        for j in 0..rows {
+            for i in 0..columns {
+                if quadrants[j * columns + i] == "1" {
+                    let x = convertX(area.boundaries[0] + (i + 0.5) * self.QUADRANT_SIDE)
+                    let y = convertY(area.boundaries[1] + (j + 0.5) * self.QUADRANT_SIDE)
+                    let radius = stainRadius * (0.85 + randomFn() * 0.3)
+                    let tintGradient = maskCanvas.createRadialGradient(x, y, radius * 0.45, x, y, radius)
+                    tintGradient.addColorStop(0, "rgba(0,0,0,1)")
+                    tintGradient.addColorStop(1, "rgba(0,0,0,0)")
+                    maskCanvas.fillStyle = tintGradient
+                    maskCanvas.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+                }
+            }
+        }
+        return mask
+    },
+    /// Heating pipes, water as strokes and the hill as three rings.
+    function drawPipesWaterHill(area, convertX, convertY, terrainCanvas) {
+        for [startPoint, end] in area.strokes {
+            for gap in [-2.4, 2.4] {
+                self.drawLine(
+                    terrainCanvas,
+                    convertX(startPoint[0]),
+                    convertY(startPoint[1]) + gap,
+                    convertX(end[0]),
+                    convertY(end[1]) + gap,
+                    "#6a7a86",
+                    1.6
+                )
+            }
+        }
+        if area.water {
+            let [x, z, halfLength, halfWidth] = area.water
+            for i in 0..9 {
+                let y = -halfWidth + ((i + 0.5) * halfWidth * 2) / 9
+                let halfStroke = halfLength * Math.sqrt(Math.max(0, 1 - (y * y) / halfWidth / halfWidth))
+                self.drawLine(
+                    terrainCanvas,
+                    convertX(x - halfStroke),
+                    convertY(z + y),
+                    convertX(x + halfStroke),
+                    convertY(z + y),
+                    "#4a78b0",
+                    3,
+                    2.2
+                )
+            }
+        }
+        if area.hill {
+            for ring in [1, 0.68, 0.36] {
+                let [x, z, radiusX, radiusZ] = area.hill
+                for i in 0..26 {
+                    let angleFrom = (i / 26) * FULL_TURN
+                    let angleTo = ((i + 1) / 26) * FULL_TURN
+                    self.drawLine(
+                        terrainCanvas,
+                        convertX(x + Math.cos(angleFrom) * radiusX * ring),
+                        convertY(z + Math.sin(angleFrom) * radiusZ * ring),
+                        convertX(x + Math.cos(angleTo) * radiusX * ring),
+                        convertY(z + Math.sin(angleTo) * radiusZ * ring),
+                        "#7a6a50",
+                        1.5,
+                        0.8
+                    )
+                }
+            }
+        }
+    },
+    /// Roads, tracks, pipes, water and hill: only in uncovered quadrants.
+    function drawTerrain(whichScene, canvasSurface, PENCIL) {
+        let area = self.AREAS[whichScene]
+        let { magnification, X: convertX, Y: convertY } = self.recalculation(whichScene)
+        let terrain = self.newCanvas()
+        let terrainCanvas = terrain.getContext("2d")
+        self.drawRoadsAndTracks(area, convertX, convertY, PENCIL, terrainCanvas)
+        self.drawPipesWaterHill(area, convertX, convertY, terrainCanvas)
+        let mask = self.makeUncoveredMask(whichScene, area, magnification, convertX, convertY)
+        terrainCanvas.globalCompositeOperation = "destination-in"
+        terrainCanvas.drawImage(mask, 0, 0)
+        canvasSurface.drawImage(terrain, 0, 0)
+    },
+    /// Draws the whole sheet for one scene.
+    function drawSheet(whichScene) {
+        let area = self.AREAS[whichScene]
+        let paperSheet = self.newCanvas()
+        let canvasSurface = paperSheet.getContext("2d")
+        let width = self.WIDTH
+        let height = self.HEIGHT
+        let PENCIL = "#3b3a40"
+        let INK = "#23335f"
+        let write = prepareWriting(canvasSurface)
+        self.pickRandom = randomDraw(({ "gazebo": "altana", "arcadeMachines": "automaty", "cemetery": "cmentarz", "house": "dom", "cinema": "kino", "stairwell": "klatka", "stairwellG": "klatkaG", "stairwellH": "klatkaH", "stairwellK": "klatkaK", "stairwellL": "klatkaL", "church": "kosciol", "boilerHouse": "kotlownia", "eighthNote": "osemka", "basement": "piwnica", "waitingRoom": "poczekalnia", "yard": "podworko", "north": "polnoc", "kindergarten": "przedszkole", "houseMove": "przeprowadzka", "clinic": "przychodnia", "radioHam": "radiowiec", "dream": "sen", "shop": "sklep", "railStation": "stacja", "dryingRoom": "suszarnia", "sixteen": "szesnastka", "school": "szkola", "tunnel": "tunel", "highRise": "wiezowiec", "shared": "wspolne", "beyondTracks": "zatorze" }[whichScene] or whichScene).length * 977 + 5)
+        drawSquare(canvasSurface, width, height)
+        self.drawTerrain(whichScene, canvasSurface, PENCIL)
+        let occupied = self.drawHouses(whichScene, canvasSurface, write, PENCIL, INK)
+        self.labelPlaces(whichScene, canvasSurface, write, occupied, INK)
+        self.drawExits(whichScene, canvasSurface, write)
+        self.writeHeader(whichScene, area, width, write)
+        return paperSheet
+    },
+    /// Houses with names: a house is whole once at least a bit of it has been seen. Returns the frames taken by captions.
+    function drawHouses(whichScene, canvasSurface, write, PENCIL, INK) {
+        let area = self.AREAS[whichScene]
+        let { X: convertX, Y: convertY } = self.recalculation(whichScene)
+        let occupied = []
+        for building in area.houses {
+            if not self.hasSeenHouse(whichScene, building) { continue }
+            let [x0, z0, x1, z1, title, crayon] = building
+            let leftOne = convertX(x0)
+            let upper = convertY(z0)
+            let rightOne = convertX(x1)
+            let bottomOne = convertY(z1)
+            self.crayonFill(canvasSurface, leftOne, upper, rightOne, bottomOne, self.CRAYONS[crayon], 0.6)
+            self.drawRect(canvasSurface, leftOne, upper, rightOne, bottomOne, PENCIL, 1.8)
+            if title {
+                let vertically = bottomOne - upper > (rightOne - leftOne) * 1.6
+                let captionSpot = vertically ? bottomOne - upper : rightOne - leftOne
+                let sizing = 27
+                canvasSurface.font = "600 ${sizing}px Caveat, cursive"
+                let labelWidth = canvasSurface.measureText(title).width
+                if labelWidth > captionSpot * 0.92 {
+                    sizing = Math.max(17, (sizing * captionSpot * 0.92) / labelWidth)
+                }
+                let widthAfterChange = (labelWidth * sizing) / 27
+                canvasSurface.save()
+                canvasSurface.translate((leftOne + rightOne) / 2, (upper + bottomOne) / 2)
+                if vertically { canvasSurface.rotate(-PI / 2) }
+                canvasSurface.fillStyle = "rgba(238,234,217,.8)"
+                canvasSurface.fillRect(
+                    -widthAfterChange / 2 - 4,
+                    -sizing * 0.42,
+                    widthAfterChange + 8,
+                    sizing * 0.84
+                )
+                write(title, 0, 1, sizing, INK)
+                canvasSurface.restore()
+                let halfWidth = vertically ? sizing * 0.42 : widthAfterChange / 2 + 4
+                let halfTall = vertically ? widthAfterChange / 2 + 4 : sizing * 0.42
+                occupied.push([
+                    (leftOne + rightOne) / 2 - halfWidth,
+                    (upper + bottomOne) / 2 - halfTall,
+                    (leftOne + rightOne) / 2 + halfWidth,
+                    (upper + bottomOne) / 2 + halfTall
+                ])
+            }
+        }
+        return occupied
+    },
+    /// Marks and captions of known places; the captions look for a free spot.
+    function labelPlaces(whichScene, canvasSurface, write, occupied, INK) {
+        let area = self.AREAS[whichScene]
+        let { X: convertX, Y: convertY } = self.recalculation(whichScene)
+        let freeOnes = preparePlaceCheck(self.WIDTH, self.HEIGHT)
+        let captions = area.places.map(
+            (spot, i) => [spot, i]
+        ).filter(([spot, i]) => self.isDiscovered(whichScene, i) and (not spot[4] or spot[4]()))
+        for [[x, z]] in captions {
+            occupied.push([convertX(x) - 5, convertY(z) - 5, convertX(x) + 5, convertY(z) + 5])
+        }
+        for [[x, z, title, kind]] in captions {
+            let signX2 = convertX(x)
+            let signY2 = convertY(z)
+            let color = kind == "x" ? "#b03026" : kind == "s" ? "#4a4038" : INK
+            self.drawPlaceMark(canvasSurface, kind, signX2, signY2, color)
+            let sizing = 25
+            canvasSurface.font = "600 ${sizing}px Caveat, cursive"
+            let labelWidth = canvasSurface.measureText(title).width
+            let frameBorder = null
+            for [addX, addY] in [
+                [9, -sizing / 2],
+                [-9 - labelWidth, -sizing / 2],
+                [-labelWidth / 2, -sizing - 3],
+                [-labelWidth / 2, 5],
+                [8, -sizing - 1],
+                [8, 2],
+                [-8 - labelWidth, 2],
+                [-8 - labelWidth, -sizing - 1],
+                [-labelWidth / 2, 24],
+                [-labelWidth / 2, -sizing - 22]
+            ] {
+                let attempt = [
+                    signX2 + addX,
+                    signY2 + addY,
+                    signX2 + addX + labelWidth,
+                    signY2 + addY + sizing
+                ]
+                if freeOnes(attempt, occupied) {
+                    frameBorder = attempt
+                    break
+                }
+            }
+            if not frameBorder {
+                frameBorder = [signX2 + 9, signY2 - sizing / 2, signX2 + 9 + labelWidth, signY2 + sizing / 2]
+            }
+            occupied.push(frameBorder)
+            writeSignature(canvasSurface, write, title, color, sizing, frameBorder)
+        }
+    },
+    /// Arrows to neighbouring scenes; by a scene where Tomek has not been yet stands a question mark.
+    function drawExits(whichScene, canvasSurface, write) {
+        let { X: convertX, Y: convertY } = self.recalculation(whichScene)
+        for [x, z, title, dx, dz, whereTo] in self.AREAS[whichScene].exits {
+            if not self.hasBeen(whichScene, x - dx * 6, z - dz * 6) { continue }
+            let arrowX = clamp(convertX(x), 34, self.WIDTH - 34)
+            let arrowY = clamp(convertY(z), 58, self.HEIGHT - 30)
+            let color = "#c8463a"
+            self.drawExitArrow(canvasSurface, dx, dz, arrowX, arrowY, color)
+            let wasAlreadyThere =
+                whereTo == "yard" or (State.flags.uncoveredMap and State.flags.uncoveredMap[whereTo])
+            let textAlignment = dx > 0 ? "right" : dx < 0 ? "left" : "center"
+            write(
+                wasAlreadyThere ? title : title + "?",
+                arrowX + (dx > 0 ? 8 : dx < 0 ? -8 : 0),
+                arrowY - (dx ? 26 : dz * 27),
+                23,
+                color,
+                textAlignment
+            )
+        }
+    },
+    /// Grandpa's plan: a flat bricklayer's pencil, a straight hand. The village from before the estate.
+    function drawGrandpaPlan() {
+        if self.grandpaPlan { return self.grandpaPlan }
+        let { X: convertX, Y: convertY } = self.recalculation("yard")
+        let paperSheet = self.newCanvas()
+        let canvasSurface = paperSheet.getContext("2d")
+        let PENCIL_COLOR = "#2c2620"
+        self.pickRandom = randomDraw(1926)
+        let randomFn = self.pickRandom
+        let polyline = (points, lineThickness = 3.4) => {
+            for let i = 0; i + 1 < points.length; i += 1 {
+                self.drawLine(
+                    canvasSurface,
+                    convertX(points[i][0]),
+                    convertY(points[i][1]),
+                    convertX(points[i + 1][0]),
+                    convertY(points[i + 1][1]),
+                    PENCIL_COLOR,
+                    lineThickness,
+                    0.5
+                )
+            }
+        }
+        let write = (subtitle, x, z, sizing) => handwrite(
+            canvasSurface,
+            subtitle,
+            convertX(x),
+            convertY(z),
+            sizing,
+            PENCIL_COLOR,
+            "ballpoint",
+            {
+                strokeThickness: sizing * 0.13,
+                sloppiness: 0.5,
+            }
+        )
+        /// The road through the village: at what z it runs at place x.
+        let fromRoad = (x) => 97 + 9 * Math.tanh((x + 5) / 22)
+        for verge in [-1.9, 1.9] {
+            let points = []
+            for let x = -108; x <= 108; x += 9 { points.push([x, fromRoad(x) + verge]) }
+            polyline(points, 3)
+        }
+        write(Texts.townMap.grandpaPlan.toCity, 90, 98, 17)
+        let drawHouse = (x, z, number, halfWidth = 5.4, halfTall = 4) => {
+            polyline([
+                [x - halfWidth, z - halfTall],
+                [x + halfWidth, z - halfTall],
+                [x + halfWidth, z + halfTall],
+                [x - halfWidth, z + halfTall],
+                [x - halfWidth, z - halfTall]
+            ])
+            polyline([[x - halfWidth, z], [x + halfWidth, z]], 1.8)
+            if number { write(String(number), x + halfWidth + 3.4, z - halfTall - 1, 15) }
+        }
+        for [x, z, number] in [
+            [-92, 101, 2],
+            [-66, 101, 4],
+            [-39, 103, 6],
+            [-12, 110, 8],
+            [42, 118, 10],
+            [68, 119, 12],
+            [-84, 78, 1],
+            [-64, 79, 3],
+            [-46, 79, 5],
+            [-27, 79, 0],
+            [6, 88, 9],
+            [36, 93, 11],
+            [62, 94, 13]
+        ] {
+            drawHouse(x, z, number)
+        }
+        drawHouse(16, 122, 0, 5, 9)
+        write(Texts.townMap.grandpaPlan.church, 21, 136, 16)
+        write("7", -27, 69, 34)
+        drawPearTree(polyline)
+        write(Texts.townMap.grandpaPlan.pearTree, -10, 83.5, 14)
+        drawPond(polyline)
+        write(Texts.townMap.grandpaPlan.pond, -66, 60, 22)
+        write(Texts.townMap.grandpaPlan.rye, -20, 18, 38)
+        write(Texts.townMap.grandpaPlan.potatoes, 62, 30, 30)
+        write(Texts.townMap.grandpaPlan.marcysiaMeadow, -76, 36, 20)
+        for i in 0..34 {
+            let x = -52 + randomFn() * 74
+            let z = 28 + randomFn() * 16
+            polyline([[x, z], [x + 0.8, z - 3.4]], 1.6)
+        }
+        polyline([[-3, 95], [18, 62], [12, 2]], 2)
+        write(Texts.townMap.grandpaPlan.fieldStrip, 29, 62, 14)
+        write(Texts.townMap.grandpaPlan.grandpaSignature, 98, 134, 26)
+        return (self.grandpaPlan = paperSheet)
+    },
+    /// Under the torch the sheet lights up, and on the yard map grandpa's plan shows through.
+    function showAgainstLight(whichScene, canvasSurface, underTorch) {
+        if underTorch {
+            let x = self.WIDTH * 0.5
+            let y = self.HEIGHT * 0.52
+            let shine = canvasSurface.createRadialGradient(x, y, 40, x, y, self.WIDTH * 0.62)
+            shine.addColorStop(0, "rgba(255,214,130,.62)")
+            shine.addColorStop(0.55, "rgba(255,190,96,.4)")
+            shine.addColorStop(1, "rgba(60,30,8,.5)")
+            canvasSurface.globalCompositeOperation = "multiply"
+            canvasSurface.fillStyle = "#e8c890"
+            canvasSurface.fillRect(0, 0, self.WIDTH, self.HEIGHT)
+            canvasSurface.globalCompositeOperation = "source-over"
+            canvasSurface.fillStyle = shine
+            canvasSurface.fillRect(0, 0, self.WIDTH, self.HEIGHT)
+            if whichScene == "yard" {
+                canvasSurface.globalAlpha = 0.82
+                canvasSurface.drawImage(self.drawGrandpaPlan(), 0, 0)
+                canvasSurface.globalAlpha = 1
+                if not State.flags.sawGrandpaPlan and State.stuff.torch {
+                    State.flags.sawGrandpaPlan = 1
+                    save()
+                    self.readySheets[whichScene] = null
+                    if Sound.on { play("sub", 0.22) }
+                    subtitle(Texts.townMap.againstLight.backSideVisible, 6)
+                }
+            }
+        }
+    },
+    /// A sled let go off the cord.
+    function drawSledOnMap(whichScene, canvasSurface) {
+        if Sled.hasSled() and State.flags.whereSled and State.flags.whereSled[0] == whichScene {
+            let scaling = self.recalculation(whichScene)
+            let sledX = scaling.X(State.flags.whereSled[1])
+            let sledY = scaling.Y(State.flags.whereSled[2])
+            canvasSurface.strokeStyle = (canvasSurface.fillStyle = "#7a3c1c")
+            canvasSurface.lineWidth = 3
+            canvasSurface.lineCap = "round"
+            canvasSurface.beginPath()
+            for gap in [-4, 4] {
+                canvasSurface.moveTo(sledX - 12, sledY + gap)
+                canvasSurface.lineTo(sledX + 9, sledY + gap)
+                canvasSurface.quadraticCurveTo(sledX + 15, sledY + gap, sledX + 15, sledY + gap - 4)
+            }
+            for gap in [-7, 0, 6] {
+                canvasSurface.moveTo(sledX + gap, sledY - 5)
+                canvasSurface.lineTo(sledX + gap, sledY + 5)
+            }
+            canvasSurface.stroke()
+            canvasSurface.font = "600 22px Caveat, cursive"
+            canvasSurface.textAlign = "center"
+            canvasSurface.textBaseline = "middle"
+            canvasSurface.lineWidth = 4
+            canvasSurface.strokeStyle = "rgba(238,234,217,.9)"
+            canvasSurface.strokeText("sanki", sledX, sledY + 19)
+            canvasSurface.fillText("sanki", sledX, sledY + 19)
+        }
+    },
+    /// The red arrow “ja”.
+    function drawTomekOnMap(whichScene, canvasSurface) {
+        let { X: convertX, Y: convertY } = self.recalculation(whichScene)
+        let x = convertX(self.x)
+        let y = convertY(self.z)
+        let direction = self.tomekHeading
+        let arrow = [Math.sin(direction), -Math.cos(direction)]
+        canvasSurface.strokeStyle = (canvasSurface.fillStyle = "#d0281e")
+        canvasSurface.lineCap = (canvasSurface.lineJoin = "round")
+        canvasSurface.lineWidth = 3.4
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(x + arrow[0] * 15, y + arrow[1] * 15)
+        canvasSurface.lineTo(x - arrow[0] * 8 - arrow[1] * 9, y - arrow[1] * 8 + arrow[0] * 9)
+        canvasSurface.lineTo(x - arrow[0] * 3, y - arrow[1] * 3)
+        canvasSurface.lineTo(x - arrow[0] * 8 + arrow[1] * 9, y - arrow[1] * 8 - arrow[0] * 9)
+        canvasSurface.closePath()
+        canvasSurface.globalAlpha = 0.55
+        canvasSurface.fill()
+        canvasSurface.globalAlpha = 1
+        canvasSurface.stroke()
+        canvasSurface.font = "600 24px Caveat, cursive"
+        canvasSurface.textAlign = "center"
+        canvasSurface.textBaseline = "middle"
+        canvasSurface.lineWidth = 4
+        canvasSurface.strokeStyle = "rgba(238,234,217,.9)"
+        let signatureY = y + (arrow[1] < -0.2 ? 21 : -21)
+        canvasSurface.strokeText("ja", x, signatureY)
+        canvasSurface.fillText("ja", x, signatureY)
+    },
+    /// Puts the ready sheet on the screen, and on it the sled and the “ja” arrow; under the torch grandpa's plan shows through.
+    function paint() {
+        let whichScene = self.sceneOnMap
+        let paperNote = self.mapElement().firstChild
+        let canvasSurface = paperNote.getContext("2d")
+        let underTorch = not not Game.flash
+        if not self.readySheets[whichScene] { self.readySheets[whichScene] = self.drawSheet(whichScene) }
+        canvasSurface.globalAlpha = 1
+        canvasSurface.globalCompositeOperation = "source-over"
+        canvasSurface.drawImage(self.readySheets[whichScene], 0, 0)
+        self.showAgainstLight(whichScene, canvasSurface, underTorch)
+        self.drawSledOnMap(whichScene, canvasSurface)
+        self.drawTomekOnMap(whichScene, canvasSurface)
+    },
+    /// The element with the map canvas; creates it on first use.
+    function mapElement() {
+        let overlay = element("townMap")
+        if not overlay {
+            overlay = document.createElement("div")
+            overlay.id = "townMap"
+            overlay.innerHTML = "<canvas width=\"${self.WIDTH}\" height=\"${self.HEIGHT}\"></canvas>"
+            element("hud").prepend(overlay)
+        }
+        return overlay
+    },
+    /// Opens or closes the map.
+    function show(shouldOpen) {
+        if shouldOpen and
+            (
+                Game.menu or
+                    nextLine or
+                    Intercom.isOpen or
+                    Dial.photoCamera or
+                    GrandpaRadio.situation or
+                    Dangle.currentOne or
+                    ShadowTheatre.show or
+                    Binoculars.openView or
+                    Shots.z or
+                    Game.race or
+                    Game.descent
+            ) {
+            return
+        }
+        self.opened = shouldOpen ? 1 : 0
+        self.mapElement().className = shouldOpen ? "on" : ""
+        if shouldOpen {
+            element("paperNote").classList.remove("on")
+            if Sound.on { play("paper", 0.5) }
+            self.paint()
+            if not State.flags.openedMap {
+                State.flags.openedMap = 1
+                subtitle(Texts.townMap.firstOpening.explanation, 5)
+            }
+        }
+    },
+    // ---------- threshold ----------
+    /// Clearing the threshold of grandpa's house; under the stone lies a key.
+    task clearThreshold() {
+        let flags = State.flags
+        if flags.keyUnderThreshold {
+            return say(
+                "",
+                Texts.townMap.thresholdAfterAll.inscriptions[(
+                    self.whichThresholdText = ((self.whichThresholdText | 0) + 1) % 2
+                )]
+            )
+        }
+        if self.isClearing { return }
+        self.isClearing = 1
+        let episode = Game.playthroughNo
+        Game.lock += 1
+        try {
+            wait for actOut(Talks.townMap.grandpaThreshold.sevenOnPlan)
+            play("skrobanie", 0.45, { tempo: 0.9 })
+            wait 0.7
+            play("skrobanie", 0.4, { tempo: 1.05 })
+            wait 0.5
+            if episode != Game.playthroughNo { return }
+
+            wait for actOut(Talks.townMap.grandpaThreshold.hisThreshold, {
+                knowsStone: (flags.dugUpGlassViews or 0) > 2,
+            })
+            let reply = wait for ask(Talks.townMap.grandpaThreshold.questionWhatToDo)
+            if episode != Game.playthroughNo { return }
+            if reply == 0 {
+                for i in 0..3 {
+                    play("puk_drewno", 0.7)
+                    wait 0.27
+                }
+                wait for actOut(Talks.townMap.grandpaThreshold.knocks)
+            } else if reply == 1 {
+                wait for actOut(Talks.townMap.grandpaThreshold.entersNow)
+            } else {
+                wait for actOut(Talks.townMap.grandpaThreshold.caresAbout)
+            }
+            if episode != Game.playthroughNo { return }
+            wait for actOut(Talks.townMap.grandpaThreshold.stumpAndKey)
+            if episode != Game.playthroughNo { return }
+            flags.keyUnderThreshold = 1
+            self.readySheets.yard = null
+            wait for actOut(Talks.townMap.grandpaThreshold.getsKey)
+            Director.changePhase("breath", 50)
+        } finally {
+            self.isClearing = 0
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+}
+/// The threshold and the pear stump by the ice rink.
+appendToScene("yard", (scene) => {
+    let [thresholdX, thresholdZ] = GlassViews.SPOTS[3]
+    let glassViewCount = () => State.flags.dugUpGlassViews or 0
+    let isThresholdVisible = () => not not State.flags.sawGrandpaPlan and State.stage < 7
+    // the stone is drawn by quests/glassViews.bleed from the third glass view on; earlier we put it here, at the same spot
+    scene.propItem(model("thresholdStone"), {
+        x: thresholdX,
+        y: 0,
+        z: thresholdZ,
+        ry: 3.9,
+        refresh: (stone) => {
+            stone.y = GlassViews.snowHeight(scene, thresholdX, thresholdZ) + 0.01
+        },
+        condition: () => isThresholdVisible() and glassViewCount() < 3,
+    })
+    // a pear stump with one young twig
+    scene.propItem(model("townMap"), {
+        x: thresholdX + 1.7,
+        y: 0,
+        z: thresholdZ + 0.5,
+        refresh: (stump) => {
+            stump.y = GlassViews.snowHeight(scene, thresholdX + 1.7, thresholdZ + 0.5)
+        },
+        condition: () => State.stage >= 1,
+    })
+    scene.addInteraction(
+        thresholdX,
+        0.3,
+        thresholdZ + 0.75,
+        () => (
+            State.flags.keyUnderThreshold
+                ? Texts.townMap.thresholdLabels.prg
+                : Texts.townMap.thresholdLabels.spotFromPlan
+        ),
+        () => TomekMap.clearThreshold(),
+        { range: 2.2, condition: isThresholdVisible }
+    )
+})
+/// Hooks the map into the game: step, menu, entering a scene, the M key and the “Kartka” button.
+afterLoad(() => {
+    if document.fonts and document.fonts.load {
+        // sheets drawn before the font loaded have to be drawn again
+        document.fonts.load("600 24px Caveat", "Żółć").then(
+            () => {
+                TomekMap.readySheets = {}
+            },
+            () => {}
+        )
+    }
+    wrap story(dt) {
+        next(dt)
+        TomekMap.step(dt)
+    }
+    wrap toMenu() {
+        TomekMap.show(0)
+        next()
+    }
+    wrap entrance(newScene) {
+        next(newScene)
+        if TomekMap.opened { TomekMap.untilRefresh = 0 }
+        if newScene.id == "yard" and
+            State.stage >= 1 and
+            not State.flags.openedMap and
+            not State.flags.mapHint {
+            State.flags.mapHint = 1
+            let hint = () => {
+                if Game.scene != newScene or Game.menu or State.flags.openedMap { return }
+                // not in the middle of dread or a talk
+                if Game.lock or Game.camera or regex(r"rises|peak").test(Director.phase) {
+                    setTimeout(hint, 5000)
+                    return
+                }
+                subtitle(forTouch ? Texts.townMap.mapHint.onPhone : Texts.townMap.mapHint.onKeyboard, 5)
+            }
+            setTimeout(hint, 26000)
+        }
+    }
+    addEventListener("keydown", (incident) => {
+        if incident.repeat or Game.menu or Game.paused or Game.choice { return }
+        if incident.code == "KeyM" {
+            TomekMap.show(not TomekMap.opened)
+        } else if (incident.code == "KeyQ" or incident.code == "Tab") and TomekMap.opened {
+            TomekMap.show(0)
+        } else if incident.code == "KeyF" and TomekMap.opened {
+            setTimeout(() => TomekMap.opened and TomekMap.paint(), 30)
+        }
+    })
+    element("touchSheet").addEventListener(
+        "touchstart",
+        (incident) => {
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+            // successive taps: goals note, map, nothing
+            let goalsNote = element("paperNote")
+            if TomekMap.opened {
+                TomekMap.show(0)
+            } else if goalsNote.classList.contains("on") {
+                TomekMap.show(1)
+            } else {
+                goalsNote.classList.add("on")
+            }
+        },
+        { capture: true, passive: false }
+    )
+    element("touchTorch").addEventListener("touchstart", () => {
+        if TomekMap.opened { setTimeout(() => TomekMap.opened and TomekMap.paint(), 30) }
+    })
+})
+Effects.newsItems.mum.push(["keyUnderThreshold", () => Texts.townMap.later.mumOnKey])
+wrap Effects.janek() {
+    let dialogueLines = next()
+    if State.flags.keyUnderThreshold {
+        dialogueLines.push(
+            Texts.townMap.janekOnKey.tomekLaysKey,
+            Texts.townMap.janekOnKey.janekTakesOutSecond,
+            Texts.townMap.janekOnKey.nineYears,
+            Texts.townMap.janekOnKey.tomekAsks,
+            Texts.townMap.janekOnKey.fromHouse
+        )
+    }
+    return dialogueLines
+}
+wrap Effects.tally() {
+    let summaryRows = next()
+    let describedCount = TomekMap.describedCount()
+    if describedCount and (summaryRows.length or describedCount > 24) {
+        summaryRows.push([
+            Texts.townMap.consequenceRecap.estateMap,
+            describedCount < 25
+                ? Texts.townMap.consequenceRecap.blankSheet
+                : describedCount < 60
+                    ? insert(Texts.townMap.consequenceRecap.signedPart, { n: describedCount })
+                    : insert(Texts.townMap.consequenceRecap.almostEverything, { n: describedCount })
+        ])
+    }
+    if State.flags.keyUnderThreshold {
+        summaryRows.push(Texts.townMap.consequenceRecap.keyUnderThreshold)
+    }
+    return summaryRows
+}
+Epilogue.PANELS.splice(1, 0, ["keyUnderThreshold", () => Texts.townMap.later.epilogue])

@@ -1,0 +1,808 @@
+// Grandpa's radio: a “Ramona” with a dial one can really travel along. Between stations there is noise and whistling, louder
+// in a blizzard. Cities are written on the glass, but not everything that broadcasts is written there. Between Stockholm and
+// London someone reads digits; that is how one gets a number for the dial (talks/rotaryPhone.bleed). Flags: heardStations =
+// { station: 1 }, dzwonilDoRadiaZBudki, dzwonilDoRadiaZDomu, dodzwonilSieDoRadia = one or the other.
+
+// ---------- what is on air ----------
+/// Four notes of the chime and two bell strikes.
+function chimeLondon(addTone) {
+    let DING_DONG = [329.6, 415.3, 370, 246.9]
+    DING_DONG.forEach((frequencyHz, i) => addTone(0.2 + i * 0.7, 2.4, frequencyHz, 0.16, 0.004, 5))
+    for i in 0..2 {
+        for [overtone, volume] in [[1, 0.22], [2.02, 0.12], [2.76, 0.08], [0.5, 0.14]] {
+            addTone(3.6 + i * 2.6, 2.6, 164.8 * overtone, volume, 0.004, 4)
+        }
+    }
+}
+
+// ---------- drawing the radio ----------
+/// A wooden box with grain.
+function drawRadioCabinet(canvasSurface, width, height) {
+    canvasSurface.fillStyle = "#3a2417"
+    canvasSurface.fillRect(0, 0, width, height)
+    for i in 0..26 {
+        canvasSurface.fillStyle = i % 2 ? "rgba(20,10,4,.22)" : "rgba(140,90,50,.1)"
+        canvasSurface.fillRect(0, i * 7.5 + Math.sin(i * 3) * 2, width, 2)
+    }
+}
+
+/// Every recording has the same peak.
+function levelStationVolume(samples) {
+    let peak = 0
+    for sample in samples { peak = Math.max(peak, Math.abs(sample)) }
+    if peak {
+        for let i = 0; i < samples.length; i += 1 { samples[i] *= 0.62 / peak }
+    }
+}
+
+/// Dots and dashes on one tone: three short and on, to the end of the recording.
+function sendMorse(addTone) {
+    let moment = 0.2
+    for sign in "... . .-.. ... - ..." {
+        if sign == " " {
+            moment += 0.26
+            continue
+        }
+        let length = sign == "." ? 0.08 : 0.24
+        addTone(moment, length, 690, 0.3, 0.005, 0)
+        moment += length + 0.08
+        if moment > 5.6 { break }
+    }
+}
+
+/// The green eye; it closes when a station is caught.
+function drawMagicEye(canvasSurface, situation, bulb) {
+    canvasSurface.fillStyle = "#0a1a10"
+    canvasSurface.beginPath()
+    canvasSurface.arc(58, 153, 17, 0, FULL_TURN)
+    canvasSurface.fill()
+    let closure = lerp(1.15, 0.12, situation.power)
+    canvasSurface.fillStyle = "rgba(90,255,150,${0.8 * bulb})"
+    canvasSurface.beginPath()
+    canvasSurface.moveTo(58, 153)
+    canvasSurface.arc(58, 153, 15, closure - PI / 2, FULL_TURN - closure - PI / 2)
+    canvasSurface.fill()
+    canvasSurface.fillStyle = "#0a1a10"
+    canvasSurface.beginPath()
+    canvasSurface.arc(58, 153, 5, 0, FULL_TURN)
+    canvasSurface.fill()
+}
+
+/// The carol “Lulajże, Jezuniu” in three voices; MELODIA is [note pitch, how long it lasts].
+function playLulajze(addTone) {
+    let noteFrequency = (note) => 440 * Math.pow(2, (note - 69) / 12)
+    let MELODY = [
+        [72, 1],
+        [69, 2],
+        [72, 1],
+        [69, 2],
+        [72, 1],
+        [74, 1],
+        [72, 1],
+        [70, 1],
+        [70, 2],
+        [67, 1],
+        [70, 2],
+        [67, 1],
+        [70, 2],
+        [70, 1],
+        [72, 1],
+        [70, 1],
+        [69, 1],
+        [69, 2]
+    ]
+    let moment = 0.2
+    for [note, measure] in MELODY {
+        let length = measure * 0.56
+        for [gap, volume] in [
+            [0, 0.16],
+            [note == 69 or note == 74 ? -4 : -3, 0.06],
+            [-12, 0.08]
+        ] {
+            addTone(moment, length * 1.25, noteFrequency(note + gap), volume, 0.07, 1.2)
+        }
+        moment += length
+    }
+}
+
+/// A striped speaker and a knob that turns together with the pointer.
+function drawSpeakerAndKnob(canvasSurface, situation) {
+    canvasSurface.fillStyle = "#6a5638"
+    canvasSurface.fillRect(100, 128, 200, 50)
+    canvasSurface.fillStyle = "rgba(20,12,6,.5)"
+    for i in 0..25 { canvasSurface.fillRect(102 + i * 8, 130, 2, 46) }
+    canvasSurface.fillStyle = "#1a120c"
+    canvasSurface.beginPath()
+    canvasSurface.arc(354, 153, 25, 0, FULL_TURN)
+    canvasSurface.fill()
+    canvasSurface.fillStyle = "#e4d8b8"
+    canvasSurface.beginPath()
+    canvasSurface.arc(354, 153, 21, 0, FULL_TURN)
+    canvasSurface.fill()
+    canvasSurface.strokeStyle = "rgba(60,40,20,.5)"
+    for i in 0..18 {
+        let angle = (i * FULL_TURN) / 18 + situation.frequencyHz * 0.5
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(354 + Math.cos(angle) * 17, 153 + Math.sin(angle) * 17)
+        canvasSurface.lineTo(354 + Math.cos(angle) * 21, 153 + Math.sin(angle) * 21)
+        canvasSurface.stroke()
+    }
+    canvasSurface.fillStyle = "#5a3420"
+    canvasSurface.beginPath()
+    canvasSurface.arc(
+        354 + Math.cos(situation.frequencyHz * 0.5) * 12,
+        153 + Math.sin(situation.frequencyHz * 0.5) * 12,
+        2.6,
+        0,
+        FULL_TURN
+    )
+    canvasSurface.fill()
+}
+
+/// A caught station speaks sentence by sentence, a lost one starts over; heard in full it goes into the flags.
+function listenToStation(stationLabel, situation, dt, title, nearest, railStation) {
+    if nearest < 0.75 {
+        situation.holding += dt
+        if situation.holding > 0.5 {
+            let sentences = railStation.sentences()
+            if situation.id != title {
+                situation.id = title
+                situation.sentenceNumber = -1
+                situation.untilLineChange = 0
+            }
+            situation.untilLineChange -= dt
+            if situation.untilLineChange <= 0 {
+                if situation.sentenceNumber < sentences.length - 1 {
+                    situation.sentenceNumber += 1
+                    stationLabel.textContent = sentences[situation.sentenceNumber]
+                    situation.untilLineChange = 1.5 + sentences[situation.sentenceNumber].length * 0.055
+                    if title == "odd" {
+                        play(situation.sentenceNumber == 3
+                            ? "inhalation"
+                            : "breath_stranger", 0.4, { tempo: 0.9 })
+                        Breath.fear = Math.max(Breath.fear, 0.3 + situation.sentenceNumber * 0.15)
+                    }
+                    if situation.sentenceNumber == sentences.length - 1 {
+                        let heard = State.flags.heardStations or (State.flags.heardStations = {})
+                        if not heard[title] {
+                            heard[title] = 1
+                            situation.fresh.push(title)
+                            save()
+                        }
+                    }
+                } else {
+                    situation.untilLineChange = 9
+                }
+            }
+        }
+    } else {
+        situation.holding = 0
+        if nearest > 1.6 and situation.id {
+            situation.id = ""
+            stationLabel.textContent = ""
+        }
+        if not situation.id and situation.time > 3.5 {
+            stationLabel.textContent = nearest < 3 ? Texts.grandpaRadio.turnKnob.somethingClose : ""
+        }
+    }
+}
+
+// ---------- radio ----------
+const GrandpaRadio = {
+    WIDTH: 420,
+    HEIGHT: 190,
+    /// The knob turning in progress (set up by turnKnob) or null.
+    situation: null,
+    /// The number of the playthrough in which the radio is on, or -1.
+    inProgress: -1,
+    lastFrequency: 48,
+    recordings: {},
+    /// Stations: place on the dial 0..100, writing on the glass (isHidden = no writing), kind of sound (stationRecording) and sentences.
+    /// The keys are stored in the game state (heardStations), so they stay short: war(szawa), pra(ga), wro(cław),
+    /// mon(achium), szt(okholm), lon(dyn), sta(tki), tax = taxi drivers, num = digits, odd = breath.
+    STATIONS: {
+        waw: {
+            frequencyHz: 9,
+            title: Texts.grandpaRadio.stations.warsaw,
+            soundKind: () => (
+                State.stage >= 5 and State.stage < 6 ? "carol" : State.stage == 6 ? "nothing" : "m1"
+            ),
+            sentences: () => (
+                State.stage == 6
+                    ? Texts.grandpaRadio.stations.warsawAfterMidnight
+                    : State.stage >= 7
+                        ? Texts.grandpaRadio.stations.warsawMorning
+                        : State.stage >= 5
+                            ? Texts.grandpaRadio.stations.warsawCarol
+                            : Texts.grandpaRadio.stations.warsawBulletins
+            ),
+        },
+        warmup: {
+            frequencyHz: 24,
+            title: Texts.grandpaRadio.stations.prague,
+            soundKind: () => "m2",
+            sentences: () => Texts.grandpaRadio.stations.pragueBroadcast,
+        },
+        wro: {
+            frequencyHz: 35,
+            title: Texts.grandpaRadio.stations.wroclaw,
+            soundKind: () => "m3",
+            sentences: () => Texts.grandpaRadio.stations.wroclawRadioPlay,
+        },
+        mun: {
+            frequencyHz: 47,
+            title: Texts.grandpaRadio.stations.munich,
+            soundKind: () => "m1",
+            sentences: () => Texts.grandpaRadio.stations.freeEurope,
+        },
+        sto: {
+            frequencyHz: 61,
+            title: Texts.grandpaRadio.stations.stockholm,
+            soundKind: () => "m4",
+            sentences: () => [
+                Texts.grandpaRadio.stations.stockholmWeather,
+                Texts.grandpaRadio.stations.stockholmPorts,
+                ..State.chapter >= 2 or State.stage >= 3
+                    ? Texts.grandpaRadio.stations.stockholmFerryLate
+                    : Texts.grandpaRadio.stations.stockholmDontUnderstand
+            ],
+        },
+        lon: {
+            frequencyHz: 80,
+            title: Texts.grandpaRadio.stations.london,
+            soundKind: () => "bell",
+            sentences: () => Texts.grandpaRadio.stations.londonBell,
+        },
+        sta: {
+            frequencyHz: 93,
+            title: Texts.grandpaRadio.stations.ships,
+            soundKind: () => "morse",
+            sentences: () => Texts.grandpaRadio.stations.shipsInMorse,
+        },
+        tax: {
+            frequencyHz: 16.5,
+            isHidden: 1,
+            condition: () => State.stage >= 1 and State.stage < 6,
+            soundKind: () => "m3",
+            sentences: () => Texts.grandpaRadio.stations.cabbies,
+        },
+        num: {
+            frequencyHz: 70.5,
+            isHidden: 1,
+            condition: () => State.stage >= 1.5 and State.stage < 7,
+            soundKind: () => "numbers",
+            sentences: () => Texts.grandpaRadio.stations.childReadsDigits,
+        },
+        odd: {
+            frequencyHz: 54,
+            isHidden: 1,
+            condition: () => State.stage == 6,
+            soundKind: () => "nothing",
+            sentences: () => Texts.grandpaRadio.stations.breathAtMidnight,
+        },
+    },
+    /// Stations broadcasting at this time.
+    function broadcastingStations() {
+        return Object.entries(
+            self.STATIONS
+        ).filter(([_pomin, railStation]) => not railStation.condition or railStation.condition())
+    },
+    /// The broadcasting station nearest to this place on the dial and the distance to it.
+    function nearestStation(frequencyHz) {
+        let title = ""
+        let nearest = 99
+        for [key, railStation] in self.broadcastingStations() {
+            let gap = Math.abs(railStation.frequencyHz - frequencyHz)
+            if gap < nearest {
+                nearest = gap
+                title = key
+            }
+        }
+        return { title, nearest }
+    },
+    heardCount: () => Object.keys(State.flags.heardStations or {}).length,
+    // ---------- sound: everything computed, 11 kHz, because no more comes out of such a speaker ----------
+    /// A recording of the given kind, computed once and kept in memory.
+    function stationRecording(kind) {
+        if self.recordings[kind] { return self.recordings[kind] }
+        let sound = Sound.context
+        let SAMPLE_RATE = 11025
+        let pickRandom = randomDraw(({ "carol": "koleda", "nothing": "nic", "bell": "dzwon", "numbers": "liczby" }[kind] or kind).length * 71 + ({ "carol": "koleda", "nothing": "nic", "bell": "dzwon", "numbers": "liczby" }[kind] or kind).charCodeAt(({ "carol": "koleda", "nothing": "nic", "bell": "dzwon", "numbers": "liczby" }[kind] or kind).length - 1))
+        let newBuffer = (seconds) => {
+            let sampleBuffer = sound.createBuffer(1, (seconds * SAMPLE_RATE) | 0, SAMPLE_RATE)
+            return [sampleBuffer, sampleBuffer.getChannelData(0)]
+        }
+        let sampleBuffer
+        let samples
+        /// Pretend speech, syllable by syllable: a saw through two resonators. `height` = voice, `tempo` = speed, `rest_` =
+        /// breath between words.
+        let speech = (seconds, height, tempo, paused) => {
+            [sampleBuffer, samples] = newBuffer(seconds)
+            let moment = 0.1
+            while moment < seconds - 0.5 {
+                let syllableCount = (2 + pickRandom() * 5) | 0
+                for let i = 0; i < syllableCount and moment < seconds - 0.35; i += 1 {
+                    let length = (0.09 + pickRandom() * 0.09) / tempo
+                    let formant1 = 300 + pickRandom() * 480
+                    let formant2 = 900 + pickRandom() * 1300
+                    let volume = 0.5 + pickRandom() * 0.5
+                    let frequencyHz = height * (1.12 - i * 0.035 + pickRandom() * 0.1)
+                    let low1 = 0
+                    let low2 = 0
+                    let high1 = 0
+                    let high2 = 0
+                    let phase = 0
+                    let startPoint = (moment * SAMPLE_RATE) | 0
+                    let sampleCount = (length * SAMPLE_RATE) | 0
+                    let resonance1 = 2 * Math.cos((FULL_TURN * formant1) / SAMPLE_RATE) * 0.965
+                    let resonance2 = 2 * Math.cos((FULL_TURN * formant2) / SAMPLE_RATE) * 0.955
+                    for let j = 0; j < sampleCount and startPoint + j < samples.length; j += 1 {
+                        phase += frequencyHz / SAMPLE_RATE
+                        if phase > 1 { phase -= 1 }
+                        let larynx = (phase < 0.12 ? 1 : -0.13) + (pickRandom() - 0.5) * 0.1
+                        let envelope = Math.sin(PI * Math.min(1, j / sampleCount)) * volume
+                        let output1 = larynx + resonance1 * low1 - 0.931 * low2
+                        let output2 = larynx + resonance2 * high1 - 0.912 * high2
+                        low2 = low1
+                        low1 = output1
+                        high2 = high1
+                        high1 = output2
+                        samples[startPoint + j] += (output1 * 0.05 + output2 * 0.035) * envelope
+                    }
+                    moment += length + (pickRandom() < 0.3 ? 0.05 : 0.012)
+                }
+                moment += paused * (0.6 + pickRandom())
+            }
+        }
+        /// A single tone with two overtones, slightly wavering.
+        let addTone = (moment, length, frequencyHz, volume, fadeInTime = 0.02, fading = 3) => {
+            let startPoint = (moment * SAMPLE_RATE) | 0
+            let sampleCount = (length * SAMPLE_RATE) | 0
+            for let j = 0; j < sampleCount and startPoint + j < samples.length; j += 1 {
+                let secondNo = j / SAMPLE_RATE
+                samples[startPoint + j] +=
+                    (
+                        Math.sin(FULL_TURN * frequencyHz * secondNo + Math.sin(secondNo * 34) * 0.05) +
+                            0.3 * Math.sin(FULL_TURN * 2 * frequencyHz * secondNo) +
+                            0.12 * Math.sin(FULL_TURN * 3 * frequencyHz * secondNo)
+                    ) *
+                    volume *
+                    Math.min(1, secondNo / fadeInTime) *
+                    Math.exp((-fading * secondNo) / length) *
+                    Math.min(1, (sampleCount - j) / 90)
+            }
+        }
+        if kind == "m1" {
+            speech(7, 112, 1, 0.35)
+        } else if kind == "m2" {
+            speech(6, 205, 1.15, 0.25)
+        } else if kind == "m3" {
+            speech(8, 126, 0.9, 1)
+        } else if kind == "m4" {
+            speech(8, 188, 0.85, 0.6)
+        } else if kind == "numbers" {
+            [sampleBuffer, samples] = newBuffer(7)
+            let entire = samples
+            for [when, syllableCount] in [[0.3, 2], [1.4, 2], [2.5, 1], [3.6, 2]] {
+                let previous = [sampleBuffer, samples]
+                speech(syllableCount * 0.16 + 0.62, 292, 0.8, 9)
+                let word = samples
+                for let i = 0; i < word.length and ((when * SAMPLE_RATE) | 0) + i < entire.length; i += 1 {
+                    entire[((when * SAMPLE_RATE) | 0) + i] += word[i] * 1.2
+                }
+                [sampleBuffer, samples] = previous
+            }
+        } else if kind == "morse" {
+            [sampleBuffer, samples] = newBuffer(6)
+            sendMorse(addTone)
+        } else if kind == "bell" {
+            [sampleBuffer, samples] = newBuffer(9)
+            chimeLondon(addTone)
+        } else if kind == "carol" {
+            [sampleBuffer, samples] = newBuffer(16)
+            playLulajze(addTone)
+        } else {
+            [sampleBuffer, samples] = newBuffer(1)
+        }
+        levelStationVolume(samples)
+        return (self.recordings[kind] = sampleBuffer)
+    },
+    /// Noise, whistle and station connected for good; `outfit` shifts their volume together with the pointer.
+    function connectSpeaker() {
+        if not Sound.on or not Sound.context { return null }
+        let sound = Sound.context
+        let entire = sound.createGain()
+        let noiseFill = sound.createBufferSource()
+        let noiseFilter = sound.createBiquadFilter()
+        let noiseVolume = sound.createGain()
+        let whistle = sound.createOscillator()
+        let whistleVolume = sound.createGain()
+        let speakerFilter = sound.createBiquadFilter()
+        let stationVolume = sound.createGain()
+        entire.gain.value = 0.8
+        entire.connect(Sound.effects)
+        noiseFill.buffer = Sound.white
+        noiseFill.loop = true
+        noiseFilter.type = "bandpass"
+        noiseFilter.frequency.value = 1500
+        noiseFilter.Q.value = 0.5
+        noiseVolume.gain.value = 0
+        noiseFill.connect(noiseFilter)
+        noiseFilter.connect(noiseVolume)
+        noiseVolume.connect(entire)
+        whistle.type = "sine"
+        whistleVolume.gain.value = 0
+        whistle.connect(whistleVolume)
+        whistleVolume.connect(entire)
+        speakerFilter.type = "bandpass"
+        speakerFilter.frequency.value = 1250
+        speakerFilter.Q.value = 0.6
+        stationVolume.gain.value = 0
+        speakerFilter.connect(stationVolume)
+        stationVolume.connect(entire)
+        noiseFill.start()
+        whistle.start()
+        let receiverSet = {
+            playedKind: "",
+            source: null,
+            outfit: (distance, railStation, storm) => {
+                let timeNow = sound.currentTime
+                let clarity = clamp(1 - distance / 1.3, 0, 1)
+                noiseVolume.gain.setTargetAtTime(
+                    (0.05 + 0.17 * (1 - clarity)) *
+                        (1 + storm * 0.8) *
+                        (railStation and railStation.soundKind() == "nothing" and clarity > 0.5 ? 0.25 : 1),
+                    timeNow,
+                    0.05
+                )
+                whistle.frequency.setTargetAtTime(90 + distance * 760, timeNow, 0.03)
+                whistleVolume.gain.setTargetAtTime(
+                    distance < 3 and distance > 0.22 ? 0.022 * (1 - distance / 3) : 0,
+                    timeNow,
+                    0.04
+                )
+                stationVolume.gain.setTargetAtTime(clarity * 0.85, timeNow, 0.05)
+                let kind = railStation and distance < 2 ? railStation.soundKind() : ""
+                if kind != receiverSet.playedKind {
+                    if receiverSet.source {
+                        receiverSet.source.stop()
+                        receiverSet.source = null
+                    }
+                    receiverSet.playedKind = kind
+                    if kind {
+                        receiverSet.source = sound.createBufferSource()
+                        receiverSet.source.buffer = GrandpaRadio.stationRecording(kind)
+                        receiverSet.source.loop = true
+                        receiverSet.source.connect(speakerFilter)
+                        receiverSet.source.start(0, 0)
+                    }
+                }
+            },
+            stop: () => {
+                let timeNow = sound.currentTime
+                entire.gain.setTargetAtTime(0, timeNow, 0.06)
+                setTimeout(
+                    () => {
+                        noiseFill.stop()
+                        whistle.stop()
+                        if receiverSet.source { receiverSet.source.stop() }
+                        entire.disconnect()
+                    },
+                    500
+                )
+            },
+        }
+        return receiverSet
+    },
+    // ---------- picture ----------
+    /// The screen with the radio; created at the first switching on.
+    function overlay() {
+        let overlay = element("ripples")
+        if overlay { return overlay }
+        overlay = document.createElement("div")
+        overlay.id = "ripples"
+        overlay.innerHTML =
+            "<canvas width=\"${self.WIDTH}\" height=\"${self.HEIGHT}\"></canvas><output></output><button type=\"button\">${Texts.grandpaRadio.turnKnob.switchOff}</button><p></p>"
+        document.body.append(overlay)
+        return overlay
+    },
+    /// A place on the dial 0..100 converted to pixels.
+    onDial: (spot) => 30 + spot * 3.6,
+    /// The red pointer and the glint on the glass.
+    function drawRadioNeedle(canvasSurface, situation) {
+        let needleX = self.onDial(situation.frequencyHz)
+        canvasSurface.fillStyle = "rgba(60,8,4,.35)"
+        canvasSurface.fillRect(needleX + 1, 18, 2, 92)
+        canvasSurface.fillStyle = "#b01c10"
+        canvasSurface.fillRect(needleX - 1, 16, 2.4, 96)
+        canvasSurface.fillStyle = "rgba(255,255,255,.09)"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(60, 16)
+        canvasSurface.lineTo(120, 16)
+        canvasSurface.lineTo(80, 112)
+        canvasSurface.lineTo(20, 112)
+        canvasSurface.fill()
+    },
+    /// Backlit glass with city names, a scale and grandpa's little cross.
+    function drawRadioDial(canvasSurface, width, bulb) {
+        canvasSurface.fillStyle = "#16100b"
+        canvasSurface.fillRect(14, 12, width - 28, 104)
+        let glass = canvasSurface.createLinearGradient(0, 14, 0, 114)
+        glass.addColorStop(0, "rgba(255,188,84,${0.62 * bulb})")
+        glass.addColorStop(0.5, "rgba(255,170,60,${0.86 * bulb})")
+        glass.addColorStop(1, "rgba(196,104,30,${0.62 * bulb})")
+        canvasSurface.fillStyle = glass
+        canvasSurface.fillRect(18, 16, width - 36, 96)
+        canvasSurface.fillStyle = "#2a170a"
+        canvasSurface.textAlign = "center"
+        canvasSurface.font = "700 12px Arial,sans-serif"
+        let captionNumber = 0
+        for railStation in Object.values(self.STATIONS) {
+            if not railStation.isHidden {
+                let y = [34, 52][captionNumber++ % 2]
+                canvasSurface.fillText(
+                    railStation.title,
+                    clamp(self.onDial(railStation.frequencyHz), 52, width - 50),
+                    y
+                )
+                canvasSurface.fillRect(self.onDial(railStation.frequencyHz) - 0.5, 66, 1.5, 12)
+            }
+        }
+        for let i = 0; i <= 100; i += 2 { canvasSurface.fillRect(self.onDial(i), 82, 1, i % 10 ? 5 : 10) }
+        canvasSurface.font = "700 9px Arial,sans-serif"
+        for let i = 0; i <= 100; i += 10 { canvasSurface.fillText(String(500 + i * 11), self.onDial(i), 103) }
+        // grandpa marked with a little cross the spot where nothing is written
+        let crossX = self.onDial(self.STATIONS.num.frequencyHz)
+        canvasSurface.strokeStyle = "rgba(52,44,60,.75)"
+        canvasSurface.lineWidth = 1.3
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(crossX - 4, 60)
+        canvasSurface.lineTo(crossX + 4, 69)
+        canvasSurface.moveTo(crossX + 4, 59.5)
+        canvasSurface.lineTo(crossX - 4.5, 69.5)
+        canvasSurface.stroke()
+    },
+    /// The whole radio: box, dial, pointer, magic eye, speaker and knob.
+    function drawRadio(canvasSurface, situation) {
+        let { WIDTH: width, HEIGHT: height } = self
+        let bulb =
+            0.86 +
+            Math.sin(situation.time * 9) * 0.02 * (1 + situation.interference * 3) -
+            (Math.random() < 0.02 * situation.interference ? 0.2 : 0)
+        drawRadioCabinet(canvasSurface, width, height)
+        self.drawRadioDial(canvasSurface, width, bulb)
+        self.drawRadioNeedle(canvasSurface, situation)
+        drawMagicEye(canvasSurface, situation, bulb)
+        drawSpeakerAndKnob(canvasSurface, situation)
+    },
+    /// Keys, mouse, wheel and finger: `shift(ile)` turns the knob, `disable` ends the listening, `end` does it at once.
+    /// Returns the pressed directions and a function that unhooks everything.
+    function steerKnob(overlay, shift, switchOff, end) {
+        let pianoKeys = { toLeft: 0, toRight: 0 }
+        let fingerX = 0
+        let releaseKeys = () => {
+            pianoKeys.toLeft = (pianoKeys.toRight = 0)
+        }
+        let onKeyDown = (incident) => {
+            if Game.paused { return }
+            if ["ArrowLeft", "KeyA", "ArrowDown", "KeyS"].includes(incident.code) {
+                pianoKeys.toLeft = 1
+            } else if ["ArrowRight", "KeyD", "ArrowUp", "KeyW"].includes(incident.code) {
+                pianoKeys.toRight = 1
+            } else if ["KeyE", "KeyX", "KeyQ", "Enter", "Space"].includes(incident.code) {
+                if not incident.repeat { switchOff() }
+            } else {
+                return
+            }
+            incident.preventDefault()
+            incident.stopImmediatePropagation()
+        }
+        let onKeyUp = (incident) => {
+            if ["ArrowLeft", "KeyA", "ArrowDown", "KeyS"].includes(incident.code) { pianoKeys.toLeft = 0 }
+            if ["ArrowRight", "KeyD", "ArrowUp", "KeyW"].includes(incident.code) { pianoKeys.toRight = 0 }
+        }
+        let afterMouseMove = (incident) => {
+            if document.pointerLockElement or incident.buttons {
+                shift(clamp(incident.movementX or 0, -80, 80) * 0.035)
+            }
+        }
+        let onWheel = (incident) => {
+            incident.preventDefault()
+            shift(Math.sign(incident.deltaY) * 0.35)
+        }
+        let onTouch = (incident) => {
+            incident.preventDefault()
+            if incident.target.tagName == "BUTTON" { return end() }
+            fingerX = incident.changedTouches[0].clientX
+        }
+        let onFingerMove = (incident) => {
+            incident.preventDefault()
+            let screenPosX = incident.changedTouches[0].clientX
+            shift((screenPosX - fingerX) * 0.09)
+            fingerX = screenPosX
+        }
+        let onClickDone = (incident) => {
+            incident.stopPropagation()
+            if incident.target.tagName == "BUTTON" or document.pointerLockElement { switchOff() }
+        }
+        addEventListener("keydown", onKeyDown, true)
+        addEventListener("keyup", onKeyUp, true)
+        addEventListener("blur", releaseKeys)
+        document.addEventListener("mousemove", afterMouseMove)
+        overlay.addEventListener("wheel", onWheel, { passive: false })
+        overlay.addEventListener("touchstart", onTouch, { passive: false })
+        overlay.addEventListener("touchmove", onFingerMove, { passive: false })
+        overlay.addEventListener("mousedown", onClickDone)
+        let unplug = () => {
+            removeEventListener("blur", releaseKeys)
+            removeEventListener("keydown", onKeyDown, true)
+            removeEventListener("keyup", onKeyUp, true)
+            document.removeEventListener("mousemove", afterMouseMove)
+            overlay.removeEventListener("wheel", onWheel)
+            overlay.removeEventListener("touchstart", onTouch)
+            overlay.removeEventListener("touchmove", onFingerMove)
+            overlay.removeEventListener("mousedown", onClickDone)
+        }
+        return { pianoKeys, unplug }
+    },
+    /// Turning the knob; the promise returns the list of stations heard for the first time.
+    function turnKnob() {
+        return new Promise((resolve) => {
+            let overlay = self.overlay()
+            let canvasSurface = overlay.querySelector("canvas").getContext("2d")
+            let stationLabel = overlay.querySelector("output")
+            let episode = Game.playthroughNo
+            let situation = (
+                self.situation = {
+                    frequencyHz: self.lastFrequency,
+                    speed: 0,
+                    time: 0,
+                    power: 0,
+                    interference: 0,
+                    id: "",
+                    sentenceNumber: -1,
+                    untilLineChange: 0,
+                    holding: 0,
+                    fresh: [],
+                }
+            )
+            let receiverSet = self.connectSpeaker()
+            let isEnd = 0
+            let previousMoment = performance.now()
+            let removeHandlers = () => {
+                controls.unplug()
+                if nextLine == switchOff { nextLine = null }
+                overlay.className = ""
+                self.situation = null
+                if receiverSet { receiverSet.stop() }
+            }
+            let end = () => {
+                if isEnd { return }
+                isEnd = 1
+                self.lastFrequency = situation.frequencyHz
+                removeHandlers()
+                play("click", 0.5)
+                resolve(situation.fresh)
+            }
+            let moveNeedle = (count) => {
+                if not Game.paused { situation.frequencyHz = clamp(situation.frequencyHz + count, 0, 100) }
+            }
+            let switchOff = () => {
+                if situation.time > 0.4 { end() }
+            }
+            let controls = self.steerKnob(overlay, moveNeedle, switchOff, end)
+            nextLine = switchOff
+            overlay.className = "on"
+            overlay.querySelector(
+                "p"
+            ).textContent =
+                forTouch ? Texts.grandpaRadio.turnKnob.touchHint : Texts.grandpaRadio.turnKnob.keysHint
+            stationLabel.textContent = Texts.grandpaRadio.turnKnob.tubesWarmUp
+            play("click", 0.5)
+            let frame = (timeNow) => {
+                if isEnd { return }
+                if episode != Game.playthroughNo {
+                    isEnd = 1
+                    removeHandlers()
+                    return
+                }
+                requestAnimationFrame(frame)
+                let dt = Math.min(0.05, (timeNow - previousMoment) / 1000)
+                previousMoment = timeNow
+                if Game.paused {
+                    if receiverSet { receiverSet.outfit(99, null, -1) }
+                    return
+                }
+                if nextLine != switchOff and not element("dialog").className { nextLine = switchOff }
+                situation.time += dt
+                situation.interference = clamp(Weather.windPower or 0, 0, 1)
+                let { toLeft, toRight } = controls.pianoKeys
+                situation.speed += ((toRight - toLeft) * 9 - situation.speed) * Math.min(1, dt * 6)
+                moveNeedle(situation.speed * dt)
+                let { title, nearest } = self.nearestStation(situation.frequencyHz)
+                let railStation = self.STATIONS[title]
+                situation.power += (clamp(1 - nearest / 1.3, 0, 1) - situation.power) * Math.min(1, dt * 8)
+                if receiverSet { receiverSet.outfit(nearest, railStation, situation.interference) }
+                listenToStation(stationLabel, situation, dt, title, nearest, railStation)
+                self.drawRadio(canvasSurface, situation)
+            }
+            requestAnimationFrame(frame)
+        })
+    },
+    /// Tomek turns on the radio, and afterwards talks about what new he has heard. Without power the radio is silent.
+    task turnOn() {
+        if self.inProgress == Game.playthroughNo { return }
+        if State.stage == 4 { return actOut(Talks.grandpaRadio.turnOn.withoutPower) }
+        let episode = (self.inProgress = Game.playthroughNo)
+        Game.lock += 1
+        try {
+            let newStations = wait for self.turnKnob()
+            if episode != Game.playthroughNo { return }
+            if newStations.includes("num") {
+                wait for actOut(Talks.grandpaRadio.turnOn.afterDigits)
+                if episode == Game.playthroughNo { wait for Dial.saveNumbers("num") }
+            }
+            if newStations.includes("odd") { wait for actOut(Talks.grandpaRadio.turnOn.afterMidnightSilence) }
+            if newStations.includes("sto") and State.stage >= 3 and State.flags.toldMumAboutJanek {
+                wait for actOut(Talks.grandpaRadio.turnOn.afterStockholm)
+            }
+        } finally {
+            self.inProgress = -1
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+}
+
+// ---------- the number from the radio ----------
+Dial.NUMBERS.num = Texts.grandpaRadio.numberFromRadio.numberAndCaption
+/// The number from the radio dialled on the dial: from home our own radio answers, from the booth our kitchen.
+Dial.TALKS.num = task function (number, isFromHome) {
+    wait for actOut(Talks.grandpaRadio.numberFromRadio, {
+        toneInReceiver: () => self.dialTones(1),
+        isFromHome: () => isFromHome,
+        scareTomek: () => {
+            Breath.fear = Math.max(Breath.fear, 0.4)
+        },
+    })
+}
+
+// ---------- hook-up ----------
+appendToScene("house", (scene) => {
+    let radio = scene.items.find((thing) => thing.label == "Radio dziadka")
+    if not radio { return }
+    wrap task radio.action() {
+        let flags = State.flags
+        if State.stage >= 1 and
+            State.stage < 3 and
+            not flags.listenedToGrandpaRadio { wait for next() }
+        if State.stage < 1 { return next() }
+        return GrandpaRadio.turnOn()
+    }
+})
+Effects.newsItems.mum.push(["dzwonilDoRadiaZBudki", () => Texts.grandpaRadio.misc.mumGossip])
+wrap Effects.janek() {
+    let dialogueLines = next()
+    if ((State.flags.heardStations or {}).sto) {
+        dialogueLines.push(
+            Texts.grandpaRadio.talkWithJanek.askAboutForsenad,
+            Texts.grandpaRadio.talkWithJanek.meansLate,
+            Texts.grandpaRadio.talkWithJanek.mumAdds
+        )
+    }
+    return dialogueLines
+}
+wrap Effects.tally() {
+    let rows = next()
+    let stationCount = GrandpaRadio.heardCount()
+    if stationCount {
+        rows.push([
+            Texts.grandpaRadio.tally.grandpaRadio,
+            insert(Texts.grandpaRadio.tally.stationCount, {
+                count: stationCount,
+                ofAll: Object.keys(GrandpaRadio.STATIONS).length,
+            })
+        ])
+    }
+    return rows
+}
+Epilogue.PANELS.splice(7, 0, ["dodzwonilSieDoRadia", () => Texts.grandpaRadio.misc.epilogueReel])

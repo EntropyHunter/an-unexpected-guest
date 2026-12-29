@@ -1,0 +1,344 @@
+// The “Zorza” cinema inside (the “kino” scene): a foyer with the ticket office, cloakroom and furniture in plastic, the projection booth above it, further on the hall
+// with the screen and seats. X = 0 is the entrance and it grows towards the screen, Z = 0 is the wall on the street side, the same as in
+// interiors/cinemaBuilding.bleed. CinemaFixtures: models used also outside the cinema.
+
+const CinemaFixtures = {
+    /// Which plate from the ki_szyld texture (eight strips, from the top).
+    sz: (number) => ({ uv: [0, number / 8 + 0.004, 1, (number + 1) / 8 - 0.004], pieceSide: 9 }),
+    /// A cinema seat without the cushion: backrest, side, leg. The front faces +z. The end one has two sides.
+    function armchair(geometry, isEndOne) {
+        let upholstery = { pieceSide: 9, meters: 1, color: [0.62, 0.2, 0.18] }
+        let wood = { pieceSide: 9, meters: 1, color: [0.95, 0.7, 0.5] }
+        geometry.quad(
+            [-0.22, 0.42, -0.09],
+            [0.22, 0.42, -0.09],
+            [0.22, 0.94, -0.17],
+            [-0.22, 0.94, -0.17],
+            "sofaBed",
+            upholstery
+        )
+        geometry.quad(
+            [0.22, 0.4, -0.13],
+            [-0.22, 0.4, -0.13],
+            [-0.22, 0.96, -0.21],
+            [0.22, 0.96, -0.21],
+            "gloss",
+            wood
+        )
+        geometry.quad(
+            [-0.22, 0.94, -0.17],
+            [0.22, 0.94, -0.17],
+            [0.22, 0.96, -0.21],
+            [-0.22, 0.96, -0.21],
+            "gloss",
+            wood
+        )
+        self.side(geometry, -0.25)
+        if isEndOne { self.side(geometry, 0.25) }
+    },
+    /// An armrest with a leg.
+    function side(geometry, x) {
+        geometry.box(x - 0.022, 0.1, -0.1, x + 0.022, 0.58, 0.22, "gloss", {
+            pieceSide: 9,
+            meters: 1,
+            color: [0.5, 0.36, 0.27],
+            skip: "nypy",
+        })
+        geometry.box(x - 0.032, 0.58, -0.12, x + 0.032, 0.615, 0.27, "gloss", {
+            pieceSide: 9,
+            meters: 1,
+            color: [1.1, 0.8, 0.55],
+            skip: "ny",
+        })
+        geometry.box(x - 0.02, 0, -0.06, x + 0.02, 0.1, 0.16, "metal", {
+            pieceSide: 9,
+            color: [0.25, 0.25, 0.27],
+            skip: "nypy",
+        })
+    },
+    /// The seat cushion, hinge at the back.
+    function seat(geometry) {
+        geometry.box(
+            -0.215,
+            0,
+            0,
+            0.215,
+            0.055,
+            0.4,
+            { all: "sofaBed", ny: "gloss" },
+            { pieceSide: 9, meters: 1, color: [0.66, 0.22, 0.2] }
+        )
+    },
+    /// A reel with film, visible from both sides.
+    function reel(geometry, radius = 0.26, halfThickness = 0.05) {
+        faceSide(geometry, -radius, -radius, radius, radius, halfThickness, "ki_szpula", { pieceSide: 9 })
+        geometry.at(
+            0,
+            0,
+            0,
+            PI,
+            (geometry) => faceSide(
+                geometry,
+                -radius,
+                -radius,
+                radius,
+                radius,
+                halfThickness,
+                "ki_szpula",
+                { pieceSide: 9 }
+            )
+        )
+        cylinder(
+            geometry,
+            [0, 0, -halfThickness + 0.01],
+            [0, 0, halfThickness - 0.01],
+            radius * 0.8,
+            "whiteness",
+            {
+                color: [0.1, 0.075, 0.06],
+                sides: 12,
+            }
+        )
+    },
+    /// A flat can for a film reel.
+    function tin(geometry, radius = 0.19, height = 0.045, tint = [0.8, 0.8, 0.82]) {
+        geometry.lathe(
+            [{ y: 0, radius }, { y: height, radius }, { y: height + 0.004, radius: radius * 0.9 }],
+            11,
+            "metal",
+            { lid: true, color: tint }
+        )
+    },
+}
+
+/// Sconces on the walls and three lamps under the ceiling; they dim together with the hall light.
+function lightAuditoriumLamps(scene, geometry, hallHeight, cinemaWidth, projection) {
+    let hangSconce = (x, z) => {
+        let whichSide = z < 5 ? 1 : -1
+        scene.halo(x, 2.6, z + whichSide * 0.16, 0.8, [0.42, 0.28, 0.12], () => projection.light > 0.15)
+    }
+    for i in 0..5 {
+        for z in [0.1, cinemaWidth - 0.1] {
+            if not (z > 5 and i == 4) { hangSconce(12.4 + i * 3.6, z) }
+        }
+    }
+}
+
+/// Shelves with films in cans and the amplifier cabinet.
+function placeCanShelves(scene) {
+    scene.halo(9.2, 4.33, 3.26, 0.25, [0.4, 0.05, 0.03], () => 1)
+}
+
+/// Glow from the screen and a beam from the booth window. Their strength follows the frame brightness.
+function lightFilmGlow(scene, projection) {
+    let glowOptions = { withShadows: 0, mainsPowered: 0 }
+    let lampIndex = scene.addFlickeringLamp(
+        28.6,
+        2.7,
+        5.1,
+        [0.82, 0.88, 1],
+        21,
+        1.35,
+        () => projection.brightness,
+        glowOptions
+    )
+    scene.addLamp(27, 2.2, 2.6, [0.82, 0.88, 1], 13, 0.6, { ..glowOptions, lampIndex, withoutBeam: 1 })
+    scene.addLamp(27, 2.2, 7.6, [0.82, 0.88, 1], 13, 0.6, { ..glowOptions, lampIndex, withoutBeam: 1 })
+    // the beam from the booth
+    scene.propItem(model("lightFilmGlow"), {
+        add: 1,
+        condition: () => projection.brightness > 0.03,
+        glowing: () => {
+            let strength = projection.brightness * 0.013 * (0.85 + Math.random() * 0.3)
+            return [strength, strength * 1.02, strength * 1.1]
+        },
+    })
+    scene.halo(10.24, 4.36, 6.0, 2.2, [0.6, 0.6, 0.56], () => projection.brightness > 0.03)
+}
+
+/// The door to the yard, three steps up, because the yard is higher than the first row, and next to it an old piano.
+function buildEmergencyExit(scene, geometry, cinemaWidth, place, projection) {
+    scene.halo(28.1, 2.3, 9.95, 0.8, [0.08, 0.34, 0.18], () => 1)
+    scene.spot(
+        "emergencyExit",
+        () => actOut(Talks.cinema.emergencyExit, { afterShowing: () => projection.st() == 5 }),
+        { range: 1.8 }
+    )
+}
+
+/// Booth lamps and two projectors; the reels of one spin when the film is running.
+function placeCinemaProjectors(scene, geometry, projection) {
+    let hangSpinningReel = (x, y, z, speed, radius) => scene.propItem(
+        (geometry) => CinemaFixtures.reel(geometry, radius),
+        {
+            x,
+            y,
+            z,
+            refresh: (reel, moment, dt) => {
+                if projection.film and not Game.paused { reel.rz -= dt * speed }
+            },
+        }
+    )
+    hangSpinningReel(9.23, 5.02 - 0.02, 6.16, 2.1, 0.24)
+    hangSpinningReel(9.23, 3.6, 6.2, 2.9, 0.22)
+    scene.halo(8.75, 4.33, 6.3, 0.5, [0.5, 0.3, 0.1], () => not not projection.film)
+}
+
+/// Seats: 14 rows of 16. By the aisle and around the fifth row the seats are movable, the rest stand folded for good.
+function placeCinemaSeats(scene, geometry, projection) {
+    let seatMesh = meshFrom(model("placeCinemaSeats"))
+    for let i = 0; i < projection.rowTotal; i += 1 {
+        let x = projection.X(i)
+        let y = projection.under(x)
+        [projection.zFromStreet, projection.zFromYard].forEach((fromSpot, rightBlock) => {
+            for spot in 0..8 {
+                let z = fromSpot(spot)
+                let isMovable =
+                    spot == (rightBlock ? 0 : 7) or
+                    (not rightBlock and i > 6 and i < 10) or
+                    (rightBlock and i > 10 and spot < 3)
+                if isMovable {
+                    let seat = {
+                        x: x - 0.07,
+                        y: y + 0.44,
+                        z,
+                        ry: PI / 2,
+                        rx: -1.42,
+                        geometry: seatMesh.geometry,
+                        transparentMesh: seatMesh.transparentMesh,
+                    }
+                    scene.props.push(seat)
+                    let armchair = {
+                        rowNo: i,
+                        z,
+                        x,
+                        y,
+                        seat,
+                        targetAngle: 0,
+                        angle: 0,
+                        time: 0,
+                        fixedOne: not rightBlock and i == 8 and spot == 7,
+                    }
+                    if armchair.fixedOne and State.flags.takenCinemaSeat {
+                        armchair.targetAngle = (armchair.angle = 1)
+                        seat.rx = 0.02
+                    }
+                    projection.armchairs.push(armchair)
+                }
+            }
+        })
+    }
+}
+
+/// The editing table: rewinder, splicer with a press, film, glue and scissors.
+function placeEditingTable(scene, geometry, place, pickRandom, projection) {
+    scene.filmStrip = scene.propItem(model("placeEditingTable"), { x: 6.3, y: 3.797, z: 5.69 })
+    let pushIn // splicer press: 0 tilted back, 1 lies on the film
+    scene.propItem(model("placeEditingTable-2"), {
+        x: 6.3,
+        y: 3.8,
+        z: 5.72,
+        rz: 0,
+        refresh: (pressure) => {
+            let minigame = projection.game
+            let pressedShut = minigame and minigame.isPressedShut ? 1 : 0
+            pushIn = pushIn == none ? 0 : pushIn + (pressedShut - pushIn) * 0.25
+            pressure.x = lerp(6.12, 6.3, pushIn)
+            pressure.y = lerp(3.9, 3.8, pushIn)
+            pressure.rz = lerp(1.2, 0, pushIn)
+        },
+    })
+}
+
+scene("cinema", (scene, geometry) => {
+    let hallHeight = 5.9
+    let cinemaWidth = 10.2
+    let place = placer(geometry)
+    let pickRandom = randomDraw(1971)
+    let projection = Projection
+    projection.armchairs = []
+    projection.light = (projection.targetLight = 1)
+    scene.core = [0.55, 1.15]
+    scene.ambientStrength = 0.5
+    scene.tint = [1.07, 1.03, 0.97]
+    scene.spawnPoints.door = [0.85, 0, 5.1, PI / 2]
+    scene.spawnPoints.hallRoom = [11, 0, 5.1, PI / 2]
+    scene.spawnPoints.cabin = [8.3, 3, 8.3, 0]
+    scene.shimmer = () => [projection.light, projection.light, projection.light]
+
+    lightAuditoriumLamps(scene, geometry, hallHeight, cinemaWidth, projection)
+    placeCinemaSeats(scene, geometry, projection)
+    lightFilmGlow(scene, projection)
+    buildEmergencyExit(scene, geometry, cinemaWidth, place, projection)
+
+    // ---------- booth ----------
+    placeCinemaProjectors(scene, geometry, projection)
+    placeEditingTable(scene, geometry, place, pickRandom, projection)
+    placeCanShelves(scene, geometry, pickRandom)
+    scene.spot("okienkoNaSale", null, { condition: () => projection.st() < 2 or projection.st() > 3 })
+
+    // ---------- people and motion ----------
+    Projection.people(scene)
+    // from here the film, seats and minigames move every frame
+    scene.propItem(() => {}, { y: -9, refresh: (thing, moment, dt) => projection.step(dt or 0.016) })
+    StefaniaBlock.occludeWithWalls(scene)
+})
+
+/// The bang of a seat. It has its own speaker, not one of the six shared ones: in a wave of bangs each next one would cut off the previous.
+Projection.crack = (title, x, y, z, volume, options = {}) => {
+    SoundSources.where(title, [x, y, z], volume * 1.25, 34, { reverbStrength: 1, ..options })
+}
+
+// ---------- what can be heard ----------
+SOURCES.cinema = [
+    {
+        position: [9.3, 4.3, 6],
+        range: 24,
+        volume: 0.5,
+        condition: () => not not Projection.film,
+        loops: [["ki_terkot", 1]],
+    },
+    { position: [2.5, 2.7, 5], range: 7, volume: 0.14, mainsPowered: 1, loops: [["fluorescentTube", 1]] },
+    {
+        position: [4.6, 1.1, 8.6],
+        range: 6,
+        volume: 0.22,
+        masonry: 900,
+        condition: () => not Projection.film,
+        loops: [["radio_szum", 0.4]],
+        what: [2, 6],
+        noises: [(moment, source, person) => person.isChattering(moment, source.exit, 118, 12, 0.3)],
+    },
+    {
+        position: [22, 4, 5],
+        range: 16,
+        volume: 0.4,
+        what: [9, 24],
+        condition: () => not Projection.film,
+        noises: [
+            ["skrzyp_drewno", 0.5, { tempo: [0.7, 0.95] }],
+            ["ki_klap", 0.16, { tempo: [0.8, 0.95] }],
+            ["wind_whistle", 0.22, { length: [2, 4], fadeInTime: 0.8, decaying: 1.2 }],
+            ["blacha_dach", 0.4]
+        ],
+    },
+    { position: [9.4, 3.8, 3.2], range: 5, volume: 0.3, mainsPowered: 1, loops: [["trafo", 1]] }
+]
+SoundSources.PAUSE.cinema = [5, 14]
+SoundSources.power.cinema = 2.2
+Sound.PLACE_AMBIENCES.cinema = { basement_amb: 0.1, wind: [0.07, 400] }
+Sound.PLACE_REVERBS.cinema = ["hallName", 0.3]
+Sound.PLACE_PRELOADS.cinema = [
+    "step_tiles",
+    "step_carpet",
+    "step_lino",
+    "ki_terkot",
+    "ki_klap",
+    "ki_opada",
+    "ki_zerw",
+    "ki_pach",
+    "fluorescentTube",
+    "skrzyp_drewno",
+    "paper",
+    "rubberStamp"
+]

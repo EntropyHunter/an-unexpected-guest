@@ -1,0 +1,434 @@
+// Movement of people: the Ruch object and Person.prototype.draw, which draws every character. The step is computed from the distance covered, so
+// feet don't slide on snow; hips, shoulders and head work separately, poses flow into one another, and whoever stands in the frost
+// shifts from foot to foot, blows into their hands and looks at their watch. Plus Tomek's own step: swaying, running
+// with fists and breathing.
+const Ruch = {
+    /// From 0 (Tomek walks) to 1 (runs).
+    runAmount: 0,
+    // Gestures of those standing: [time, only in frost, only in warmth, function(progress 0..1, seconds, hand, side) → [shoulder,
+    // elbow, abduction], options, function(seconds, hand, side, look) → palm spot].
+    GESTURES: {
+        breathesOn: [
+            3.4,
+            1,
+            0,
+            null,
+            { headTilt: 0.16 },
+            (seconds, arm, whichSide) => [whichSide * 0.034, 0.655 + Math.sin(seconds * 15) * 0.004, 0.225]
+        ],
+        rubs: [
+            2.8,
+            1,
+            0,
+            null,
+            { headTilt: 0.1 },
+            (seconds, arm, whichSide, appearance) => {
+                let friction = Math.sin(seconds * 17)
+                return [
+                    whichSide * 0.026,
+                    0.33 + whichSide * friction * 0.02,
+                    Ruch.torsoFront(appearance, 0, 0.33) + 0.15 + whichSide * friction * 0.035
+                ]
+            }
+        ],
+        stomps: [
+            2.6,
+            1,
+            0,
+            (progress, seconds, arm, whichSide) => [-0.12, -0.5, whichSide * 0.16],
+            { isStomping: 1 }
+        ],
+        slapsArms: [
+            2.4,
+            1,
+            0,
+            null,
+            {},
+            (seconds, arm, whichSide, appearance) => {
+                let spread = 0.5 + 0.5 * Math.sin(seconds * 9)
+                return [
+                    whichSide * lerp(-0.04, 0.46, spread),
+                    lerp(0.37 - arm * 0.07, 0.4, spread),
+                    lerp(Ruch.torsoFront(appearance, 0, 0.37) + 0.1 + arm * 0.02, 0.3, spread)
+                ]
+            }
+        ],
+        wristwatch: [
+            2.7,
+            0,
+            0,
+            null,
+            { headTilt: 0.34, headTurn: 0.18 },
+            (seconds, arm, whichSide, appearance) => (
+                arm
+                    ? [0.045, 0.325, Ruch.torsoFront(appearance, 0, 0.36) + 0.14]
+                    : [0.02, 0.4, Ruch.torsoFront(appearance, 0, 0.36) + 0.15]
+            )
+        ],
+        hat: [
+            2.1,
+            0,
+            0,
+            null,
+            { headTilt: 0.08 },
+            (seconds, arm) => arm ? [-0.135, 0.85 + Math.sin(seconds * 9) * 0.012, 0.07] : null
+        ],
+        scratches: [
+            2.3,
+            0,
+            1,
+            null,
+            { headTilt: -0.05, headTurn: -0.2 },
+            (seconds, arm) => arm ? [-0.135, 0.77 + Math.sin(seconds * 19) * 0.014, -0.045] : null
+        ],
+        sides: [
+            5.5,
+            0,
+            1,
+            null,
+            {},
+            (seconds, arm, whichSide, appearance) => [
+                whichSide * (Ruch.torsoOutline(appearance, 0.07)[0] + 0.035),
+                0.07,
+                0.045
+            ]
+        ],
+        foldArms: [
+            6.5,
+            0,
+            0,
+            null,
+            {},
+            (seconds, arm, whichSide, appearance) => Ruch.foldedHand(appearance, arm, whichSide)
+        ],
+        glancesAround: [3.6, 0, 0, null, { isLookingAround: 1 }],
+        stretches: [
+            2.8,
+            0,
+            1,
+            (progress, seconds, arm, whichSide) => [0.25, -0.35, whichSide * 0.35],
+            { lean: -0.12, headTilt: -0.14 }
+        ],
+    },
+    /// Picks a gesture fitting the place: in frost rubbing hands, in warmth scratching the head.
+    function pickGesture(cold) {
+        let matching = Object.keys(self.GESTURES).filter((title) => {
+            let gesture = self.GESTURES[title]
+            return not (gesture[1] and not cold) and not (gesture[2] and cold)
+        })
+        return matching[(Math.random() * matching.length) | 0]
+    },
+    // ---------- Tomek: head ----------
+    /// Tomek's eyes in this frame: step sway, lean when running and turning, breathing stronger the more
+    /// tired he is.
+    function setTomekEyes(camera, player, swayIncluded) {
+        let dt = Math.min(0.05, Game.dt or 0.016)
+        let speed = Arms.speed or 0
+        let stepStrength = Arms.amplitude or 0
+        let sinRotation = Math.sin(player.yaw)
+        let cosRotation = Math.cos(player.yaw)
+        let sideSpeed = (Game.speedX or 0) * cosRotation + (Game.speedZ or 0) * sinRotation
+        let running = speed > 3.4 ? 1 : 0
+        self.runAmount += ((running and not Game.lock ? 1 : 0) - self.runAmount) * Math.min(1, dt * 6)
+        self.sideTilt =
+            (self.sideTilt or 0) +
+            (clamp(sideSpeed * 0.011, -0.032, 0.032) - (self.sideTilt or 0)) * Math.min(1, dt * 7)
+        let turnChange =
+            (
+                (player.yaw - (self.previousTurn == none ? player.yaw : self.previousTurn) + PI * 5) %
+                    FULL_TURN
+            ) -
+            PI
+        self.previousTurn = player.yaw
+        self.turnLean =
+            (self.turnLean or 0) +
+            (clamp((turnChange / Math.max(dt, 0.008)) * 0.006, -0.03, 0.03) - (self.turnLean or 0)) *
+                Math.min(1, dt * 6)
+        if Game.lock {
+            camera.roll += self.sideTilt
+            return
+        }
+        let stepPhase = Game.swaying * 0.5
+        let swayStrength = stepStrength * (1 + self.runAmount * 0.9)
+        let snowdrift =
+            clamp((typeof(Snowdrifts) != "undefined" and Snowdrifts.depthUnderTomek) or 0, 0, 0.6) *
+            stepStrength
+        let tiredness = 1 - (Breath.strength == none ? 1 : Breath.strength)
+        let breath = Math.sin(Game.time * (1.5 + tiredness * 3)) * (0.0035 + tiredness * 0.009)
+        camera.position[1] +=
+            -swayIncluded +
+            (Math.abs(Math.cos(stepPhase)) - 0.64) * (0.034 + snowdrift * 0.07) * swayStrength +
+            breath
+        let side = Math.sin(stepPhase) * (0.014 + snowdrift * 0.05) * swayStrength
+        camera.position[0] += cosRotation * side
+        camera.position[2] += sinRotation * side
+        camera.roll +=
+            Math.sin(stepPhase) * (0.0045 + snowdrift * 0.03) * swayStrength + self.sideTilt + self.turnLean
+        camera.pitch +=
+            Math.cos(stepPhase * 2) * 0.0035 * swayStrength + breath * 0.35 + self.runAmount * -0.008
+        camera.fov += self.runAmount * 0.05
+        camera.yaw += Math.sin(stepPhase) * 0.0028 * swayStrength
+    },
+    /// Draws Tomek's fists when running; in deep snow the arms go out to the sides, because balance must be kept.
+    function drawRunningFists(armPair, warmth, light, lampsTint, occupied) {
+        let stepPhase = Game.swaying * 0.5
+        let runAmount = self.runAmount
+        let inSnowdrift = clamp(
+            ((typeof(Snowdrifts) != "undefined" and Snowdrifts.depthUnderTomek) or 0) * 2,
+            0,
+            1
+        )
+        for whichSide in occupied or armPair.torchVisibility > 0.1 or Sled.handVisibility > 0.1
+            ? [-1].filter(() => not occupied and armPair.torchVisibility < 0.1)
+            : [1, -1] {
+            let swing = Math.sin(stepPhase) * whichSide
+            armPair.palm(
+                whichSide,
+                [
+                    whichSide * (0.2 + inSnowdrift * 0.06 - Math.max(0, swing) * 0.05),
+                    -0.215 - (1 - runAmount) * 0.3 + swing * 0.055,
+                    -0.33 - swing * 0.06
+                ],
+                [0.55 + swing * 0.35, 0.28, 0.35],
+                "gripHand",
+                warmth,
+                light,
+                lampsTint
+            )
+        }
+    },
+}
+/// A leg of two bones: hip at the given height, foot pushed out in front of it (in units of a person of height 1). Returns
+/// [thigh angle, calf angle]; the knee always bends forward.
+Ruch.oneLegAngles = (hipHeight, footForward) => {
+    let thigh = 0.41
+    let calf = 0.435
+    let distanceTo = clamp(distance(hipHeight, footForward), 0.12, thigh + calf - 0.004)
+    return [
+        -(
+            Math.atan2(footForward, hipHeight) +
+                Math.acos(
+                    clamp(
+                        (thigh * thigh + distanceTo * distanceTo - calf * calf) / (2 * thigh * distanceTo),
+                        -1,
+                        1
+                    )
+                )
+        ),
+        PI -
+            Math.acos(
+                clamp((thigh * thigh + calf * calf - distanceTo * distanceTo) / (2 * thigh * calf), -1, 1)
+            )
+    ]
+}
+/// The same for both legs at once: [[thighs], [calves]].
+Ruch.legAngles = (hipHeight, firstFoot, secondFoot) => {
+    let firstOne = Ruch.oneLegAngles(hipHeight, firstFoot)
+    let secondOne = Ruch.oneLegAngles(hipHeight, secondFoot)
+    return [
+        [firstOne[0], secondOne[0]],
+        [firstOne[1], secondOne[1]]
+    ]
+}
+/// Sits down on a sled (or anything that moves) and rides in its frame: on a slope leans together with the boards,
+/// and on snow rises with them. Options: wysokosc of the seat, przedSrodkiem – how far in front of the sled's middle they sit,
+/// stopyPrzedBiodrami and stopyPonizejBioder – where the feet rest (on the boards or on the front bar, not under them),
+/// leg spread.
+Ruch.onSled = (
+    person,
+    sled,
+    {
+        height: seatHeight = 0.226,
+        aheadOfCenter = -0.12,
+        feetBeforeHips = 0.5,
+        feetBelowHips = 0.05,
+        spacing: legSpread = 0
+    } = {}
+) => {
+    let stature = PEOPLE[person.id].stature or 1
+    let scene = Game.scene
+    let slope = sled.rx or 0
+    let cosine = Math.cos(slope)
+    let sine = Math.sin(slope)
+    let hipHeight = seatHeight + 0.07
+    let hipsUp = hipHeight * cosine - aheadOfCenter * sine
+    let hipsForward = hipHeight * sine + aheadOfCenter * cosine
+    person.pose = "sits"
+    person.yaw = (person.home = sled.ry)
+    person.x = sled.x + Math.sin(sled.ry) * hipsForward
+    person.z = sled.z + Math.cos(sled.ry) * hipsForward
+    person.y =
+        sled.y +
+        (
+            sled.runners and scene and scene.deepSnow and sled.y < 1
+                ? Snowdrifts.depth(sled.x, sled.z) * 0.9
+                : 0
+        )
+    person.options.dy = hipsUp - 0.46 * stature
+    person.tiltAngle = slope
+    person.stance = legSpread
+    if person.tiltIt == none or person.ridesSled { person.tiltIt = 0.04 - slope * 0.75 }
+    person.ridesSled = 1
+    let feetForward = Math.min(0.74, feetBeforeHips / stature)
+    person.legsPair = Ruch.legAngles((feetBelowHips + 0.02) / stature, feetForward, feetForward - 0.06)
+}
+/// Gets up from the sled: removes all the positioning set by Ruch.onSled.
+Ruch.fromSled = (person) => {
+    person.ridesSled = 0
+    person.armPair = (person.legsPair = (person.tiltIt = none))
+    person.tiltAngle = (person.stance = 0)
+    person.options.dy = 0
+}
+/// Seat height in metres for those who sit on something other than an ordinary chair. The key is a character or
+/// “scene/character”.
+Ruch.SEATS = {
+    hideoutI: 0.28,
+    hideoutM: 0.28,
+    rk_bauble: 0.36,
+    winPapil: 0.39,
+    bl_walczak: 0.42,
+    zygmunt: 0.39,
+    sj_soldier: 0.43,
+    pn_byte: 0.37,
+    pn_telegr: 0.44,
+    pn_inspector: 0.44,
+    pn_poppycake: 0.44,
+    pn_motor: 0.45,
+    "sixteen/pn_motor": 0.42,
+    "sixteen/pn_inspector": 0.41,
+    "sixteen/pn_poppycake": 0.41,
+    "sixteen/pn_jobless": 0.41,
+    "sixteen/pn_granny": 0.41,
+}
+
+/// One character in this frame: from speed, pose, gesture, talk and what the scene demands, assembles the angles of all
+/// joints and draws the body piece by piece. Angles of one arm are [shoulder, elbow, sideways abduction].
+Person.prototype.draw = function (surroundTint, lampsTint) {
+    Ruch.POSES = Poses
+    People.draw(self, surroundTint, lampsTint, personMesh(self.id), Game, Graphics, Mouth, Ruch, thingMatrix)
+}
+
+// ---------- the torso and the hands ----------
+// The torso is an ellipse at every height, the same as the mesh of a person in engine/models.bleed.
+
+/// Semi-axes of the torso ellipse (sideways and forward) at the given height or null outside the torso.
+Ruch.torsoOutline = (appearance, height) => {
+    let girth = appearance.girth or 1
+    let hipWidth = (appearance.isWoman ? 0.19 : 0.21) * girth
+    let shoulderWidth = (appearance.isWoman ? 0.19 : 0.235) * girth
+    let skirtLength = appearance.skirt or 0
+    if height > 0.53 or height < -Math.max(skirtLength, 0.02) { return null }
+    if height < 0 {
+        let amountBelow = skirtLength ? -height / skirtLength : 0
+        return [hipWidth * lerp(0.99, 1.22, amountBelow), hipWidth * lerp(0.75, 1, amountBelow)]
+    }
+    let sections = [
+        [0, hipWidth * 0.98, hipWidth * 0.74],
+        [0.16, hipWidth * (appearance.isWoman ? 0.88 : 0.98), hipWidth * 0.72],
+        [0.4, shoulderWidth, hipWidth * 0.74],
+        [0.53, shoulderWidth * 0.92, hipWidth * 0.56]
+    ]
+    let which = 0
+    while height > sections[which + 1][0] { which += 1 }
+    let share = (height - sections[which][0]) / (sections[which + 1][0] - sections[which][0])
+    return [
+        lerp(sections[which][1], sections[which + 1][1], share),
+        lerp(sections[which][2], sections[which + 1][2], share)
+    ]
+}
+/// How far in front of the body axis the torso front is at this height, so much from the middle.
+Ruch.torsoFront = (appearance, fromCenter, height) => {
+    let outline = Ruch.torsoOutline(appearance, height)
+    return outline ? outline[1] * Math.sqrt(Math.max(0.05, 1 - (fromCenter / outline[0]) ** 2)) : 0.1
+}
+/// Folded arms: forearms lie on the chest one on the other, palms at the opposite elbows.
+Ruch.foldedHand = (appearance, arm, whichSide) => [
+    -whichSide * Math.max(0.02, 0.1 - Math.abs((appearance.girth or 1) - 1) * 0.3),
+    arm ? 0.33 : 0.27,
+    Ruch.torsoFront(appearance, 0, 0.3) + (arm ? 0.115 : 0.062)
+]
+/// What this hand holds on to: { thing, point } or undefined. person.grip = { thing, hands: [left point, right point] }
+/// is set once, for example for a shovel; person.carried is written by carries(), and the hand lets go when the thing vanishes, someone
+/// puts it down or the character walks away from it.
+/// The points are in the thing's frame.
+Ruch.heldItem = (person, arm) => {
+    let { grip, carried } = person
+    if grip and grip.hands[arm] { return { thing: grip.thing, point: grip.hands[arm] } }
+    let holder = carried and carried[arm]
+    if not holder { return none }
+    let { thing, where, whoIsThere } = holder
+    let isPutDown = Math.hypot(thing.x - where[0], thing.y - where[1], thing.z - where[2]) > 0.15
+    let hasLeft = Math.hypot(person.x - whoIsThere[0], person.z - whoIsThere[1]) > 0.25
+    if isPutDown or hasLeft or (thing.condition and not thing.condition()) { return none }
+    return holder
+}
+/// Sweeping: the head goes over the ground side to side, the top of the handle stays at the chest (in front of the jacket, not in it);
+/// during talk the broom stands upright and can be leaned on. A shorter one grips lower. Returns a function called every frame.
+/// Options: hands [[left x, y, z], [right x, y, z]] on the broom, angle of the head, y of the head, tempo.
+Ruch.sweep = (person, broom, options) => {
+    let appearance = PEOPLE[person.id]
+    let shorter = Math.min(1, appearance.stature or 1)
+    person.grip = {
+        thing: broom,
+        hands: [
+            options.hands[0],
+            options.hands[1].map((component, j) => lerp(component, options.hands[0][j], 0.22))
+        ].map((point) => point.map((component) => component * shorter)),
+    }
+    let how = {
+        stature: appearance.stature or 1,
+        shorter,
+        beforeJacket: Ruch.torsoFront(appearance, 0, 0.3) * (appearance.stature or 1),
+        handX: options.hands[0][0],
+        y: options.y,
+        angle: options.angle,
+        tempo: options.tempo or 2.4,
+        standingFor: 0,
+        phase: 0,
+    }
+    return (dt, isStanding) => Beings.sweep(person, broom, how, dt, isStanding)
+}
+/// Snow slides off the shovel; seen from nearby only.
+function tossSnowFromShovel(person) {
+    if distance(Game.player.x - person.x, Game.player.z - person.z) < 24 {
+        let direction = person.yaw + 1.0
+        Incidents.scatterParticles(
+            person.x + Math.sin(direction) * 0.95,
+            person.y + 0.5,
+            person.z + Math.cos(direction) * 0.95,
+            12,
+            {
+                momentum: 0.5,
+                upwardToss: 0.7,
+                dx: Math.sin(direction) * 1.3,
+                dz: Math.cos(direction) * 1.3,
+                lifetime: 0.8,
+                scaling: 0.8,
+            }
+        )
+    }
+}
+
+/// Clearing snow: the shovel slides over the ground ahead, lifts, dumps the snow aside and comes back. The lower hand holds
+/// halfway up the handle, the upper one near the end; during talk the shovel stands leaning on the ground. The prop is Furnishings.shovel:
+/// handle from (0, 0.3, 0.06) to (0, 1.35, -0.1). Returns a function called every frame.
+Ruch.shovelAway = (person, shovel) => {
+    let grip = (person.grip = { thing: shovel, hands: [shovelHandlePoint(0.68), shovelHandlePoint(0.93)] })
+    let appearance = PEOPLE[person.id]
+    let how = { stature: appearance.stature or 1, girth: appearance.girth or 1, standingFor: 0, phase: 0 }
+    return (dt, isStanding) => {
+        let heard = Beings.shovel(person, shovel, how, dt, isStanding)
+        grip.hands[0] = shovelHandlePoint(how.lowHand)
+        if heard == 1 {
+            Incidents.dz(
+                person.x,
+                person.y + 0.1,
+                person.z,
+                (moment, volume, recordings) => recordings.playBack("shovel", moment, volume, 0.6),
+                20
+            )
+        } else if heard == 2 {
+            tossSnowFromShovel(person)
+        }
+    }
+}

@@ -1,0 +1,483 @@
+// PS1-style engine: low resolution, jittering vertices, textures without perspective correction, light
+// computed at the vertices, 15-bit color with dithering.
+// Matrix: transforms; Mesh: building solids; LightCells and bakeLight: light and shadows computed once while
+// building the scene; Graphics: drawing a frame.
+
+const PI = Math.PI
+const FULL_TURN = PI * 2
+/// Clamps a value to the from–to range.
+const clamp = (value, minimum, maximum) => value < minimum ? minimum : value > maximum ? maximum : value
+const lerp = (startPoint, end, progress) => startPoint + (end - startPoint) * progress
+const mixColors = (colorA, colorB, progress) => [
+    lerp(colorA[0], colorB[0], progress),
+    lerp(colorA[1], colorB[1], progress),
+    lerp(colorA[2], colorB[2], progress)
+]
+/// Smooth transition from 0 to 1 as x goes from the first number to the second.
+const smoothStep = (from, upToCount, x) => {
+    let progress = clamp((x - from) / (upToCount - from), 0, 1)
+    return progress * progress * (3 - 2 * progress)
+}
+const dotProduct = (first, second) => first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+const crossProduct = (first, second) => [
+    first[1] * second[2] - first[2] * second[1],
+    first[2] * second[0] - first[0] * second[2],
+    first[0] * second[1] - first[1] * second[0]
+]
+const distance = Math.hypot
+/// Seeded randomness: the same seed always gives the same sequence of numbers 0–1.
+function randomDraw(randomSeed) {
+    return () => {
+        randomSeed |= 0
+        randomSeed = (randomSeed + 0x6d2b79f5) | 0
+        let result = Math.imul(randomSeed ^ (randomSeed >>> 15), 1 | randomSeed)
+        result = (result + Math.imul(result ^ (result >>> 7), 61 | result)) ^ result
+        return ((result ^ (result >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+// ---------- matrices (column-major) ----------
+const Matrix = {
+    unitMatrix: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    multiply: People.multiply,
+    offset: People.translation,
+    scaling: People.scaling,
+    rotationY: People.turnY,
+    rotationX: People.turnX,
+    rotationZ: People.turnZ,
+    perspective: People.perspective
+}
+
+// ---------- building meshes ----------
+const FLOATS_PER_VERTEX = 13 // x y z u v layer r g b nx ny nz emission
+
+/// Solid builder: adds walls, tubes and solids of revolution to one vertex list, and along the way collects
+/// obstacles, floors and light occluders. `layout` is the current offset, rotation and scale (the at method changes them).
+class Mesh {
+    function new() {
+        self.vertices = Geo.vertexList()
+        self.transparentOnes = Geo.vertexList()
+        self.obstacles = []
+        self.floors = []
+        self.occluders = []
+        self.layout = { x: 0, y: 0, z: 0, cosine: 1, sine: 0, scaling: 1 }
+        self.layoutStack = []
+        self.fineness = 1.4
+        self.takenPlanes = new Map()
+        /// The minimum number of meters between two surfaces lying on top of each other.
+        self.layerGap = 0.002
+    }
+    /// Builds something in an offset, rotated and scaled layout; the previous layout returns on exit.
+    function at(x, y, z, rotation, construct, scaling = 1) {
+        let previousLayout = self.layout
+        let startPoint = self.toScene([x, y, z])
+        let angle = rotation or 0
+        let cosine = Math.cos(angle)
+        let sine = Math.sin(angle)
+        self.layoutStack.push(previousLayout)
+        self.layout = {
+            x: startPoint[0],
+            y: startPoint[1],
+            z: startPoint[2],
+            cosine: previousLayout.cosine * cosine - previousLayout.sine * sine,
+            sine: previousLayout.sine * cosine + previousLayout.cosine * sine,
+            scaling: previousLayout.scaling * scaling,
+        }
+        construct(self)
+        self.layout = self.layoutStack.pop()
+        return self
+    }
+    /// Turns a point from the current layout into a position in the scene.
+    function toScene(point) {
+        let layout = self.layout
+        return [
+            layout.x + (point[0] * layout.cosine + point[2] * layout.sine) * layout.scaling,
+            layout.y + point[1] * layout.scaling,
+            layout.z + (-point[0] * layout.sine + point[2] * layout.cosine) * layout.scaling
+        ]
+    }
+    /// A quad with corners given as seen from the front. It is split into pieces no larger than pieceSide
+    /// meters, because light is computed only at the vertices.
+    function quad(bottomLeft, bottomRight, topRight, topLeft, textureName, options = {}) {
+        let layer = TEXTURE_INDEX[textureName]
+        if layer == none {
+            console.warn("brak tekstury", textureName)
+            return self
+        }
+        return Geo.quad(self, bottomLeft, bottomRight, topRight, topLeft, layer, options)
+    }
+    /// Rectangles already taken on a given axis between two positions: {x0, x1, y0, y1, level}.
+    function nearbyPlanes(os, whichSide, from, whereTo) {
+        return Geo.planes(self, os, whichSide, from, whereTo)
+    }
+    // Cuboid. Texture: a name or {px, nx, py, ny, pz, nz, all}; wholeTexture: the picture once per whole
+    // wall; meters: how many meters one repeat has.
+    function box(x0, y0, z0, x1, y1, z1, textureNames, options = {}) {
+        return Geo.box(self, x0, y0, z0, x1, y1, z1, textureNames, options)
+    }
+    /// Position of the box in the scene, aligned to its axes: [x0, y0, z0, x1, y1, z1].
+    function bounds(x0, y0, z0, x1, y1, z1) {
+        let corners = [[x0, y0, z0], [x1, y1, z1], [x0, y0, z1], [x1, y1, z0]].map((p) => self.toScene(p))
+        let alongX = corners.map((p) => p[0])
+        let alongY = corners.map((p) => p[1])
+        let alongZ = corners.map((p) => p[2])
+        return [
+            Math.min(..alongX),
+            Math.min(..alongY),
+            Math.min(..alongZ),
+            Math.max(..alongX),
+            Math.max(..alongY),
+            Math.max(..alongZ)
+        ]
+    }
+    /// An invisible obstacle that can't be walked through.
+    function solid(x0, z0, x1, z1, y0 = -99, y1 = 99) {
+        let bounds = self.bounds(x0, y0, z0, x1, y1, z1)
+        self.obstacles.push({
+            x0: bounds[0],
+            z0: bounds[2],
+            x1: bounds[3],
+            z1: bounds[5],
+            y0: bounds[1],
+            y1: bounds[4],
+        })
+        return self
+    }
+    /// A boundary in open ground: you can't go further, but nothing stands there, so snow lies on it like everywhere.
+    function boundary(x0, z0, x1, z1) {
+        self.solid(x0, z0, x1, z1)
+        self.obstacles[self.obstacles.length - 1].isBoundary = true
+        return self
+    }
+    /// A cuboid that blocks lamp light.
+    function addOccluder(x0, y0, z0, x1, y1, z1) {
+        self.occluders.push(self.bounds(x0, y0, z0, x1, y1, z1))
+        return self
+    }
+    /// A floor to walk on; when y2 is given, it slopes along the named axis.
+    function floor(x0, z0, x1, z1, y, surface, y2, slopeAxis) {
+        self.floors.push({
+            x0,
+            z0,
+            x1,
+            z1,
+            y,
+            y2: y2 == none ? y : y2,
+            ax: slopeAxis or "z",
+            surface: surface or "concrete",
+        })
+        return self
+    }
+    // A solid of revolution from a list of sections [{ y, radius or rx and rz, textureV, offsetX, offsetZ }];
+    // the front (+z) falls in the middle of the texture.
+    function lathe(sectionSpec, sideCount, textureName, options = {}) {
+        let layer = TEXTURE_INDEX[textureName]
+        if layer == none {
+            console.warn("brak tekstury", textureName)
+            return self
+        }
+        let pokrywy = TEXTURE_INDEX[options.lid == true ? textureName : options.lid]
+        let isSnow = textureName.startsWith("snow")
+        return Geo.lathe(self, sectionSpec, sideCount, layer, pokrywy, isSnow, options)
+    }
+    /// A cylinder with a lid; endRadius narrows or widens it towards the top.
+    function cylinder(x, y0, z, radius, height, sideCount, textureName, options = {}) {
+        return self.at(
+            x,
+            y0,
+            z,
+            0,
+            (geometry) => geometry.lathe(
+                [
+                    { y: 0, radius },
+                    { y: height, radius: options.endRadius == none ? radius : options.endRadius }
+                ],
+                sideCount,
+                textureName,
+                { lid: true, ..options }
+            )
+        )
+    }
+    /// A tube between two points.
+    function tube(startPoint, end, radius, textureName, options = {}) {
+        return Geo.tube(self, startPoint, end, radius, textureName, options)
+    }
+    /// Crossed planes (trees, bushes, flowers).
+    function cross(x, y, z, width, height, textureName, options = {}) {
+        if textureName == "krzak" {
+            textureName =
+                "krzakS" // outdoors it is winter
+        }
+        return Geo.cross(self, x, y, z, width, height, textureName, options)
+    }
+}
+
+// Thing registry: the scene notes which piece of the mesh is one object (the tree of at, box, lathe, tube,
+// cross calls). characters/tomekShadow.bleed picks from it what casts a sharp shadow.
+for methodName in ["at", "box", "lathe", "tube", "cross"] {
+    let previousMethod = Mesh.prototype[methodName]
+    Mesh.prototype[methodName] = function (..args) {
+        let thingRegistry = self.stuff
+        if not thingRegistry { return previousMethod.apply(self, args) }
+        let entry = { methodName, startPoint: self.vertices.length, end: 0, parts: [] }
+        self.stuff = entry.parts
+        try {
+            return previousMethod.apply(self, args)
+        } finally {
+            self.stuff = thingRegistry
+            entry.end = self.vertices.length
+            if entry.end > entry.startPoint { thingRegistry.push(entry) }
+        }
+    }
+}
+
+/// Removes from the mesh the triangles pointed out by shouldDiscard(vertices, start) and fixes the thing registry so that it still points at
+/// the right pieces.
+Mesh.prototype.cutTriangles = function (shouldDiscard) {
+    let TRIANGLE = FLOATS_PER_VERTEX * 3
+    let cutOut = (vertices) => {
+        let newSlots = []
+        let writePos = 0
+        for let i = 0; i < vertices.length; i += TRIANGLE {
+            newSlots.push(writePos)
+            if shouldDiscard(vertices, i) { continue }
+            if writePos != i {
+                for k in 0..TRIANGLE { vertices[writePos + k] = vertices[i + k] }
+            }
+            writePos += TRIANGLE
+        }
+        newSlots.push(writePos)
+        vertices.length = writePos
+        return newSlots
+    }
+    cutOut(self.transparentOnes)
+    let newSlots = cutOut(self.vertices)
+    let fixUp = (stuff) => stuff.filter((thing) => {
+        thing.startPoint = newSlots[thing.startPoint / TRIANGLE]
+        thing.end = newSlots[thing.end / TRIANGLE]
+        thing.parts = fixUp(thing.parts)
+        return thing.end > thing.startPoint
+    })
+    if self.stuff { self.stuff = fixUp(self.stuff) }
+}
+
+// Whether the segment crosses any of the occluders (cuboids).
+function isOccluded(fromX, fromY, fromZ, toX, toY, toZ, occluders) {
+    return Geo.lineBlocked(fromX, fromY, fromZ, toX, toY, toZ, occluders)
+}
+
+const COVERINGS = []
+/// What fraction of the texture is solid: a grate and a net curtain let some light through.
+const covering = (layer) => {
+    if COVERINGS[layer] != none { return COVERINGS[layer] }
+    let full = 0
+    try {
+        let pixels = textureCanvases[layer].getContext("2d").getImageData(0, 0, 128, 128).data
+        for let i = 3; i < pixels.length; i += 148 { full += pixels[i] > 90 ? 1 : 0 }
+        full /= Math.ceil((pixels.length - 3) / 148)
+    } catch {
+        full = 1
+    }
+    return (COVERINGS[layer] = full > 0.97 ? 1 : full * 0.8)
+}
+/// The scene in cells: the shadows of furniture, trees and cars and the dark corners come from it. It holds a full
+/// `densities` array or, after compressing, only the non-empty 8×8×8 blocks (`fullBlocks`).
+class LightCells {
+    function new(vertices, cellSide, isOutdoors) {
+        Geo.fillVoxels(self, vertices, cellSide, isOutdoors, covering)
+    }
+    /// Marks the 8×8×8 blocks that have anything nearby that could block the sky.
+    function markNearOccupied() {
+        let blockSide = 8
+        let blocksX = (self.blocksX = Math.ceil(self.nx / blockSide))
+        let blocksY = (self.blocksY = Math.ceil(self.ny / blockSide))
+        let blocksZ = (self.blocksZ = Math.ceil(self.nz / blockSide))
+        let occupiedBlocks = new Uint8Array(blocksX * blocksY * blocksZ)
+        let lightCells = self.densities
+        let nearOccupied = (self.nearOccupied = new Uint8Array(blocksX * blocksY * blocksZ))
+        for let z = 0; z < self.nz; z += 1 {
+            for let y = 0; y < self.ny; y += 1 {
+                let j = self.nx * (y + self.ny * z)
+                let rowBlock = blocksX * ((y >> 3) + blocksY * (z >> 3))
+                for let x = 0; x < self.nx; (x += 1; j += 1) {
+                    if lightCells[j] { occupiedBlocks[(x >> 3) + rowBlock] = 1 }
+                }
+            }
+        }
+        for z in 0..blocksZ {
+            for y in 0..blocksY {
+                for x in 0..blocksX {
+                    if occupiedBlocks[x + blocksX * (y + blocksY * z)] {
+                        for let neighborZ = Math.max(
+                            0,
+                            z - 1
+                        ); neighborZ <= Math.min(blocksZ - 1, z + 1); neighborZ += 1 {
+                            for let neighborY = Math.max(
+                                0,
+                                y - 1
+                            ); neighborY <= Math.min(blocksY - 1, y + 1); neighborY += 1 {
+                                for let neighborX = Math.max(
+                                    0,
+                                    x - 1
+                                ); neighborX <= Math.min(blocksX - 1, x + 1); neighborX += 1 {
+                                    nearOccupied[neighborX + blocksX * (neighborY + blocksY * neighborZ)] = 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Whether there is nothing around the point, so sky occlusion need not be computed.
+    function isEmptyHere(x, y, z) {
+        let bounds = self.bounds
+        let blockSide = self.cellSide * 8
+        let blockX = Math.floor((x - bounds[0]) / blockSide)
+        let blockY = Math.floor((y - bounds[1]) / blockSide)
+        let blockZ = Math.floor((z - bounds[2]) / blockSide)
+        return (
+            blockX < -1 or
+                blockY < -1 or
+                blockZ < -1 or
+                blockX > self.blocksX or
+                blockY > self.blocksY or
+                blockZ > self.blocksZ
+                ? true
+                : not self.nearOccupied[clamp(blockX, 0, self.blocksX - 1) +
+                    self.blocksX *
+                        (
+                            clamp(blockY, 0, self.blocksY - 1) +
+                                self.blocksY * clamp(blockZ, 0, self.blocksZ - 1)
+                        )]
+        )
+    }
+    /// After baking only the non-empty 8×8×8 blocks remain: thirty megabytes shrink to a few.
+    function compress() {
+        return Geo.squeeze(self)
+    }
+    /// Restores the full array before baking again.
+    function expand() {
+        return Geo.unsqueeze(self)
+    }
+    /// How dense the cell at a given point is: 0 empty, 1 full.
+    function w(x, y, z) {
+        return Geo.density(self, x, y, z)
+    }
+    /// The same after compressing, from the cell indices.
+    function densityFromBlock(i, j, k) {
+        let number = self.blockIndex[(i >> 3) + self.blocksX * ((j >> 3) + self.blocksY * (k >> 3))]
+        return (
+            number < 0 ? 0 : self.fullBlocks[number * 512 + ((k & 7) << 6) + ((j & 7) << 3) + (i & 7)] / 255
+        )
+    }
+    /// How much light gets from point to point (0–1); skipStart and skipEnd are the uncounted pieces in meters.
+    function path(fromX, fromY, fromZ, toX, toY, toZ, skipStart, skipEnd) {
+        return Geo.path(self, fromX, fromY, fromZ, toX, toY, toZ, skipStart, skipEnd)
+    }
+    /// How well the point sees the sky: 1 exposed, 0 a dark corner.
+    function angle(x, y, z, nx, ny, nz, range) {
+        if range < self.cellSide * 7.4 and self.isEmptyHere(x, y, z) { return 1 }
+        return Geo.openness(self, x, y, z, nx, ny, nz, range)
+    }
+}
+LightCells.prototype.path.geoNative = true
+/// Twenty-six directions spread evenly over a sphere, for checking sky occlusion.
+const DIRECTIONS = (
+    () => {
+        let listing = []
+        for i in 0..26 {
+            let y = 1 - (i + 0.5) / 13
+            let radius = Math.sqrt(1 - y * y)
+            let angle = i * 2.39996
+            listing.push([Math.cos(angle) * radius, y, Math.sin(angle) * radius])
+        }
+        return listing
+    }
+)()
+const DIRECTIONS_X = Float64Array.from(DIRECTIONS, (direction) => direction[0])
+const DIRECTIONS_Y = Float64Array.from(DIRECTIONS, (direction) => direction[1])
+const DIRECTIONS_Z = Float64Array.from(DIRECTIONS, (direction) => direction[2])
+
+/// Brightness of the texture tint in sixteen steps; it fits in the vertex's spare bits.
+const textureBrightness = (vertices, address) => Math.round(
+    15 * Math.sqrt(clamp(Math.max(vertices[address + 6], vertices[address + 7], vertices[address + 8]), 0, 1))
+)
+
+/// Bakes light into the vertices. The result has 12 numbers per vertex: position, texture, and then two tints,
+/// from constant lamps and from mains ones that can be turned off. Flickering lamps have a separate number and strength (lampIndex).
+/// Light has a strong center and a long tail, bounces off the floor, and things cast shadows.
+function bakeLight(vertices, lamps, ambientLight, occluders, options = {}) {
+    return Geo.bake(vertices, lamps, ambientLight, occluders, options)
+}
+/// The same for a moving model: its own shadow in the constant tint, the glow in the mains tint.
+function bakeModel(vertices) {
+    return Geo.bakeModel(vertices)
+}
+
+
+// ---------- drawing ----------
+
+/// What the camera sees and how the scene is drawn. The engine draws (see `Draw`); this object holds what other scripts
+/// ask for, and its functions may be wrapped by them.
+const Graphics = {
+    /// Gets ready to draw on this canvas. Returns false when the browser can't do it.
+    function init(image) {
+        if not openDrawing(image) { return false }
+        self.image = image
+        // the browser sometimes takes the card away (sleeping laptop, phone in the background): the game saves and resumes from the save
+        image.addEventListener("webglcontextlost", (incident) => {
+            incident.preventDefault()
+            save()
+        })
+        image.addEventListener("webglcontextrestored", () => location.reload())
+        Draw.start()
+        return true
+    },
+    function resize(width, height) {
+        if self.width == width and self.height == height { return }
+        self.width = width
+        self.height = height
+        self.image.width = width
+        self.image.height = height
+        Draw.resize(width, height)
+    },
+    function textures(pictures, side) {
+        Draw.textures(pictures, side)
+        self.hasTextures = true
+    },
+    replacePicture: Draw.changeTexture,
+    mesh: Draw.mesh,
+    /// A big scene cut into squares: only the visible ones are drawn.
+    function pieces(baked, squareSide = 26) {
+        return Draw.squares(baked, squareSide)
+    },
+    canBeSeen: Draw.sees,
+    near: Draw.isNear,
+    /// Start of a frame: sets the camera (the engine writes here `eye`, `forward`, `X`, `upward`, `tan`, `viewMatrix` and
+    /// `cameraMatrix`), paints the sky and tells how the surroundings look.
+    function begin(camera, surroundings, moment) {
+        self.moment = moment
+        self.surroundings = surroundings
+        Draw.begin(camera, surroundings, moment, self)
+        Weather.supplyRoofMap(surroundings)
+    },
+    driftedOnes: Draw.blownSnow,
+    fog: Draw.fogRange,
+    nofog: Draw.clearAir,
+    roofs: Draw.roofs,
+    draw: Draw.draw,
+    blend: Draw.blend,
+    phantom: Draw.ghost,
+    /// Snowflakes; `snowTempo` lets them slow down and stop.
+    function snow(tint, density) {
+        Draw.snow(tint, density, self.snowTempo)
+    },
+    /// End of a frame: the finished image goes to the screen.
+    function end(brightness, colorCorrection) {
+        Draw.end(brightness, colorCorrection, self.bodyState, self.frost)
+    },
+}
+const IDENTITY = Matrix.unitMatrix()
+const ZERO3 = [0, 0, 0]
+const ZERO4 = [0, 0, 0, 0]

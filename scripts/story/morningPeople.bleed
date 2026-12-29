@@ -1,0 +1,916 @@
+// First day of Christmas: people, animals and things that stand only in the morning (postaw…), morning sounds and
+// hooking the morning into the game's functions (scene entry, sky, menu, end credits).
+
+/// Mrs Wanda comes only when Tomek invited her.
+function placeMrsWanda(scene, LINES, place) {
+    let wanda = place("wandaP", -19.4, 27, 1.2, "Pani Wanda", LINES.wanda)
+    wrap wanda.condition() {
+        return next() and not not State.flags.invitedWanda
+    }
+    let thing = scene.items[scene.items.length - 1]
+    thing.condition = wanda.condition
+}
+
+/// Dad and Tomek on the roof and the places seen from there.
+function prepareRoofView(scene, isMorning) {
+    Morning.dadOnRoof = scene.person("tatap", {
+        condition: () => isMorning() and Morning.dadStage,
+        look: false,
+        small: 1,
+    })
+    Morning.tomekCharacter = scene.person("tomek2", {
+        condition: () => isMorning() and Morning.tomekCharacter.visible,
+        look: false,
+        small: 1,
+    })
+    Morning.tomekCharacter.visible = 0
+    scene.spot("zejscZDachu", () => goToScene("highRise", "roof", "door"), { range: 1.7 })
+    scene.spot("ourBlock", null, { condition: () => isMorning() and Morning.onRoof() })
+    scene.spot("church2", null, { condition: () => isMorning() and Morning.onRoof() })
+    scene.spot("rails2", null, { condition: () => isMorning() and Morning.onRoof() })
+    scene.spot("staraKotlownia", null, { condition: () => isMorning() and Morning.onRoof() })
+    scene.spot("garages", null, { condition: () => isMorning() and Morning.onRoof() })
+}
+
+/// The chimney that hung in the air beside the high-rise I hide deep under the ground.
+function removeChimneyByTower(geometry) {
+    for let i = 0; i < geometry.vertices.length; i += FLOATS_PER_VERTEX * 3 {
+        let isChimney = 1
+        for k in 0..3 {
+            let j = i + k * FLOATS_PER_VERTEX
+            if not (
+                geometry.vertices[j] > 55.3 and
+                    geometry.vertices[j] < 56.6 and
+                    geometry.vertices[j + 2] > 50.7 and
+                    geometry.vertices[j + 2] < 51.98 and
+                    geometry.vertices[j + 1] > 32.6
+            ) {
+                isChimney = 0
+            }
+        }
+        if isChimney {
+            for k in 0..3 { geometry.vertices[i + k * FLOATS_PER_VERTEX + 1] = -40 }
+        }
+    }
+}
+
+/// Fatty pulls Aneta on the sled.
+function placeSledWithFatty(scene, isMorning, LINES, place, trackPerson) {
+    let fatOne = trackPerson(place("fatOne", 8, 14, 0, "Gruby", LINES.fatOne, { small: 1 }))
+    let aneta = trackPerson(
+        place("aneta", 7, 14, 0, "Aneta", LINES.aneta, { pose: "sits", dy: -0.3, small: 1 })
+    )
+    let sled = scene.propItem(
+        (geometry) => Props.sled(geometry),
+        {
+            x: 7,
+            y: 0,
+            z: 14,
+            condition: isMorning,
+            castsShadow: 1,
+        }
+    )
+    let strings = [
+        0,
+        1
+    ].map(() => scene.propItem(model("string"), { x: 7, y: 0, z: 14, condition: isMorning }))
+    Ruch.onSled(aneta, sled)
+    fatOne.palmPosition = []
+    fatOne.armPair = [none, [0.5, -0.12]]
+    Morning.fattySled = [fatOne, aneta, sled, strings]
+}
+
+/// A started snowman: two balls of snow.
+function placeSnowman(scene, isMorning) {
+    scene.propItem(model("placeSnowman"), {
+        x: 4.75,
+        y: 0,
+        z: 25.25,
+        condition: isMorning,
+        castsShadow: 1,
+    })
+}
+
+/// The caretaker sweeps in front of the stairwell.
+function placeCaretaker(scene, isMorning, LINES, place, trackPerson) {
+    let person = place("caretaker", 5.7, 3.3, -0.5, "Dozorczyni", LINES.caretaker)
+    let broom = scene.propItem(model("placeCaretaker"), {
+        x: 5.7,
+        y: 0.02,
+        z: 3.6,
+        ry: 0,
+        condition: isMorning,
+        castsShadow: 1,
+    })
+    let previousChange = person.update.bind(person)
+    let sweep
+    person.update = (dt, player) => {
+        previousChange(dt, player)
+        sweep =
+            sweep or
+            Ruch.sweep(person, broom, {
+                hands: [[0, 1.27, -0.106], [0, 0.93, -0.069]],
+                angle: 0.109,
+                y: 0.005,
+            })
+        let isBusy = person.talk > 0 or person.looksAtTomek > 0
+        if not isBusy { person.x = 5.7 + Math.sin(Game.time * 0.17) * 0.9 }
+        sweep(dt, isBusy)
+    }
+    trackPerson(person)
+}
+
+/// Radek and Iwonka build a block from toy bricks.
+function placeKidsWithBlocks(scene, isMorning, LINES, place) {
+    place("radek", 11.7, 3.1, 0.3, "Radek", LINES.radek, { pose: "crouches" })
+    place("iwona", 12.8, 3.6, -1.2, "Iwonka", LINES.iwona, { pose: "crouches" })
+    scene.propItem(model(
+        "placeKidsWithBlocks"
+    ), { x: 12.2, y: 0.085, z: 3.75, ry: 0.5, condition: isMorning, castsShadow: 1, shadowHeight: 0.08 })
+}
+
+/// Jacek carries a new school satchel.
+function placeJacekWithSatchel(scene, isMorning, LINES, place) {
+    let jacek = place("jacek", 1.9, 15.4, -1.2, "Jacek", LINES.jacek)
+    let satchel = scene.propItem(model(
+        "placeJacekWithSatchel"
+    ), { x: 1.9, y: 0.72, z: 15.4, condition: isMorning })
+    let previousChange = jacek.update.bind(jacek)
+    jacek.update = (dt, player) => {
+        previousChange(dt, player)
+        let rotation = jacek.motionState and jacek.motionState.yaw != none ? jacek.motionState.yaw : jacek.yaw
+        satchel.x = jacek.x - Math.sin(rotation) * 0.15
+        satchel.z = jacek.z - Math.cos(rotation) * 0.15
+        satchel.ry = rotation
+    }
+}
+
+/// Roof of the high-rise: roofing felt under snow, low wall and lift machine room.
+function buildTowerRoof(geometry) {
+    for obstacle in geometry.obstacles {
+        if obstacle.x0 >= 47.9 and
+            obstacle.x1 <= 59.6 and
+            obstacle.z0 >= 51.9 and
+            obstacle.z1 <= 94.2 and
+            obstacle.y1 > 60 {
+            obstacle.y1 = 32.6
+        }
+    }
+    return 32.8
+}
+
+/// Kaśka on skates and Marek with a stick and puck.
+function placeKidsOnIce(scene, isMorning, LINES, place, trackPerson) {
+    let kaska = trackPerson(place("kasia", -27, 84, 0, "Kaśka", LINES.kasia, { small: 1 }))
+    let marek = place("marek", -33.4, 87.2, 0.5, "Marek", LINES.marek)
+    let disc = scene.propItem(model("placeKidsOnIce"), {
+        x: -33,
+        y: 0.09,
+        z: 86,
+        condition: isMorning,
+    })
+    kaska.legsPair = [[0.25, -0.3], [0.1, 0.5]]
+    kaska.armPair = [[0.1, -0.3, 1.0], [0.1, -0.3, -1.0]]
+    let hockeyStick = scene.propItem(model("placeKidsOnIce-2"), {
+        x: -33.15,
+        y: 0.8,
+        z: 87.0,
+        rx: -0.55,
+        condition: isMorning,
+        refresh: (thing) => {
+            let sine = Math.sin(marek.yaw)
+            let cosine = Math.cos(marek.yaw)
+            thing.x = marek.x + sine * 0.3 - cosine * 0.04
+            thing.z = marek.z + cosine * 0.3 + sine * 0.04
+            thing.ry = marek.yaw
+        },
+    })
+    marek.grip = {
+        thing: hockeyStick,
+        hands: [[0, -0.05, 0.013], [0, -0.4, 0.107]],
+    }
+    Morning.skates = [kaska, marek, disc]
+}
+
+/// One trail of tracks from the stairwell, with a cane every other step.
+function leaveTracksFromStairwell(scene, isMorning) {
+    let tracks = []
+    let go = (x0, z0, x1, z1) => {
+        let length = distance(x1 - x0, z1 - z0)
+        let stepCount = Math.round(length / 0.62)
+        for i in 0..stepCount {
+            tracks.push([
+                lerp(x0, x1, i / stepCount),
+                lerp(z0, z1, i / stepCount),
+                Math.atan2(x1 - x0, z1 - z0)
+            ])
+        }
+    }
+    go(0.1, 1.0, -0.35, 5.0)
+    go(-1.1, 12.0, -2.2, 17.2)
+    go(-2.2, 17.2, -4.1, 25.1)
+    scene.propItem(model(
+        "leaveTracksFromStairwell"
+    ), { x: 0, y: 0.088, z: 0, transparentOnes: 1, transparency: 0.9, condition: isMorning, large: 1 })
+}
+
+/// Neighbors who walk to church and back.
+function sendPeopleToChurch(scene, isMorning, LINES, trackPerson) {
+    Morning.passersby = []
+    let SPOTS = Incidents.knots
+    let toChurch = [[16.2, 102.6], [16, 106.2], [16, 108.8]]
+    let routeToChurch = (whereFrom) => {
+        let route = Incidents.route(whereFrom, "coach")
+        return (
+            route ? route.map((spot) => spot == "coach" ? [17.1, 98.9] : SPOTS[spot]).concat(toChurch) : null
+        )
+    }
+    [
+        ["neighbor", "dA2", 1.05, "neighborWoman"],
+        ["rysiekP", "dA1", 0.95, "jadziaP", Texts.morning.yard.mrRysiek],
+        ["sheepskinCoat", "dB1", 1.2],
+        ["woman1", "dB3", 0.8, "woman2"],
+        ["neighbor", "dE1", 1.1],
+        ["neighborWoman", "dB0", 1.0],
+        ["sheepskinCoat", "dA3", 1.25, "neighborWoman"],
+        ["woman1", "dE2", 0.85]
+    ].forEach(([personId, whereFrom, speed, companionId, firstName], i) => {
+        let route = routeToChurch(whereFrom)
+        if not route { return }
+        let passerby = { route, speed, toExit: i % 3 ? 0.1 + i : 0, whichPoint: 1 }
+        let person = (
+            passerby.person = scene.addCharacter(personId, route[0][0], 0, route[0][1], 0, {
+                condition: () => isMorning() and passerby.person.visible,
+                small: 1,
+                ..firstName ? { name: firstName, action: successiveLines(firstName, LINES.rysiek) } : {},
+            })
+        )
+        person.visible = 0
+        if firstName { trackPerson(person) }
+        if companionId {
+            let companion = (
+                passerby.steam = scene.addCharacter(companionId, route[0][0], 0, route[0][1], 0, {
+                    condition: () => isMorning() and passerby.steam.visible,
+                    small: 1,
+                    look: false,
+                })
+            )
+            companion.visible = 0
+        }
+        passerby.toExit = 0.1 + i * 0.9
+        passerby.back = 1
+        if i % 2 {
+            let point = 1 + ((i * 3) % (route.length - 1))
+            passerby.toExit = 0
+            passerby.whichPoint = point
+            passerby.back = 0
+            person.x = route[point - 1][0]
+            person.z = route[point - 1][1]
+            person.visible = 1
+            if passerby.steam { passerby.steam.visible = 1 }
+        }
+        Morning.passersby.push(passerby)
+    })
+}
+
+/// Dad clears snow off the Maluch and stops when Tomek chats.
+function placeDadWithBrush(scene, isMorning, LINES, place, trackPerson) {
+    let person = place(
+        "dadP",
+        -8.28,
+        7.55,
+        -PI / 2,
+        "Tata",
+        () => LINES.dad().slice(1),
+        {
+            look: false,
+            condition: () => isMorning() and not Morning.dadStage,
+        }
+    )
+    let brush = scene.propItem(model(
+        "placeDadWithBrush"
+    ), {
+        x: -8.6,
+        y: 1.05,
+        z: 7.4,
+        ry: -PI / 2,
+        condition: () => isMorning() and not Morning.dadStage,
+        castsShadow: 1,
+    })
+    let previousChange = person.update.bind(person)
+    person.update = (dt, player) => {
+        previousChange(dt, player)
+        let motion = Math.sin(Game.time * 3.1)
+        let stroll = Math.sin(Game.time * 0.23)
+        person.z = 7.4 + stroll * 0.75
+        if person.talk > 0 or person.looksAtTomek > 0 {
+            person.armPair = null
+            person.yaw +=
+                (Math.atan2(player.x - person.x, player.z - person.z) - person.yaw) * Math.min(1, dt * 4)
+            carries(person, brush, 0.3, 0.72, 0.1)
+            brush.rx = 0.8
+            brush.rz = 0
+            person.grip = { thing: brush, hands: [[0, 0, -0.06], null] }
+            person.armPair = [[-0.1, -0.2], [-0.1, -0.2]]
+            person.tiltIt = none
+            return
+        }
+        person.yaw = -PI / 2
+        person.tiltIt = 0.16 + motion * 0.05
+        person.armPair = [[-1.15 - motion * 0.16, -0.35, 0.1], [-1.0 - motion * 0.2, -0.45, -0.1]]
+        brush.x = person.x - 0.42
+        brush.z = person.z + motion * 0.16
+        brush.y = 1.02
+        brush.rx = 0.12
+        brush.ry = -PI / 2 + motion * 0.3
+        person.grip = {
+            thing: brush,
+            hands: [[0, 0, -0.11], [0, 0, 0.04]],
+        }
+        if motion > 0.97 and
+            Math.random() < 0.3 and
+            Morning.exists() and
+            distance(Game.player.x - person.x, Game.player.z - person.z) < 26 {
+            Incidents.scatterParticles(person.x - 0.9, 0.95, person.z, 3)
+        }
+    }
+    trackPerson(person)
+}
+
+/// Aśka and Beata listen to one walkman, each with one ear.
+function placeGirlsWithWalkman(scene, isMorning, LINES, place) {
+    let centerX = 9.35
+    let centerZ = 20.5
+    let rotation = -2.7
+    let [sideX, sideZ] = [Math.cos(rotation), -Math.sin(rotation)]
+    let [frontX, frontZ] = [Math.sin(rotation), Math.cos(rotation)]
+    let aska = place(
+        "aska",
+        centerX + sideX * 0.29,
+        centerZ + sideZ * 0.29,
+        rotation,
+        "Aśka",
+        LINES.aska,
+        {
+            look: false,
+        }
+    )
+    let beata = place(
+        "beata",
+        centerX - sideX * 0.29,
+        centerZ - sideZ * 0.29,
+        rotation,
+        "Beata",
+        LINES.beata,
+        {
+            look: false,
+        }
+    )
+    aska.headTurn = -0.35
+    beata.headTurn = 0.35
+    beata.armPair = [[0.05, -0.12], [-0.75, -1.0, -0.25]]
+    for girl in [aska, beata] {
+        let previousChange = girl.update.bind(girl)
+        let headTilt = girl.headTurn
+        girl.update = (dt, player) => {
+            previousChange(dt, player)
+            girl.headTurn = headTilt * 0.6
+            girl.headTilt = 0.12 + Math.sin(Game.time * 5.2) * 0.05
+            if girl.talk <= 0 { girl.tiltIt = Math.sin(Game.time * 2.6) * 0.02 }
+        }
+    }
+    scene.propItem(model("placeGirlsWithWalkman"), { x: 0, y: 0, z: 0, condition: isMorning })
+}
+
+/// Fourteen pigeons on the roof. The white one lands only when Tomek released Generał.
+function placePigeons(scene, ROOF, isMorning) {
+    let flyingPigeon = (shade, wings) => meshFrom((geometry) => {
+        geometry.lathe(
+            [
+                { y: 0, rx: 0.03, rz: 0.05 },
+                { y: 0.05, rx: 0.055, rz: 0.1 },
+                { y: 0.11, rx: 0.04, rz: 0.07 },
+                { y: 0.14, radius: 0.01 }
+            ],
+            6,
+            "wool",
+            { color: shade }
+        )
+        for whichSide in [-1, 1] {
+            let corners = [
+                [whichSide * 0.03, 0.1, -0.09],
+                [whichSide * 0.03, 0.1, 0.06],
+                [whichSide * 0.3, 0.1 + wings, 0.04],
+                [whichSide * 0.3, 0.1 + wings, -0.05]
+            ]
+            if whichSide > 0 {
+                geometry.quad(corners[0], corners[1], corners[2], corners[3], "wool", {
+                    color: shade.map((component) => component * 1.1),
+                    pieceSide: 9,
+                })
+            } else {
+                geometry.quad(corners[3], corners[2], corners[1], corners[0], "wool", {
+                    color: shade.map((component) => component * 1.1),
+                    pieceSide: 9,
+                })
+            }
+        }
+        geometry.quad(
+            [-0.03, 0.06, -0.2],
+            [0.03, 0.06, -0.2],
+            [0.02, 0.08, -0.08],
+            [-0.02, 0.08, -0.08],
+            "wool",
+            {
+                color: shade.map((component) => component * 0.7),
+            }
+        )
+    }).geometry
+    let pickRandom = randomDraw(44)
+    let TINTS = [[0.62, 0.64, 0.72], [0.5, 0.47, 0.5], [0.82, 0.74, 0.66], [0.6, 0.62, 0.7]]
+    let flightMeshes = TINTS.map((tint) => [flyingPigeon(tint, 0.16), flyingPigeon(tint, -0.12)])
+    Morning.pigeons = []
+    for i in 0..14 {
+        let isWhite = i == 13
+        let whichTint = i % 4
+        let x = isWhite ? 48.13 : 49.2 + pickRandom() * 1.4
+        let z = isWhite ? 83.6 : 85 + pickRandom() * 5.4
+        let phase = pickRandom()
+        let thing = scene.propItem(
+            (geometry) => Estate.dove(geometry, isWhite ? [1.1, 1.08, 1.04] : TINTS[whichTint]),
+            {
+                x,
+                y: isWhite ? ROOF + 0.55 : ROOF + 0.025,
+                z,
+                ry: pickRandom() * 6,
+                scaling: 1.2,
+                condition: () => isMorning() and (not isWhite or not not State.flags.sA),
+                castsShadow: 1,
+                shadowHeight: ROOF,
+                large: 1,
+            }
+        )
+        Morning.pigeons.push({
+            thing,
+            standingMesh: thing.geometry,
+            wingsUp: flightMeshes[whichTint][0],
+            wingsDown: flightMeshes[whichTint][1],
+            x,
+            z,
+            phase,
+            initialAngle: pickRandom() * FULL_TURN,
+            situation: 0,
+            time: 0,
+            white_tile: isWhite,
+        })
+    }
+}
+
+/// Yard in the morning: the high-rise roof, people in the sun, pigeons and tracks. I keep people and things separately, because on Christmas Eve
+/// they aren't there.
+appendToScene("yard", (scene, geometry) => {
+    removeChimneyByTower(geometry)
+    let ROOF = buildTowerRoof(geometry)
+    scene.spawnPoints.roof = [51.5, ROOF, 79.2, -PI / 2]
+    let isMorning = () => Morning.on
+    let previousCount = scene.characters.length
+    let previousItemCount = scene.items.length
+    let LINES = Morning.dialogueLines
+    /// Places a person seen only in the morning.
+    let place = (personId, x, z, yaw, firstName, dialogueLines, options = {}) => {
+        let person = scene.addCharacter(personId, x, options.y or 0, z, yaw, {
+            name: firstName,
+            condition: isMorning,
+            action: successiveLines(firstName, dialogueLines),
+            ..options,
+        })
+        return person
+    }
+    /// A person's caption follows them when they move.
+    let trackPerson = (person) => {
+        let thing = scene.items.find((otherOne) => otherOne.character == person)
+        if thing {
+            letFollow(thing, person, person.pose == "sits" ? 0.75 : 1.2 * (PEOPLE[person.id].stature or 1))
+        }
+        return person
+    }
+    placeDadWithBrush(scene, isMorning, LINES, place, trackPerson)
+    place("mietek", -6.55, 17.55, 0, "Pan Mietek", LINES.mietek, { pose: "sits" })
+    place("halina", -2.7, 2.7, 0.55, "Pani Halinka", LINES.halina)
+    placeCaretaker(scene, isMorning, LINES, place, trackPerson)
+    placeSledWithFatty(scene, isMorning, LINES, place, trackPerson)
+    placeKidsWithBlocks(scene, isMorning, LINES, place)
+    placeGirlsWithWalkman(scene, isMorning, LINES, place)
+    placeJacekWithSatchel(scene, isMorning, LINES, place)
+    placeKidsOnIce(scene, isMorning, LINES, place, trackPerson)
+    place("stefan", -50.4, 20.4, 0.9, "Pan Stefan", LINES.stefan)
+    place("fellow", 82.9, 24, 0.2, "Pan z kablami", LINES.cables)
+    place("hideoutM", 72.1, 13.38, PI - 0.3, "Wojtek", LINES.hideoutM, { pose: "sits", y: 0.02, small: 1 })
+    place("hideoutI", 73.9, 13.42, PI + 0.3, "Iza", LINES.hideoutI, { pose: "sits", y: 0.02, small: 1 })
+    place("sister", 13.2, 108.2, -0.9, "Siostra Bernadeta", LINES.sister)
+    place("mother", 3.9, 24.7, 1.9, "Mama z sankami", LINES.mother, { pose: "crouches" })
+    place("small", 6.2, 24.8, -2.2, "Mały", LINES.small)
+    placeSnowman(scene, isMorning)
+    placeMrsWanda(scene, LINES, place)
+    sendPeopleToChurch(scene, isMorning, LINES, trackPerson)
+    prepareRoofView(scene, isMorning)
+    placePigeons(scene, ROOF, isMorning)
+    Morning.characters = scene.characters.splice(previousCount)
+    Morning.items = scene.items.splice(previousItemCount)
+    Morning.raw.yard = geometry.vertices
+    leaveTracksFromStairwell(scene, isMorning)
+})
+// Lamps and neons have the day off; instead the roofs drip, someone skates on the ice, and the crows gossip about everything from above.
+{
+    for source in SOURCES.yard {
+        if source.mainsPowered and source.loops and regex(r"neon|fluorescentTube").test(source.loops[0][0]) {
+            let previousCondition = source.condition
+            source.condition = () => not Morning.on and (not previousCondition or previousCondition())
+        }
+    }
+    let addSource = (options) => SOURCES.yard.push({ freshScale: 1, ..options, condition: () => Morning.on })
+    addSource({
+        livePosition: (player) => [clamp(player.x + 3, -34, 34), 0.2, 1.2],
+        range: 11,
+        volume: 0.5,
+        what: [3, 8],
+        noises: [
+            ["droplet", 0.5, { timesCount: [2, 5], from: [0.5, 1.3], tempo: [1.1, 1.4] }],
+            ["droplet", 0.4, { timesCount: [1, 3], from: [0.8, 1.7], tempo: [0.9, 1.2] }],
+            ["snieg_spada", 0.4]
+        ],
+    })
+    addSource({
+        position: [-27, 0.2, 84],
+        range: 26,
+        volume: 0.6,
+        what: [4, 11],
+        noises: [
+            ["skrobanie", 0.3, { timesCount: [3, 7], from: [0.42, 0.7], tempo: [1.4, 1.7] }],
+            ["dzieci_smiech", 0.4],
+            ["step_ice", 0.5, { timesCount: [2, 5], from: [0.3, 0.5] }]
+        ],
+    })
+    addSource({
+        position: [-12, 9, 30],
+        range: 46,
+        volume: 0.5,
+        onlyFromAfar: 1,
+        what: [16, 40],
+        noises: [["crow", 0.6, { timesCount: [1, 3], from: [0.8, 1.8] }], ["golab_skrzydla", 0.5]],
+    })
+    addSource({
+        position: [72, 1, 24],
+        range: 40,
+        volume: 0.5,
+        onlyFromAfar: 1,
+        reverbStrength: 0.8,
+        what: [18, 44],
+        noises: [["maluch_start", 0.5, { tempo: [0.94, 1.06] }], ["brama_garaz", 0.5], ["gwizdanie", 0.4]],
+    })
+}
+// Kids on sleds and on the ice, a bell, a broom, a brush, pigeons and a waltz from mrs Halinka's window; at home cutlery.
+{
+    let addSource = (options) => SOURCES.yard.push({ condition: () => Morning.on, ..options })
+    addSource({
+        position: [7, 1, 18],
+        range: 34,
+        volume: 0.6,
+        noises: [["dzieci_smiech", 0.5, {}], ["dzieci_krzyk", 0.35, {}], ["dzieci_smiech", 0.4, {}]],
+        what: [5, 15],
+    })
+    addSource({
+        position: [-27, 1, 84],
+        range: 30,
+        volume: 0.6,
+        noises: [["dzieci_krzyk", 0.35, {}], ["dzieci_smiech", 0.35, {}]],
+        what: [7, 19],
+    })
+    addSource({
+        position: [16, 16, 117],
+        range: 210,
+        volume: 0.8,
+        reverbStrength: 1,
+        noises: [["dzwon_daleki", 0.6, { timesCount: [5, 9], from: [2.0, 2.3] }]],
+        what: [45, 100],
+    })
+    addSource({
+        position: [5.7, 0.4, 3.4],
+        range: 13,
+        volume: 0.6,
+        noises: [["skrobanie", 0.28, { timesCount: [2, 4], from: [0.8, 1.1] }]],
+        what: [4, 9],
+    })
+    addSource({
+        position: [-9, 1, 7.4],
+        range: 13,
+        volume: 0.5,
+        noises: [["skrobanie", 0.24, { timesCount: [2, 5], from: [0.7, 1] }]],
+        what: [3, 8],
+    })
+    addSource({
+        position: [50, 33.4, 87],
+        range: 12,
+        volume: 0.6,
+        condition: () => Morning.on and Morning.pigeons and not Morning.pigeons[0].situation,
+        noises: [["golab_grucha", 0.5, {}]],
+        what: [2, 6],
+    })
+    addSource({
+        position: [-2, 4.4, -0.4],
+        range: 26,
+        volume: 0.36,
+        condition: () => Morning.on and not not State.flags.sB,
+        function what(startPoint, source) {
+            let lag = 0.1
+            for [note, length] in SoundSources.WALTZ.slice(0, 18) {
+                SoundPlayer.note("harm", startPoint + lag, 72 + note, length * 0.36 + 0.12, 0.2, source.exit)
+                lag += length * 0.36
+            }
+            return lag + Sound.randomly(26, 55)
+        },
+    })
+    SOURCES.house.push({
+        position: [0.4, 1, 1.2],
+        range: 6,
+        volume: 0.5,
+        condition: () => State.stage == 7 and not Game.lock,
+        noises: [["sztucce", 0.25, {}], ["plates", 0.2, {}]],
+        what: [6, 16],
+    })
+}
+
+/// A plate in front of everyone who sits. Light is computed at the anchor point, so all are
+/// anchored at the middle of the table.
+function placeBrothPlates(scene) {
+    let tableCentre = [2.3, 5.05]
+    let placePlate = (x, z, flag) => scene.propItem(
+        (geometry) => geometry.at(x - tableCentre[0], 0, z - tableCentre[1], 0, (geometry) => {
+            geometry.lathe(
+                [{ y: 0, radius: 0.05 }, { y: 0.012, radius: 0.1 }, { y: 0.03, radius: 0.115 }],
+                9,
+                "whiteness",
+                { color: [0.95, 0.94, 0.9], pieceSide: 9 }
+            )
+            geometry.cylinder(0, 0.024, 0, 0.098, 0.004, 9, "whiteness", {
+                color: [1.0, 0.74, 0.32],
+                pieceSide: 9,
+            })
+        }),
+        {
+            x: tableCentre[0],
+            y: 0.778,
+            z: tableCentre[1],
+            condition: () => (
+                Morning.plates and
+                not not Morning.nightFields.house and
+                (not flag or not not State.flags[flag])
+            ),
+        }
+    )
+    for spot in Morning.plateSpots { placePlate(..spot) }
+}
+
+/// In the morning the fourth plate stands on the table until mum takes it away with a cloth.
+function placeFourthPlate(scene) {
+    let mum = Morning.houseN[0]
+    let isWiping = () => Morning.wiping == 1 and not not mum.visible
+    scene.propItem(model("placeFourthPlate"), {
+        x: 2.3,
+        y: 0.776,
+        z: 5.05,
+        condition: () => not not Morning.isWaking and not Morning.wiping,
+    })
+    scene.propItem(model("layPlate"), {
+        condition: isWiping,
+        refresh: (thing) => {
+            carries(mum, thing, 0.04, 0.99, 0.47, 0, [[0.11, 0.01, 0], null])
+            thing.rx = 0.5
+            let cycle = Game.time * 5
+            mum.armPair = [
+                [-0.72, -0.68, -0.05],
+                [-0.6 + Math.sin(cycle) * 0.06, -0.62, 0.66 + Math.cos(cycle) * 0.09]
+            ]
+        },
+    })
+    scene.propItem(model("placeFourthPlate-2"), {
+        condition: isWiping,
+        refresh: (thing) => {
+            let cycle = Game.time * 5
+            carries(
+                mum,
+                thing,
+                -0.02 + Math.cos(cycle) * 0.035,
+                1.025 - Math.sin(cycle) * 0.015,
+                0.47 + Math.sin(cycle) * 0.03,
+                0,
+                [null, [0, 0, 0]]
+            )
+            thing.rx = -1.07
+        },
+    })
+}
+
+/// Salt cellar and bread: the loaf with its cut face toward Tomek, two slices beside it.
+function placeBreadAndSalt(scene) {
+    scene.propItem(model(
+        "placeBreadAndSalt"
+    ), { x: 2.07, y: 0.776, z: 5.16, condition: () => Morning.plates and not not Morning.nightFields.house })
+}
+
+/// The flat in the morning: mum, dad and mr Mietek at the table, rosół, bread and sun in the windows.
+appendToScene("house", (scene, geometry) => {
+    let previousCount = scene.characters.length
+    let previousItemCount = scene.items.length
+    let mumOnChristmasEve = scene.characters.find((person) => person.id == "mum")
+    Morning.mumTurn = mumOnChristmasEve ? mumOnChristmasEve.yaw : PI / 2
+    let place = (personId, firstName, talkScene) => {
+        let person = scene.addCharacter(personId, 0.9, 0, 1.36, Morning.mumTurn, {
+            name: firstName,
+            condition: () => not not person.visible,
+            action: talkScene,
+            table: 1,
+        })
+        person.visible = 0
+        return person
+    }
+    // houseN: people in the flat in the morning, houseI: their captions (Morning.turnOn reads the names as this[sceneId + 'N'] and this[sceneId + 'I'])
+    Morning.houseN = [
+        place("mum", Texts.morning.apartment.mum, () => Morning.mum()),
+        place("dadD", Texts.morning.apartment.dad, task () => {}),
+        place("mietekD", Texts.morning.apartment.mrMietek, task () => {})
+    ]
+    Object.assign(Morning.houseN[2], { x: 3.57, z: 5.02, yaw: -PI / 2, home: -PI / 2, pose: "sits" })
+    // sits at the end of the table: keeps the hands closer in, so as not to bump into mum and Janek
+    Morning.houseN[2].options.table = [[-0.6, -1.2], [-0.57, -1.25], 0.04]
+    for person in Morning.houseN {
+        let thing = scene.items.find((otherOne) => otherOne.character == person)
+        if thing { letFollow(thing, person, 1.2) }
+    }
+    scene.characters.splice(previousCount)
+    Morning.houseI = scene.items.splice(previousItemCount)
+    placeBrothPlates(scene)
+    placeFourthPlate(scene)
+    placeBreadAndSalt(scene)
+    scene.propItem(model("furnishTomekAndGrandpaRoom"), {
+        x: 3.59,
+        y: 0,
+        z: 5.02,
+        ry: -PI / 2,
+        condition: () => (
+            Morning.plates and not not State.flags.invitedMietek and not not Morning.nightFields.house
+        ),
+    })
+    for windowPane in [[2.4, 1.6, 7.13, 1.9, 1.2, "z"], [6.15, 1.6, 7.13, 1.3, 1.2, "z"]] {
+        Morning.post(scene, ..windowPane)
+    }
+    Morning.raw.house = geometry.vertices
+    Morning.raw.houseB =
+        geometry.transparentOnes and geometry.transparentOnes.length
+            ? geometry.transparentOnes
+            : null
+})
+appendToScene("stairwell", (scene, geometry) => {
+    for floorNo in 0..4 {
+        Morning.post(scene, 1.3, floorNo * 2.8 + 2.9, 5.84, 1.25, 1.05, "z", floorNo * 2.8 + 1.4, 0.8)
+    }
+    Morning.raw.stairwell = geometry.vertices
+    Morning.raw.stairwellB =
+        geometry.transparentOnes and geometry.transparentOnes.length
+            ? geometry.transparentOnes
+            : null
+})
+appendToScene("highRise", (scene, geometry) => {
+    scene.spawnPoints.roof = [36.6, 0, 5.1, 0]
+    scene.spot(
+        "toRoof",
+        task () => {
+            wait for actOut(Talks.morning.roofExit)
+        },
+        { range: 1.6 }
+    )
+    Morning.post(scene, 34.08, 1.6, 4.5, 1.3, 1.2, "x", 0, 0.7)
+    Morning.raw.highRise = geometry.vertices
+    Morning.raw.towerB =
+        geometry.transparentOnes and geometry.transparentOnes.length
+            ? geometry.transparentOnes
+            : null
+})
+
+/// Day sky, fog and lamps instead of the night ones.
+function swapEnvironment() {
+    wrap ambience(scene) {
+        let result = next(scene)
+        if not Morning.nightFields[scene.id] { return result }
+        if not scene.isOutdoors {
+            result.surroundTint = [1, 1, 1]
+            result.lampsTint = scene.id == "house" ? [0.35, 0.35, 0.35] : result.lampsTint
+            result.zenithTint = scene.fogTint
+            return result
+        }
+        Object.assign(result, {
+            surroundTint: [1, 1, 1],
+            lampsTint: [0, 0, 0],
+            fogTint: [0.78, 0.85, 0.93],
+            zenithTint: [0.12, 0.32, 0.74],
+            glow: [0.12, 0.08, 0.03],
+            fog: (Graphics.eye or [0, 0, 0])[1] > 24 or Morning.camera ? [70, 400] : [30, 260],
+            fogDensity: 1.3,
+            starBrightness: 0,
+            snow: 0,
+            torchPower: 0,
+            colorCorrection: [1.05, 1.03, 1.0],
+        })
+        return result
+    }
+}
+
+/// Wraps game functions: light, scene entry, menu, drawing and end credits.
+afterLoad(() => {
+    swapEnvironment()
+    wrap entrance(scene) {
+        Morning.check(scene)
+        next(scene)
+        if State.stage == 7 and
+            not Game.menu { Sound.playSound(scene.isOutdoors and scene.id != "dream" ? "inMorning" : "") }
+        if not Morning.nightFields[scene.id] { return }
+        if scene.id == "stairwell" {
+            scene.time = 0
+            scene.lampBrightness = 0
+        }
+        if scene.id == "house" and not Morning.isWaking { Morning.kitchen() }
+        if Game.player.y > 30 and Sound.on and Sound.lvl { Sound.lvl("wind", 0.22) }
+    }
+    {
+        wrap toMenu() {
+            Morning.switchOff()
+            next()
+        }
+        if element("stillMore").onclick { element("stillMore").onclick = () => toMenu() }
+    }
+    wrap paint() {
+        if Morning.on and
+            Morning.camera and
+            Game.scene == SceneList.yard { Game.camera = Morning.camera() }
+        next()
+    }
+    {
+        let previousFrame = frame
+        let previousMoment = 0
+        frame = (moment) => {
+            let dt = Math.min(0.05, (moment - previousMoment) / 1000 or 0.016)
+            previousMoment = moment
+            if Morning.on and not Game.paused { Morning.yardStep(dt) }
+            previousFrame(moment)
+        }
+    }
+    wrap card(rows) {
+        if Morning.collects {
+            State.queuedCards.push(rows)
+            return Promise.resolve()
+        }
+        return next(rows)
+    }
+    wrap endCredits() {
+        if Morning.collects {
+            Morning.collects = 0
+            Morning.start().catch(console.error)
+            return
+        }
+        next()
+        if not State.flags.morningEnding { return }
+        let row = document.createElement("div")
+        let caption = document.createElement("dt")
+        let value = document.createElement("dd")
+        caption.textContent = Texts.morning.misc.broth
+        value.textContent =
+            State.flags.morningEnding == "roof" ? Texts.morning.misc.cooled : Texts.morning.misc.hot
+        row.append(caption, value)
+        element("tally").append(row)
+    }
+})
+// The Christmas Eve ending collects cards for later, for the credits after the morning; collecting also ends after “Jeszcze nie”.
+wrap task Actions.end() {
+    State.queuedCards = []
+    Morning.collects = 1
+    try {
+        wait for next()
+    } finally {
+        Morning.collects = 0
+    }
+}
+
+// In the morning the little scenes in flat windows stand still.
+wrap FlatWindows.step(dt) {
+    if State.stage == 7 or Morning.on { return }
+    return next(dt)
+}
+wrap story(dt) {
+    if State.stage != 7 { return next(dt) }
+    if Morning.on and Game.player.y > 20 {
+        Incidents.step(dt)
+    } else {
+        next(dt)
+    }
+    Morning.step(dt)
+}

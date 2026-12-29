@@ -1,0 +1,533 @@
+// Weather. A few numbers describe what's happening outside (snowfall, flake size, wind, gusts, fog, clouds,
+// frost, ice particles), and chapters only say where they should head. From the same numbers come the picture, the sound and
+// how one walks. Particles are computed entirely on the graphics card: here only a handful of numbers per frame are made.
+// For other files: Weather.request({ fog|snowCover|wind: 0…1, count: seconds }), Weather.state, Weather.windPower (wind at
+// this moment), Weather.gust (0…1), Weather.opening(x, z) (how much it blows at this spot).
+
+/// Blurs the shelter map, so the wind boundary isn't angular.
+function smoothShelter(columnCount, lineTotal, opening) {
+    let smoothed = opening.slice()
+    for j in 1..(lineTotal - 1) {
+        for i in 1..(columnCount - 1) {
+            let cellArea = j * columnCount + i
+            smoothed[cellArea] =
+                (
+                    opening[cellArea] * 2 +
+                        opening[cellArea - 1] +
+                        opening[cellArea + 1] +
+                        opening[cellArea - columnCount] +
+                        opening[cellArea + columnCount] +
+                        (
+                            opening[cellArea - columnCount - 1] +
+                                opening[cellArea - columnCount + 1] +
+                                opening[cellArea + columnCount - 1] +
+                                opening[cellArea + columnCount + 1]
+                        ) *
+                            0.5
+                ) /
+                8
+        }
+    }
+    return smoothed
+}
+
+// Scene map from above: grate = { x0, z0, x1, z1, side, columnCount, lineTotal, fieldCount } says how fields lie on the scene.
+
+/// From scene floors: ground height in every field and whether snow lies there.
+function layGround({ x0, z0, side, columnCount, lineTotal, fieldCount }, floors, isHill) {
+    let ground = new Float32Array(fieldCount)
+    let snowCovered = new Uint8Array(fieldCount).fill(1)
+    for floorPanel in floors.slice().sort(
+        (one, secondOne) => Math.max(one.y, one.y2) - Math.max(secondOne.y, secondOne.y2)
+    ) {
+        if Math.min(floorPanel.y, floorPanel.y2) > 9 { continue }
+        let isSnow = floorPanel.surface == "snow" or floorPanel.surface == "packed" ? 1 : 0
+        for let j = Math.max(
+            0,
+            Math.ceil((floorPanel.z0 - z0) / side - 0.5)
+        ); j <= Math.min(lineTotal - 1, (floorPanel.z1 - z0) / side - 0.5); j += 1 {
+            for let i = Math.max(
+                0,
+                Math.ceil((floorPanel.x0 - x0) / side - 0.5)
+            ); i <= Math.min(columnCount - 1, (floorPanel.x1 - x0) / side - 0.5); i += 1 {
+                let progress =
+                    floorPanel.ax == "z"
+                        ? (z0 + (j + 0.5) * side - floorPanel.z0) / (floorPanel.z1 - floorPanel.z0)
+                        : (x0 + (i + 0.5) * side - floorPanel.x0) / (floorPanel.x1 - floorPanel.x0)
+                let y = lerp(floorPanel.y, floorPanel.y2, progress)
+                let cellArea = j * columnCount + i
+                if y > 9 { continue }
+                ground[cellArea] = Math.max(y, 0)
+                snowCovered[cellArea] = isSnow
+            }
+        }
+    }
+    // a hill is ground, not a roof
+    if isHill {
+        for j in 0..lineTotal {
+            for i in 0..columnCount {
+                ground[j * columnCount + i] = Math.max(
+                    ground[j * columnCount + i],
+                    terrainHeight(x0 + (i + 0.5) * side, z0 + (j + 0.5) * side)
+                )
+            }
+        }
+    }
+    return { ground, snowCovered }
+}
+
+/// From scene triangles: roof height in every field, 0 where there's sky overhead.
+function layRoofs({ x0, z0, side, columnCount, lineTotal, fieldCount }, vertices, ground) {
+    let roofs = new Float32Array(fieldCount)
+    let numberCount = vertices.length
+    // a triangle is 39 numbers: three vertices of 13, at the start of each x, y, z
+    for let triangle = 0; triangle + 38 < numberCount; triangle += 39 {
+        let heightA = vertices[triangle + 1]
+        let heightB = vertices[triangle + 14]
+        let heightC = vertices[triangle + 27]
+        if heightA + heightB + heightC < 3.3 { continue }
+        let firstX = vertices[triangle]
+        let firstZ = vertices[triangle + 2]
+        let secondX = vertices[triangle + 13]
+        let secondZ = vertices[triangle + 15]
+        let thirdX = vertices[triangle + 26]
+        let thirdZ = vertices[triangle + 28]
+        let doubleArea = (secondX - firstX) * (thirdZ - firstZ) - (secondZ - firstZ) * (thirdX - firstX)
+        if Math.abs(doubleArea) < 0.05 { continue }
+        let nx = (heightB - heightA) * (thirdZ - firstZ) - (secondZ - firstZ) * (heightC - heightA)
+        let nz = (secondX - firstX) * (heightC - heightA) - (heightB - heightA) * (thirdX - firstX)
+        if Math.abs(doubleArea) < distance(nx, nz) * 0.7 { continue }
+        for let j = Math.max(
+            0,
+            Math.ceil((Math.min(firstZ, secondZ, thirdZ) - z0) / side - 0.5)
+        ); j <= Math.min(lineTotal - 1, (Math.max(firstZ, secondZ, thirdZ) - z0) / side - 0.5); j += 1 {
+            for let i = Math.max(
+                0,
+                Math.ceil((Math.min(firstX, secondX, thirdX) - x0) / side - 0.5)
+            ); i <= Math.min(columnCount - 1, (Math.max(firstX, secondX, thirdX) - x0) / side - 0.5); i += 1 {
+                let x = x0 + (i + 0.5) * side
+                let z = z0 + (j + 0.5) * side
+                let shareB =
+                    ((x - firstX) * (thirdZ - firstZ) - (z - firstZ) * (thirdX - firstX)) / doubleArea
+                let shareC =
+                    ((secondX - firstX) * (z - firstZ) - (secondZ - firstZ) * (x - firstX)) / doubleArea
+                if shareB < -0.01 or shareC < -0.01 or shareB + shareC > 1.01 { continue }
+                let cellArea = j * columnCount + i
+                let y = heightA + (heightB - heightA) * shareB + (heightC - heightA) * shareC
+                if y > ground[cellArea] + 0.9 and y > roofs[cellArea] { roofs[cellArea] = y }
+            }
+        }
+    }
+    for let cellArea = columnCount; cellArea < fieldCount - columnCount; cellArea += 1 {
+        if roofs[cellArea] and
+            not roofs[cellArea - 1] and
+            not roofs[cellArea + 1] and
+            not roofs[cellArea - columnCount] and
+            not roofs[cellArea + columnCount] {
+            roofs[cellArea] = 0
+        }
+    }
+    return roofs
+}
+
+/// How much it blows in every field (0…1): I walk upwind and look whether something tall stands closer than its shadow reaches.
+function computeShelter({ side, columnCount, lineTotal, fieldCount }, roofs, ground, windDirection) {
+    let opening = new Float32Array(fieldCount).fill(1)
+    let windX = windDirection.x
+    let windZ = windDirection.z
+    for j in 0..lineTotal {
+        for i in 0..columnCount {
+            let cellArea = j * columnCount + i
+            let shadow = 0
+            for step in 1..15 {
+                let metres = step * 1.1
+                let column = Math.round(i - (windX * metres) / side)
+                let row = Math.round(j - (windZ * metres) / side)
+                if column < 0 or row < 0 or column >= columnCount or row >= lineTotal { break }
+                let overhead = roofs[row * columnCount + column] - ground[cellArea] - 1
+                if overhead > 0 { shadow = Math.max(shadow, clamp((overhead / metres) * 1.6 - 0.35, 0, 1)) }
+            }
+            opening[cellArea] = 1 - shadow
+        }
+    }
+    for course in 0..2 { opening = smoothShelter(columnCount, lineTotal, opening) }
+    return opening
+}
+
+/// Edges that snow blows off: roofs, shelters, cars and drifts; separately those a snow cap can slide off.
+function findEdges({ x0, z0, x1, z1, side, columnCount, lineTotal }, fields, windDirection, isDrifts) {
+    let { roofs, ground, opening, forGpu } = fields
+    let edges = []
+    let snowCaps = []
+    let randomFn = randomDraw((x0 * 7 + z0) | 0)
+    let sidesList = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+    for j in 1..(lineTotal - 1) {
+        for i in 1..(columnCount - 1) {
+            let cellArea = j * columnCount + i
+            let height = roofs[cellArea]
+            if height < 1.1 { continue }
+            for [sideways, inward] in sidesList {
+                if roofs[cellArea + sideways + inward * columnCount] > height - 0.7 { continue }
+                let windAlignment = sideways * windDirection.x + inward * windDirection.z
+                let edgeX = x0 + (i + 0.5 + sideways * 0.5) * side
+                let edgeZ = z0 + (j + 0.5 + inward * 0.5) * side
+                if windAlignment > 0.3 and randomFn() < (height < 2.4 ? 0.5 : 0.3) {
+                    edges.push(edgeX, height, edgeZ, height > 9 ? 1.5 : height > 2.4 ? 0.9 : 0.55)
+                }
+                if height > 9 and
+                    height < 20 and
+                    roofs[cellArea + sideways * 3 + inward * 3 * columnCount] < 1 and
+                    randomFn() < 0.3 {
+                    snowCaps.push([edgeX + sideways * 0.35, height, edgeZ + inward * 0.35, sideways, inward])
+                }
+            }
+        }
+    }
+    // blows off drifts too
+    for let attempt = 0; attempt < 900 and isDrifts; attempt += 1 {
+        let x = lerp(x0, x1, randomFn())
+        let z = lerp(z0, z1, randomFn())
+        let i = ((x - x0) / side) | 0
+        let j = ((z - z0) / side) | 0
+        let cellArea = j * columnCount + i
+        let thickness = forGpu[cellArea * 4 + 1] - ground[cellArea]
+        if thickness > 0.42 and
+            not roofs[cellArea] and
+            opening[cellArea] > 0.6 { edges.push(x, forGpu[cellArea * 4 + 1], z, 0.5) }
+    }
+    return { edges, snowCaps }
+}
+
+const Weather = {
+    /// The weather right now; GOALS, PACE, BUILDUP and WANDERING in data/weather.json have the same names.
+    situation: {
+        snowfall: 0.4,
+        large: 0.5,
+        wind: 0.1,
+        gusts: 0.2,
+        fog: 0.3,
+        low: 0.1,
+        clouds: 0.7,
+        freeze: 0.3,
+        iceMotes: 0,
+    },
+    /// Name from GOALS chosen in the editor or null: weather according to the story.
+    isForced: null,
+    firstFrame: 1,
+    isRunning: 0,
+    previousTime: 0,
+    moment: 0,
+    windDirection: { x: -0.79, z: 0.61 },
+    mainDirection: { x: -0.79, z: 0.61 },
+    windPower: 0.1,
+    gust: 0,
+    gustClock: { time: 3, goal: 0, isBlowing: 0 },
+    offset: new Float32Array(3),
+    snowSpeed: new Float32Array(3),
+    requests: {},
+    blizzardWave: { time: 0, isOngoing: 0 },
+    maps: {},
+    /// Where Tomek stands, each number 0…1: open spot, roof overhead, street between blocks, passage (prze),
+    /// interior. The field “now_” is the opening without smoothing.
+    cover: { opening: 1, roof: 0, blockOfFlats: 0, prze: 0, interior: 0 },
+    frost: 0,
+    drops: 0,
+    snowOnClothes: 0,
+    flurry: 0,
+    flash: 0,
+    sightRange: 40,
+    lampPositions: new Float32Array(32),
+    lampColors: new Float32Array(24),
+    lampFlicker: new Float32Array(16).fill(1),
+    snowColor: new Float32Array(3),
+    snowSwirl: new Float32Array(4),
+    roofSnowCap: new Float32Array([0, 0, 0, -1]),
+    capDirection: new Float32Array(3),
+    gpuState: new Float32Array(4),
+    nearestLamps: new Array(8).fill(null),
+    lampDistances: new Float32Array(8),
+    phases: Array.from({ length: 9 }, () => Math.random() * FULL_TURN),
+    currentStage: 0,
+    timeInStage: 0,
+    /// A momentary request from outside: the dread director hushes the wind, a scene thickens the fog
+    function request(options) {
+        let untilWhen = self.moment + (options.count or 6)
+        let requests = self.requests
+        if options.fog != none { requests.fog = [clamp(options.fog, 0, 1), untilWhen] }
+        if options.snow != none { requests.snowfall = [clamp(options.snow, 0, 1), untilWhen] }
+        if options.wind != none {
+            requests.wind = [clamp(options.wind, 0, 1), untilWhen]
+            requests.gusts = [clamp(options.wind, 0, 1), untilWhen]
+        }
+    },
+    /// Every frame brings the weather closer to the chapter's goal, blows and notifies those who added themselves to onEveryFrame.
+    function step() {
+        let dt = clamp(Game.time - self.previousTime, 0, 0.1)
+        let scene = Game.scene
+        self.previousTime = Game.time
+        if not scene or Game.paused { return }
+        self.moment += dt
+        self.isRunning =
+            Horizon.isVisible(scene) and State.stage < 7 and not Morning.on and not not self.sceneMap(scene)
+                ? 1
+                : 0
+        // the traits drift towards the chapter's goal, the blizzard comes in waves, gusts blow and the wind turns
+        Winter.blow(self, Game, dt, State.stage, Graphics.snowTempo)
+        // whether Tomek stands in the wind, around a corner, between blocks or in a passage
+        Winter.probeSpot(self, scene, Game.player, Morning.on, dt)
+        for activity in self.onEveryFrame { activity(dt, scene) }
+    },
+    onEveryFrame: [],
+    /// Side of a scene map field in metres.
+    CELL_SIZE: 0.8,
+    function sceneMap(scene) {
+        return self.maps[scene.id]
+    },
+    /// Lays the scene map from above in a grid: roof height, ground level, snow and wind shelter, and along the way a list
+    /// of edges that snow blows and falls off.
+    function makeMap(scene, structure) {
+        let setting = Snowdrifts.SCENE_SPOTS[scene.id]
+        if not setting { return }
+        let side = self.CELL_SIZE
+        let [x0, z0, x1, z1] = setting.area
+        let columnCount = Math.ceil((x1 - x0) / side)
+        let lineTotal = Math.ceil((z1 - z0) / side)
+        let fieldCount = columnCount * lineTotal
+        let grate = { x0, z0, x1, z1, side, columnCount, lineTotal, fieldCount }
+        let wind = self.mainDirection
+        let { ground, snowCovered } = layGround(grate, structure.floors, scene.id == "beyondTracks")
+        let roofs = layRoofs(grate, structure.vertices, ground)
+        let opening = computeShelter(grate, roofs, ground, wind)
+        let forGpu = new Float32Array(fieldCount * 4)
+        let withSnow = new Float32Array(fieldCount)
+        for j in 0..lineTotal {
+            for i in 0..columnCount {
+                let cellArea = j * columnCount + i
+                let level =
+                    ground[cellArea] +
+                    (
+                        scene.deepSnow
+                            ? Snowdrifts.depth(x0 + (i + 0.5) * side, z0 + (j + 0.5) * side, scene)
+                            : 0
+                    )
+                forGpu[cellArea * 4] = roofs[cellArea]
+                forGpu[cellArea * 4 + 1] = (withSnow[cellArea] = level)
+                forGpu[cellArea * 4 + 2] = roofs[cellArea] > 0 ? 0 : snowCovered[cellArea]
+                forGpu[cellArea * 4 + 3] = opening[cellArea]
+            }
+        }
+        let fields = { roofs, ground, opening, forGpu }
+        let { edges, snowCaps } = findEdges(grate, fields, wind, scene.deepSnow)
+        self.maps[scene.id] = {
+            x0,
+            z0,
+            columnCount,
+            lineTotal,
+            roofs,
+            opening,
+            ground: withSnow,
+            gpuData: forGpu,
+            edges: new Float32Array(edges),
+            snowCaps,
+        }
+    },
+    /// Number of the map field at this spot or -1 when it's off the map.
+    function cellIndex(townMap, x, z) {
+        let i = Math.floor((x - townMap.x0) / self.CELL_SIZE)
+        let j = Math.floor((z - townMap.z0) / self.CELL_SIZE)
+        return (
+            i < 0 or j < 0 or i >= townMap.columnCount or j >= townMap.lineTotal
+                ? -1
+                : j * townMap.columnCount + i
+        )
+    },
+    /// Roof height above this spot; 0 when there's sky overhead.
+    function roofHeight(x, z) {
+        let townMap = self.sceneMap(Game.scene)
+        if not townMap { return 0 }
+        let cellArea = self.cellIndex(townMap, x, z)
+        return cellArea < 0 ? 0 : townMap.roofs[cellArea]
+    },
+    /// How much it blows at this spot: 0 around a corner, 1 in the open.
+    function opening(x, z) {
+        let townMap = self.sceneMap(Game.scene)
+        if not townMap { return 1 }
+        let cellArea = self.cellIndex(townMap, x, z)
+        return cellArea < 0 ? 1 : townMap.opening[cellArea]
+    },
+    /// Ground level together with the drift.
+    function groundHeight(x, z) {
+        let townMap = self.sceneMap(Game.scene)
+        if not townMap { return 0 }
+        let cellArea = self.cellIndex(townMap, x, z)
+        return cellArea < 0 ? 0 : townMap.ground[cellArea]
+    },
+    /// How much Moonlight gets through clouds and snow, 0–1. The strength of its shadows depends on this.
+    skyClarity: 1,
+    /// Converts altitude and azimuth in degrees into a direction in the game's frame.
+    function skyDirection(height, azimuth) {
+        height *= PI / 180
+        azimuth *= PI / 180
+        return [Math.sin(azimuth) * Math.cos(height), Math.sin(height), -Math.cos(azimuth) * Math.cos(height)]
+    },
+    /// After a chapter change repositions the Sun.
+    function setSky() {
+        let skyStage = Game.menu ? 5 : State.stage < 1 ? "day" : State.stage < 2 ? 1 : State.stage
+        if self.skyStage != skyStage {
+            self.skyStage = skyStage
+            self.sunDirection = self.skyDirection(..self.SUN[skyStage] or self.SUN[5])
+        }
+    },
+    /// Reusable arrays passed to the card program, so as not to create new ones every frame.
+    gpuData: {
+        clouds: [0, 0, 0, 0],
+        moonLight: [0, 0, 0, 0],
+        low: [0, 0, 0, 0],
+        sway: [0, 0, 0, 0],
+        driftedSnow: [0, 0, 0, 0],
+        benches: [0, 0, 0, 0],
+        branch: null,
+    },
+    /// How far you see in the current fog; “range” is the scene's usual visibility.
+    function viewRange(range) {
+        let fog = self.situation.fog
+        return (
+            fog < 0.35
+                ? lerp(range + 18, range, fog / 0.35)
+                : lerp(range, 21, Math.pow((fog - 0.35) / 0.65, 0.8))
+        )
+    },
+    currentDrifted: [0, 0],
+    driftStage: -1,
+    /// Snow on branches and walls accumulates slowly, and after a chapter jump there's at once as much as needed.
+    function setDriftedSnow(surroundings) {
+        let stage = Game.menu ? 3 : State.stage
+        let goal = self.DRIFTED_SNOW[stage] or self.DRIFTED_SNOW[2]
+        let timeNow = self.currentDrifted
+        let step =
+            self.driftStage < 0 or Math.abs(stage - self.driftStage) > 1.2
+                ? 1
+                : clamp((self.moment - (self.driftMoment or 0)) / 40, 0, 1)
+        if self.moment - (self.driftMoment or 0) > 0.2 or step == 1 {
+            for i in 0..2 { timeNow[i] += (goal[i] - timeNow[i]) * step }
+            self.driftMoment = self.moment
+            self.driftStage = stage
+        }
+        let data = self.gpuData.driftedSnow
+        data[0] = self.mainDirection.x
+        data[1] = self.mainDirection.z
+        data[2] = timeNow[0]
+        data[3] = timeNow[1]
+        surroundings.driftedSnow = data
+        surroundings.branch =
+            self.gpuData.branch or
+            (
+                self.gpuData.branch = [
+                    TEXTURE_INDEX.bark,
+                    TEXTURE_INDEX.birch,
+                    TEXTURE_INDEX.branches,
+                    TEXTURE_INDEX.branches2
+                ]
+            )
+    },
+    /// Passes the roof map to the scene program, so no snow lies under a little roof.
+    function supplyRoofMap(surroundings) {
+        let scene = Game.scene
+        let townMap = surroundings.driftedSnow and scene and self.sceneMap(scene)
+        if townMap and not townMap.texture {
+            self.makeBuffers(scene, townMap)
+        }
+        let rectangle = self.mapRect or (self.mapRect = [0, 0, 0, 0])
+        if townMap {
+            rectangle[0] = townMap.x0
+            rectangle[1] = townMap.z0
+            rectangle[2] = 1 / (townMap.columnCount * self.CELL_SIZE)
+            rectangle[3] = 1 / (townMap.lineTotal * self.CELL_SIZE)
+        }
+        Graphics.roofs(townMap and townMap.texture, rectangle, TEXTURE_INDEX.tyre)
+    },
+    /// The Moon's disc stands where its light falls from in this scene; clouds and thick snow veil it.
+    function setMoon(scene, surroundings) {
+        self.setSky()
+        let density = clamp((self.situation.fog - 0.35) / 0.65, 0, 1)
+        let direction = (scene.isOutdoors and scene.ambientLight.direction?.facing) or MOON_DIRECTION
+        // the sky program measures the angle from the disc's middle, so the direction must have length exactly 1
+        let length = Math.hypot(..direction)
+        let moon = self.gpuData.moonLight
+        for i in 0..3 { moon[i] = direction[i] / length }
+        moon[3] = lerp(0.12, 1, Game.night) * (1 - density) * (1 - self.situation.clouds * 0.35)
+        // light gets through clouds too, only weaker, so the shadow fades but doesn't vanish
+        self.skyClarity = (1 - density * 0.7) * (1 - self.situation.clouds * 0.45)
+        surroundings.moonLight = moon
+        surroundings.sun = self.sunDirection
+    },
+    /// Adds to the scene's surroundings everything that depends on weather: fog, clouds, Moon, fog banks and branch swaying.
+    function changeSurroundings(scene, surroundings) {
+        if scene.isOutdoors { self.setDriftedSnow(surroundings) }
+        // the cemetery has its own fog and wind, but the Moon over it is the same
+        if self.isRunning or scene.id == "cemetery" { self.setMoon(scene, surroundings) }
+        if not self.isRunning { return surroundings }
+        let weatherState = self.situation
+        let data = self.gpuData
+        let night = Game.night
+        let fog = weatherState.fog
+        let density = clamp((fog - 0.35) / 0.65, 0, 1)
+        if not Game.viewFromWindow {
+            let range = self.viewRange(lerp(46, 41, night) + (scene.id == "beyondTracks" ? 10 : 0))
+            surroundings.fog[0] = lerp(5, 1.2, fog)
+            surroundings.fog[1] = range
+            self.sightRange = range
+            if surroundings.silhouetteSharpness {
+                surroundings.silhouetteSharpness *=
+                    fog < 0.35 ? lerp(1.5, 1, fog / 0.35) : Math.max(0, 1 - density * 2.1)
+            }
+        } else {
+            self.sightRange = 70
+            if surroundings.silhouetteSharpness { surroundings.silhouetteSharpness *= 1 - density * 0.5 }
+        }
+        // thick snow glows with the city's light, so the night gets brighter, but flat
+        let brightening = 1 + density * 0.3 * night
+        for i in 0..3 {
+            surroundings.fogTint[i] *= brightening
+            surroundings.zenithTint[i] = lerp(
+                surroundings.zenithTint[i],
+                surroundings.fogTint[i],
+                density * 0.8
+            )
+        }
+        surroundings.starBrightness =
+            clamp(night * 1.6 - 0.5, 0, 1) * Math.pow(1 - weatherState.clouds * 0.9, 1.4)
+        let clouds = data.clouds
+        clouds[0] = weatherState.clouds
+        clouds[1] = -self.offset[0] * 0.0022 - self.moment * 0.004
+        clouds[2] = -self.offset[2] * 0.0022 + self.moment * 0.003
+        clouds[3] = weatherState.iceMotes * clamp(night * 2 - 0.8, 0, 1)
+        surroundings.clouds = clouds
+        if weatherState.low > 0.01 {
+            let lowFog = data.low
+            let groundLevel =
+                Game.camera ? Math.min(Game.player.y, Graphics.eye ? Graphics.eye[1] : 0) : Game.player.y
+            lowFog[0] = weatherState.low * 0.062 * (Game.viewFromWindow ? 0.5 : 1)
+            lowFog[1] = 1 / 1.5
+            lowFog[2] = scene.id == "beyondTracks" ? groundLevel - 0.4 : Math.min(groundLevel, 0.5)
+            surroundings.low = lowFog
+            // fog drifts in banks
+            let banks = data.benches
+            banks[0] = -self.offset[0] * 0.03 - self.moment * 0.012
+            banks[1] = -self.offset[2] * 0.03 + self.moment * 0.007
+            banks[2] = clamp(weatherState.low * 2.2, 0, 1)
+            surroundings.benches = banks
+        }
+        if self.windPower > 0.03 {
+            let swaying = data.sway
+            swaying[0] = self.windDirection.x * self.windPower
+            swaying[1] = self.windDirection.z * self.windPower
+            swaying[2] = self.moment
+            swaying[3] = Math.min(self.windPower, 1.2)
+            surroundings.sway = swaying
+        }
+        return surroundings
+    },
+}
+// what the weather aims for in successive chapters and how fast, where the Sun stands and how much snow lies
+afterLoad(() => Object.assign(Weather, WeatherData))

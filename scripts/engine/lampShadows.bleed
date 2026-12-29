@@ -1,0 +1,359 @@
+// Which things of a scene can cast shadows of lamps, Tomek's own shadow and the shot with two shadows. The shadows
+// themselves are the engine's work (Shade): it finds people and things near the eye, the lamps that shine on them, draws
+// each as its lamp sees it and darkens every point of the picture that the lamp doesn't see. So a shadow lies on
+// everything in its way, pavement, stairs and wall, and doesn't pass through a wall. With several lamps there are
+// several weaker shadows, and one passes smoothly into another.
+//
+// Tomek's torch is one more lamp (LampShadows.torch). How many shadows there are is chosen in the pause menu: the
+// setting „cienie” is 2 – all, 1 – only people and animals, 0 – none.
+
+/// Outdoors small things get their own small mesh, because the mesh of the whole yard is too big.
+function makeSmallItemsMesh(scene, vertices, smallItems) {
+    let where = 0
+    let sharedMesh = {}
+    let ranges = []
+    for thing in smallItems {
+        thing.meshes = []
+        for [startPoint, end] in thing.ranges {
+            let count = (end - startPoint) / FLOATS_PER_VERTEX
+            ranges.push([startPoint, end])
+            thing.meshes.push([sharedMesh, IDENTITY, where, count])
+            where += count
+        }
+    }
+    let sampleBuffer = Geo.gather(vertices, ranges)
+    Object.assign(sharedMesh, Graphics.mesh(sampleBuffer))
+}
+
+/// Whether something tall and thin stands on one or two legs, like a sign or a board. A wall stands along its whole length.
+function isStandingOnLegs(outline, ranges, vertices) {
+    let dx = outline[3] - outline[0]
+    let dz = outline[5] - outline[2]
+    let down = outline[1] + (outline[4] - outline[1]) * 0.12
+    let occupied = new Set()
+    let os = dx > dz ? 0 : 2
+    for [startPoint, end] in ranges {
+        for let i = startPoint; i < end; i += FLOATS_PER_VERTEX {
+            if vertices[i + 1] < down { occupied.add(Math.floor(vertices[i + os] / 0.3)) }
+        }
+    }
+    return occupied.size > 0 and (occupied.size <= 2 or occupied.size < (Math.max(dx, dz) / 0.3) * 0.5)
+}
+
+/// Whether an occluder is masonry in a flat, not chipboard furniture or anything thick.
+function isThinWall(occluder) {
+    let thickness = Math.min(occluder[3] - occluder[0], occluder[5] - occluder[2])
+    return thickness > 0.05 and thickness < 0.36
+}
+
+/// Whether it is a post or beam of a door frame: narrow, sits in the wall and barely sticks out of it.
+function isDoorFrame(outline, walls) {
+    let height = outline[4] - outline[1]
+    return walls.some((masonry) => {
+        let crosswise = masonry[3] - masonry[0] < masonry[5] - masonry[2] ? 0 : 2
+        let along = 2 - crosswise
+        let width = outline[along + 3] - outline[along]
+        let isPost = width < 0.17 and height > 1.5
+        let isBeam = height < 0.2 and width < 1.8 and outline[1] - masonry[1] > -0.2
+        return (
+            (isPost or isBeam) and
+            outline[crosswise] > masonry[crosswise] - 0.1 and
+            outline[crosswise + 3] < masonry[crosswise + 3] + 0.1 and
+            outline[crosswise] < masonry[crosswise + 3] and
+            outline[crosswise + 3] > masonry[crosswise] and
+            [
+                1,
+                along
+            ].every((os) => outline[os] < masonry[os + 3] + 0.05 and outline[os + 3] > masonry[os] - 0.05)
+        )
+    })
+}
+
+/// Whether it can be a piece of wall: tall, thin and wide.
+function isWallLike(outline) {
+    let dx = outline[3] - outline[0]
+    let dz = outline[5] - outline[2]
+    return Math.min(dx, dz) < 0.4 and Math.max(dx, dz) > 1.2 and outline[4] - outline[1] > 2.4
+}
+
+/// Whether a piece of the scene is one big thing under the open sky: car, street lamp, tree, tram, stall or board on
+/// legs. Snowdrifts are too flat for this, and walls stand on the ground along their whole length.
+function isBigThing(piece, vertices) {
+    if piece.methodName != "at" { return false }
+    let outline = piece.outline
+    let height = outline[4] - outline[1]
+    if Math.max(outline[3] - outline[0], outline[5] - outline[2]) > 11 or
+        height < 1.05 or
+        height > 10 { return false }
+    return not isWallLike(outline) or isStandingOnLegs(outline, [[piece.startPoint, piece.end]], vertices)
+}
+
+/// Glues together touching pieces as long as together they aren't bigger than one thing: legs with a tabletop, post with its sign.
+/// A finished thing that stands on the ground by itself doesn't stick to its neighbour.
+function mergeAdjacent(largestSide, picked, isStanding) {
+    let groups = []
+    for piece in picked {
+        let outline = piece.outline
+        if outline.glowingShare > 0.6 { continue }
+        let isSeparate = piece.methodName == "at" and outline[4] - outline[1] > 0.3 and isStanding(outline)
+        let group = null
+        for let i = groups.length - 1; i >= Math.max(0, groups.length - 6) and not isSeparate; i -= 1 {
+            let neighbor = groups[i].outline
+            if outline[0] < neighbor[3] + 0.04 and
+                outline[3] > neighbor[0] - 0.04 and
+                outline[1] < neighbor[4] + 0.04 and
+                outline[4] > neighbor[1] - 0.04 and
+                outline[2] < neighbor[5] + 0.04 and
+                outline[5] > neighbor[2] - 0.04 and
+                Math.max(
+                    Math.max(neighbor[3], outline[3]) - Math.min(neighbor[0], outline[0]),
+                    Math.max(neighbor[5], outline[5]) - Math.min(neighbor[2], outline[2])
+                ) <=
+                    largestSide {
+                group = groups[i]
+                break
+            }
+        }
+        if not group {
+            groups.push({ outline: outline.slice(), pieces: [piece] })
+        } else {
+            group.pieces.push(piece)
+            for whichAxis in 0..3 {
+                group.outline[whichAxis] = Math.min(group.outline[whichAxis], outline[whichAxis])
+                group.outline[whichAxis + 3] = Math.max(group.outline[whichAxis + 3], outline[whichAxis + 3])
+            }
+        }
+    }
+    return groups
+}
+
+/// Things that stand where Tomek doesn't walk, e.g. poles on an embankment: the ground is then sought in the mesh itself,
+/// among the upward-facing surfaces. Returns those groups that have ground underneath.
+function standingOnMesh(groups, vertices) {
+    return Geo.standingOnMesh(groups, vertices)
+}
+
+const LampShadows = {
+    /// The torch as a lamp. The engine puts it in Tomek's left hand every frame; power 0 means it's off.
+    torch: { isTorch: 1, x: 0, y: 0, z: 0, range: 16, power: 0 },
+    previousScene: null,
+
+    /// Sky glow over the estate: shines almost from above and has no sharp edges. Counts like a second moon.
+    sky: { isMoon: 1, isSky: 1, magnitude: 9, facing: [0.42, 0.87, 0.26] },
+
+    // ---------- what casts a shadow ----------
+    /// The same without drawing: for Tomek, who isn't visible in the game, and for the adult's shadow in a shot.
+    function recordHidden(person, isPlayer) {
+        Shade.record(1)
+        try {
+            person.draw(ZERO3, ZERO3)
+        } finally {
+            Shade.keep(person, Game.frameNumber, isPlayer)
+            Visions.armatureAnchor(null)
+        }
+        return person
+    },
+    /// From the scene mesh: everything that stands on the floor and isn't a wall, floor or building. Adjacent pieces
+    /// (legs and tabletop) are joined into one thing.
+    function pickSmall(scene, building) {
+        let vertices = building.vertices
+        let largestSide = scene.isOutdoors ? 3.6 : 2.7
+        let picked = []
+        let large = []
+        let computeOutline = (startPoint, end) => Geo.outline(vertices, startPoint, end)
+        // faces and edges of masonry: the whole wall blocks light (wallsNearTorch), and the edge alone would give a thin stripe
+        let walls = scene.isOutdoors ? [] : building.occluders.filter((masonry) => isThinWall(masonry))
+        let isPartOfWall = (outline) => walls.some(
+            (masonry) => masonry.every(
+                (amount, os) => os < 3 ? outline[os] > amount - 0.02 : outline[os] < amount + 0.02
+            )
+        )
+        scene.doorFrames = []
+        let isFromWall = (piece) => {
+            let outline = piece.outline or (piece.outline = computeOutline(piece.startPoint, piece.end))
+            return isPartOfWall(outline) or (piece.methodName == "box" and isDoorFrame(outline, walls))
+        }
+        let collect = (piece) => {
+            let outline = piece.outline or (piece.outline = computeOutline(piece.startPoint, piece.end))
+            if isPartOfWall(outline) { return }
+            if piece.methodName == "box" and isDoorFrame(outline, walls) {
+                scene.doorFrames.push(outline)
+                return
+            }
+            if piece.parts.length and piece.parts.every(isFromWall) {
+                for fraction in piece.parts { collect(fraction) }
+                return
+            }
+            let dx = outline[3] - outline[0]
+            let dz = outline[5] - outline[2]
+            let height = outline[4] - outline[1]
+            let tree = scene.isOutdoors and dx < 7 and dz < 7 and height < 9 and height > 2.4
+            if scene.isOutdoors and isBigThing(piece, vertices) {
+                large.push({ outline, pieces: [piece] })
+            } else if (Math.max(dx, dz) <= largestSide and height < 3.4) or
+                Math.max(dx, dz) < 0.7 or
+                (tree and piece.parts.length < 60) {
+                picked.push(piece)
+            } else {
+                for fraction in piece.parts { collect(fraction) }
+            }
+        }
+        for piece in building.stuff { collect(piece) }
+        /// Whether there is floor under the thing.
+        let isStanding = (outline) => {
+            let floorPanel = scene.floorY(
+                (outline[0] + outline[3]) / 2,
+                (outline[2] + outline[5]) / 2,
+                outline[1] + 0.1
+            )
+            let floorLevel = floorPanel ? floorPanel.y : scene.isOutdoors ? 0 : null
+            return floorLevel != null and outline[1] <= floorLevel + 0.75 and outline[4] >= floorLevel + 0.1
+        }
+        let allOfThem = mergeAdjacent(largestSide, picked, isStanding).concat(large)
+        let groups = allOfThem.filter((group) => isStanding(group.outline))
+        if scene.isOutdoors {
+            let highOnes = allOfThem.filter(
+                ({ outline }) => outline[4] - outline[1] > 1 and outline[1] < 6 and not isStanding(outline)
+            )
+            groups = groups.concat(standingOnMesh(highOnes, vertices))
+        }
+        let smallItems = []
+        for { outline, pieces } in groups {
+            let dx = outline[3] - outline[0]
+            let dy = outline[4] - outline[1]
+            let dz = outline[5] - outline[2]
+            if dy < 0.11 or Math.max(dx, dz) < 0.03 { continue }
+            if not scene.isOutdoors and dy > 2.3 and Math.max(dx, dz) > 0.5 { continue }
+            let ranges = pieces.map((piece) => [piece.startPoint, piece.end])
+            if scene.isOutdoors and
+                isWallLike(outline) and
+                not isStandingOnLegs(outline, ranges, vertices) { continue }
+            let thing = { constantAt: 1, ranges, meshes: null }
+            thing.outline = outline
+            thing.x = (outline[0] + outline[3]) / 2
+            thing.y = (outline[1] + outline[4]) / 2
+            thing.z = (outline[2] + outline[5]) / 2
+            thing.radius = distance(dx, dy, dz) / 2
+            thing.y0 = outline[1]
+            smallItems.push(thing)
+        }
+        if not scene.isOutdoors {
+            for thing in smallItems {
+                thing.meshes = thing.ranges.map(
+                    (
+                        [startPoint, end]
+                    ) => [
+                        scene.mesh,
+                        IDENTITY,
+                        startPoint / FLOATS_PER_VERTEX,
+                        (end - startPoint) / FLOATS_PER_VERTEX
+                    ]
+                )
+            }
+        } else if smallItems.length {
+            makeSmallItemsMesh(scene, vertices, smallItems)
+        }
+        for thing in smallItems { delete thing.ranges }
+        return smallItems
+    },
+    /// Tomek: an invisible character at the player's place, who walks, crouches and sits on the sled as he does.
+    function setTomek(scene) {
+        if Game.camera or Game.freeEye or Game.inBathroom or scene.id == "dream" { return null }
+        let player = Game.player
+        let appearance = scene.isOutdoors ? "tomek" : "tomekD"
+        let person = self.tomekCharacter
+        if not person or person.id != appearance {
+            person = (
+                self.tomekCharacter = new Person(appearance, player.x, player.y, player.z, 0, { look: false })
+            )
+        }
+        let sitsOnSled = Sled.dolly
+        person.x = player.x
+        person.y = player.y
+        person.z = player.z
+        person.yaw = PI - player.yaw
+        person.time += Game.dt
+        person.pose = sitsOnSled ? "sits" : Arms.lower > 0.28 ? "crouches" : "standing"
+        if sitsOnSled {
+            Ruch.onSled(person, Sled.position)
+        } else if person.ridesSled { Ruch.fromSled(person) }
+        person.armPair =
+            Arms.torchVisibility > 0.3
+                ? [[0.05, -0.12], [-1.05, -0.5]]
+                : Sled.handVisibility > 0.4
+                    ? [[0.05, -0.12], [0.35, -0.2]]
+                    : none
+        return self.recordHidden(person, 1)
+    },
+
+    // ---------- which lamps ----------
+    /// Scene lamps and the moon: from very far, so its shadows all go one way.
+    function lamps(scene) {
+        let count = scene.lights.length
+        if scene.shadowLamps and
+            scene.shadowLamps.fromList == scene.lights and
+            scene.shadowLamps.count == count {
+            return scene.shadowLamps
+        }
+        let lamps = scene.lights.filter((lamp) => lamp.intensity != 0)
+        let moon = scene.ambientLight.direction
+        if moon and scene.isOutdoors {
+            lamps.push({
+                isMoon: 1,
+                facing: moon.facing,
+                intensity: ((moon.tint[0] + moon.tint[1] + moon.tint[2]) / 3) * 0.6,
+            })
+        }
+        return (scene.shadowLamps = Object.assign(lamps, { fromList: scene.lights, count }))
+    },
+
+    // ---------- frame ----------
+    /// All shadows of this frame. Called by TomekShadow: after drawing the scene, and before what is transparent (tracks and
+    /// glows).
+    function paint(scene) {
+        if not scene.lights or
+            scene.id == "dream" or
+            (typeof(Morning) != "undefined" and Morning.on) or
+            not scene.characters {
+            return
+        }
+        // a shot with two shadows belongs to the story, so it stays at every setting
+        let whichShadows = TomekShadow.secondShadow ? 2 : shadowTotal()
+        if not whichShadows {
+            Shade.forget()
+            return
+        }
+        let surroundings = Graphics.surroundings
+        if surroundings.stretch and (surroundings.stretch[1] or surroundings.stretch[3]) { return }
+        let isNewScene = self.previousScene != scene
+        if isNewScene {
+            self.previousScene = scene
+            Shade.forget()
+        }
+        Shade.light(surroundings.lampsTint or [1, 1, 1], surroundings.surroundTint or [1, 1, 1])
+        Shade.gather(scene, self.setTomek(scene), Game.frameNumber)
+        self.castTwoShadows(scene)
+        Shade.paint(
+            scene, self.lamps(scene), Game, self.torch, self.sky, Weather.skyClarity, whichShadows < 2, isNewScene
+        )
+    },
+    /// Shot under the street lamp in which two shadows go from the same feet: his and some adult's.
+    function castTwoShadows(scene) {
+        let setting = TomekShadow.secondShadow
+        let tomek = scene.shotTomek
+        if not setting or not tomek or not Shade.isNear(tomek) { return }
+        let player = Game.player
+        let dad =
+            self.dadCharacter or
+            (self.dadCharacter = new Person("dad", player.x, player.y, player.z, 0, { look: false }))
+        Object.assign(dad, { x: player.x, y: player.y, z: player.z, yaw: tomek.yaw })
+        self.recordHidden(dad)
+        let x = setting.lamp.x - player.x
+        let z = setting.lamp.z - player.z
+        let cosine = Math.cos(setting.angle)
+        let sine = Math.sin(setting.angle)
+        let secondLamp = { x: player.x + x * cosine + z * sine, y: setting.lamp.y, z: player.z - x * sine + z * cosine }
+        Shade.stage(dad, secondLamp, setting.strength * setting.secondShare, tomek)
+        Shade.stage(tomek, setting.lamp, setting.strength, tomek)
+    },
+}

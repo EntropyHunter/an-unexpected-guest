@@ -1,0 +1,897 @@
+// Animals: mice and rats in the basement, cats where it's warm, dogs with people. Ordinary estate ones. The class Animal
+// and the functions addAnimal, addPettableCat, releaseRunner, takeOnLeash; below, the animals in the basement, on the stairwell,
+// at Mrs Halinka's and in the yard.
+
+texture("futro")
+texture("pregi")
+texture("laty")
+personFace("gLucyna", {
+    hairColor: "#7a3f22",
+    isWoman: 1,
+    fringe: 46,
+    mouth: "#b0405a",
+    blush: 0.55,
+    irisColor: "#5a4a3a",
+})
+PEOPLE.lucyna = {
+    face: "gLucyna",
+    coat: "palto2",
+    legs: "dzins",
+    skirt: 0.42,
+    isWoman: 1,
+    hat: "pompon",
+    hatColor: "#b8862f",
+    sleeve: "#3f4a3f",
+    shoe: "#5a3f2f",
+    stature: 0.95,
+}
+FACES["Pani Lucyna"] = "lucyna"
+VOICE_PITCH["Pani Lucyna"] = 232
+
+/// A solid along the z axis, stitched from rings [z, y, x radius, y radius]: that's how torsos, heads and tails are made.
+function solidFromRings(geometry, rings, sideCount, textureName, options = {}) {
+    let point = (ring, i) => {
+        let angle = (i / sideCount) * FULL_TURN
+        return [Math.sin(angle) * ring[2], ring[1] - Math.cos(angle) * ring[3], ring[0]]
+    }
+    let z0 = rings[0][0]
+    let length = rings[rings.length - 1][0] - z0 or 1
+    let repeatsU = options.repeatsU or 1
+    let repeatsV = options.repeatsV or 1
+    let appearance = { color: options.color, pieceSide: 9 }
+    for let j = 0; j < rings.length - 1; j += 1 {
+        for i in 0..sideCount {
+            geometry.quad(
+                point(rings[j], i),
+                point(rings[j], i + 1),
+                point(rings[j + 1], i + 1),
+                point(rings[j + 1], i),
+                textureName,
+                {
+                    ..appearance,
+                    uv: [
+                        (i / sideCount) * repeatsU,
+                        ((rings[j][0] - z0) / length) * repeatsV,
+                        ((i + 1) / sideCount) * repeatsU,
+                        ((rings[j + 1][0] - z0) / length) * repeatsV
+                    ],
+                }
+            )
+        }
+    }
+    for [ring, isEnd] in [
+        [rings[0], 0],
+        [rings[rings.length - 1], 1]
+    ] {
+        for i in 0..sideCount {
+            let center = [0, ring[1], ring[0]]
+            geometry.quad(
+                point(ring, isEnd ? i : i + 1),
+                point(ring, isEnd ? i + 1 : i),
+                center,
+                center,
+                textureName,
+                appearance
+            )
+        }
+    }
+}
+
+/// Ready meshes by coat, see animalMeshes(). Species (the build of a body) and coats (fur, ears, eyes, size) are in
+/// data/animals.json.
+const animalsMeshes = {}
+
+/// A collar on the dog's neck.
+function sculptDogCollar(appearance, geometry) {
+    if appearance.species == "dog" {
+        geometry.at(0, 0.1, 0.262, 0, (geometry) => {
+            for i in 0..8 {
+                let angle = (i / 8) * FULL_TURN
+                let nextAngle = ((i + 1) / 8) * FULL_TURN
+                let onCollar = (pointAngle) => [
+                    Math.sin(pointAngle) * 0.062,
+                    Math.cos(pointAngle) * 0.066,
+                    Math.cos(pointAngle) * -0.03
+                ]
+                geometry.tube(onCollar(
+                    angle
+                ), onCollar(nextAngle), 0.009, "shoes", { color: [1.8, 0.7, 0.5], sides: 3 })
+            }
+        })
+    }
+}
+
+/// The rat's ears, eyes and nose; it is part of the torso, because the rat has no separate head.
+function sculptRatSnout(appearance, geometry) {
+    if appearance.species == "rat" {
+        let earSize = appearance.ear or 1
+        for whichSide in [-1, 1] {
+            geometry.quad(
+                [whichSide * 0.014, 0.02, 0.05],
+                [whichSide * 0.034 * Math.sqrt(earSize), 0.024, 0.05],
+                [whichSide * 0.036 * Math.sqrt(earSize), 0.02 + 0.026 * earSize, 0.046],
+                [whichSide * 0.014, 0.02 + 0.026 * earSize, 0.046],
+                "whiteness",
+                { color: [0.62, 0.42, 0.38], pieceSide: 9 }
+            )
+            geometry.box(
+                whichSide * 0.017 - 0.004,
+                0.008,
+                0.076,
+                whichSide * 0.017 + 0.004,
+                0.017,
+                0.084,
+                "whiteness",
+                {
+                    color: [0.02, 0.02, 0.02],
+                }
+            )
+        }
+        geometry.box(-0.004, -0.015, 0.114, 0.004, -0.008, 0.121, "whiteness", { color: [0.7, 0.4, 0.4] })
+    }
+}
+
+/// Thigh and shin with a paw; a separate shin serves for lying down.
+function sculptLegs(appearance, structure, meshes, tint) {
+    let legTint = appearance.species == "rat" ? [0.6, 0.42, 0.38] : tint
+    let legTexture = appearance.species == "rat" ? "whiteness" : appearance.texture
+    meshes.thigh = meshFrom(
+        (geometry) => geometry.lathe(
+            [
+                { y: -structure.thighLength, radius: structure.legThickness * 0.85 },
+                { y: -structure.thighLength * 0.4, radius: structure.legThickness * 1.25 },
+                { y: 0.02 * (structure.thighLength / 0.09), radius: structure.legThickness * 1.7 }
+            ],
+            6,
+            legTexture,
+            { color: legTint, lid: true }
+        )
+    )
+    meshes.calf = meshFrom((geometry) => {
+        geometry.lathe(
+            [
+                { y: -structure.shinLength, radius: structure.legThickness * 0.7 },
+                { y: 0, radius: structure.legThickness * 0.85 }
+            ],
+            5,
+            legTexture,
+            { color: legTint }
+        )
+        geometry.box(
+            -structure.legThickness * 0.85,
+            -structure.shinLength,
+            -structure.legThickness * 0.8,
+            structure.legThickness * 0.85,
+            -structure.shinLength + structure.legThickness * 0.9,
+            structure.legThickness * 1.7,
+            legTexture,
+            { color: legTint, meters: 1 }
+        )
+    })
+    // a lying leg is turned almost 90°, so the foot has to run along it
+    meshes.lyingShin = meshFrom((geometry) => {
+        geometry.lathe(
+            [
+                { y: -structure.shinLength, radius: structure.legThickness * 0.7 },
+                { y: 0, radius: structure.legThickness * 0.85 }
+            ],
+            5,
+            legTexture,
+            { color: legTint }
+        )
+        geometry.box(
+            -structure.legThickness * 0.85,
+            -structure.shinLength - structure.legThickness * 0.9,
+            -structure.legThickness * 0.8,
+            structure.legThickness * 0.85,
+            -structure.shinLength + structure.legThickness * 0.9,
+            structure.legThickness * 0.4,
+            legTexture,
+            { color: legTint, meters: 1 }
+        )
+    })
+}
+
+/// The cat's head: ears, whiskers and nose.
+function sculptCatHead(coatColor, appearance, tint, geometry) {
+    solidFromRings(
+        geometry,
+        [
+            [-0.048, 0, 0.026, 0.028],
+            [-0.015, 0.002, 0.052, 0.046],
+            [0.022, 0, 0.049, 0.041],
+            [0.046, -0.01, 0.034, 0.026],
+            [0.064, -0.014, 0.016, 0.012]
+        ],
+        8,
+        appearance.texture,
+        { color: tint, repeatsU: 0.7, repeatsV: 0.4 }
+    )
+    for whichSide in [-1, 1] {
+        geometry.quad(
+            [whichSide * 0.048, 0.03, -0.004],
+            [whichSide * 0.014, 0.042, 0.002],
+            [whichSide * 0.036, 0.088, -0.008],
+            [whichSide * 0.036, 0.088, -0.008],
+            appearance.texture,
+            { color: tint, pieceSide: 9 }
+        )
+        geometry.quad(
+            [whichSide * 0.042, 0.035, 0.001],
+            [whichSide * 0.02, 0.042, 0.005],
+            [whichSide * 0.035, 0.076, -0.004],
+            [whichSide * 0.035, 0.076, -0.004],
+            "whiteness",
+            { color: [0.7, 0.45, 0.42].map((v) => v * (coatColor == "black" ? 0.35 : 1)), pieceSide: 9 }
+        )
+        for i in 0..2 {
+            geometry.tube(
+                [whichSide * 0.014, -0.014 - i * 0.005, 0.058],
+                [whichSide * 0.07, -0.008 - i * 0.012, 0.05],
+                0.0012,
+                "whiteness",
+                {
+                    color: [0.9, 0.9, 0.88],
+                    sides: 3,
+                }
+            )
+        }
+    }
+    geometry.box(-0.006, -0.009, 0.062, 0.006, -0.002, 0.068, "whiteness", { color: [0.75, 0.42, 0.42] })
+}
+
+/// A dog's head with ears that stand or hang.
+function sculptDogHead(appearance, tint, geometry) {
+    let earTint = appearance.earColor
+    solidFromRings(
+        geometry,
+        [
+            [-0.075, 0, 0.045, 0.05],
+            [-0.03, 0.012, 0.07, 0.068],
+            [0.03, 0.012, 0.064, 0.06],
+            [0.062, -0.004, 0.042, 0.042],
+            [0.09, -0.018, 0.034, 0.032],
+            [0.15, -0.026, 0.03, 0.025],
+            [0.166, -0.024, 0.014, 0.012]
+        ],
+        8,
+        appearance.texture,
+        { color: tint, repeatsU: 0.8, repeatsV: 0.5 }
+    )
+    geometry.box(-0.016, -0.022, 0.158, 0.016, -0.002, 0.178, "whiteness", { color: [0.04, 0.035, 0.035] })
+    geometry.box(-0.024, -0.052, 0.08, 0.024, -0.046, 0.15, "whiteness", { color: [0.12, 0.06, 0.06] })
+    for whichSide in [-1, 1] {
+        if appearance.ears == "stoja" {
+            geometry.quad(
+                [whichSide * 0.068, 0.055, -0.02],
+                [whichSide * 0.02, 0.072, -0.012],
+                [whichSide * 0.05, 0.15, -0.03],
+                [whichSide * 0.05, 0.15, -0.03],
+                "futro",
+                { color: earTint, pieceSide: 9 }
+            )
+            geometry.quad(
+                [whichSide * 0.062, 0.06, -0.01],
+                [whichSide * 0.026, 0.072, -0.004],
+                [whichSide * 0.049, 0.134, -0.02],
+                [whichSide * 0.049, 0.134, -0.02],
+                "whiteness",
+                { color: [0.5, 0.34, 0.3], pieceSide: 9 }
+            )
+        } else {
+            geometry.quad(
+                [whichSide * 0.055, 0.07, -0.03],
+                [whichSide * 0.055, 0.07, 0.03],
+                [whichSide * 0.092, -0.03, 0.036],
+                [whichSide * 0.092, -0.036, -0.03],
+                "futro",
+                { color: earTint, pieceSide: 9 }
+            )
+            geometry.quad(
+                [whichSide * 0.055, 0.07, 0.03],
+                [whichSide * 0.055, 0.07, -0.03],
+                [whichSide * 0.084, -0.036, -0.03],
+                [whichSide * 0.084, -0.03, 0.036],
+                "futro",
+                { color: earTint.map((v) => v * 0.7), pieceSide: 9 }
+            )
+        }
+    }
+}
+
+/// Meshes of all the parts of one animal; made once, at the first drawing.
+function animalMeshes(coatColor) {
+    if animalsMeshes[coatColor] { return animalsMeshes[coatColor] }
+    let appearance = AnimalData.coats[coatColor]
+    let structure = AnimalData.species[appearance.species]
+    let meshes = (animalsMeshes[coatColor] = { appearance, structure })
+    let tint = appearance.color
+    let furOptions = { color: tint, repeatsU: 1, repeatsV: 0.6 }
+    meshes.trunkOfBody = meshFrom((geometry) => {
+        solidFromRings(geometry, structure.trunkOfBody, 8, appearance.texture, furOptions)
+        sculptRatSnout(appearance, geometry)
+        sculptDogCollar(appearance, geometry)
+    })
+    let sculptEyes = (geometry, areOpen) => {
+        let isCat = appearance.species == "cat"
+        let x = isCat ? 0.021 : 0.034
+        let y = isCat ? 0.012 : 0.03
+        let z = isCat ? 0.046 : 0.054
+        let halfEye = isCat ? 0.011 : 0.009
+        for whichSide in [-1, 1] {
+            if not areOpen {
+                geometry.box(
+                    whichSide * x - halfEye,
+                    y - 0.002,
+                    z,
+                    whichSide * x + halfEye,
+                    y + 0.001,
+                    z + 0.004,
+                    "whiteness",
+                    {
+                        color: [0.03, 0.03, 0.03],
+                    }
+                )
+                continue
+            }
+            if isCat {
+                geometry.quad(
+                    [whichSide * x - halfEye, y - 0.004, z + 0.003],
+                    [whichSide * x + halfEye, y - 0.002, z - 0.002],
+                    [whichSide * x + halfEye * 0.8, y + 0.009, z - 0.003],
+                    [whichSide * x - halfEye * 0.7, y + 0.007, z + 0.003],
+                    "whiteness",
+                    { color: appearance.eye, glowing: 0.35, pieceSide: 9 }
+                )
+                geometry.box(
+                    whichSide * x - 0.002,
+                    y - 0.003,
+                    z + 0.002,
+                    whichSide * x + 0.002,
+                    y + 0.008,
+                    z + 0.005,
+                    "whiteness",
+                    {
+                        color: [0.01, 0.01, 0.01],
+                    }
+                )
+            } else {
+                geometry.box(
+                    whichSide * x - halfEye,
+                    y - 0.008,
+                    z - 0.008,
+                    whichSide * x + halfEye,
+                    y + 0.008,
+                    z + 0.008,
+                    "whiteness",
+                    {
+                        color: [0.05, 0.03, 0.02],
+                    }
+                )
+                geometry.box(
+                    whichSide * x - 0.002,
+                    y + 0.002,
+                    z + 0.008,
+                    whichSide * x + 0.003,
+                    y + 0.006,
+                    z + 0.01,
+                    "whiteness",
+                    {
+                        color: [0.9, 0.9, 0.9],
+                    }
+                )
+            }
+        }
+    }
+    let sculptHead = (areOpen) => (geometry) => {
+        if appearance.species == "cat" {
+            sculptCatHead(coatColor, appearance, tint, geometry)
+        } else {
+            sculptDogHead(appearance, tint, geometry)
+        }
+        sculptEyes(geometry, areOpen)
+    }
+    if structure.headPart {
+        meshes.headPart = meshFrom(sculptHead(1))
+        meshes.sleepingHead = meshFrom(sculptHead(0))
+    }
+    sculptLegs(appearance, structure, meshes, tint)
+    meshes.tailLink = meshFrom(
+        (geometry) => solidFromRings(
+            geometry,
+            [
+                [
+                    -structure.linkLength * 1.08,
+                    0,
+                    structure.tailThickness * 0.82,
+                    structure.tailThickness * 0.82
+                ],
+                [0, 0, structure.tailThickness, structure.tailThickness]
+            ],
+            5,
+            appearance.species == "rat" ? "whiteness" : appearance.texture,
+            { color: appearance.species == "rat" ? [0.66, 0.46, 0.42] : tint }
+        )
+    )
+    if not leashMesh { leashMesh = meshFrom(model("drawLeash")) }
+    meshes.leash = leashMesh
+    return meshes
+}
+
+let leashMesh = null
+let animalNumber = 0
+/// One animal in a scene: what it does (pose), where it looks. Its `habit` (moved by the engine, see Beings) or its `thought`
+/// says how it behaves; `leash` is where it is tied.
+class Animal {
+    function new(coatColor, x, y, z, rotation, options = {}) {
+        Object.assign(
+            self,
+            {
+                coatColor,
+                x,
+                y,
+                z,
+                yaw: rotation,
+                house: rotation,
+                pose: "standing",
+                time: Math.random() * 9,
+                small: 1,
+                headTurn: 0,
+                headTilt: 0,
+                wagging: 0,
+                visible: 1,
+                blinkEye: 1,
+                options: {},
+                id: "zw" + ++animalNumber,
+            },
+            options
+        )
+        let appearance = AnimalData.coats[coatColor]
+        let sizes = { cat: [0.42, 0.34], dog: [0.66, 0.44], rat: [0.1, 0.15] }[appearance.species]
+        // how tall a shadow it casts and how wide a shadow lies under its belly
+        [self.silhouetteHeight, self.blot] = sizes.map((v) => v * (appearance.scaling or 1))
+    }
+    /// Distance from a point or a person.
+    function dist(p) {
+        return distance(p.x - self.x, p.z - self.z)
+    }
+    /// Turns the shorter way towards the given angle.
+    function steer(angle, dt, tempo = 6) {
+        Beings.steer(self, angle, dt, tempo)
+    }
+    /// Walks to a point; true when it has arrived.
+    function to(tx, tz, speed, dt, turnRate = 9) {
+        return Beings.walkTo(self, tx, tz, speed, dt, turnRate)
+    }
+    /// Turns its head to Tomek if he is close enough; returns the distance from him.
+    function lookAt(atWhom, dt, range = 3) {
+        return Beings.lookAt(self, atWhom, dt, range)
+    }
+    function update(dt, player) {
+        Beings.live(self, dt, player, beingsKit)
+    }
+    function draw(surroundTint, lampsTint) {
+        Beings.draw(self, surroundTint, lampsTint, beingsKit)
+    }
+}
+Object.assign(beingsKit, {
+    animal: Animal,
+    animalUpdate: Animal.prototype.update,
+    kept: animalsMeshes,
+    meshes: animalMeshes,
+    graphics: Graphics,
+})
+
+/// Leads a dog on a leash: the cord comes out of the hand (person.palmPosition is saved by the drawing of people), the arm is
+/// slightly bent forward, and when the leash tightens, it stretches out after the dog. whichArm: 0 the one on the +x side,
+/// 1 the other.
+function takeOnLeash(person, dog, leashLength, whichArm = 0) {
+    person.options.leash = 1
+    person.palmPosition = []
+    person.armPair = [none, none]
+    let arm = (person.armPair[whichArm] = [-0.62, -0.5, 0.14])
+    dog.leash = { holder: person, hand: whichArm, length: leashLength, arm }
+}
+/// Puts an animal into the scene.
+const addAnimal = (scene, coatColor, x, y, z, rotation, options) => {
+    let animal = new Animal(coatColor, x, y, z, rotation, options)
+    scene.characters.push(animal)
+    return animal
+}
+/// A usable thing that moves together with an animal or a person.
+const letFollow = (thing, afterWhom, height) => {
+    Object.defineProperty(thing, "x", { get: () => afterWhom.x })
+    Object.defineProperty(thing, "z", { get: () => afterWhom.z })
+    Object.defineProperty(thing, "y", {
+        get: () => afterWhom.y + (typeof(height) == "function" ? height() : height),
+    })
+    return thing
+}
+/// Attaches to an animal a sound source that moves with it and sounds on demand: a squeak, pattering,
+/// a meow, a bark.
+const animalVoice = (sceneId, key, animal, options = {}) => SOURCES[sceneId].push({
+    key: key,
+    livePosition: () => [animal.x, animal.y + 0.1, animal.z],
+    range: 7,
+    freshScale: 1,
+    volume: 1,
+    reverbStrength: 1,
+    function whenHit(moment, source, sounds, whichVoice) {
+        let play = (
+            title,
+            volume,
+            extras = {}
+        ) => SoundPlayer.playSound(title, { moment: moment, exit: source.exit, volume: volume, ..extras })
+        if whichVoice == "squeal" {
+            play("szczur_pisk", 0.6, { tempo: options.lowVoice ? 0.85 : Sound.randomly(1.15, 1.35) })
+        } else if whichVoice == "tup" {
+            play("szczur_tup", options.lowVoice
+                ? 0.45
+                : 0.3, { tempo: options.lowVoice ? 0.9 : 1.35, length: 0.26 })
+        } else if whichVoice == "miau" {
+            play("kot_miau", 0.7)
+        } else if whichVoice == "mrucz" {
+            play("kot_mrucz", 0.9, { length: 3, fadeInTime: 0.3, decaying: 0.5 })
+        } else if whichVoice == "szczek" {
+            play((options.barkPitch or 330) > 400 ? "dog_m" : "dog_d", 0.8)
+        } else if whichVoice == "wacha" {
+            play("breath", 0.7, { tempo: 2.2, length: 0.35 })
+            play("breath", 0.55, { moment: moment + 0.5, tempo: 2.4, length: 0.3 })
+        } else if whichVoice == "skomli" {
+            play("pies_wycie", 0.3, { tempo: 1.9, length: 0.7, fadeInTime: 0.08, decaying: 0.25 })
+        }
+    },
+    ..options.sourceDescription,
+})
+
+/// A mouse, rat or cat that runs across: waits in a hole until someone comes up, and then dashes along the wall. Its ways
+/// are `runners` in data/animals.json: playerSpot [x, z, radius] and points [x, z, y]; chance, speed, hold, pause (seconds).
+/// Options: condition, once() at the start and end() at the end of the run.
+function releaseRunner(scene, key, options = {}) {
+    let settings = AnimalData.runners[key]
+    let animal = addAnimal(scene, settings.coat, 0, 0, 0, 0, {
+        visible: 0,
+        pose: "isWalking",
+        options: { brightness: scene.isOutdoors ? 1.15 : 1.6 },
+    })
+    animalVoice(scene.id, key, animal, settings)
+    animal.habit = {
+        kind: "runner",
+        settings,
+        wait: Sound.randomly(1, 6),
+        route: -1,
+        point: 0,
+        halt: 0,
+        stepSound: 0,
+        condition: options.condition,
+        function happened(what) {
+            if what == "started" {
+                if options.once { options.once() }
+            } else if what == "ended" {
+                if options.end { options.end() }
+            } else if what == "squeal" {
+                setTimeout(() => SoundSources.hit(key, "squeal"), 60)
+            } else {
+                SoundSources.hit(key, what)
+            }
+        },
+    }
+}
+/// A rat that eats and runs off when you get close; it returns when the place empties. See `eaters` in data/animals.json.
+function seatEater(scene, key, options = {}) {
+    let settings = AnimalData.eaters[key]
+    let spot = settings.spot
+    let rat = addAnimal(scene, settings.coat, spot[0], spot[2] or 0, spot[1], settings.turn, {
+        pose: "je",
+        options: { brightness: 1.4 },
+    })
+    animalVoice(scene.id, key, rat, { lowVoice: 1 })
+    rat.habit = {
+        kind: "eater",
+        settings,
+        stage: 0,
+        point: 0,
+        wait: 0,
+        stepSound: 0,
+        function happened(what) {
+            if what != "started" {
+                SoundSources.hit(key, what)
+            } else if options.once {
+                options.once()
+            }
+        },
+    }
+}
+/// A cat that can be petted: it sleeps or sits, looks at Tomek and sometimes meows.
+function addPettableCat(
+    scene,
+    coatColor,
+    key,
+    x,
+    y,
+    z,
+    rotation,
+    posture,
+    label,
+    dialogueLines,
+    options = {}
+) {
+    let cat = addAnimal(scene, coatColor, x, y, z, rotation, {
+        pose: posture,
+        blinkEye: posture == "isLying" ? 0 : 1,
+    })
+    let whichLine = 0
+    let habit = (cat.habit = {
+        kind: "cat",
+        posture,
+        purr: 0,
+        untilMeow: Sound.randomly(5, 20),
+        happened: (what) => SoundSources.hit(key, what),
+    })
+    animalVoice(scene.id, key, cat)
+    letFollow(
+        scene.addInteraction(
+            x,
+            y + 0.15,
+            z,
+            label,
+            task () => {
+                habit.purr = 3.4
+                SoundSources.hit(key, "mrucz")
+                wait 1
+                let listing = typeof(dialogueLines) == "function" ? dialogueLines() : dialogueLines
+                wait for say("", listing[Math.min(whichLine, listing.length - 1)])
+                whichLine = (whichLine + 1) % listing.length
+            },
+            { range: 1.7, condition: options.condition }
+        ),
+        cat,
+        0.16
+    )
+    if options.condition { cat.condition = options.condition }
+    return cat
+}
+
+// ---------- Basement ----------
+
+appendToScene("basement", (scene) => {
+    addPettableCat(
+        scene,
+        "tabby",
+        "tabby",
+        5.75,
+        1.015,
+        0.64,
+        PI / 2 + 0.1,
+        "isLying",
+        Texts.animals.basement.petTheCat,
+        Texts.animals.basement.tabbyCat
+    )
+    releaseRunner(scene, "mouse1")
+    releaseRunner(scene, "mouse2")
+    releaseRunner(scene, "rat1")
+    seatEater(scene, "rat2", {
+        function once() {
+            if not State.flags.sawRat {
+                State.flags.sawRat = 1
+                subtitle(Texts.animals.basement.ratLikeShoe, 5)
+            }
+        },
+    })
+})
+
+// ---------- Stairwell and Mrs Halinka ----------
+
+appendToScene("stairwell", (scene) => {
+    addPettableCat(
+        scene,
+        "spotted",
+        "mruczka",
+        1.45,
+        2.8 + 1.4 + 0.953,
+        5.79,
+        PI - 1.2,
+        "sits",
+        Texts.animals.stairwell.petTheCat,
+        Texts.animals.stairwell.caretakerCat
+    )
+})
+appendToScene("halina", (scene) => {
+    let cat = addAnimal(scene, "black", 0.55, 0.45, 2.2, 1.2, { pose: "isLying" })
+    cat.habit = { kind: "doze" }
+})
+
+// ---------- Yard ----------
+
+/// Szarik's voice and claws on the pavement when he wags.
+function giveSzarikVoice(szarik) {
+    animalVoice("yard", "szarik", szarik, {
+        barkPitch: 330,
+        sourceDescription: {
+            range: 17,
+            function what(moment, source, sources) {
+                if szarik.wagging {
+                    sources.burst(moment, source.exit, [
+                        "skrobanie",
+                        0.25,
+                        { timesCount: [2, 3], from: [0.3, 0.4], tempo: [1.4, 1.7], length: [0.2, 0.3] }
+                    ])
+                }
+                return Sound.randomly(8, 18)
+            },
+        },
+    })
+}
+
+/// A ginger cat warms itself on the maluch's lid.
+function layCatOnMaluch(scene) {
+    let spot = AnimalData.spots.catOnMaluch
+    addPettableCat(
+        scene,
+        spot.coat,
+        "ginger",
+        spot.at[0],
+        spot.at[1],
+        spot.at[2],
+        spot.turn,
+        "isLying",
+        Texts.animals.yard.petTheCat,
+        Texts.animals.yard.catOnMaluch,
+        { condition: () => State.stage < 3 }
+    )
+}
+
+/// A black cat crossing the road: once in the whole game.
+function releaseBlackCat(scene) {
+    releaseRunner(
+        scene,
+        "czarnyk",
+        {
+            condition: () => (
+                State.stage >= 1 and State.stage < 4 and not State.flags.blackCatCrossed and not Game.lock
+            ),
+            function once() {
+                State.flags.blackCatCrossed = 1
+            },
+            function end() {
+                if not Game.lock { subtitle(Texts.animals.yard.blackCat, 6) }
+            },
+        }
+    )
+}
+
+/// Rats run around the bins.
+function releaseRatsByBins(scene) {
+    releaseRunner(scene, "szczurs", { condition: () => State.stage != 4 })
+}
+
+/// Melted snow under the cat: bare paint flush with the sloping lid. Without the cat it gets covered again.
+function layVarnishStainUnderCat(scene) {
+    scene.propItem(model(
+        "layVarnishStainUnderCat"
+    ), { x: -9.42, y: 0.757, z: 5.885, ry: 0.02, condition: () => State.stage < 3 })
+}
+
+/// Szarik can be petted only after meeting Mrs Lucyna.
+function addSzarikPetting(scene, day, lucyna, szarik) {
+    let whichLine = 0
+    letFollow(
+        scene.spot(
+            "poglaskacSzarika",
+            task () => {
+                szarik.wagging = 1
+                SoundSources.hit("szarik", "wacha")
+                lucyna.looksAtTomek = 4
+                wait 0.7
+                let dialogueLines = Texts.animals.yard.szarikPetting
+                wait for say("", dialogueLines[whichLine++ % dialogueLines.length])
+            },
+            { range: 1.7, condition: () => day() and State.flags.metLucyna }
+        ),
+        szarik,
+        0.45
+    )
+}
+
+/// The cat on the bin enclosure wall moves when you come too close.
+function seatCatByBins(scene) {
+    let settings = AnimalData.perches.dumpster
+    let binCat = addAnimal(scene, settings.coat, settings.at[0], settings.at[1], settings.at[2], PI, {
+        pose: "sits",
+        condition: () => State.stage != 4,
+    })
+    animalVoice("yard", "dumpster", binCat)
+    binCat.habit = {
+        kind: "perch",
+        settings,
+        goal: settings.at[0],
+        untilMove: 5,
+        happened: (what) => SoundSources.hit("dumpster", what),
+    }
+}
+
+/// The dog outside the shop waits for its master, tied to a hook.
+function seatDogByShop(scene, day) {
+    let settings = AnimalData.tied.shopDog
+    let mutt = addAnimal(scene, settings.coat, settings.at[0], 0, settings.at[1], settings.turn, {
+        pose: "sits",
+        condition: day,
+    })
+    animalVoice("yard", "mutt", mutt, { barkPitch: 470, sourceDescription: { range: 15 } })
+    mutt.leash = { hook: settings.hook, length: settings.leash }
+    mutt.habit = {
+        kind: "waiting",
+        untilVoice: 4,
+        company: 0,
+        happened: (what) => SoundSources.hit("mutt", what),
+    }
+    let whichComment = 0
+    letFollow(
+        scene.spot(
+            "piesPodSklepem",
+            task () => {
+                mutt.wagging = 1
+                SoundSources.hit("mutt", "skomli")
+                wait 0.6
+                let dialogueLines = Texts.animals.yard.dogAwaitsMaster
+                wait for say("", dialogueLines[whichComment++ % dialogueLines.length])
+            },
+            { range: 1.7, condition: day }
+        ),
+        mutt,
+        0.4
+    )
+}
+
+/// Mrs Lucyna and Szarik walk round and round the estate, stop, sniff.
+function sendMrsLucynaForWalk(scene, day) {
+    let settings = AnimalData.walks.lucyna
+    let route = settings.route
+    let lucyna = scene.person("mrsLucyna", {
+        condition: day,
+        leash: 1,
+        action: task () => {
+            if not State.flags.metLucyna {
+                wait for actOut(Talks.animals.mrsLucyna.meetSzarik)
+                save()
+                return
+            }
+            let dialogueLines = Texts.animals.yard.mrsLucynaOnWalk
+            let number = lucyna.answerNumber or 0
+            lucyna.answerNumber = number + 1
+            wait for say("Pani Lucyna", dialogueLines[number % dialogueLines.length])
+        },
+    })
+    lucyna.small = 0
+    let talkScene = scene.items.find((i) => i.character == lucyna)
+    letFollow(talkScene, lucyna, 1.27)
+    let szarik = addAnimal(scene, settings.coat, route[0][0] +
+        1, 0, route[0][1], 0, { condition: day, pose: "isWalking" })
+    giveSzarikVoice(szarik)
+    takeOnLeash(lucyna, szarik, settings.leash)
+    szarik.habit = {
+        kind: "walk",
+        settings,
+        owner: lucyna,
+        posts: scene.lamps.concat(settings.posts),
+        point: 1,
+        untilChange: 6,
+        business: "",
+        goal: null,
+        untilBark: 0,
+        postX: 0,
+        happened: (what) => SoundSources.hit("szarik", what),
+    }
+    addSzarikPetting(scene, day, lucyna, szarik)
+}
+
+appendToScene("yard", (scene) => {
+    layVarnishStainUnderCat(scene)
+    let day = () => State.stage < 4
+    sendMrsLucynaForWalk(scene, day)
+    seatDogByShop(scene, day)
+    layCatOnMaluch(scene)
+    seatCatByBins(scene)
+    releaseRatsByBins(scene)
+    releaseBlackCat(scene)
+})

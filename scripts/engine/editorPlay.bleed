@@ -1,0 +1,539 @@
+// The scripts' side of the editor's play mode (see web/PLAY.md). play.js runs this file after all the others and gives
+// it `editorPlay`: it puts its functions under `api` and calls `launched` and `placed` when a long task is done.
+
+// ---------- names the scene files give ----------
+
+/// Remembers under which name of the scene file a person and a place were made.
+const namedPerson = Scene.prototype.person
+Scene.prototype.person = function (title, options) {
+    let person = namedPerson.call(self, title, options)
+    person.sceneName = title
+    return person
+}
+const namedSpot = Scene.prototype.spot
+Scene.prototype.spot = function (title, activity, options) {
+    let spot = namedSpot.call(self, title, activity, options)
+    if spot and typeof(title) == "string" { spot.sceneName = title }
+    return spot
+}
+
+/// Sounds that were started a moment ago; a sound played once has no place of its own.
+let recentSounds = []
+const unheardPlayBack = SoundPlayer.playBack
+SoundPlayer.playBack = function (title, moment, output, volume, options) {
+    recentSounds.push({ title: title, volume: volume == none ? 1 : volume, since: Sound.context?.currentTime or 0 })
+    if recentSounds.length > 40 { recentSounds.shift() }
+    return unheardPlayBack.call(self, title, moment, output, volume, options)
+}
+
+// ---------- start ----------
+
+/// The page startup without the menu: only what the game needs to draw.
+launchGame = task () => {
+    if not Graphics.init(gameCanvas) { throw Error("no WebGL2") }
+    wait for paintAll((progress) => {})
+    Graphics.textures(textureCanvases, TEXTURE_SIDE)
+    // without the menu nothing was drawn yet, and breath in the frost asks where the camera is
+    Graphics.eye = Graphics.eye or [0, 0, 0]
+    element("loading").style.display = "none"
+    attachMenuButtons()
+    attachSettings()
+    attachTouchButtons()
+    FreeCamera.attachControls()
+    requestAnimationFrame(frame)
+    editorPlay.launched()
+}
+
+/// Positions of the scenes' things as they were when first seen in this play.
+const firstSeen = new Map()
+
+const toDegrees = (angle) => Math.round(((angle or 0) * 1800) / PI) / 10
+const rounded = (number) => Math.round((number or 0) * 1000) / 1000
+const placeOf = (thing) => [rounded(thing.x), rounded(thing.y), rounded(thing.z)]
+
+/// The state the editor asked for, over a new game.
+function withState(base, state) {
+    let situation = Object.assign(base, JSON.parse(JSON.stringify(state or {})))
+    if state and state.money != none { situation.zlotys = state.money }
+    // the editor calls them things, the saved game calls them stuff
+    if state and state.things { situation.stuff = situation.things }
+    delete situation.money
+    delete situation.things
+    for key in ["hour", "weather", "fear", "light", "tension"] { delete situation[key] }
+    return situation
+}
+
+/// Puts Tomek into a scene of the current state: at a given place, or at an entrance of the scene.
+task enterScene(sceneId, at, turn, tilt) {
+    Sound.init()
+    Sound.setVol(Settings.volume)
+    element("menu").className = ""
+    element("hud").className = "on"
+    Game.camera = null
+    Game.lock = 0
+    Game.menu = false
+    Game.intro = false
+    Game.withoutSaving = true
+    Game.brightness = 0
+    let id = has(SceneList, sceneId) ? sceneId : "house"
+    State.scene = id
+    wait for goToScene(id, none)
+    if at {
+        let floor = Game.scene.floorY(at[0], at[2], at[1])
+        Object.assign(Game.player, { x: at[0], y: floor ? floor.y : at[1], z: at[2] })
+    }
+    if turn != none and turn != null { Game.player.yaw = degreesToRadians(turn) }
+    Game.player.pitch = degreesToRadians(tilt or 0)
+    Game.brightness = 1
+    refreshSheet(true)
+}
+
+/// A stage and chapter the story does not have would leave the world with no goals and nobody in their places.
+function checkStage(state) {
+    let known = Story.stages.some(
+        (stage) => stage.stage == state.stage and (stage.chapter == none or stage.chapter == (state.chapter or 1))
+    )
+    if not known {
+        let chapter = state.chapter ? " (chapter ${state.chapter})" : ""
+        throw new Error("The story has no stage ${state.stage}${chapter}")
+    }
+}
+
+task place(order) {
+    try {
+        wait for startAt(order)
+        editorPlay.placed()
+    } catch failure {
+        editorPlay.orderFailed(failure.message, failure.stack)
+    }
+}
+
+task startAt(order) {
+    checkStage(withState(freshState(), order.state))
+    firstSeen.clear()
+    State = withState(freshState(), order.state)
+    rewindScenes()
+    wait for enterScene(order.scene or State.scene, order.at, order.turn, order.tilt)
+    applyMood(order.state or {})
+    remember(Game.scene)
+}
+
+// ---------- time ----------
+
+let pausedBefore = false
+/// Holds the game still, or lets it go. Frames are still drawn, so the free camera can fly.
+function stand(isOn) {
+    if isOn {
+        pausedBefore = Game.paused
+        Game.paused = true
+    } else {
+        Game.paused = false
+    }
+}
+
+function closePause() {
+    if element("pause").className { paused(false) }
+}
+
+function eject(isOut) {
+    if isOut and not Game.freeEye { FreeCamera.detach() }
+    if not isOut and Game.freeEye { FreeCamera.returnToTomek() }
+}
+
+// ---------- the state of the story ----------
+
+/// The hour that the kitchen clock would show, or the one the editor chose.
+let chosenHour = null
+/// How dark it is and whether there is electricity, when the editor chose it; undefined means „as the story wants”.
+const chosen = { night: none, electricity: none }
+function storyHour() {
+    let stage = State.stage
+    if stage >= 7 { return 11.17 }
+    if stage >= 6 { return 0.02 }
+    if stage >= 5.5 { return State.flags.afterPasterka ? 23.8 : 21.5 }
+    return 17.17
+}
+
+/// How dark it is at an hour of this December day, 0 to 1.
+function nightAtHour(hour) {
+    let curve = [[0, 1], [6, 0.95], [8, 0.3], [14, 0.3], [15, 0.45], [16, 0.7], [17, 0.86], [22, 0.93], [24, 1]]
+    let moment = ((hour % 24) + 24) % 24
+    for i in 1..curve.length {
+        let [to, after] = curve[i]
+        let [from, before] = curve[i - 1]
+        if moment <= to { return lerp(before, after, (moment - from) / (to - from)) }
+    }
+    return 1
+}
+
+/// Weather, hour, fear and lights: what does not belong to the saved game. null gives it back to the story.
+function applyMood(state) {
+    if has(state, "hour") {
+        chosenHour = state.hour
+        chosen.night = state.hour == null ? none : nightAtHour(state.hour)
+    }
+    let light = state.light or {}
+    if has(light, "night") { chosen.night = light.night == null ? none : light.night }
+    if has(light, "power") { chosen.electricity = light.power == null ? none : light.power }
+    if has(light, "torch") { Game.flash = not not light.torch }
+    if has(state, "weather") {
+        Weather.isForced = state.weather or null
+        Weather.firstFrame = 1
+    }
+    if state.fear != none and state.fear != null { Darkness.fear = state.fear }
+    if state.tension != none and state.tension != null { Director.tension = state.tension }
+    applyChosen()
+}
+
+/// Puts what the editor chose over what the story does with the night and the lamps.
+function applyChosen() {
+    if chosen.night != none { Game.night = chosen.night }
+    if chosen.electricity != none { Game.electricity = chosen.electricity }
+}
+
+/// Just before every frame is drawn.
+const drawnByGame = paint
+paint = () => {
+    if not Game.menu { applyChosen() }
+    FreeCamera.step(Game.dt or 1 / 60)
+    if marked { Draw.marks(Game.scene, marked) }
+    drawnByGame()
+    LampRings.paint(Game.scene)
+}
+
+/// In buildings lamps don't ask Game.electricity, so a power cut chosen in the editor puts them out here.
+const ambienceOfStory = ambience
+ambience = (scene) => {
+    let surroundings = ambienceOfStory(scene)
+    if chosen.electricity == 0 and not scene.isOutdoors { surroundings.lampsTint = [0, 0, 0] }
+    return surroundings
+}
+
+function readState() {
+    return {
+        stage: State.stage,
+        chapter: State.chapter or null,
+        money: State.zlotys,
+        scene: Game.scene.id,
+        flags: State.flags,
+        things: State.stuff,
+        answers: State.answers or {},
+        hour: chosenHour == null ? storyHour() : chosenHour,
+        weather: Weather.isForced or null,
+        weatherNow: Weather.situation,
+        fear: rounded(Darkness.fear),
+        light: { night: rounded(Game.night), power: rounded(Game.electricity), torch: not not Game.flash },
+    }
+}
+
+/// Whether the new state differs in what people, doors and goals are built from.
+function changesWorld(state) {
+    for key in ["stage", "chapter", "scene", "flags", "things", "answers"] {
+        if not has(state, key) { continue }
+        let now = key == "scene" ? Game.scene.id : State[key == "things" ? "stuff" : key]
+        if JSON.stringify(state[key]) != JSON.stringify(now or (key == "chapter" ? null : {})) { return true }
+    }
+    return false
+}
+
+/// Changes the state while playing. When the story changes, the world is built from it as after loading a save.
+task setState(state) {
+    try {
+        wait for changeState(state)
+        editorPlay.placed()
+    } catch failure {
+        editorPlay.orderFailed(failure.message, failure.stack)
+    }
+}
+
+task changeState(state) {
+    if has(state, "stage") or has(state, "chapter") {
+        checkStage(withState(JSON.parse(JSON.stringify(State)), state))
+    }
+    if state.money != none { State.zlotys = state.money }
+    if changesWorld(state) {
+        let { x, y, z, yaw, pitch } = Game.player
+        let oldScene = Game.scene.id
+        let situation = withState(JSON.parse(JSON.stringify(State)), state)
+        let sceneId = state.scene or oldScene
+        let stays = sceneId == oldScene
+        toMenu()
+        State = situation
+        rewindScenes()
+        wait for enterScene(sceneId, stays ? [x, y, z] : null)
+        if stays { Object.assign(Game.player, { yaw: yaw, pitch: pitch }) }
+        firstSeen.clear()
+        remember(Game.scene)
+    } else { refreshSheet(true) }
+    applyMood(state)
+}
+
+// ---------- what moved ----------
+
+/// People, named places and named props of a scene, with where they are now.
+function thingsOf(scene) {
+    let found = []
+    let fieldNames = new Map()
+    for [name, value] in Object.entries(scene) {
+        if value and typeof(value) == "object" and not Array.isArray(value) { fieldNames.set(value, name) }
+    }
+    let add = (kind, name, thing, turn) => {
+        found.push({ kind: kind, name: name, thing: thing, place: placeOf(thing), turn: toDegrees(turn) })
+    }
+    scene.characters.forEach((person, number) => {
+        if person.ghost { return }
+        add("person", person.sceneName or fieldNames.get(person) or "${person.id}#${number}", person, person.yaw)
+    })
+    for prop in scene.props {
+        let name = prop.sceneName or fieldNames.get(prop)
+        if name { add("prop", name, prop, prop.ry) }
+    }
+    for spot in scene.items {
+        if spot.sceneName { add("place", spot.sceneName, spot, 0) }
+    }
+    return found
+}
+
+function remember(scene) {
+    if scene and not firstSeen.has(scene.id) {
+        firstSeen.set(scene.id, new Map(thingsOf(scene).map((entry) => [entry.thing, entry])))
+    }
+}
+
+function changes() {
+    let list = []
+    for [sceneId, before] in firstSeen {
+        for entry in thingsOf(SceneList[sceneId]) {
+            let was = before.get(entry.thing)
+            if not was { continue }
+            let moved = distance(..entry.place.map((value, i) => value - was.place[i])) > 0.01
+            if moved or Math.abs(entry.turn - was.turn) > 0.5 {
+                list.push({
+                    scene: sceneId,
+                    kind: entry.kind,
+                    name: entry.name,
+                    was: { place: was.place, turn: was.turn },
+                    now: { place: entry.place, turn: entry.turn },
+                })
+            }
+        }
+    }
+    return list
+}
+
+// ---------- looking into the game ----------
+
+/// Who is in the scene and how far and how wide they notice Tomek: they turn their head within 5 m, not behind them.
+function people() {
+    let list = thingsOf(Game.scene).filter((entry) => entry.kind == "person").map((entry) => ({
+        name: entry.name,
+        character: entry.thing.id,
+        place: entry.place,
+        turn: entry.turn,
+        pose: entry.thing.pose,
+        present: entry.thing.condition ? not not entry.thing.condition() : true,
+        sees: {
+            reach: entry.thing.look ? 5 : 0,
+            angle: entry.thing.look ? 218 : 0,
+            headTurn: toDegrees(entry.thing.headTurn),
+        },
+    }))
+    return { scene: Game.scene.id, list: list }
+}
+
+/// What a source that stays in one place is called: its key, else the first sound that it names.
+function sourceTitle(source) {
+    if source.key { return source.key }
+    for entry in [..(source.loops or []), ..(source.noises or [])] {
+        if typeof(entry) == "string" { return entry }
+        if Array.isArray(entry) { return entry[0] }
+    }
+    return "talk or event"
+}
+
+/// Sources around that are heard now, and the sounds started in the last two seconds.
+function sounds() {
+    let timeNow = Sound.context?.currentTime or 0
+    let sources = (SoundSources.sources or []).filter((source) => source.currentVolume > 0.003).map((source) => ({
+        name: sourceTitle(source),
+        place: source.position or null,
+        range: source.range or null,
+        loudness: rounded(source.currentVolume * (source.volume or 1)),
+    }))
+    let recent = recentSounds.filter((sound) => timeNow - sound.since < 2).map((sound) => ({
+        name: sound.title,
+        loudness: rounded(sound.volume),
+        age: rounded(timeNow - sound.since),
+    }))
+    return { listener: SoundSources.listener(), sources: sources, recent: recent }
+}
+
+/// Light and darkness at a point; without one at Tomek's chest.
+function light(at) {
+    let player = Game.player
+    let [x, y, z] = at or [player.x, player.y + 1.15, player.z]
+    let surroundings = ambience(Game.scene)
+    let color = Game.scene.lightAtPoint(x, y, z, surroundings.surroundTint, surroundings.lampsTint)
+    return {
+        at: [x, y, z],
+        color: [rounded(color[0]), rounded(color[1]), rounded(color[2])],
+        darkness: rounded(Darkness.darknessAmount(Game.scene, x, y, z, surroundings)),
+        shadows: tomekShadows(Game.scene),
+    }
+}
+
+/// Where Tomek's shadow comes from: the lamps that reach him, from the strongest shadow, and what each does. The list is
+/// empty when he is not in the picture, when shadows are off and when a shot sets them itself.
+function tomekShadows(scene) {
+    let tomek = LampRings.tomek(scene)
+    if not tomek or TomekShadow.secondShadow or not shadowTotal() { return [] }
+    return LampRings.tomekShadowSources(tomek).map((source) => ({
+        lamp: lampName(scene, source.lamp),
+        strength: rounded(source.strength),
+        does: whatShadowDoes(source),
+    }))
+}
+
+function lampName(scene, lamp) {
+    if lamp.isTorch { return "torch" }
+    if lamp.isMoon { return lamp.isSky ? "sky" : "moon" }
+    return String(scene.lights.indexOf(lamp) + 1)
+}
+
+/// What happens with the shadow from a lamp: it is cast, comes, fades, or why there is none.
+function whatShadowDoes({ isVisible, holdsLamp, light, strength, goal }) {
+    if strength > 0.012 { return goal < 0.012 ? "fades" : goal > strength + 0.03 ? "comes" : "cast" }
+    if not isVisible { return holdsLamp ? "touchesTomek" : "covered" }
+    if light < 0.004 { return "notLit" }
+    return goal > 0.012 ? "offFrame" : "tooWeak"
+}
+
+/// The director of fear: what he is doing and what may show up here.
+function director() {
+    let scene = Game.scene
+    let habits = Director.habits()
+    return {
+        phase: Director.phase,
+        phaseTime: rounded(Director.phaseTime),
+        phaseLength: rounded(Director.count),
+        tension: rounded(Director.tension),
+        ceiling: rounded(Director.ceiling()),
+        thread: Director.thread,
+        secondThread: Director.secondThread,
+        allowedHere: not not Director.WHERE[scene.id],
+        threads: Object.keys(THREADS).map((title) => ({
+            name: title,
+            here: not not THREADS[title].where(scene),
+            weight: THREADS[title].where(scene) ? rounded(THREADS[title].weight(habits, scene)) : 0,
+            times: (habits.count and habits.count[title]) or 0,
+        })),
+        apparitions: APPARITION_SPOTS[scene.id] or [],
+        visions: ["shadow", "walker", "wave"],
+    }
+}
+
+let nextFright = 0
+
+/// Shows one fright now: a thread of the director, an apparition of this scene, or a vision (shadow in the dark,
+/// walker in the blizzard, the wave that bends the walls).
+function scare(order) {
+    if order.thread and THREADS[order.thread] and THREADS[order.thread].where(Game.scene) {
+        Director.abandon()
+        Director.startNow(order.thread)
+        return { shown: order.thread }
+    }
+    // The editor's two buttons ask for any of its kind; a name asks for that one.
+    let spots = APPARITION_SPOTS[Game.scene.id] or []
+    if order.apparition == true and spots.length > 0 {
+        nextFright += 1
+        glimpseSomewhere(spots[nextFright % spots.length])
+        return { shown: spots[nextFright % spots.length] }
+    }
+    if order.apparition and spots.includes(order.apparition) {
+        glimpseSomewhere(order.apparition)
+        return { shown: order.apparition }
+    }
+    let any = order.vision == true
+    if (any or order.vision == "shadow") and ShadowsInDark.show() { return { shown: "shadow" } }
+    if (any or order.vision == "walker") and WalkerInBlizzard.isSnowing() and WalkerInBlizzard.startNow() {
+        return { shown: "walker" }
+    }
+    if any or order.vision == "wave" {
+        Visions.waveEndsIn = 8
+        return { shown: "wave" }
+    }
+    return { shown: null }
+}
+
+// ---------- the green glass ----------
+
+/// The editor's switch looks through the glass even when Tomek has no shard or the game would not let him.
+let glassForced = false
+const askedToLook = GlassViews.canLook
+GlassViews.canLook = function () { return glassForced or askedToLook.call(self) }
+
+function glass(isOn) {
+    glassForced = isOn
+    GlassViews.putToEye(isOn ? 1 : 0)
+}
+
+// ---------- ways of looking at the scene ----------
+
+/// What outlines are wanted, or null.
+let marked = null
+
+/// A look of the engine (see Draw.look), edges of triangles over it, and outlines of what the game doesn't draw.
+function showAs(look, wires, marks) {
+    Draw.look(look, wires)
+    marked = marks.length ? Object.fromEntries(marks.map((kind) => [kind, true])) : null
+}
+
+// ---------- profile ----------
+
+let isMeasured = false
+/// Wraps a function so that its time is counted to a part of the frame.
+function partOfFrame(part, work) {
+    return function (..args) {
+        if not isMeasured { return work.apply(self, args) }
+        editorPlay.enter(part)
+        let result = work.apply(self, args)
+        editorPlay.leave()
+        return result
+    }
+}
+paint = partOfFrame("drawing", paint)
+updateCharacters = partOfFrame("people", updateCharacters)
+Person.prototype.draw = partOfFrame("people", Person.prototype.draw)
+drawShadowsUnderCharacters = partOfFrame("shadows", drawShadowsUnderCharacters)
+Sound.life = partOfFrame("sound", Sound.life)
+
+/// Plays one cut scene of the timeline where the game stands now, the way a script would.
+function sequence(name) {
+    Sequences.shot(name)
+}
+
+// Handed over in a call: an object a script sets on a thing of the page stays on the scripts' side.
+editorPlay.offer({
+    place: place,
+    stand: stand,
+    closePause: closePause,
+    eject: eject,
+    isEjected: () => not not Game.freeEye,
+    scene: () => {
+        remember(Game.scene)
+        return Game.scene?.id or null
+    },
+    readState: readState,
+    setState: setState,
+    sequence: sequence,
+    changes: changes,
+    people: people,
+    sounds: sounds,
+    light: light,
+    director: director,
+    scare: scare,
+    glass: glass,
+    lamps: (isOn) => LampRings.turnOn(isOn),
+    look: showAs,
+    measure: (isOn) => (isMeasured = isOn),
+})

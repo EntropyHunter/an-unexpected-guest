@@ -1,0 +1,68 @@
+// Tracks in the snow: everyone who walks leaves boot prints (Tomek's smaller), animals paws, and sleds and cars continuous
+// furrows. The engine lays them, keeps them in parcels, fades and draws them (`Winter.walkTracks`, `Winter.paintTracks`);
+// what a print looks like, how often walkers step and how long a parcel lasts is in data/tracks.json. The oldest parcel
+// fades, because it's snowing, and finally vanishes. Whoever walks in circles treads a path and no more tracks appear on it.
+
+/// Atlas of prints: adult's boot, Tomek's Relaks, sled runners, paw and tyre tread.
+texture("sl_atlas")
+afterLoad(() => Winter.trackRules(TrackData, TEXTURE_INDEX, Game))
+const Tracks = {
+    /// Who listens to boot steps, or null: (scene, flock, feet, x, z, angle, y, kind, scaling). It returns true when it
+    /// has taken the step over, a number to turn the print that way, nothing to leave it.
+    onStep: null,
+    /// New game: fresh snow, without the prints and sand of the previous one.
+    function fromScratch(scene) {
+        Winter.forgetTracks(scene)
+        scene.sandedCells = null
+        scene.isSandedSinceMorning = 0
+    },
+    /// A human step made by a script: left and right in turn, foot slightly outward. `feet` remembers the side.
+    function footShape(scene, flock, feet, x, z, angle, y, kind, scaling) {
+        if self.onStep {
+            let answer = self.onStep(scene, flock, feet, x, z, angle, y, kind, scaling)
+            if answer == true { return }
+            if typeof(answer) == "number" { angle = answer }
+        }
+        return Winter.layFoot(scene, flock, feet, x, z, angle, y, kind, scaling)
+    },
+    /// Every frame the engine checks who has walked far enough to leave the next track.
+    function step() {
+        let scene = Game.scene
+        if not scene or not scene.isOutdoors or not scene.builder or Game.paused or Game.menu { return }
+        Winter.walkTracks(scene, {
+            player: Game.player,
+            running: Keys.ShiftLeft or Keys.ShiftRight,
+            onStep: self.onStep,
+            people: PEOPLE,
+            human: Person,
+        })
+    },
+    /// Draws the prints up close.
+    function paint(scene, steadyLight, lampLight, range) {
+        Winter.paintTracks(scene, steadyLight, lampLight, range)
+    },
+}
+// sleds and cars are recognized by model, so they mark tracks wherever someone puts them and moves them
+{
+    let isSled = 0
+    let isCar = 0
+    wrap Props.sled(..args) {
+        isSled = 1
+        return next(..args)
+    }
+    wrap car(..args) {
+        isCar = 1
+        return next(..args)
+    }
+    wrap Scene.prototype.propItem(buildIt, options) {
+        isSled = (isCar = 0)
+        let thing = next(buildIt, options)
+        if isSled { thing.runners = 1 }
+        if isCar { thing.wheels = 1 }
+        return thing
+    }
+}
+wrap story(dt) {
+    next(dt)
+    Tracks.step()
+}

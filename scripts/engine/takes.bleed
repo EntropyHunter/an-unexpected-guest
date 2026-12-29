@@ -1,0 +1,734 @@
+// Shots: the game takes over the camera for a moment, shows something important and gives it back exactly where it took it. They are filmed by
+// Shots.scene(), and the ongoing shot sits in Shots.z. Camera moves: drive (a travel while looking at the target), zoom
+// (close-up), cut (jump cut), stand (hold). E, space or a click skips the rest of the shots, but not the talks. When
+// the camera moves away from the eyes, Tomek is visible. Below, SHOTS: the ones that wait for their own moment, each once per game
+// (State.flags.kd_<name>).
+
+/// Puts skipping the shot under E, space and click for this time.
+function allowSkip(shot) {
+    if not shot.isReturning and
+        not shot.skip and
+        shot.time > 0.5 and
+        not nextLine and
+        (shot.ongoingMove or shot.countdown) {
+        nextLine = (
+            shot.skipping = () => {
+                shot.skip = 1
+                if nextLine == shot.skipping { nextLine = null }
+            }
+        )
+    }
+}
+
+/// During a travel the camera doesn't simply turn from angle to angle, because the target would slip out of the frame. If it is known what
+/// it was looking at before, the gaze glides from that point to the new one. If not, it first finds the target and from two thirds
+/// of the way it already holds it.
+function lookAtTarget(crossing, camera, share, smoothed) {
+    let { goal, previousTarget } = crossing
+    let point = previousTarget ? goal.map((whereTo, os) => lerp(previousTarget[os], whereTo, smoothed)) : goal
+    let gaze = Shots.angle([camera.x, camera.y, camera.z], point, crossing.lastYaw)
+    crossing.lastYaw = gaze.yaw
+    if previousTarget {
+        camera.yaw = gaze.yaw
+        camera.pitch = gaze.pitch
+        return
+    }
+    let grip = Math.min(1, share / 0.66)
+    let finding = grip * grip * (3 - 2 * grip)
+    camera.yaw = lerp(crossing.whereFrom.yaw, gaze.yaw, finding)
+    camera.pitch = lerp(crossing.whereFrom.pitch, gaze.pitch, finding)
+}
+
+/// What gets from the cutscene camera to the screen. The motion is smoothed, and shots and cameras with the handheld field sway barely
+/// visibly, as if hand-held, the less the closer the zoom. Cameras with handheld, though they stand still, move in almost
+/// imperceptibly over a dozen or so seconds. Cameras with the follow field it leaves alone.
+function cameraOnScreen(camera) {
+    if camera.herring {
+        forgetCamera()
+        return camera
+    }
+    let moment = Game.time
+    if camera.handheld and camera.sinceWhen == none { camera.sinceWhen = moment }
+    camera = smoothCamera(camera, performance.now() / 1000)
+    if not (Shots.z or camera.handheld) { return camera }
+    let fieldOfView = camera.fov or 1.02
+    let strength = 0.0034 * fieldOfView
+    let slideIn = camera.handheld and not Shots.z ? Math.min(1, (moment - camera.sinceWhen) / 16) : 0
+    return {
+        ..camera,
+        fov: fieldOfView * (1 - 0.13 * slideIn * (2 - slideIn)),
+        yaw: camera.yaw + strength * (Math.sin(moment * 0.83) + 0.5 * Math.sin(moment * 1.71 + 1)),
+        pitch: camera.pitch + strength * 0.7 * (Math.sin(moment * 0.67 + 2) + 0.5 * Math.sin(moment * 1.93)),
+    }
+}
+
+const CAMERA_FIELDS = ["x", "y", "z", "yaw", "pitch", "fov", "roll"]
+/// The last position of the cutscene camera and the one actually seen.
+const shownCamera = { placed: null, visibleOne: null, fromWhat: null, change: 0, lastingTime: 0 }
+/// Cutscenes move the camera in small steps every few picture frames. Here the steps merge into smooth motion: the visible
+/// camera reaches the new spot over as much time as has passed since the previous step. A big jump is a cut and
+/// goes through at once.
+function smoothCamera(camera, timeNow) {
+    let situation = shownCamera
+    let freshOne = {}
+    for cellArea in CAMERA_FIELDS { freshOne[cellArea] = camera[cellArea] or (cellArea == "fov" ? 1.02 : 0) }
+    let previousOne = situation.placed
+    situation.placed = freshOne
+    let offset =
+        previousOne
+            ? Math.hypot(freshOne.x - previousOne.x, freshOne.y - previousOne.y, freshOne.z - previousOne.z)
+            : Infinity
+    let rotation =
+        previousOne
+            ? Math.max(
+                ..[
+                    "yaw",
+                    "pitch",
+                    "fov",
+                    "roll"
+                ].map((cellArea) => Math.abs(freshOne[cellArea] - previousOne[cellArea]))
+            )
+            : Infinity
+    if offset > 0.3 or rotation > 0.15 {
+        Object.assign(situation, { visibleOne: freshOne, fromWhat: null, change: timeNow })
+        return camera
+    }
+    if offset > 0 or rotation > 0 {
+        let fromPrevious = timeNow - situation.change
+        situation.change = timeNow
+        // after a longer hold it isn't known yet how long the step will be
+        situation.lastingTime = fromPrevious > 0.1 ? 0.05 : (fromPrevious + situation.lastingTime) / 2
+        situation.fromWhat = situation.visibleOne
+        // a camera moved every frame is already smooth and must not lag
+        if situation.lastingTime < 0.021 { situation.fromWhat = null }
+    }
+    let visibleOne = freshOne
+    if situation.fromWhat {
+        // the first part of the step is visible already in the frame in which the camera was moved
+        let share = Math.min(1, (timeNow - situation.change + 0.016) / situation.lastingTime)
+        visibleOne = {}
+        for cellArea in CAMERA_FIELDS {
+            visibleOne[cellArea] = lerp(situation.fromWhat[cellArea], freshOne[cellArea], share)
+        }
+        if share >= 1 { situation.fromWhat = null }
+    }
+    situation.visibleOne = visibleOne
+    return { ..camera, ..visibleOne }
+}
+/// After the camera returns to Tomek's eyes, the next cutscene starts with a cut.
+function forgetCamera() {
+    shownCamera.placed = null
+}
+
+/// One frame of a camera travel (shot.ongoingMove).
+function moveCamera(shot, dt, camera) {
+    let crossing = shot.ongoingMove
+    if not crossing { return }
+    crossing.elapsed += dt
+    let share = shot.skip ? 1 : Math.min(1, crossing.elapsed / crossing.lastingTime)
+    let smoothed = share * share * (3 - 2 * share)
+    for cellArea in Object.keys(crossing.whereTo ?? {}) {
+        camera[cellArea] = lerp(crossing.whereFrom[cellArea], crossing.whereTo[cellArea], smoothed)
+    }
+    if crossing.goal and share < 1 { lookAtTarget(crossing, camera, share, smoothed) }
+    if share >= 1 {
+        shot.ongoingMove = null
+        crossing.readyOnes()
+    }
+}
+
+/// Puts Tomek where the player stands, turned the same way (or by shot.finalTurn).
+function placeTomekInShot(shot, player) {
+    let scene = Game.scene
+    shot.tomekCharacter =
+        scene.shotTomek or
+        (
+            scene.shotTomek = scene.addCharacter(scene.isOutdoors
+                ? "tomek"
+                : "tomekD", player.x, player.y, player.z, 0, {
+                look: false,
+                small: 1,
+                condition: () => not not scene.shotTomek.visible,
+            })
+        )
+    let rotation = shot.finalTurn == none ? PI - shot.startTurn : shot.finalTurn
+    Object.assign(shot.tomekCharacter, {
+        x: player.x,
+        y: player.y,
+        z: player.z,
+        yaw: rotation,
+        home: rotation,
+        headTurn: 0,
+        headTilt: 0,
+        pose: "standing",
+    })
+}
+
+const Shots = {
+    /// The ongoing shot or null.
+    z: null,
+    lastOneEnd: -99,
+    /// Black bars at the top and bottom with a caption on how to skip them. Made at the first shot.
+    function letterboxBars() {
+        let stripes = document.getElementById("frameShot")
+        if not stripes {
+            stripes = document.createElement("div")
+            stripes.id = "frameShot"
+            stripes.innerHTML = "<i></i><i></i><b>${forTouch ? "Stuknij: pomiń" : "E: pomiń"}</b>"
+            document.body.insertBefore(stripes, document.getElementById("hud"))
+        }
+        return stripes
+    },
+    /// The head turn to look at the target from the given spot; the shortest way from the current angle.
+    function angle(spot, goal, currentTurn) {
+        let dx = goal[0] - spot[0]
+        let dy = goal[1] - spot[1]
+        let dz = goal[2] - spot[2]
+        let rotation = Math.atan2(dx, -dz)
+        return {
+            yaw:
+                currentTurn == none
+                    ? rotation
+                    : currentTurn +
+                        (((((rotation - currentTurn + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI),
+            pitch: Math.atan2(dy, distance(dx, dz)),
+        }
+    },
+    cameraMoves: {
+        /// Smoothly moves the camera, looking at the target if there is one. When the player has skipped the shots, does it at once.
+        function motion(whereTo, seconds, goal) {
+            let shot = Shots.z
+            if not shot { return Promise.resolve() }
+            if shot.ongoingMove { shot.ongoingMove.readyOnes() }
+            if shot.skip or not (seconds > 0) {
+                Object.assign(Game.camera, whereTo)
+                shot.ongoingMove = null
+                return Promise.resolve()
+            }
+            let whereFrom = {}
+            for cellArea in Object.keys(whereTo ?? {}) { whereFrom[cellArea] = Game.camera[cellArea] or 0 }
+            return new Promise((readyOnes) => {
+                shot.ongoingMove = {
+                    whereFrom,
+                    whereTo,
+                    goal,
+                    previousTarget: goal and shot.lookingAt,
+                    lastYaw: whereFrom.yaw,
+                    elapsed: 0,
+                    lastingTime: seconds,
+                    readyOnes,
+                }
+                shot.lookingAt = goal
+            })
+        },
+        /// A travel to a spot while looking at the target. Options: fov, roll.
+        function drive(spot, goal, seconds = 2, options = {}) {
+            let camera = Game.camera
+            return self.motion(
+                {
+                    x: spot[0],
+                    y: spot[1],
+                    z: spot[2],
+                    ..Shots.angle(spot, goal, camera.yaw),
+                    fov: options.fov or camera.fov,
+                    roll: options.roll or 0,
+                },
+                seconds,
+                goal
+            )
+        },
+        /// A close-up of the target without moving from the spot.
+        function zoom(goal, seconds = 1.2, fov = 0.5) {
+            let camera = Game.camera
+            return self.motion(
+                { ..Shots.angle([camera.x, camera.y, camera.z], goal, camera.yaw), fov },
+                seconds,
+                goal
+            )
+        },
+        /// A camera jump without travel.
+        function cut(spot, goal, options = {}) {
+            let shot = Shots.z
+            if shot.ongoingMove {
+                shot.ongoingMove.readyOnes()
+                shot.ongoingMove = null
+            }
+            Object.assign(Game.camera, {
+                x: spot[0],
+                y: spot[1],
+                z: spot[2],
+                ..Shots.angle(spot, goal),
+                fov: options.fov or 1,
+                roll: options.roll or 0,
+            })
+            shot.lookingAt = goal
+        },
+        /// A hold: waits the given number of seconds.
+        function stand(seconds) {
+            let shot = Shots.z
+            return (
+                shot and not shot.skip
+                    ? new Promise((readyOnes) => {
+                        shot.countdown = { remainder: seconds, readyOnes }
+                    })
+                    : Promise.resolve()
+            )
+        },
+        prop skipped {
+            return not Shots.z or not not Shots.z.skip
+        },
+    },
+    /// Films shots: activity gets the camera moves. Options: takeOver (may enter a cutscene that already has its own camera
+    /// and return to it after the shot), cut (return through darkness), view: 1 (wide view without fog), tomekCharacter: 0
+    /// (without Tomek in the frame), backdrop (scene music from sound/sceneMusic.bleed, e.g. 'k_view') and its ambienceVolume.
+    task scene(activity, options = {}) {
+        if self.z or (Game.camera and not options.takeOver) or Game.menu or not Game.scene { return false }
+        let previousCamera = Game.camera
+        let player = Game.player
+        let shot = (
+            self.z = {
+                playthroughNo: Game.playthroughNo,
+                scene: Game.scene,
+                options,
+                skip: 0,
+                ongoingMove: null,
+                countdown: null,
+                time: 0,
+                startTurn: player.yaw,
+                startPitch: player.pitch,
+                previousPaneView: Game.viewFromWindow,
+                previousCamera,
+                tomekCharacter: null,
+                skipping: null,
+            }
+        )
+        Game.lock += 1
+        let eyeCamera = () => ({
+            x: player.x,
+            y: player.y + 1.22,
+            z: player.z,
+            yaw: shot.startTurn,
+            pitch: shot.startPitch,
+            fov: 1.1,
+            roll: 0,
+        })
+        Game.camera =
+            previousCamera
+                ? { ..previousCamera, fov: previousCamera.fov or 1.02, roll: previousCamera.roll or 0 }
+                : eyeCamera()
+        if options.view { Game.viewFromWindow = 1 }
+        self.letterboxBars().className = "on"
+        document.body.classList.add("frameShot")
+        let backdrop =
+            options.backdrop and Sound.backdrop(options.backdrop, { volume: options.ambienceVolume })
+        try {
+            wait for activity(self.cameraMoves)
+        } catch failure {
+            console.error(failure)
+        }
+        if backdrop { backdrop.stop(shot.skip ? 1.2 : none) }
+        if shot.playthroughNo != Game.playthroughNo or self.z != shot { return false }
+        if previousCamera {
+            self.clearAway(shot)
+            Game.lock = Math.max(0, Game.lock - 1)
+            Game.afterTalk = performance.now()
+            return true
+        }
+        let camera = Game.camera
+        let eyes = eyeCamera()
+        let distanceTo = distance(camera.x - eyes.x, camera.y - eyes.y, camera.z - eyes.z)
+        if options.cut or distanceTo > 7 or (shot.skip and distanceTo > 0.3) {
+            wait for fadeOut(1, 0.22)
+            if self.z != shot { return false }
+            self.clearAway(shot)
+            wait for fadeOut(0, 0.3)
+        } else {
+            let returnsTo = [Math.sin(shot.startTurn), 0, -Math.cos(shot.startTurn)]
+            let returnTurn = Shots.angle([0, 0, 0], returnsTo, camera.yaw)
+            shot.skip = 0
+            shot.isReturning = 1
+            wait for self.cameraMoves.motion(
+                { ..eyes, yaw: returnTurn.yaw },
+                0.35 + Math.min(0.7, distanceTo * 0.15 + Math.abs(returnTurn.yaw - camera.yaw) * 0.3)
+            )
+            if self.z != shot { return false }
+            self.clearAway(shot)
+        }
+        Game.lock = Math.max(0, Game.lock - 1)
+        Game.afterTalk = performance.now()
+        self.lastOneEnd = State.time or 0
+        return true
+    },
+    /// After the shot gives the camera back, hides the bars and the Tomek seen from the side.
+    function clearAway(shot) {
+        self.z = null
+        if shot.tomekCharacter { shot.tomekCharacter.visible = 0 }
+        Game.viewFromWindow = shot.previousPaneView
+        if shot.playthroughNo == Game.playthroughNo {
+            Game.camera = shot.previousCamera or null
+            Game.player.yaw = shot.startTurn
+            Game.player.pitch = shot.startPitch
+        }
+        document.body.classList.remove("frameShot")
+        let stripes = self.letterboxBars()
+        stripes.className = ""
+        stripes.lastChild.className = ""
+        if shot.skipping and nextLine == shot.skipping { nextLine = null }
+    },
+    /// Every frame, just before the picture: moves the camera and checks that the shot still makes sense.
+    function frameBorder() {
+        let shot = self.z
+        if not shot { return }
+        if shot.playthroughNo != Game.playthroughNo or Game.scene != shot.scene {
+            self.clearAway(shot)
+            if shot.playthroughNo == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            return
+        }
+        if Game.paused { return }
+        let dt = (Game.dt or 0.016) * (Game.tempo or 1)
+        let camera = Game.camera
+        shot.time += dt
+        if not camera { return }
+        moveCamera(shot, dt, camera)
+        // between travels, during a talk too, the camera keeps moving in almost imperceptibly
+        if not shot.ongoingMove and camera.fov > 0.3 { camera.fov *= 1 - 0.007 * dt }
+        if shot.countdown and ((shot.countdown.remainder -= dt) <= 0 or shot.skip) {
+            let readyOnes = shot.countdown.readyOnes
+            shot.countdown = null
+            readyOnes()
+        }
+        allowSkip(shot)
+        self.letterboxBars().lastChild.className =
+            shot.skipping and nextLine == shot.skipping and shot.time > 1.2 ? "on" : ""
+        let player = Game.player
+        let far =
+            shot.options.tomekCharacter != 0 and
+            distance(camera.x - player.x, camera.y - player.y - 1.22, camera.z - player.z) > 1.9
+        if far and not shot.tomekCharacter { placeTomekInShot(shot, player) }
+        if shot.tomekCharacter {
+            // a cutscene may move the player along the way
+            Object.assign(shot.tomekCharacter, {
+                x: player.x,
+                y: player.y,
+                z: player.z,
+                visible: far ? 1 : 0,
+            })
+            if shot.finalTurn != none { shot.tomekCharacter.home = shot.finalTurn }
+        }
+    },
+    /// A spot behind Tomek's back from which nothing hides him. You look from there where he looks. Options: fromBack and sideways (how
+    /// far), height.
+    function behindBack(player, options = {}) {
+        let rotation =
+            self.z
+                ? self.z.startTurn
+                : player.yaw // during a shot player.yaw follows the camera
+        let frontX = Math.sin(rotation)
+        let frontZ = -Math.cos(rotation)
+        let { fromBack = 3.6, sideways = 1.3, height = 1.7 } = options
+        let places = []
+        for closer in [1, 0.75, 0.5] {
+            for side in [sideways, -sideways, sideways * 1.8, -sideways * 1.8, 0.3] {
+                places.push([
+                    player.x - frontX * fromBack * closer - frontZ * side * closer,
+                    player.y + height,
+                    player.z - frontZ * fromBack * closer + frontX * side * closer
+                ])
+            }
+        }
+        let tomekVisible = (spot) => [
+            -0.4,
+            0,
+            0.4
+        ].every(
+            (side) => TalkCamera.freeOnes(spot, [
+                player.x - frontZ * side,
+                player.y + 0.9,
+                player.z + frontX * side
+            ])
+        )
+        return places.find(tomekVisible) or places[places.length - 1]
+    },
+    /// The first of the given spots from which the target is visible and nobody blocks it; when there is none, the first on the list.
+    function freeFrame(places, goal) {
+        return places.find((spot) => TalkCamera.freeOnes(spot, goal)) or places[0]
+    },
+    /// Whether nothing stands between the eye and the point (scene solids, with a margin).
+    function canBeSeen(x, y, z) {
+        let player = Game.player
+        let eyes = [player.x, player.y + 1.22, player.z]
+        let attemptCount = Math.ceil(distance(x - eyes[0], z - eyes[2]) / 0.5)
+        for i in 1..(attemptCount - 1) {
+            let share = i / attemptCount
+            let probeX = lerp(eyes[0], x, share)
+            let probeY = lerp(eyes[1], y, share)
+            let probeZ = lerp(eyes[2], z, share)
+            if Game.scene.builder.obstacles.some(
+                (obstacle) => (
+                    probeX > obstacle.x0 and
+                    probeX < obstacle.x1 and
+                    probeZ > obstacle.z0 and
+                    probeZ < obstacle.z1 and
+                    probeY > obstacle.y0 and
+                    probeY < obstacle.y1
+                )
+            ) {
+                return false
+            }
+        }
+        return true
+    },
+    /// A short close-up from where the player stands. Options: time and fov of the push-in, stand (how long it holds after), dz and
+    /// soundVolume (a sound at the start), content and count (a caption and for how long) and the scene() options.
+    function moveCloser(x, y, z, options = {}) {
+        return self.scene(
+            task (operator) => {
+                if options.dz and Sound.on { play(options.dz, options.soundVolume or 0.5) }
+                if options.content { subtitle(options.content, options.count or 4) }
+                wait for operator.zoom([x, y, z], options.time or 1.1, options.fov or 0.42)
+                wait for operator.stand(options.stand or 1.3)
+            },
+            options
+        )
+    },
+    /// Whether an automatic shot may start now: nothing else is going on and a few seconds have passed since the last one.
+    function slowly() {
+        return (
+            not self.z and
+            not Game.lock and
+            not Game.camera and
+            not Game.menu and
+            not Game.paused and
+            Game.brightness > 0.97 and
+            not glimpse and
+            not Dread.z and
+            not Game.descent and
+            not Game.race and
+            not Morning.on and
+            Director.phase != "peak" and
+            (State.time or 0) - self.lastOneEnd > 6
+        )
+    },
+    untilCheck: 0,
+    /// Four times a second checks whether one of SHOTS has reached its moment.
+    function step(dt) {
+        self.untilCheck -= dt
+        if self.untilCheck > 0 { return }
+        self.untilCheck = 0.25
+        if not self.slowly() { return }
+        let scene = Game.scene
+        let player = Game.player
+        for title in Object.keys(SHOTS ?? {}) {
+            let frameShot = SHOTS[title]
+            if frameShot.scene != scene.id or
+                State.flags["kd_" + title] or
+                (
+                    frameShot.stages and
+                        (State.stage < frameShot.stages[0] or State.stage > frameShot.stages[1])
+                ) or
+                not frameShot.condition(scene, player) {
+                continue
+            }
+            State.flags["kd_" + title] = 1
+            frameShot.show(scene, player)
+            return
+        }
+    },
+}
+/// Whether Tomek is looking more or less at this point, is close enough and nothing hides it.
+const seesPoint = (x, y, z, farthest, largestAngle = 0.6) => {
+    let player = Game.player
+    return (
+        distance(x - player.x, z - player.z) < farthest and
+        angleTo(x, z) < largestAngle and
+        Shots.canBeSeen(x, y, z)
+    )
+}
+/// Shots that wait for their own moment: scene, stages (from–to), condition (when) and show (what to show).
+const SHOTS = {
+    // first time outdoors: the estate from above, the shop, and then that one boy down below
+    estate: {
+        scene: "yard",
+        stages: [1, 1.9],
+        condition: (scene, player) => player.z > 4.5 and player.z < 30 and Math.cos(player.yaw) < -0.5,
+        show: (scene, player) => Sequences.shot("takes-show", {
+            talks: {
+                "takes.estate": {
+
+                    pushInOnTomek: task () => {
+                        let low = Shots.behindBack(player, { fromBack: 2.6, height: 0.7 })
+                        let higher = Shots.behindBack(player, { fromBack: 3.2, height: 1.5 })
+                        let rotation = Shots.z.startTurn
+                        let inFrontOfHim = (y) => [
+                            player.x + Math.sin(rotation) * 20,
+                            y,
+                            player.z - Math.cos(rotation) * 20
+                        ]
+                        Shots.cameraMoves.cut(low, inFrontOfHim(7), { fov: 1 })
+                        wait for Shots.cameraMoves.drive(higher, inFrontOfHim(3.4), 3.6, { fov: 0.95 })
+                    },
+                },
+            },
+        }),
+    },
+    // new places: one wide shot before the first step is taken there
+    north: {
+        scene: "north",
+        stages: [1, 3],
+        condition: (scene, player) => player.z > -30,
+        show: (scene, player) => Sequences.shot("takes-show-2", {
+            points: {
+                player: () => [player.x, 0, player.z],
+            },
+        }),
+    },
+    railStation: {
+        scene: "railStation",
+        stages: [1, 3],
+        condition: (scene, player) => player.x < 130,
+        show: (scene, player) => Sequences.shot("takes-show-3", {
+            points: {
+                player: () => [player.x, 0, player.z],
+            },
+        }),
+    },
+    beyondTracks: {
+        scene: "beyondTracks",
+        stages: [1, 3],
+        condition: (scene, player) => player.z < 12,
+        show: (scene, player) => Sequences.shot("takes-show-4", {
+            points: {
+                player: () => [player.x, 0, player.z],
+            },
+        }),
+    },
+    // the “Telegram” chapter: which way it is
+    passage: {
+        scene: "yard",
+        stages: [2.5, 2.5],
+        condition: (scene, player) => (
+            State.chapter == 1 and player.z > 0.5 and player.x > 8 and player.x < 52
+        ),
+        show: () => Sequences.shot("takes-show-5"),
+    },
+    // a black Volga at the end of the car park
+    wolga: {
+        scene: "yard",
+        stages: [1, 1.9],
+        condition: (scene) => (
+            scene.wolga.visible and
+            not scene.drivingAway and
+            not State.flags.volgaHasLeft and
+            seesPoint(scene.wolga.x, 1, scene.wolga.z, 34, 0.7)
+        ),
+        show: (scene) => Sequences.shot("takes-show-6", {
+            points: {
+                wolga: () => [scene.wolga.x, 0, scene.wolga.z],
+            },
+            calls: {
+                step1: () => {
+                    subtitle(Texts.takes.wolga.subtitle, 4)
+                },
+            },
+        }),
+    },
+    // “from the window”: someone looks at Tomek from above. Then the pane is empty and nobody explains it
+    fromPane: {
+        scene: "yard",
+        stages: [2, 3],
+        condition: (scene, player) => {
+            if (State.stage == 2.5 and State.chapter > 3) or
+                (State.time or 0) < 420 or
+                Math.random() > 0.06 or
+                Director.hasPeople {
+                return false
+            }
+            let windows = (scene.builder.windows or []).filter((windowPane) => {
+                let x = player.x - windowPane.x
+                let z = player.z - windowPane.z
+                let distanceTo = distance(x, z)
+                return (
+                    windowPane.y > 6 and
+                    windowPane.y < 17 and
+                    distanceTo > 11 and
+                    distanceTo < 36 and
+                    (x * Math.sin(windowPane.rotation) + z * Math.cos(windowPane.rotation)) / distanceTo >
+                        0.55
+                )
+            })
+            if not windows.length { return false }
+            Shots.windowPane = windows[(Math.random() * windows.length) | 0]
+            return true
+        },
+        show: (scene, player) => {
+            let windowPane = Shots.windowPane
+            let fromWallX = Math.sin(windowPane.rotation)
+            let fromWallZ = Math.cos(windowPane.rotation)
+            let atPane = [windowPane.x + fromWallX * 0.5, windowPane.y + 0.75, windowPane.z + fromWallZ * 0.5]
+            ((turnToPane, backdrop, shotOver) => Sequences.shot("takes-show-7", {
+                points: {
+                    atPane: () => atPane,
+                    player: () => [player.x, 0, player.z],
+                    windowPane: () => [windowPane.x + fromWallX * 0.55, windowPane.y, windowPane.z + fromWallZ * 0.55],
+                    angle: () => [(clamp(
+                            7.5 / distance(player.x - windowPane.x, player.z - windowPane.z),
+                            0.2,
+                            0.5
+                        )) * 180 / PI],
+                    player2: () => player,
+                    windowPane2: () => windowPane,
+                },
+                calls: {
+                    step1: () => {
+                        turnToPane = Math.atan2(atPane[0] - player.x, atPane[2] - player.z)
+                        backdrop = Sound.backdrop("k_pane")
+                    },
+                    step2: () => {
+                        if Shots.cameraMoves.skipped {
+                                            if backdrop { backdrop.stop(0.5) }
+                                            shotOver = true
+                        return
+                                        }
+                    },
+                    step3: task () => {
+                        if not shotOver {
+                        if Shots.z.tomekCharacter {
+                                            let tomek = Shots.z.tomekCharacter
+                                            let initialTurn = tomek.yaw
+                                            let difference =
+                                                ((((turnToPane - initialTurn + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI
+                                            for let i = 1; i <= 12; i += 1 {
+                                                tomek.yaw = (tomek.home = initialTurn + (difference * i) / 12)
+                                                wait for Shots.cameraMoves.stand(0.03)
+                                            }
+                                        }
+                        }
+                    },
+                    step4: () => {
+                        if not shotOver {
+                        if backdrop { backdrop.stop(0.15) }
+                        }
+                    },
+                    step5: () => {
+                        if not shotOver {
+                        Shots.z.startTurn = Game.camera.yaw
+                        Shots.z.startPitch = Math.min(0.5, Game.camera.pitch)
+                        Breath.fear = 0.8
+                        }
+                    },
+                    over: () => shotOver,
+                },
+            }))()
+        },
+    },
+}
+wrap story(dt) {
+    next(dt)
+    Shots.step(dt)
+}
+afterLoad(() => {
+    wrap paint() {
+        Shots.frameBorder()
+        next()
+    }
+})

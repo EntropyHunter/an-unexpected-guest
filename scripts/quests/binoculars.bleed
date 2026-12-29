@@ -1,0 +1,1085 @@
+// Binoculars from the market: the man from beyond the Bug lets one look for five hundred złoty. One has to hit a window and get focus, and
+// other people's flats are small and loud, only without sound. Beyond the loop stands a new block without residents. On the third floor
+// one window is lit and someone there is looking too. State.flags: windowsThroughBinoculars = how many windows, boyInNewBlock =
+// I saw the boy, signalFromNewBlock = I blinked back at him in the evening with the torch (1) or drew the curtain (2).
+
+// ---------- picture and controls ----------
+/// Snowflakes right in front of the glass.
+function drawFlakesBeforeLens(view, canvasSurface, width, height) {
+    canvasSurface.fillStyle = "rgba(235,240,255,.35)"
+    for i in 0..14 {
+        let flakeX = (i * 73.1 + view.time * (22 + i * 3)) % width
+        let flakeY = (i * 47.7 + view.time * (40 + i * 5)) % height
+        canvasSurface.beginPath()
+        canvasSurface.arc(flakeX, flakeY, 1 + (i % 3), 0, FULL_TURN)
+        canvasSurface.fill()
+    }
+}
+
+/// A black mask with two circles; made once per opening of the binoculars.
+function makeLensMask(view, width, height) {
+    if not view.mask {
+        let mask = (view.mask = document.createElement("canvas"))
+        mask.width = width
+        mask.height = height
+        let maskCanvas = mask.getContext("2d")
+        let radius = Math.min(height * 0.47, width * 0.34)
+        let spacing = Math.min(radius * 0.62, width / 2 - radius - 4)
+        maskCanvas.fillStyle = "#000"
+        maskCanvas.fillRect(0, 0, width, height)
+        maskCanvas.globalCompositeOperation = "destination-out"
+        for let i = 5; i >= 0; i -= 1 {
+            maskCanvas.globalAlpha = i ? 0.22 : 1
+            for whichSide in [-1, 1] {
+                maskCanvas.beginPath()
+                maskCanvas.arc(
+                    width / 2 + whichSide * spacing,
+                    height / 2,
+                    radius - (i ? 0 : 5) + i,
+                    0,
+                    FULL_TURN
+                )
+                maskCanvas.fill()
+            }
+        }
+    }
+}
+
+/// The mouse moves the view, and a finger drags the picture along.
+function preparePointer(view) {
+    let finger = null
+    let onPointerMove = (incident) => {
+        if Game.paused { return }
+        if incident.pointerType == "mouse" {
+            view.x += incident.movementX * 0.22
+            view.y += incident.movementY * 0.22
+        } else if finger and finger.id == incident.pointerId {
+            view.x -= (incident.clientX - finger.x) * 0.45
+            view.y -= (incident.clientY - finger.y) * 0.45
+            finger.x = incident.clientX
+            finger.y = incident.clientY
+        }
+    }
+    let onTouch = (incident) => {
+        if incident.pointerType != "mouse" {
+            finger = { id: incident.pointerId, x: incident.clientX, y: incident.clientY }
+        }
+    }
+    let afterBreakingOff = () => {
+        finger = null
+    }
+    return { onPointerMove, onTouch, afterBreakingOff }
+}
+
+/// Buttons under the picture: focus, waving (only with `waves`) and handing back the binoculars.
+function addBinocularButtons(view, waves, end, addButton) {
+    addButton(
+        forTouch ? "−" : "Q −",
+        () => {
+            view.pianoKeys.focusMinus = 1
+        },
+        () => {
+            view.pianoKeys.focusMinus = 0
+        }
+    )
+    addButton(
+        forTouch ? "+" : "R +",
+        () => {
+            view.pianoKeys.focusPlus = 1
+        },
+        () => {
+            view.pianoKeys.focusPlus = 0
+        }
+    )
+    addButton(
+        forTouch
+            ? Texts.binoculars.binocularButtons.waveByTouch
+            : Texts.binoculars.binocularButtons.waveByKey,
+        () => end("waves"),
+        0,
+        not waves
+    )
+    addButton(
+        forTouch
+            ? Texts.binoculars.binocularButtons.releaseByTouch
+            : Texts.binoculars.binocularButtons.releaseByKey,
+        () => end("end")
+    )
+}
+
+/// Arrows or WASD: looking, Q and R: focus, E: wave, X: give back.
+function prepareKeyboard(view, waves, end) {
+    let KEYS = {
+        ArrowLeft: "toLeft",
+        KeyA: "toLeft",
+        ArrowRight: "toRight",
+        KeyD: "toRight",
+        ArrowUp: "upward",
+        KeyW: "upward",
+        ArrowDown: "downward",
+        KeyS: "downward",
+        KeyQ: "focusMinus",
+        KeyR: "focusPlus",
+        Minus: "focusMinus",
+        Equal: "focusPlus",
+    }
+    let onKeyPress = (incident) => {
+        if Game.paused { return }
+        if KEYS[incident.code] {
+            view.pianoKeys[KEYS[incident.code]] = 1
+        } else if incident.code == "KeyX" {
+            end("end")
+        } else if ["KeyE", "Space", "Enter"].includes(incident.code) {
+            if waves and not incident.repeat { end("waves") }
+        } else {
+            return
+        }
+        incident.preventDefault()
+        incident.stopImmediatePropagation()
+    }
+    let onKeyUp = (incident) => {
+        if KEYS[incident.code] { view.pianoKeys[KEYS[incident.code]] = 0 }
+    }
+    return { onKeyPress, onKeyUp }
+}
+
+/// The view through binoculars drawn on a canvas, laid out as one big picture with both blocks.
+const Binoculars = {
+    PICTURE_WIDTH: 320,
+    /// The looking in progress (set up by otworz) or null.
+    openView: null,
+    /// The number of the playthrough in which the whole adventure is going on, or -1.
+    lasts: -1,
+    WORLD_WIDTH: 1000,
+    WORLD_HEIGHT: 430,
+    /// The element with a canvas, description and buttons; creates it on first use.
+    function binocularElement() {
+        let overlay = element("binoculars")
+        if overlay { return overlay }
+        overlay = document.createElement("div")
+        overlay.id = "binoculars"
+        overlay.innerHTML = "<canvas></canvas><p></p><div></div>"
+        let dialogFrame = element("dialog")
+        dialogFrame.parentNode.insertBefore(overlay, dialogFrame)
+        return overlay
+    },
+    // ---------- people in windows ----------
+    /// A silhouette in a window: x center, y floor (window bottom), height, clothing color and arms [left, right] in radians from
+    /// the bottom.
+    function drawPerson(canvasSurface, x, y, stature, clothesColor, armPair = [0, 0], appearance = {}) {
+        let headRadius = stature * 0.17
+        let armLength = stature * 0.42
+        canvasSurface.fillStyle = clothesColor
+        canvasSurface.fillRect(x - stature * 0.19, y - stature * 0.72, stature * 0.38, stature * 0.8)
+        canvasSurface.strokeStyle = clothesColor
+        canvasSurface.lineWidth = Math.max(2, stature * 0.1)
+        canvasSurface.lineCap = "round"
+        for whichArm in [0, 1] {
+            let whichSide = whichArm ? 1 : -1
+            let direction = armPair[whichArm]
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(x + whichSide * stature * 0.17, y - stature * 0.66)
+            canvasSurface.lineTo(
+                x + whichSide * (stature * 0.17 + Math.sin(direction) * armLength),
+                y - stature * 0.66 + Math.cos(direction) * armLength
+            )
+            canvasSurface.stroke()
+        }
+        canvasSurface.fillStyle = appearance.complexion or "#c99a72"
+        canvasSurface.beginPath()
+        canvasSurface.arc(x, y - stature * 0.86, headRadius, 0, FULL_TURN)
+        canvasSurface.fill()
+        if appearance.hairColor {
+            canvasSurface.fillStyle = appearance.hairColor
+            canvasSurface.beginPath()
+            canvasSurface.arc(x, y - stature * 0.9, headRadius * 1.02, PI, 0)
+            canvasSurface.fill()
+        }
+        if appearance.flatCap {
+            canvasSurface.fillStyle = "#2c2621"
+            canvasSurface.fillRect(
+                x - headRadius * 1.2,
+                y - stature * 1.02,
+                headRadius * 2.4,
+                headRadius * 0.75
+            )
+            canvasSurface.fillRect(x - headRadius * 1.5, y - stature * 0.95, headRadius * 3, headRadius * 0.3)
+        }
+        if appearance.hasBinoculars {
+            canvasSurface.fillStyle = "#120f10"
+            canvasSurface.fillRect(
+                x - headRadius * 0.95,
+                y - stature * 0.92,
+                headRadius * 0.8,
+                headRadius * 0.8
+            )
+            canvasSurface.fillRect(
+                x + headRadius * 0.15,
+                y - stature * 0.92,
+                headRadius * 0.8,
+                headRadius * 0.8
+            )
+        }
+    },
+    /// Windows with life: column, floor from the top, description and a function that draws the flat in a 46 × 36 window frame.
+    FLATS: [
+        [
+            1,
+            1,
+            Texts.binoculars.flatDescriptions.netCurtain,
+            (canvasSurface, time) => {
+                canvasSurface.fillStyle = "#e8e2d0"
+                canvasSurface.fillRect(2, 3, 20 + Math.sin(time * 0.7) * 5, 26)
+                Binoculars.drawPerson(canvasSurface, 27, 34, 27, "#d8d4c8", [
+                    2.9,
+                    2.6 + Math.sin(time * 2) * 0.1
+                ])
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    39,
+                    38,
+                    20,
+                    "#8a3f4a",
+                    [0, 2.3 + Math.sin(time * 3) * 0.3],
+                    {
+                        hairColor: "#4a2c1c",
+                    }
+                )
+            }
+        ],
+        [
+            3,
+            0,
+            Texts.binoculars.flatDescriptions.christmasTree,
+            (canvasSurface, time) => {
+                canvasSurface.fillStyle = "#28502c"
+                canvasSurface.beginPath()
+                canvasSurface.moveTo(6, 36)
+                canvasSurface.lineTo(17, 3)
+                canvasSurface.lineTo(31, 2)
+                canvasSurface.lineTo(24, 9)
+                canvasSurface.lineTo(29, 36)
+                canvasSurface.fill()
+                canvasSurface.fillStyle = "#d8a83a"
+                canvasSurface.fillRect(31, 2, 3, 3)
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    38,
+                    36,
+                    25,
+                    "#5a6a8a",
+                    [0, 0.4],
+                    { hairColor: "#2a1c14" }
+                )
+                if Math.sin(time) >
+                    0.6 { Binoculars.drawPerson(canvasSurface, 3, 40, 18, "#a8583a", [2.4, 2.4]) }
+            }
+        ],
+        [
+            5,
+            2,
+            Texts.binoculars.flatDescriptions.television,
+            (canvasSurface, time) => {
+                let shimmer = 0.4 + Math.abs(Math.sin(time * 5.3) * Math.sin(time * 2.1)) * 0.5
+                canvasSurface.fillStyle = "rgba(110,150,230,${shimmer})"
+                canvasSurface.fillRect(0, 0, 46, 36)
+                canvasSurface.fillStyle = "#cfe0ff"
+                canvasSurface.fillRect(3, 20, 9, 8)
+                for i in 0..5 {
+                    Binoculars.drawPerson(
+                        canvasSurface,
+                        20 + i * 5,
+                        38,
+                        13 + (i % 2) * 3,
+                        "#2a2c3a",
+                        [0, 0],
+                        { complexion: "#6a748c" }
+                    )
+                }
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    7,
+                    18,
+                    16,
+                    "#30344a",
+                    [2.7, 2.7 + Math.sin(time) * 0.2],
+                    { complexion: "#6a748c" }
+                )
+            }
+        ],
+        [
+            2,
+            3,
+            Texts.binoculars.flatDescriptions.kitchen,
+            (canvasSurface, time) => {
+                canvasSurface.fillStyle = "#8a8f96"
+                for i in 0..4 { canvasSurface.fillRect(2 + i * 7, 26, 6, 6) }
+                canvasSurface.fillStyle = "rgba(255,255,255,.35)"
+                for i in 0..4 {
+                    let progress = (time * 0.5 + i * 0.31) % 1
+                    canvasSurface.beginPath()
+                    canvasSurface.arc(
+                        5 + i * 7 + Math.sin(time + i) * 2,
+                        25 - progress * 18,
+                        2 + progress * 4,
+                        0,
+                        FULL_TURN
+                    )
+                    canvasSurface.fill()
+                }
+                let x = 12 + Math.sin(time * 1.4) * 9
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    x + 14,
+                    37,
+                    26,
+                    "#b04a4a",
+                    [0.9 + Math.sin(time * 6) * 0.3, 0.5],
+                    {
+                        hairColor: "#5a3a22",
+                    }
+                )
+            }
+        ],
+        [
+            6,
+            1,
+            Texts.binoculars.flatDescriptions.cushions,
+            (canvasSurface, time) => {
+                let areFighting = time % 7 < 4.6
+                let swing = areFighting ? Math.sin(time * 9) : 0
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    11,
+                    37,
+                    20,
+                    "#3f7a4a",
+                    areFighting ? [0, 1.6 + swing * 0.8] : [0, 0]
+                )
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    27,
+                    37,
+                    18,
+                    "#b8863a",
+                    areFighting ? [1.6 - swing * 0.8, 0] : [0, 0]
+                )
+                canvasSurface.fillStyle = "#efe9da"
+                if areFighting {
+                    canvasSurface.fillRect(17 + swing * 5, 14, 7, 6)
+                } else {
+                    Binoculars.drawPerson(
+                        canvasSurface,
+                        40,
+                        37,
+                        28,
+                        "#7a4a6a",
+                        [0.6, 0.6],
+                        { hairColor: "#2a1a14" }
+                    )
+                }
+            }
+        ],
+        [
+            4,
+            4,
+            Texts.binoculars.flatDescriptions.emptyTable,
+            (canvasSurface, time) => {
+                canvasSurface.fillStyle = "#efe9da"
+                canvasSurface.fillRect(6, 23, 28, 13)
+                canvasSurface.fillStyle = "#4a2f1e"
+                canvasSurface.fillRect(1, 14, 3, 22)
+                canvasSurface.fillRect(38, 14, 3, 22)
+                canvasSurface.fillStyle = "#ffd98a"
+                canvasSurface.fillRect(19, 15 + Math.sin(time * 8) * 0.5, 2, 4)
+                canvasSurface.fillStyle = "#c9c2b0"
+                canvasSurface.fillRect(19, 19, 2, 5)
+            }
+        ],
+        [
+            0,
+            3,
+            Texts.binoculars.flatDescriptions.manWithBinoculars,
+            (canvasSurface, time) => {
+                let isLooking = time % 6 < 2.4
+                Binoculars.drawPerson(
+                    canvasSurface,
+                    23,
+                    37,
+                    29,
+                    "#d8d4c8",
+                    isLooking ? [2.3, 2.3] : [1.1, 1.2 + Math.sin(time * 8) * 0.3],
+                    {
+                        hasBinoculars: isLooking,
+                        hairColor: "#8a8278",
+                    }
+                )
+                if not isLooking {
+                    canvasSurface.fillStyle = "#120f10"
+                    canvasSurface.fillRect(17, 17, 12, 5)
+                }
+            }
+        ],
+        [
+            6,
+            4,
+            Texts.binoculars.flatDescriptions.dog,
+            (canvasSurface, time) => {
+                canvasSurface.fillStyle = "#6a4a30"
+                canvasSurface.beginPath()
+                canvasSurface.ellipse(22, 30, 9, 9, 0, 0, FULL_TURN)
+                canvasSurface.fill()
+                let tiltSideways = Math.sin(time * 0.8) * 4
+                canvasSurface.beginPath()
+                canvasSurface.ellipse(22 + tiltSideways, 18, 6, 5.5, 0, 0, FULL_TURN)
+                canvasSurface.fill()
+                canvasSurface.fillRect(16 + tiltSideways, 11, 3, 6)
+                canvasSurface.fillRect(25 + tiltSideways, 11, 3, 6)
+                canvasSurface.fillStyle = "#120c08"
+                canvasSurface.fillRect(21 + tiltSideways, 19, 3, 2)
+            }
+        ]
+    ],
+    /// The corner of the first window in the picture and the gaps between windows.
+    INHABITED_BLOCK: { x: 60, y: 128, dx: 62, dy: 50 },
+    /// The new block, beyond the loop.
+    NEW_BLOCK: { x: 640, y: 118, dx: 62, dy: 50 },
+    /// Column and floor of the window in the new block.
+    BOY_WINDOW: [2, 1],
+    /// Top left corner of a window in the picture.
+    function windowCorner(blockOfFlats, column, floorNo) {
+        return [blockOfFlats.x + column * blockOfFlats.dx, blockOfFlats.y + floorNo * blockOfFlats.dy]
+    },
+    function paintSky(canvasSurface, randomFn) {
+        let sky = canvasSurface.createLinearGradient(0, 0, 0, self.WORLD_HEIGHT)
+        sky.addColorStop(0, "#0b0f1e")
+        sky.addColorStop(0.6, "#232a40")
+        sky.addColorStop(0.86, "#4a3f46")
+        canvasSurface.fillStyle = sky
+        canvasSurface.fillRect(0, 0, self.WORLD_WIDTH, self.WORLD_HEIGHT)
+        for i in 0..70 {
+            canvasSurface.fillStyle = "rgba(230,235,255,${0.2 + randomFn() * 0.5})"
+            canvasSurface.fillRect((randomFn() * self.WORLD_WIDTH) | 0, (randomFn() * 110) | 0, 1, 1)
+        }
+    },
+    function paintDistantCity(canvasSurface, randomFn) {
+        for let x = 0; x < self.WORLD_WIDTH; {
+            let width = 30 + randomFn() * 70
+            let height = 20 + randomFn() * 60
+            canvasSurface.fillStyle = "#1a1f2e"
+            canvasSurface.fillRect(x, 372 - height, width, height)
+            for let i = 0; i < (width * height) / 160; i += 1 {
+                canvasSurface.fillStyle = randomFn() < 0.7 ? "#8a6a3a" : "#4a5a7a"
+                canvasSurface.fillRect(
+                    (x + 3 + randomFn() * (width - 6)) | 0,
+                    (375 - height + randomFn() * (height - 8)) | 0,
+                    2,
+                    2
+                )
+            }
+            x += width + randomFn() * 20
+        }
+    },
+    function addPictureGrain(canvasSurface, randomFn) {
+        let picture = canvasSurface.getImageData(0, 0, self.WORLD_WIDTH, self.WORLD_HEIGHT)
+        let pixels = picture.data
+        for let i = 0; i < pixels.length; i += 4 {
+            let noiseFill = (randomFn() - 0.5) * 20
+            pixels[i] += noiseFill
+            pixels[i + 1] += noiseFill
+            pixels[i + 2] += noiseFill
+        }
+        canvasSurface.putImageData(picture, 0, 0)
+    },
+    function paintSnowAndLamps(canvasSurface, randomFn) {
+        canvasSurface.fillStyle = "#8f9bb4"
+        canvasSurface.fillRect(0, 372, self.WORLD_WIDTH, 60)
+        canvasSurface.fillStyle = "#78849e"
+        for i in 0..60 {
+            canvasSurface.fillRect(
+                randomFn() * self.WORLD_WIDTH,
+                376 + randomFn() * 50,
+                10 + randomFn() * 30,
+                1
+            )
+        }
+        canvasSurface.fillStyle = "#23262e"
+        for x in [540, 566] {
+            canvasSurface.fillRect(x, 250, 3, 122)
+            canvasSurface.fillRect(x - 12, 250, 14, 3)
+        }
+        canvasSurface.fillStyle = "#ffd08a"
+        canvasSurface.fillRect(526, 252, 10, 3)
+        canvasSurface.fillRect(552, 252, 10, 3)
+    },
+    /// The still background: sky, distant city and two blocks. Drawn once.
+    function drawView() {
+        if self.readyView { return self.readyView }
+        let image = document.createElement("canvas")
+        image.width = self.WORLD_WIDTH
+        image.height = self.WORLD_HEIGHT
+        let canvasSurface = image.getContext("2d")
+        let randomFn = randomDraw(90)
+        self.paintSky(canvasSurface, randomFn)
+        self.paintDistantCity(canvasSurface, randomFn)
+        let raiseBlock = (blockDescription, riserCount, wallColor, isEmpty) => {
+            let x0 = blockDescription.x - 14
+            let y0 = blockDescription.y - 22
+            let width = riserCount * blockDescription.dx + 12
+            let height = 372 - y0
+            canvasSurface.fillStyle = wallColor
+            canvasSurface.fillRect(x0, y0, width, height)
+            canvasSurface.strokeStyle = "rgba(0,0,0,.35)"
+            canvasSurface.lineWidth = 1
+            for let i = 0; i <=
+                riserCount; i += 1 {
+                canvasSurface.strokeRect(x0 + 6 + i * blockDescription.dx, y0, 0.5, height)
+            }
+            for j in 0..6 {
+                canvasSurface.strokeRect(x0, blockDescription.y - 8 + j * blockDescription.dy, width, 0.5)
+            }
+            canvasSurface.fillStyle = "#dfe6f0"
+            canvasSurface.fillRect(x0 - 2, y0 - 3, width + 4, 4)
+            for j in 0..5 {
+                for i in 0..riserCount {
+                    let [x, y] = self.windowCorner(blockDescription, i, j)
+                    let lightSeed = isEmpty ? 0 : randomFn()
+                    canvasSurface.fillStyle = "#9a968e"
+                    canvasSurface.fillRect(x - 2, y - 2, 50, 40)
+                    canvasSurface.fillStyle =
+                        lightSeed > 0.78
+                            ? "#d59a4a"
+                            : lightSeed > 0.6
+                                ? "#b98448"
+                                : isEmpty
+                                    ? "#0d1019"
+                                    : "#141722"
+                    canvasSurface.fillRect(x, y, 46, 36)
+                    if lightSeed > 0.6 {
+                        canvasSurface.fillStyle = "rgba(240,230,205,.55)"
+                        canvasSurface.fillRect(x, y, 10, 36)
+                        canvasSurface.fillRect(x + 36, y, 10, 36)
+                    }
+                    if isEmpty {
+                        canvasSurface.strokeStyle = "rgba(230,235,240,.4)"
+                        canvasSurface.lineWidth = 2
+                        canvasSurface.beginPath()
+                        canvasSurface.moveTo(x + 8, y + 8)
+                        canvasSurface.lineTo(x + 36, y + 28)
+                        canvasSurface.moveTo(x + 36, y + 8)
+                        canvasSurface.lineTo(x + 8, y + 28)
+                        canvasSurface.stroke()
+                    }
+                    canvasSurface.fillStyle = "#9a968e"
+                    canvasSurface.fillRect(x + 22, y, 2, 36)
+                    canvasSurface.fillStyle = "#dfe6f0"
+                    canvasSurface.fillRect(x - 3, y + 37, 52, 2)
+                }
+            }
+        }
+        raiseBlock(self.INHABITED_BLOCK, 7, "#4b4a50", 0)
+        raiseBlock(self.NEW_BLOCK, 5, "#565a64", 1)
+        self.paintSnowAndLamps(canvasSurface, randomFn)
+        self.addPictureGrain(canvasSurface, randomFn)
+        return (self.readyView = image)
+    },
+    /// A window in the new block: a boy with binoculars in Tomek's jacket, and behind him an adult.
+    function drawBoy(canvasSurface, time, view) {
+        canvasSurface.fillStyle = "#c98f4e"
+        canvasSurface.fillRect(0, 0, 46, 36)
+        canvasSurface.fillStyle = "rgba(40,20,8,.35)"
+        canvasSurface.fillRect(0, 0, 46, 9)
+        let isWaving = view.wavingTime > 0
+        if view.adultVisibility > 0 {
+            canvasSurface.globalAlpha = Math.min(1, view.adultVisibility)
+            self.drawPerson(
+                canvasSurface,
+                32,
+                40,
+                38,
+                "#3a332c",
+                [0.1, view.isPointing ? 1.45 : 0.1],
+                {
+                    flatCap: 1,
+                    complexion: "#a07a5c",
+                }
+            )
+            canvasSurface.globalAlpha = 1
+        }
+        self.drawPerson(
+            canvasSurface,
+            18,
+            40,
+            27,
+            "#2f5a8a",
+            [
+                view.hasBinoculars and not isWaving ? 2.3 : 0.2,
+                isWaving ? 2.75 + Math.sin(time * 9) * 0.35 : view.hasBinoculars ? 2.3 : 0.2
+            ],
+            { hasBinoculars: view.hasBinoculars and not isWaving, hairColor: "#6a4a2a" }
+        )
+        canvasSurface.fillStyle = "#b8443a"
+        canvasSurface.fillRect(13, 24, 10, 3)
+        canvasSurface.fillStyle = "#9a968e"
+        canvasSurface.fillRect(22, 0, 2, 36)
+    },
+    /// One frame: a slice of the picture, the more blurred the worse the focus, snowflakes and the black mask of two
+    /// lenses.
+    function drawPicture(view) {
+        let canvasSurface = view.canvasSurface
+        let width = self.PICTURE_WIDTH
+        let height = canvasSurface.canvas.height
+        let magnification = 1.9
+        let fieldAcross = width / magnification
+        let fieldUpright = height / magnification
+        let leftEdge =
+            view.x - fieldAcross / 2 + Math.sin(view.time * 1.1) * 1.3 + Math.sin(view.time * 7.3) * 0.25
+        let upperEdge = view.y - fieldUpright / 2 + Math.sin(view.time * 1.7) * 1.1
+        // the new block is farther away, so the focus has to be set differently
+        let perfectFocus = view.x > 590 ? 0.78 : 0.36
+        let blurriness = Math.abs(view.sharpness - perfectFocus)
+        let blurAmount = Math.max(1, 1 + (blurriness - 0.05) * 34)
+        let smallWidth = Math.max(8, Math.round(width / blurAmount))
+        let smallHeight = Math.max(8, Math.round(height / blurAmount))
+        let smallCanvas = view.smallCanvas
+        let small = smallCanvas.getContext("2d")
+        view.blurriness = blurriness
+        smallCanvas.width = smallWidth
+        smallCanvas.height = smallHeight
+        small.imageSmoothingEnabled = true
+        let scaling = smallWidth / fieldAcross
+        small.fillStyle = "#0b0f1e"
+        small.fillRect(0, 0, smallWidth, smallHeight)
+        small.setTransform(scaling, 0, 0, scaling, -leftEdge * scaling, -upperEdge * scaling)
+        small.drawImage(self.drawView(), 0, 0)
+        let windowPane = (blockOfFlats, column, floorNo, drawInterior) => {
+            let [x, y] = self.windowCorner(blockOfFlats, column, floorNo)
+            if x + 46 < leftEdge or
+                x > leftEdge + fieldAcross or
+                y + 36 < upperEdge or
+                y > upperEdge + fieldUpright { return }
+            small.save()
+            small.beginPath()
+            small.rect(x, y, 46, 36)
+            small.clip()
+            small.translate(x, y)
+            small.fillStyle = "#d59a4a"
+            small.fillRect(0, 0, 46, 36)
+            drawInterior(small)
+            small.restore()
+        }
+        for apartment in self.FLATS {
+            windowPane(
+                self.INHABITED_BLOCK,
+                apartment[0],
+                apartment[1],
+                (paneCanvas) => apartment[3](paneCanvas, view.time)
+            )
+        }
+        if view.isBoyThere {
+            windowPane(
+                self.NEW_BLOCK,
+                self.BOY_WINDOW[0],
+                self.BOY_WINDOW[1],
+                (paneCanvas) => self.drawBoy(paneCanvas, view.time, view)
+            )
+        }
+        small.setTransform(1, 0, 0, 1, 0, 0)
+        canvasSurface.imageSmoothingEnabled = blurAmount > 1.6
+        canvasSurface.drawImage(smallCanvas, 0, 0, width, height)
+        drawFlakesBeforeLens(view, canvasSurface, width, height)
+        makeLensMask(view, width, height)
+        canvasSurface.drawImage(view.mask, 0, 0)
+    },
+    function showDescription(view, text) {
+        let paragraph = self.binocularElement().querySelector("p")
+        if paragraph.textContent != text { paragraph.textContent = text }
+    },
+    /// Opens the binoculars and moves the view every frame. View fields: x, y = what it looks at, sharpness, viewed = numbers
+    /// of flats, isBoyThere = the window in the new block is lit, isSelfSteering = the player no longer moves the binoculars,
+    /// and goalX and targetY are the spot to which the view shifts by itself.
+    function openUp() {
+        let overlay = self.binocularElement()
+        let screenCanvas = overlay.querySelector("canvas")
+        let height = Math.round(clamp((self.PICTURE_WIDTH * innerHeight) / innerWidth, 140, 700))
+        screenCanvas.width = self.PICTURE_WIDTH
+        screenCanvas.height = height
+        let view = (
+            self.openView = {
+                canvasSurface: screenCanvas.getContext("2d"),
+                smallCanvas: document.createElement("canvas"),
+                x: 250,
+                y: 200,
+                sharpness: 0.62,
+                time: 0,
+                playthroughNo: Game.playthroughNo,
+                viewed: new Set(),
+                pianoKeys: {},
+                vx: 0,
+                vy: 0,
+                watchTime: 0,
+                isBoyThere: 0,
+                wavingTime: 0,
+                adultVisibility: 0,
+                hasBinoculars: 1,
+            }
+        )
+        overlay.className = "on game"
+        self.showDescription(
+            view,
+            forTouch ? Texts.binoculars.watchStart.touchHint : Texts.binoculars.watchStart.hintMouse
+        )
+        let previousMoment = performance.now()
+        let frame = (moment) => {
+            if self.openView != view { return }
+            if view.playthroughNo != Game.playthroughNo {
+                self.closeIt(view)
+                return
+            }
+            requestAnimationFrame(frame)
+            let dt = Math.min(0.05, (moment - previousMoment) / 1000)
+            previousMoment = moment
+            if Game.paused { return }
+            view.time += dt
+            if not view.isSelfSteering {
+                let pianoKeys = view.pianoKeys
+                let toRight = (pianoKeys.toRight ? 1 : 0) - (pianoKeys.toLeft ? 1 : 0)
+                let downward = (pianoKeys.downward ? 1 : 0) - (pianoKeys.upward ? 1 : 0)
+                view.vx += (toRight * 130 - view.vx) * Math.min(1, dt * 5)
+                view.vy += (downward * 110 - view.vy) * Math.min(1, dt * 5)
+                view.x += view.vx * dt
+                view.y += view.vy * dt
+                if pianoKeys.focusMinus { view.sharpness -= dt * 0.3 }
+                if pianoKeys.focusPlus { view.sharpness += dt * 0.3 }
+            }
+            if view.goalX != none {
+                view.x += (view.goalX - view.x) * Math.min(1, dt * 2.4)
+                view.y += (view.targetY - view.y) * Math.min(1, dt * 2.4)
+                view.sharpness += (0.78 - view.sharpness) * Math.min(1, dt * 3)
+            }
+            view.x = clamp(view.x, 90, self.WORLD_WIDTH - 90)
+            view.y = clamp(view.y, 70, self.WORLD_HEIGHT - 60)
+            view.sharpness = clamp(view.sharpness, 0, 1)
+            view.wavingTime = Math.max(0, view.wavingTime - dt)
+            if view.isAdultEntering { view.adultVisibility = Math.min(1, view.adultVisibility + dt * 0.5) }
+            self.drawPicture(view)
+            if view.step { view.step(dt) }
+        }
+        requestAnimationFrame(frame)
+        return view
+    },
+    /// Removes key and mouse handling and hides the picture.
+    function closeIt(view) {
+        if view.takeDown { view.takeDown() }
+        if self.openView == view {
+            self.openView = null
+            element("binoculars").className = ""
+        }
+    },
+    /// Every frame: how long Tomek has been looking into the same window. After four windows one lights up in the new block.
+    function setWatchStep(view, waves, end) {
+        view.step = (dt) => {
+            if waves {
+                if waves(dt) { end("alone") }
+                return
+            }
+            let [whichWindow, number] = self.lookingAt(view)
+            if whichWindow and whichWindow == view.previousWindow {
+                view.watchTime += dt
+            } else {
+                view.previousWindow = whichWindow
+                view.watchTime = 0
+            }
+            if whichWindow and view.watchTime > 0.75 {
+                if whichWindow == "lad" {
+                    end("lad")
+                    return
+                }
+                let apartment = self.FLATS[number]
+                self.showDescription(view, apartment[2])
+                if not view.viewed.has(number) {
+                    view.viewed.add(number)
+                    if Sound.on { play("click", 0.1, { tempo: 1.7, length: 0.2 }) }
+                    if view.viewed.size == 4 {
+                        view.isBoyThere = 1
+                        view.windowLitAt = view.time
+                    }
+                }
+            }
+            if view.isBoyThere and
+                not view.isSecondBlockHinted and
+                not whichWindow and
+                view.time - view.windowLitAt > 2.5 {
+                view.isSecondBlockHinted = 1
+                self.showDescription(view, Texts.binoculars.binocularButtons.secondBlock)
+            }
+        }
+    },
+    /// Looking until it works. Without waves: until the player gives back the binoculars (“koniec”) or hits the boy's window (“chlopak”). With waves:
+    /// until he waves (“macha”) or waves(dt) returns true (“sam”).
+    function watchUntilDone(view, waves) {
+        return new Promise((readyOnes) => {
+            let overlay = self.binocularElement()
+            let buttonBar = overlay.querySelector("div")
+            buttonBar.innerHTML = ""
+            let allOver = 0
+            let end = (result) => {
+                if allOver { return }
+                allOver = 1
+                view.takeDown()
+                readyOnes(result)
+            }
+            let addButton = (textOnButton, onPress, onRelease, isConcealed) => {
+                let pressButton = document.createElement("button")
+                pressButton.type = "button"
+                pressButton.textContent = textOnButton
+                pressButton.hidden = not not isConcealed
+                pressButton.addEventListener("pointerdown", (incident) => {
+                    incident.stopPropagation()
+                    onPress()
+                })
+                for eventName in ["pointerup", "pointerleave", "pointercancel"] {
+                    pressButton.addEventListener(eventName, () => onRelease and onRelease())
+                }
+                pressButton.addEventListener("click", (incident) => incident.stopPropagation())
+                buttonBar.append(pressButton)
+                return pressButton
+            }
+            addBinocularButtons(view, waves, end, addButton)
+            let { onKeyPress, onKeyUp } = prepareKeyboard(view, waves, end)
+            let onWindowBlur = () => {
+                view.pianoKeys = {}
+            }
+            let { onPointerMove, onTouch, afterBreakingOff } = preparePointer(view)
+            let onScrollWheel = (incident) => {
+                view.sharpness = clamp(view.sharpness - Math.sign(incident.deltaY) * 0.035, 0, 1)
+            }
+            addEventListener("keydown", onKeyPress, true)
+            addEventListener("keyup", onKeyUp, true)
+            addEventListener("blur", onWindowBlur)
+            document.addEventListener("pointermove", onPointerMove)
+            overlay.addEventListener("pointerdown", onTouch)
+            addEventListener("pointerup", afterBreakingOff)
+            addEventListener("wheel", onScrollWheel, { passive: true })
+            let afterAction = () => {
+                if waves { end("waves") }
+            }
+            nextLine = afterAction
+            let actionTimer = setInterval(
+                () => {
+                    if view.playthroughNo != Game.playthroughNo {
+                        view.takeDown()
+                        return
+                    }
+                    if not Game.paused and not nextLine { nextLine = afterAction }
+                },
+                120
+            )
+            self.setWatchStep(view, waves, end)
+            view.takeDown = () => {
+                removeEventListener("keydown", onKeyPress, true)
+                removeEventListener("keyup", onKeyUp, true)
+                removeEventListener("blur", onWindowBlur)
+                document.removeEventListener("pointermove", onPointerMove)
+                overlay.removeEventListener("pointerdown", onTouch)
+                removeEventListener("pointerup", afterBreakingOff)
+                removeEventListener("wheel", onScrollWheel)
+                clearInterval(actionTimer)
+                if nextLine == afterAction { nextLine = null }
+                view.pianoKeys = {}
+                view.step = (view.takeDown = null)
+                if self.openView == view { overlay.className = "on" }
+            }
+            overlay.className = "on game"
+        })
+    },
+    /// Which window the binoculars aim at, if the picture is sharp.
+    function lookingAt(view) {
+        if view.blurriness > 0.09 { return [null] }
+        let isInside = (blockOfFlats, column, floorNo) => {
+            let [x, y] = self.windowCorner(blockOfFlats, column, floorNo)
+            return Math.abs(view.x - x - 23) < 27 and Math.abs(view.y - y - 18) < 23
+        }
+        for let i = 0; i < self.FLATS.length; i += 1 {
+            if isInside(self.INHABITED_BLOCK, self.FLATS[i][0], self.FLATS[i][1]) { return ["o" + i, i] }
+        }
+        return view.isBoyThere and isInside(self.NEW_BLOCK, ..self.BOY_WINDOW) ? ["lad"] : [null]
+    },
+    /// The whole adventure at the market: the fee, looking at windows and meeting the boy from the new block.
+    task lookThroughBinoculars() {
+        if self.lasts == Game.playthroughNo { return }
+        let episode = (self.lasts = Game.playthroughNo)
+        let flags = State.flags
+        let isInterrupted = () => episode != Game.playthroughNo
+        Game.lock += 1
+        let view
+        try {
+            if Machines.spareMoney() >= 500 {
+                wait for actOut(Talks.binoculars.binocularsMan.pays)
+            } else {
+                // the money for the battery and matches has to stay
+                if State.zlotys >= 500 {
+                    wait for actOut(Talks.binoculars.binocularsMan.onlyForErrands)
+                    if isInterrupted() { return }
+                }
+                wait for actOut(Talks.binoculars.binocularsMan.looksForFree)
+            }
+            if isInterrupted() { return }
+            view = self.openUp()
+            let result = wait for self.watchUntilDone(view)
+            if isInterrupted() { return }
+            flags.windowsThroughBinoculars = Math.max(flags.windowsThroughBinoculars or 0, view.viewed.size)
+            if result != "lad" {
+                self.closeIt(view)
+                wait for actOut(Talks.binoculars.binocularsMan.givesBack, {
+                    areManyWindows: view.viewed.size > 3,
+                })
+                save()
+                return
+            }
+            view.isSelfSteering = 1
+            let [x, y] = self.windowCorner(self.NEW_BLOCK, ..self.BOY_WINDOW)
+            view.goalX = x + 23
+            view.targetY = y + 18
+            Breath.fear = Math.max(Breath.fear, 0.35)
+            self.showDescription(view, Texts.binoculars.boyInWindow.seesBoy)
+            wait 1.2
+            for whichTime in 0..2 {
+                result = wait for self.watchUntilDone(view, () => 0)
+                if isInterrupted() { return }
+                if result == "end" { break }
+                self.showDescription(
+                    view,
+                    whichTime ? Texts.binoculars.boyInWindow.waveAgain : Texts.binoculars.boyInWindow.iWave
+                )
+                wait 1.7
+                view.wavingTime = 1.9
+                wait 1
+                self.showDescription(
+                    view,
+                    whichTime
+                        ? Texts.binoculars.boyInWindow.wavedBackAgain
+                        : Texts.binoculars.boyInWindow.wavedBack
+                )
+                wait 1.6
+                if isInterrupted() { return }
+            }
+            let waitDuration = 0
+            result = wait for self.watchUntilDone(view, (dt) => (waitDuration += dt) > 2.2)
+            if isInterrupted() { return }
+            view.wavingTime = 2.2
+            if Sound.on { play("sub", 0.4) }
+            Breath.fear = Math.max(Breath.fear, 0.7)
+            wait 1
+            self.showDescription(
+                view,
+                result == "waves"
+                    ? Texts.binoculars.boyInWindow.wavedTogether
+                    : Texts.binoculars.boyInWindow.wavedFirst
+            )
+            wait 3.2
+            if isInterrupted() { return }
+            view.isAdultEntering = 1
+            wait 1.8
+            self.showDescription(view, Texts.binoculars.boyInWindow.someAdult)
+            wait 2.4
+            view.isPointing = 1
+            view.hasBinoculars = 0
+            wait 0.7
+            self.showDescription(view, Texts.binoculars.boyInWindow.pointsFinger)
+            wait 3
+            if isInterrupted() { return }
+            flags.boyInNewBlock = 1
+            save()
+            self.closeIt(view)
+            let player = Game.player
+            let initialTurn = player.yaw
+            for let i = 1; i <= 14; i += 1 {
+                let progress = i / 14
+                player.yaw = initialTurn + PI * progress * progress * (3 - 2 * progress)
+                player.pitch *= 0.8
+                wait 0.03
+            }
+            if isInterrupted() { return }
+            wait for actOut(Talks.binoculars.binocularsMan.whoLivesThere)
+        } finally {
+            if view { self.closeIt(view) }
+            self.lasts = -1
+            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+        }
+    },
+    /// In the evening, from the window by the bed: someone from the new block blinks with a torch.
+    task windowSignal() {
+        wait for actOut(Talks.binoculars.signalFromNewBlock, {
+            blinksTorch: task () => {
+                for i in 0..3 {
+                    play("torch", 0.4, { tempo: 1.1 })
+                    wait 0.32
+                }
+            },
+        })
+    },
+}
+
+// ---------- hook-up ----------
+appendToScene("yard", (scene) => {
+    let bazaarStand = scene.items.find((thing) => thing.label == "Lornetki")
+    if not bazaarStand {
+        console.warn("lornetka: brak stoiska")
+        return
+    }
+    let plainStall = bazaarStand.action
+    bazaarStand.action = () => actOut(Talks.binoculars.binocularStall, {
+        plainStall: () => plainStall(),
+        lookThroughBinoculars: () => Binoculars.lookThroughBinoculars(),
+    })
+})
+appendToScene("house", (scene) => {
+    let windowByBed = scene.items.find((thing) => thing.label == "Okno" and Math.abs(thing.x - 6) < 0.3)
+    if not windowByBed {
+        console.warn("lornetka: brak okna")
+        return
+    }
+    wrap windowByBed.action() {
+        return (
+        State.flags.boyInNewBlock and
+            not State.flags.signalFromNewBlock and
+            (State.stage == 5 or State.stage == 6) and
+            State.stuff.torch and
+            State.stuff.battery
+            ? Binoculars.windowSignal()
+            : next()
+    )
+    }
+})
+wrap Effects.janek() {
+    let dialogueLines = next()
+    if State.flags.boyInNewBlock {
+        dialogueLines.push(
+            Texts.binoculars.jankoOnNewBlock.windowWasLit,
+            Texts.binoculars.jankoOnNewBlock.tomekAsks,
+            Texts.binoculars.jankoOnNewBlock.iWentIn
+        )
+    }
+    return dialogueLines
+}
+Epilogue.PANELS.splice(11, 0, [
+    "boyInNewBlock",
+    () => [
+        insert(Texts.binoculars.epilogue.newFlat, {
+            postscript: State.flags.signalFromNewBlock == 1 ? Texts.binoculars.epilogue.noteAboutTorches : "",
+        })
+    ]
+])
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.windowsThroughBinoculars {
+        rows.push([
+            Texts.binoculars.consequenceRecap.windowsThroughBinoculars,
+            flags.windowsThroughBinoculars +
+                (flags.boyInNewBlock ? Texts.binoculars.consequenceRecap.andOneNonexistent : "")
+        ])
+    }
+    return rows
+}

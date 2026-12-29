@@ -1,0 +1,258 @@
+// The construction of block 17: the estate was to grow, but only the sign grew.
+// Here: the state and chalk walls (`Construction`), textures, the Sikoras' clothes, the block's frame and the crane.
+// The site and flat 27 are in interiors/unfinishedSiteGrounds.bleed, the course of the visit in interiors/unfinishedSiteFlow.bleed.
+
+const Construction = {
+    /// A corner of the frame in the world.
+    originX: 246,
+    originZ: 8,
+    /// The gate stands open only once Tomek meets the watchman, and only until evening.
+    isShopOpen: () => not not State.flags.metSiteWatchman and State.stage >= 1 and State.stage < 4,
+    /// Whether the Sikoras are sitting in flat 27: on Christmas Eve, until the visit ends.
+    areResidents: () => State.stage >= 1 and State.stage < 4 and (State.flags.buildStage or 0) < 3,
+    flame: null,
+    wind: { situation: 0, time: 6, direction: 0, gustCount: 0 },
+    hidingMoment: 0,
+    targetCandle: 1,
+    bulb: 0,
+    isVisitOn: 0,
+    attempts: 0,
+    alreadyHappened: {},
+    previousX: 0,
+    previousZ: 0,
+    lastState: null,
+    lastMoment: 0,
+
+    /// The initial state: on a new game and after loading another save.
+    function resetToZero() {
+        Object.assign(self, {
+            playthroughNo: Game.playthroughNo,
+            isBellRinging: 0,
+            isFinaleOn: 0,
+            watchmanUpstairs: 0,
+            motion: null,
+            bulbHangs: 0,
+            doorPassCount: 0,
+            flame: null,
+            hidingMoment: 0,
+            targetCandle: 1,
+            bulb: State.flags.siteCompleted ? 1 : 0,
+            isVisitOn: 0,
+            attempts: 0,
+            alreadyHappened: {},
+            lastState: State,
+        })
+        Object.assign(self.wind, { situation: 0, time: 5, gustCount: 0 })
+    },
+    // Chalk walls: [floor, axis, constant, from, to, [doors…], 1 = wall of flat 27, 2 = Ola's room], in metres
+    // of the frame. Whoever passes the line outside a door, walks in through the wall.
+    CHALK_WALLS: [
+        [1, "z", 22.6, 0.2, 16.2, [[12.6, 13.7]]],
+        [1, "x", 9, 12.5, 22.6, [[16, 17.1]]],
+        [2, "z", 22.6, 0.2, 16.2, [[12.6, 13.7]]],
+        [2, "x", 9, 12.5, 22.6, [[19.4, 20.5], [14, 15.1]]],
+        [2, "z", 17.4, 0.2, 16.2, [[3, 4.1]]],
+        [2, "z", 12.5, 10.7, 16.2, [[11.7, 12.8]]],
+        [3, "z", 12.2, 0.2, 16.2, [[12.7, 13.8]], 1],
+        [3, "x", 8.6, 12.2, 22.6, [[17, 18.1]], 2],
+        [3, "z", 17.4, 0.2, 8.6, [], 2]
+    ],
+}
+
+// =================== TEXTURES ===================
+{
+    let CHALK_COLOR = "#efece0"
+    /// A chalk line through successive points.
+    let dash = (
+        canvasSurface,
+        points,
+        thickness = 2.6
+    ) => penStroke(canvasSurface, points, "chalk", CHALK_COLOR, thickness, 16)
+    let writeInChalk = (
+        canvasSurface,
+        captionText,
+        x,
+        y,
+        height,
+        maxWidth,
+        thickness = 2.2
+    ) => handwrite(canvasSurface, captionText, x, y, height, CHALK_COLOR, "chalk", {
+        maxWidth,
+        strokeThickness: thickness,
+        sloppiness: 0.6,
+    })
+    /// Fifteen thick lines one under another; each wall takes a different one.
+    texture("bd_linia")
+    /// The texture is divided into four 64×64 pictures; a drawing won't go outside its quarter.
+    let drawInQuadrant = (canvasSurface, quadrantNumber, paint) => {
+        canvasSurface.save()
+        canvasSurface.translate((quadrantNumber % 2) * 64, (quadrantNumber >> 1) * 64)
+        canvasSurface.beginPath()
+        canvasSurface.rect(0, 0, 64, 64)
+        canvasSurface.clip()
+        paint()
+        canvasSurface.restore()
+    }
+    /// Four writings on the floor: surname, floor area and year of allocation, crossed out if need be.
+    let residentPlates = (tenants) => (canvasSurface) => {
+        canvasSurface.clearRect(0, 0, 128, 128)
+        tenants.forEach(
+            ([surname, floorArea, allotmentYear, isCrossedOut], i) => drawInQuadrant(canvasSurface, i, () => {
+                writeInChalk(canvasSurface, surname, 32, 15, 15, 58)
+                writeInChalk(canvasSurface, floorArea, 32, 36, 15, 34)
+                writeInChalk(canvasSurface, allotmentYear, 32, 54, 13, 40)
+                if isCrossedOut {
+                    dash(canvasSurface, [[4, 30], [60, 8]], 3)
+                }
+            })
+        )
+    }
+    /// Tenants of the first and second floor.
+    texture(
+        "bd_naz1",
+        residentPlates([
+            [Texts.unfinishedSite.siteSigns.rogala, "M-4", "1974", 1],
+            [Texts.unfinishedSite.siteSigns.marczak, "M-3", "1977"],
+            [Texts.unfinishedSite.siteSigns.kopec, "M-4", "1975"],
+            [Texts.unfinishedSite.siteSigns.olejnik, "M-3", "1979"]
+        ])
+    )
+    /// The Sikoras: the surname, Ola's room, the flat number in a circle and an arrow.
+    texture("bd_naz2")
+    /// Writing on boards and on concrete: four strips.
+    texture("bd_nap")
+    /// The estate plan by the gate: fourteen buildings, almost all crossed out, and a note „jest: 0,5 budynku”.
+    texture("bd_plan")
+    /// The slogan “Każdej rodzinie samo…” with the lower right corner torn off.
+    texture("bd_transp")
+    /// Furniture in top view, the way an architect or a child draws it.
+    texture("bd_mebl")
+    /// On the slab with the window: a clock, a bookshelf, a holy picture and a radiator, because without a radiator there's no flat.
+    texture("bd_scian")
+
+    /// Chalk drawings: a tree, a dog, a window onto the sea and a plate (one per quarter).
+    texture("bd_rys")
+    /// Hopscotch squares.
+    texture("bd_klasy")
+    /// A plan of the second floor on a board by the entrance: the arrow goes through the doors.
+    texture("bd_rzut")
+    /// The watchman's duty notebook: every year “nie stwierdzono”.
+    texture("bd_zesz")
+    personFace("bd_gM", {
+        hairColor: "#5a3a26",
+        isWoman: 1,
+        wrinkles: 1,
+        blush: 0.4,
+        fringe: 40,
+        mouth: "#a05048",
+    })
+    personFace("bd_gT", { hairColor: "#3a3028", moustacheColor: "#3a3028", wrinkles: 1, stubble: 1 })
+}
+Object.assign(PEOPLE, {
+    bd_mum: {
+        face: "bd_gM",
+        coat: "plaszczr",
+        legs: "rajstopy",
+        skirt: 0.54,
+        isWoman: 1,
+        hat: "chusta",
+        hatColor: "#8a5a4a",
+        sleeve: "#6a4a3a",
+        stature: 0.94,
+    },
+    bd_dad: {
+        face: "bd_gT",
+        coat: "jesionka",
+        legs: "trousers2",
+        skirt: 0.5,
+        hat: "flatCap",
+        sleeve: "#4a4238",
+        stature: 1.01,
+    },
+    bd_ola: {
+        face: "gAneta",
+        coat: "kurtkan",
+        legs: "trousers",
+        hat: "pompon",
+        hatColor: "#d8b03a",
+        sleeve: "#3a4a7a",
+        stature: 0.66,
+        headScale: 1.18,
+    },
+})
+Object.assign(VOICE_PITCH, { "Pani Sikora": 214, "Pan Sikora": 112, "Ola Sikora": 330, Dziewczynka: 330 })
+Object.assign(FACES, {
+    "Pani Sikora": "bd_mum",
+    "Pan Sikora": "bd_dad",
+    "Ola Sikora": "bd_ola",
+    Dziewczynka: "bd_ola",
+})
+
+// =================== FRAME ===================
+Object.assign(Construction, {
+    /// The position of one of the four quarters of the texture (coordinates 0–1, with a small margin at the edges).
+    textureQuadrant: (number) => [
+        (number % 2) / 2 + 0.004,
+        (number >> 1) / 2 + 0.004,
+        (number % 2) / 2 + 0.496,
+        (number >> 1) / 2 + 0.496
+    ],
+    /// A chalk line on the floor along the x or z axis; each number takes a different strip of the texture.
+    function drawChalkLine(
+        geometry,
+        wallAxis,
+        constantAt,
+        fromSpot,
+        toSpot,
+        y,
+        halfWidth = 0.055,
+        strokeNumber = 0
+    ) {},
+    /// A drawing lying on the floor.
+    function layDrawing(geometry, x, y, z, width, depth, rotation, textureName, cutout) {
+        geometry.at(
+            x,
+            y,
+            z,
+            rotation,
+            (drawingMesh) => drawingMesh.quad(
+                [-width / 2, 0, depth / 2],
+                [width / 2, 0, depth / 2],
+                [width / 2, 0, -depth / 2],
+                [-width / 2, 0, -depth / 2],
+                textureName,
+                {
+                    uv: cutout or [0, 0, 1, 1],
+                    pieceSide: 9,
+                    color: [1.25, 1.25, 1.2],
+                }
+            )
+        )
+    },
+    /// A chalk wall: two parallel lines with gaps for doors and an arc along which the door would open.
+    function drawChalkWall(geometry, [floorNo, wallAxis, constantAt, fromSpot, toSpot, door], wallNumber) {},
+    /// A makeshift barrier: posts and two boards, crooked and missing in places. It has stood for nine years and holds better
+    /// than the ceiling.
+    function erectPlankBarrier(geometry, wallAxis, constantAt, fromSpot, toSpot, y, withSnow = 1) {},
+    /// A flight of stairs without a handrail, from z0 (bottom) to z1 (top).
+    function erectStairFlight() {},
+    /// A spot you can walk on, in metres of the frame; y2 other than y gives a ramp (stairs).
+    function floorPanel() {},
+    /// Four rusty rods sticking out of the place where the next pillar was to stand.
+    function stickOutColumnRods(geometry, x, z, y, pickRandom, height = 0.8) {},
+    /// Floors only where you can stand.
+    function markSiteFloors() {},
+    /// The pillars stand on three storeys, but not everywhere; where the next one is missing, rods stick out.
+    function erectSiteColumns() {},
+    /// Stairwell I reaches the second floor, stairwell II leads only from the second to the third, because that's how far the crane reached.
+    function erectSiteStairs() {},
+    /// Barriers and invisible obstacles at the edges of ceilings and stairwells.
+    function fenceSlabEdges() {},
+    /// Walls, tenants' names and furniture in top view, all in chalk on concrete.
+    function drawChalkFlats() {},
+    /// The whole frame of block 17 in metres counted from its corner: pillars, ceilings, two incomplete stairwells and
+    /// chalk.
+    function erectSkeleton() {},
+    /// A lattice crane with a jib 25 metres long. It has stood since martial law, you can see it from three estates.
+    function erectCrane() {},
+})

@@ -1,0 +1,409 @@
+// Hook-up of hide-and-seek to the rest of the game: Tomek's and children's tracks, snowballs, fear, walking pace and eye height, and
+// then things in the Colonia B yard (box, branch, boots, covers, lamp) and what remains of the play for the evening,
+// the morning and years later. The game rules themselves are in quests/hideAndSeek.bleed.
+
+// ---------- hooking into the game ----------
+
+/// Whoever walks backwards leaves a footprint backwards. During the game every step of Tomek and the children also goes into the trail.
+Tracks.onStep = (scene, group, walker, x, z, angle, y, shoeKind, footNumber) => {
+    let hideAndSeek = HideAndSeek
+    // 'me' are Tomek's footprints, 'others' are everyone else's
+    if group == "me" {
+        let gazeAlignment =
+            Math.sin(angle) * Math.sin(Game.player.yaw) + Math.cos(angle) * Math.cos(Game.player.yaw)
+        let isBackwards = gazeAlignment < -0.5 and not Game.lock and not hideAndSeek.hidingPlace ? 1 : 0
+        if hideAndSeek.gameRun { hideAndSeek.gameRun.motionDirection = angle }
+        if isBackwards { angle += PI }
+        if hideAndSeek.isGameRunning() and scene == hideAndSeek.scene and y < 0.6 and
+            Winter.hasTracks(scene, "seek") {
+            if not hideAndSeek.hidingPlace {
+                hideAndSeek.recordTomekStep(scene, walker, x, z, angle, y, shoeKind, footNumber, isBackwards)
+            }
+            return true
+        }
+        if isBackwards { return angle }
+    } else if group == "others" and hideAndSeek.gameRun and scene == hideAndSeek.scene {
+        for whose in Object.keys(hideAndSeek.characters ?? {}) {
+            let person = hideAndSeek.characters[whose]
+            if person.x == x and person.z == z {
+                if person.alwaysOn == "za" { return true }
+                let floorPanel = scene.floorY(x, z, 0.4)
+                hideAndSeek.gameRun.trails[whose].push({
+                    x,
+                    z,
+                    isOnPacked: floorPanel and floorPanel.surface == "packed",
+                })
+                break
+            }
+        }
+    }
+}
+wrap story(dt) {
+    next(dt)
+    HideAndSeek.refresh(dt)
+}
+/// Tomek's snowball fell: Danka hears it.
+wrap Arms.hitTarget(bullet, ..rest) {
+    let result = next(bullet, ..rest)
+    if HideAndSeek.gameRun and not bullet.who { HideAndSeek.hearSnowball(bullet.x, bullet.z) }
+    return result
+}
+/// A snowball hit one of the players. A hit Danka goes where it was thrown from.
+wrap Incidents.gotHit(person) {
+    let hideAndSeek = HideAndSeek
+    let whose =
+        hideAndSeek.characters and
+        Game.scene == hideAndSeek.scene and
+        Object.keys(hideAndSeek.characters).find((letter) => hideAndSeek.characters[letter] == person)
+    if not whose { return next(person) }
+    if not hideAndSeek.isGameRunning() { person.looksAtTomek = 3 }
+    let gameRun = hideAndSeek.gameRun
+    if whose == "D" and hideAndSeek.isGameRunning() {
+        if gameRun.phase == "liczy" {
+            hideAndSeek.sayAloud("D", Texts.hideAndSeek.gotHit.dankaCounts)
+            return
+        }
+        if gameRun.phase != "szuka" { return }
+        hideAndSeek.sayAloud("D", Texts.hideAndSeek.gotHit.dankaSearches)
+
+        let { x, z } = Game.player
+        hideAndSeek.cutscene = generator () {
+            gameRun.gazeDirection = "topPart"
+            yield ..hideAndSeek.spinRound(Math.atan2(x - person.x, z - person.z), 0.25)
+            yield ..hideAndSeek.walkUpTo(x, z, 2.4, 2.5)
+            yield ..hideAndSeek.lookAround(2.4, 1.1)
+        }()
+        hideAndSeek.hasCutsceneStarted = 0
+        return
+    }
+    hideAndSeek.sayAloud(
+        whose,
+        {
+            D: Texts.hideAndSeek.gotHit.dankaOutOfGame,
+            N:
+                hideAndSeek.isGameRunning() and not person.isFound
+                    ? Texts.hideAndSeek.gotHit.norbertHides
+                    : Texts.hideAndSeek.gotHit.norbert,
+            L: Texts.hideAndSeek.gotHit.lidka,
+            T: Texts.hideAndSeek.gotHit.tadzio,
+        }[whose]
+    )
+}
+/// During the play the darkness hardly scares.
+wrap Darkness.targetFear() {
+    let darkness = next()
+    return HideAndSeek.gameRun ? Math.min(darkness, 0.2) : darkness
+}
+/// With a branch in hand one walks slower.
+wrap Snowdrifts.tempo(position) {
+    return next(position) * (HideAndSeek.branchReserve > 0 ? 0.8 : 1)
+}
+/// Lowers the eye when Tomek crouches, and raises it in the jump.
+wrap Ruch.setTomekEyes(camera, character, swaying) {
+    next(camera, character, swaying)
+    let hideAndSeek = HideAndSeek
+    if Game.scene != hideAndSeek.scene { return }
+    let hidingPlace = hideAndSeek.hidingPlace
+    hideAndSeek.eyeLowering =
+        (hideAndSeek.eyeLowering == none ? 0 : hideAndSeek.eyeLowering) +
+        ((hidingPlace ? (hidingPlace.y or 0.82) - 1.22 : 0) - (hideAndSeek.eyeLowering or 0)) *
+            Math.min(1, (Game.dt or 0.016) * 9)
+    if Math.abs(hideAndSeek.eyeLowering) > 0.004 { camera.position[1] += hideAndSeek.eyeLowering }
+    if hideAndSeek.jumpHeight { camera.position[1] += hideAndSeek.jumpHeight }
+}
+// values for the goal card
+Object.assign(StoryValues, {
+    playsHideAndSeek: () => Boolean(HideAndSeek.isGameRunning()),
+    hideAndSeekRound: () => HideAndSeek.gameRun.gameRound,
+    nextRound: () => (State.flags.hideAndSeekRounds or 0) + 1,
+})
+
+/// Boots under the laundry, without Norbert inside.
+function placeNorbertsBoots(scene, hideAndSeek, areOpen, characters, placeOnSnow) {
+    let [x, z] = hideAndSeek.BOOTS
+    for sideways in [-0.1, 0.1] {
+        scene.propItem(model("placeNorbertsBoots"), {
+            x: x + sideways,
+            y: 0,
+            z,
+            ry: sideways,
+            condition: () => areOpen() and characters.N.id == "seek_norbs",
+            refresh: (boot) => placeOnSnow(boot, 0.6),
+        })
+    }
+}
+
+/// Lamp on the wall of our block, at the back: shines on the carpet frame.
+function hangLampOverCarpetFrame(scene) {
+    scene.halo(-14.6, 3.36, -12.15, 1.1, [0.4, 0.3, 0.14], () => not Morning.on)
+}
+
+/// Crouching in hideouts, jump from the bench and tagging. During the game the carpet frame isn't for hanging.
+function addHideoutsAndBenches(scene, hideAndSeek, characters) {
+    for spot in hideAndSeek.TOMEK_HIDEOUTS {
+        scene.addInteraction(
+            spot.x,
+            spot.height ? 1 : 0.6,
+            spot.z,
+            spot.caption,
+            task () => {
+                hideAndSeek.lastHideout = spot.title
+                hideAndSeek.crouch(spot)
+            },
+            {
+                range: 1.5,
+                priority: 1,
+                condition: () => (
+                    hideAndSeek.isGameRunning() and
+                    hideAndSeek.gameRun.phase != "goni" and
+                    not hideAndSeek.hidingPlace and
+                    not Object.values(
+                        characters
+                    ).some(
+                        (child) => (
+                            child.visible != 0 and
+                            not child.isFound and
+                            child.alwaysOn == "kryty" and
+                            distance(child.x - spot.x, child.z - spot.z) < 1.1
+                        )
+                    )
+                ),
+            }
+        )
+    }
+    for [x, z] in [[-22, -22.6], [2, -22.6]] {
+        scene.addInteraction(
+            x,
+            0.5,
+            z,
+            Texts.hideAndSeek.coloniaBYard.canJumpFromBench,
+            task () => hideAndSeek.jumpFromBench(),
+            {
+                range: 1.5,
+                condition: () => (
+                    hideAndSeek.isGameRunning() and
+                    not hideAndSeek.gameRun.jump and
+                    not hideAndSeek.hidingPlace
+                ),
+            }
+        )
+    }
+    scene.spot(
+        "zaklepac",
+        () => hideAndSeek.tagOut(),
+        {
+            range: 1.75,
+            priority: 8,
+            condition: () => hideAndSeek.isGameRunning() and hideAndSeek.gameRun.phase != "liczy",
+        }
+    )
+    for interaction in scene.items {
+        if regex(r"Zwisnąć|Trzepak od tyłu").test(
+            typeof(interaction.label) == "string" ? interaction.label : ""
+        ) and
+            distance(interaction.x + 14, interaction.z + 19) < 3 {
+            let previousCondition = interaction.condition
+            interaction.condition = () => (
+                not hideAndSeek.gameRun and (not previousCondition or previousCondition())
+            )
+        }
+    }
+}
+
+/// The branch Tomek drags behind him.
+function showDraggedBranch(scene, hideAndSeek, areOpen) {
+    scene.propItem(model("showDraggedBranch"), {
+        x: 0,
+        y: 0,
+        z: 0,
+        condition: () => areOpen() and hideAndSeek.branchReserve > 0 and not not hideAndSeek.gameRun,
+        refresh: (branch) => {
+            let player = Game.player
+            let direction = hideAndSeek.gameRun ? hideAndSeek.gameRun.motionDirection : 0
+            branch.x = player.x - Math.sin(direction or 0) * 0.75
+            branch.z = player.z + Math.cos(direction or 0) * 0.75
+            branch.y = Snowdrifts.depth(branch.x, branch.z, scene) + 0.02
+            branch.ry = -(direction or 0) + Math.sin(Game.time * 7) * 0.12 * Math.min(1, Arms.speed or 0)
+        },
+        large: 1,
+    })
+}
+
+/// The TV box stands in the same spot in all rounds.
+function placeTadziosBox(scene, geometry, hideAndSeek, areOpen, characters, placeOnSnow) {
+    let [cartonX, cartonZ] = hideAndSeek.BOX
+    let moveBox = (carton) => {
+        placeOnSnow(carton, 0.2)
+        let ajar = hideAndSeek.boxOpening >= 50 ? 1.15 : Math.min(1.15, (hideAndSeek.boxOpening or 0) * 1.6)
+        carton.rx = -ajar + Math.sin(Game.time * 60) * 0.03 * (hideAndSeek.knockingOnBox or 0)
+        let tadzio = characters.T
+        if tadzio.inBox and
+            hideAndSeek.gameRun and
+            distance(Game.player.x - cartonX, Game.player.z - cartonZ) < 14 and
+            Math.sin(Game.time * 0.7) > 0.985 {
+            carton.rx += Math.sin(Game.time * 34) * 0.02
+        }
+    }
+    geometry.solid(cartonX - 0.34, cartonZ - 0.31, cartonX + 0.34, cartonZ + 0.31, 0, 0.7)
+    hideAndSeek.boxObstacle = geometry.obstacles[geometry.obstacles.length - 1]
+    scene.propItem(model("placeTadziosBox"), {
+        x: cartonX,
+        y: 0,
+        z: cartonZ - 0.33,
+        ry: 0.22,
+        condition: areOpen,
+        refresh: moveBox,
+        highlight: 0.4,
+    })
+    scene.addInteraction(
+        cartonX,
+        0.6,
+        cartonZ,
+        Texts.hideAndSeek.coloniaBYard.carton,
+        task () => {
+            let tadzio = characters.T
+            wait for actOut(Talks.hideAndSeek.tadziosBox, {
+                gameInProgress: () => hideAndSeek.isGameRunning(),
+                tadzioInBox: () => tadzio.inBox,
+                accostTadzio: () => {
+                    hideAndSeek.accostChild("T")
+                },
+            })
+        },
+        { range: 1.6, condition: areOpen }
+    )
+    return { cartonX, cartonZ }
+}
+
+/// Bottom of a Christmas tree: a branch can be broken off it. In the third round it lies on the box.
+function layTreeBottom(scene, hideAndSeek, areOpen, placeOnSnow, cartonX, cartonZ) {
+    let isThirdRound = () => (State.flags.hideAndSeekRounds or 0) >= 2
+    let [xmasTreeX, xmasTreeZ] = hideAndSeek.CHRISTMAS_TREE
+    scene.propItem(model("buildTreeBottom"), {
+        x: xmasTreeX,
+        y: 0,
+        z: xmasTreeZ,
+        ry: 0.7,
+        condition: () => areOpen() and not isThirdRound(),
+        refresh: (thing) => placeOnSnow(thing),
+        highlight: 0.3,
+    })
+    scene.propItem(model("buildTreeBottom"), {
+        x: cartonX,
+        y: 0.74,
+        z: cartonZ,
+        ry: 1.35,
+        condition: () => areOpen() and isThirdRound(),
+        refresh: (thing) => {
+            thing.y = 0.73 + Snowdrifts.depth(cartonX, cartonZ, scene) * 0.2
+        },
+        highlight: 0.3,
+    })
+    scene.addInteraction(
+        xmasTreeX,
+        0.35,
+        xmasTreeZ,
+        () => (
+            hideAndSeek.isGameRunning()
+                ? Texts.hideAndSeek.coloniaBYard.canBreakBranch
+                : Texts.hideAndSeek.coloniaBYard.treeBottomPart
+        ),
+        task () => {
+            wait for actOut(Talks.hideAndSeek.treeBottom.breaksBranch, {
+                gameInProgress: () => hideAndSeek.isGameRunning(),
+                alreadyHasBranch: () => hideAndSeek.branchReserve > 0,
+                breakBranch: () => {
+                    hideAndSeek.branchReserve = 15
+                    Arms.gesture("reachFor", 0.6, {})
+                },
+            })
+        },
+        { range: 1.7, condition: () => areOpen() and not isThirdRound() }
+    )
+}
+
+// ---------- Colonia B yard ----------
+
+appendToScene("north", (scene, geometry) => {
+    let hideAndSeek = HideAndSeek
+    let areOpen = () => hideAndSeek.areOpen()
+    let characters = {}
+    let placeOnSnow = (thing, snowdriftPart = 0.75) => {
+        thing.y = Snowdrifts.depth(thing.x, thing.z, scene) * snowdriftPart
+    }
+    hideAndSeek.scene = scene
+    hideAndSeek.characters = characters
+    for whose in ["D", "N", "L", "T"] {
+        let [x, z, angle] = hideAndSeek.PLACES_AT_CARPET_FRAME[whose]
+        let person = (
+            characters[whose] = scene.addCharacter(FACES[hideAndSeek.NAMES[whose]], x, 0, z, angle, {
+                name: hideAndSeek.NAMES[whose],
+                condition: () => areOpen() and person.visible != 0,
+                action: task () => hideAndSeek.accostChild(whose),
+            })
+        )
+        person.visible = 1
+        person.alwaysOn = "house"
+        let interaction = scene.items.find((entry) => entry.character == person)
+        letFollow(interaction, person, whose == "T" ? 0.8 : 1.05)
+        if whose == "D" { interaction.priority = () => hideAndSeek.gameRun ? 0 : 1 }
+    }
+    let { cartonX, cartonZ } = placeTadziosBox(scene, geometry, hideAndSeek, areOpen, characters, placeOnSnow)
+    layTreeBottom(scene, hideAndSeek, areOpen, placeOnSnow, cartonX, cartonZ)
+    showDraggedBranch(scene, hideAndSeek, areOpen)
+    placeNorbertsBoots(scene, hideAndSeek, areOpen, characters, placeOnSnow)
+    hangLampOverCarpetFrame(scene, geometry)
+    addHideoutsAndBenches(scene, hideAndSeek, characters)
+})
+
+// ---------- in the evening, in the morning and years later ----------
+
+appendToScene("house", (scene) => {
+    let coatRack = scene.items.find((coatRack) => coatRack.label == "Wieszak")
+    if not coatRack {
+        console.warn("chowany: brak wieszaka")
+        return
+    }
+    /// After the third round there are spruce needles in the hood of the jacket on the hanger.
+    wrap task coatRack.action() {
+        return actOut(Talks.hideAndSeek.needlesInHood, {
+            usualCoatRack: () => next(),
+        })
+    }
+})
+/// In the morning Uncle Janek tells about the grandpa who swept tracks.
+wrap Effects.janek() {
+    let dialogueLines = next()
+    let flags = State.flags
+    if flags.someoneSweptTracks {
+        dialogueLines.push(
+            Texts.hideAndSeek.jankaMemory.grandpaSweptTracks,
+            Texts.hideAndSeek.jankaMemory.branchWentBare,
+            Texts.hideAndSeek.jankaMemory.tomekAboutNeedles,
+            Texts.hideAndSeek.jankaMemory.mumAsksAboutNeedles
+        )
+    }
+    return dialogueLines
+}
+Epilogue.PANELS.splice(10, 0, [
+    "hideAndSeekRounds",
+    () => {
+        let flags = State.flags
+        let paragraphs = [..Texts.hideAndSeek.epilogue.dankaYearsLater]
+        if flags.someoneSweptTracks { paragraphs.push(Texts.hideAndSeek.misc.epilogSweptTrack) }
+        return paragraphs
+    }
+])
+/// Line in the end-of-game balance: how many rounds Tomek won.
+wrap Effects.tally() {
+    let rows = next()
+    let flags = State.flags
+    if flags.hideAndSeekRounds {
+        rows.push([
+            Texts.hideAndSeek.tally.row,
+            "${flags.hideAndSeekWins or 0} z ${flags.hideAndSeekRounds}${flags.someoneSweptTracks ? ", zamiecione" : ""}"
+        ])
+    }
+    return rows
+}
+TomekMap.AREAS.north.places.push([-14, -19, "hideAndSeek", "s", () => State.flags.hideAndSeekRounds])

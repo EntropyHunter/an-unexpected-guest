@@ -1,0 +1,1718 @@
+// Models made of angular solids: people's appearance (PEOPLE), parts of their bodies (personMesh), a character in the scene (class Person),
+// cars (car) and all the props (Props). How a person moves and is drawn: engine/peopleMotion.bleed.
+
+/// Color "#rrggbb" as three numbers for the mesh, slightly brightened.
+const colorFromHex = (hexString) => [
+    1,
+    3,
+    5
+].map((from) => (parseInt(hexString.slice(from, from + 2), 16) / 255) * 1.15)
+/// The largest radius at a given height among cones [bottom, bottom radius, height, top radius].
+const coneRadius = (floorLevels, y) => Math.max(
+    0.02,
+    ..floorLevels.map(
+        (
+            [down, bottomRadius, height, topRadius]
+        ) => (
+            y >= down and y <= down + height
+                ? bottomRadius + ((topRadius - bottomRadius) * (y - down)) / height
+                : 0
+        )
+    )
+)
+/// Christmas tree radius at a given height: baubles should lie on the branches, not beside them.
+const treeBranchRadius = (height, y) => coneRadius(
+    [0, 1, 2, 3].map((floorNo) => {
+        let radius = 0.5 * (1 - (floorNo / 4) * 0.8)
+        return [
+            0.16 + ((floorNo * (height - 0.2)) / 4) * 0.82,
+            radius,
+            ((height - 0.2) / 4) * 1.35,
+            radius * 0.18
+        ]
+    }),
+    y
+)
+/// Builds a solid given by a function and sends it to the graphics card right away; transparent parts separately.
+const meshFrom = (construct) => {
+    let geometry = new Mesh()
+    geometry.fineness = 9
+    construct(geometry)
+    return {
+        geometry: Graphics.mesh(bakeModel(geometry.vertices)),
+        transparentMesh:
+            geometry.transparentOnes.length ? Graphics.mesh(bakeModel(geometry.transparentOnes)) : null,
+    }
+}
+
+/// A mesh of a single 1 × 1 square with the given texture: glows and smoke puffs drawn facing the viewer.
+const buildGlowQuad = (textureName) => meshFrom(
+    (geometry) => geometry.quad(
+        [-0.5, -0.5, 0],
+        [0.5, -0.5, 0],
+        [0.5, 0.5, 0],
+        [-0.5, 0.5, 0],
+        textureName,
+        { glowing: 1 }
+    )
+).geometry
+/// Options of a single-color solid (the tint multiplies the texture color); pieceSide: 9 = no splitting walls into pieces.
+const tintLook = (tint, options) => ({ color: tint, pieceSide: 9, ..options })
+/// Snowballs one on another; each is a pair: bottom height and radius.
+function rollSnowball(geometry, balls) {
+    for [y, radius] in balls {
+        geometry.at(
+            0,
+            y,
+            0,
+            0,
+            (geometry) => geometry.lathe(
+                [
+                    { y: 0, radius: radius * 0.6 },
+                    { y: radius * 0.5, radius: radius * 0.97 },
+                    { y: radius * 1.1, radius },
+                    { y: radius * 1.7, radius: radius * 0.6 }
+                ],
+                8,
+                "snow",
+                { lid: true }
+            )
+        )
+    }
+}
+// ---------- people ----------
+/// People's appearance: face (face), coat (coat), trousers or tights (legs), skirt or coat-tail length (skirt), hair
+/// (hair: color and hairstyle), sleeve (sleeve), shoes (shoe), height and girth (1 is normal). Further characters are added by other
+/// modules.
+const PEOPLE = {
+    mum: {
+        face: "gMama",
+        coat: "sukmama",
+        legs: "rajstopy",
+        skirt: 0.5,
+        isWoman: 1,
+        hair: ["#7a4a2a", "perm"],
+        sleeve: "#5f6f8a",
+        shoe: "#8a4a4a",
+        stature: 0.97,
+    },
+    grandpa: {
+        face: "gDziadek",
+        coat: "jesionka",
+        legs: "trousers2",
+        skirt: 0.52,
+        hat: "flatCap",
+        sleeve: "#4a4238",
+        cane: 1,
+        stature: 0.99,
+    },
+    halina: {
+        face: "gHalina",
+        coat: "sweterh",
+        legs: "rajstopy",
+        skirt: 0.55,
+        isWoman: 1,
+        hat: "moher",
+        sleeve: "#6b5a7a",
+        shoe: "#5a3a3a",
+        stature: 0.9,
+        girth: 1.12,
+    },
+    mietek: {
+        face: "gMietek",
+        coat: "kufajka",
+        legs: "trousers",
+        hat: "uszanka",
+        sleeve: "#4a5244",
+        stature: 0.97,
+    },
+    rysiek: { face: "gRysiek", coat: "kiosk1", legs: "trousers", sleeve: "#6b5a3a", stature: 1, girth: 1.1 },
+    jadzia: {
+        face: "gJadzia",
+        coat: "fartuchb",
+        legs: "rajstopy",
+        skirt: 0.5,
+        isWoman: 1,
+        hair: ["#c98a3a", "kok"],
+        sleeve: "#cfd2d4",
+        stature: 0.97,
+        girth: 1.12,
+    },
+    fatOne: {
+        face: "gGruby",
+        coat: "kurtkag",
+        legs: "dzins",
+        hat: "pompon",
+        hatColor: "#2f5a8a",
+        sleeve: "#b0402f",
+        stature: 0.77,
+        girth: 1.28,
+        headScale: 1.12,
+    },
+    aneta: {
+        face: "gAneta",
+        coat: "kurtkaa",
+        legs: "trousers",
+        hat: "pompon",
+        hatColor: "#d8c8d0",
+        sleeve: "#7a4a8a",
+        stature: 0.75,
+        headScale: 1.14,
+    },
+    aska: {
+        face: "gAska",
+        coat: "sweater1",
+        legs: "dzins",
+        isWoman: 1,
+        hair: ["#1d1614", "longOnes"],
+        sleeve: "#8a3a44",
+        stature: 0.92,
+    },
+    beata: {
+        face: "gBeata",
+        coat: "sweater2",
+        legs: "dzins",
+        isWoman: 1,
+        hair: ["#d0a04a", "perm"],
+        sleeve: "#2f5a5a",
+        stature: 0.93,
+    },
+    dad: {
+        face: "gTata",
+        coat: "kurtkat",
+        legs: "dzins",
+        hat: "pompon",
+        hatColor: "#2b3a4a",
+        sleeve: "#5a6470",
+        stature: 1.03,
+        withBag: 1,
+    },
+    woman1: {
+        face: "gBaba",
+        coat: "paltob",
+        legs: "rajstopy",
+        skirt: 0.55,
+        isWoman: 1,
+        hat: "moher2",
+        sleeve: "#5b3f4a",
+        stature: 0.9,
+        girth: 1.1,
+        withBag: 1,
+    },
+    woman2: {
+        face: "gHalina",
+        coat: "palto2",
+        legs: "rajstopy",
+        skirt: 0.55,
+        isWoman: 1,
+        hat: "chusta",
+        hatColor: "#8a3a34",
+        sleeve: "#3f4a3f",
+        stature: 0.92,
+        girth: 1.05,
+    },
+    fellow: {
+        face: "gRysiek",
+        coat: "palto2",
+        legs: "trousers",
+        skirt: 0.5,
+        hat: "uszanka",
+        sleeve: "#3f4a3f",
+        stature: 1,
+    },
+}
+/// Body parts already built, by person.
+const peopleMeshes = {}
+/// Cane and bag, if the person carries them.
+function moldCaneAndBag(personId, appearance, parts) {
+    if appearance.cane {
+        parts.cane = meshFrom((geometry) => {
+            geometry.tube([0, -0.98, 0], [0, 0.02, 0], 0.012, "gloss")
+            geometry.tube([0, 0.02, 0], [0, 0.02, -0.09], 0.014, "gloss")
+        })
+    }
+    if appearance.withBag {
+        parts.withBag = meshFrom((geometry) => {
+            geometry.box(
+                -0.06,
+                -0.42,
+                -0.17,
+                0.06,
+                -0.1,
+                0.17,
+                appearance.bagLook ? appearance.bagLook[0] : "carton",
+                {
+                    color:
+                        appearance.bagLook
+                            ? appearance.bagLook[1]
+                            : personId == "dad"
+                                ? [0.5, 0.7, 1.1]
+                                : [0.7, 0.5, 0.45],
+                    wholeTexture: 1,
+                }
+            )
+            geometry.tube([0, -0.1, -0.08], [0, 0.02, 0], 0.008, "rod")
+            geometry.tube([0, -0.1, 0.08], [0, 0.02, 0], 0.008, "rod")
+        })
+    }
+}
+
+/// A crown with eight points, every other one orange.
+function moldCrown(geometry) {
+    let gold = [1.05, 0.8, 0.25]
+    geometry.lathe(
+        [{ y: 0.17, rx: 0.122, rz: 0.132 }, { y: 0.235, rx: 0.126, rz: 0.136 }],
+        8,
+        "whiteness",
+        { color: gold }
+    )
+    for i in 0..8 {
+        let crownPoint = (angle, y) => [Math.sin(angle) * 0.126, y, Math.cos(angle) * 0.136]
+        let angle = (i / 8) * FULL_TURN
+        geometry.quad(
+            crownPoint(angle, 0.23),
+            crownPoint(angle + FULL_TURN / 8, 0.23),
+            crownPoint(angle + FULL_TURN / 16, 0.315),
+            crownPoint(angle + FULL_TURN / 16, 0.315),
+            "whiteness",
+            {
+                color: i % 2 ? gold : [0.95, 0.62, 0.16],
+                pieceSide: 9,
+            }
+        )
+    }
+}
+
+/// Head outline with a face texture and a triangular nose.
+function moldFace(appearance, geometry) {
+    geometry.lathe(
+        [
+            { y: 0, rx: 0.055, rz: 0.06, textureV: 0.97, offsetZ: 0.02 },
+            { y: 0.035, rx: 0.082, rz: 0.092, textureV: 0.86, offsetZ: 0.012 },
+            { y: 0.1, rx: 0.101, rz: 0.112, textureV: 0.66 },
+            { y: 0.175, rx: 0.106, rz: 0.117, textureV: 0.48 },
+            { y: 0.235, rx: 0.088, rz: 0.1, textureV: 0.22, offsetZ: -0.006 },
+            { y: 0.268, rx: 0.04, rz: 0.05, textureV: 0.05, offsetZ: -0.01 }
+        ],
+        8,
+        appearance.face,
+        { lid: true }
+    )
+    let nosePoints = [[-0.017, 0.083, 0.108], [0.017, 0.083, 0.108], [0, 0.083, 0.143], [0, 0.142, 0.114]]
+    for [i, j, third] in [[0, 2, 3], [2, 1, 3], [1, 0, 2]] {
+        geometry.quad(
+            nosePoints[i],
+            nosePoints[j],
+            nosePoints[third],
+            nosePoints[third],
+            "leather",
+            {
+                repeats: [0.2, 0.2],
+                color: appearance.face == "gMietek" ? [0.95, 0.6, 0.55] : [0.96, 0.92, 0.9],
+            }
+        )
+    }
+}
+
+/// A headscarf with a darker edge and a knot under the chin.
+function moldHeadscarf(appearance, geometry, hatLook) {
+    let tint = colorFromHex(appearance.hatColor)
+    geometry.lathe(
+        [
+            { y: -0.03, rx: 0.09, rz: 0.07, offsetZ: -0.045 },
+            { y: 0.1, rx: 0.124, rz: 0.1, offsetZ: -0.04 },
+            { y: 0.2, rx: 0.124, rz: 0.122, offsetZ: -0.012 },
+            { y: 0.28, rx: 0.07, rz: 0.08 }
+        ],
+        8,
+        "wool",
+        hatLook(tint)
+    )
+    let darkShade = tint.map((component) => component * 0.55)
+    let lightShade = tint.map((component) => Math.min(2, component * 1.35))
+    for whichSide in [-1, 1] {
+        geometry.tube(
+            [0, 0.213, 0.118],
+            [whichSide * 0.075, 0.19, 0.092],
+            0.013,
+            "wool",
+            { sides: 5, color: darkShade }
+        )
+        geometry.tube(
+            [whichSide * 0.075, 0.19, 0.092],
+            [whichSide * 0.112, 0.1, 0.045],
+            0.013,
+            "wool",
+            {
+                sides: 5,
+                color: darkShade,
+            }
+        )
+        geometry.tube(
+            [whichSide * 0.112, 0.1, 0.045],
+            [whichSide * 0.085, 0.0, 0.035],
+            0.013,
+            "wool",
+            { sides: 5, color: darkShade }
+        )
+        geometry.tube(
+            [whichSide * 0.085, 0.0, 0.035],
+            [0, -0.035, 0.075],
+            0.015,
+            "wool",
+            { sides: 5, color: darkShade }
+        )
+        geometry.tube(
+            [0, -0.035, 0.078],
+            [whichSide * 0.035, -0.085, 0.1],
+            0.013,
+            "wool",
+            { sides: 5, color: lightShade }
+        )
+    }
+    geometry.box(-0.018, -0.052, 0.062, 0.018, -0.018, 0.096, "wool", { color: lightShade })
+}
+
+/// A hat with a lighter turn-up and a white pompom.
+function moldPomponHat(appearance, geometry, hatLook) {
+    let tint = colorFromHex(appearance.hatColor)
+    geometry.at(0, 0.03, 0, 0, (geometry) => {
+        geometry.lathe(
+            [
+                { y: 0.15, rx: 0.116, rz: 0.126 },
+                { y: 0.2, rx: 0.12, rz: 0.13 },
+                { y: 0.27, rx: 0.092, rz: 0.1 },
+                { y: 0.312, rx: 0.035, rz: 0.04 }
+            ],
+            8,
+            "wool",
+            hatLook(tint)
+        )
+        geometry.lathe(
+            [{ y: 0.148, rx: 0.124, rz: 0.133 }, { y: 0.192, rx: 0.126, rz: 0.135 }],
+            8,
+            "wool",
+            hatLook(tint.map((component) => component * 1.25))
+        )
+        geometry.at(
+            0,
+            0.3,
+            0,
+            0,
+            (geometry) => geometry.lathe(
+                [{ y: 0, radius: 0.025 }, { y: 0.03, radius: 0.045 }, { y: 0.065, radius: 0.02 }],
+                6,
+                "wool",
+                hatLook([1, 1, 1])
+            )
+        )
+    })
+}
+
+/// An upper arm in a sleeve and a forearm with a hand.
+function moldArm(girth, sleeveColor, parts) {
+    parts.armMesh = meshFrom((geometry) => {
+        geometry.lathe(
+            [
+                { y: -0.3, radius: 0.046 * Math.sqrt(girth) },
+                { y: -0.12, radius: 0.052 * Math.sqrt(girth) },
+                { y: 0.02, radius: 0.062 * Math.sqrt(girth) }
+            ],
+            5,
+            "sleeveTexture",
+            { color: sleeveColor, lid: true }
+        )
+    })
+    parts.fore = meshFrom((geometry) => {
+        geometry.lathe(
+            [
+                { y: -0.25, radius: 0.038 },
+                { y: 0.01, radius: 0.046 * Math.sqrt(girth) }
+            ],
+            5,
+            "sleeveTexture",
+            { color: sleeveColor, lid: true }
+        )
+        geometry.lathe(
+            [
+                { y: -0.345, rx: 0.022, rz: 0.034 },
+                { y: -0.3, rx: 0.03, rz: 0.043 },
+                { y: -0.245, radius: 0.028 }
+            ],
+            5,
+            "leather"
+        )
+    })
+}
+
+/// The skirt or coat tail of a seated person: it lies on the thighs and hangs behind the knees.
+function layLapSkirt(appearance, geometry, hipWidth) {
+    let sections = [
+        [-0.12, 0.02, 1.02, 0.13],
+        [0.1, 0.015, 1.1, 0.115],
+        [0.32, 0.005, 1.14, 0.105],
+        [0.44, -0.02, 1.1, 0.085]
+    ]
+    let sideCount = 8
+    let skirtPoint = (section, i) => {
+        let angle = (i / sideCount) * FULL_TURN
+        return [
+            Math.cos(angle) * hipWidth * section[2],
+            section[1] + Math.sin(angle) * section[3],
+            section[0]
+        ]
+    }
+    for rowNo in 0..3 {
+        for i in 0..sideCount {
+            let uAtStart = 0.1 + (0.8 * i) / sideCount
+            let widthU = 0.8 / sideCount
+            let vAtStart = 0.62 + rowNo * 0.1
+            geometry.quad(
+                skirtPoint(sections[rowNo], i),
+                skirtPoint(sections[rowNo], i + 1),
+                skirtPoint(sections[rowNo + 1], i + 1),
+                skirtPoint(sections[rowNo + 1], i),
+                appearance.coat,
+                {
+                    uv: [uAtStart, vAtStart, uAtStart + widthU, vAtStart + 0.1],
+                }
+            )
+        }
+    }
+    let droop = Math.min(0.26, appearance.skirt * 0.48)
+    geometry.lathe(
+        [
+            { y: -droop, rx: hipWidth * 1.16, rz: 0.075, offsetZ: 0.43, textureV: 1 },
+            { y: 0.01, rx: hipWidth * 1.1, rz: 0.068, offsetZ: 0.425, textureV: 0.8 },
+            { y: 0.06, rx: hipWidth * 0.8, rz: 0.02, offsetZ: 0.4, textureV: 0.78 }
+        ],
+        8,
+        appearance.coat,
+        { lid: true }
+    )
+}
+
+/// Thigh, calf and shoe; the shoe separately, so the foot can work at the ankle (the ankle is the center of its layout).
+function moldLeg(appearance, girth, parts) {
+    parts.thigh = meshFrom((geometry) => {
+        geometry.lathe(
+            [
+                { y: -0.42, radius: 0.052 },
+                { y: 0, radius: 0.082 * Math.sqrt(girth) }
+            ],
+            6,
+            appearance.legs,
+            { repeatsV: 0.5, lid: true }
+        )
+    })
+    parts.shin = meshFrom((geometry) => {
+        geometry.lathe(
+            [{ y: -0.4, radius: 0.042 }, { y: -0.16, radius: 0.052 }, { y: 0.01, radius: 0.053 }],
+            6,
+            appearance.legs,
+            { repeatsV: 0.5, lid: true }
+        )
+    })
+    parts.foot = meshFrom((geometry) => {
+        let tint =
+            appearance.shoe ? colorFromHex(appearance.shoe).map((component) => component * 5) : [1, 1, 1]
+        let texture = "shoes"
+        let section = (z, halfSpan, y0, y1) => [
+            [-halfSpan, y0, z],
+            [halfSpan, y0, z],
+            [halfSpan, y1, z],
+            [-halfSpan, y1, z]
+        ]
+        let sections = [
+            section(-0.066, 0.036, -0.055, 0.03),
+            section(-0.03, 0.044, -0.055, 0.038),
+            section(0.05, 0.047, -0.055, 0.012),
+            section(0.115, 0.043, -0.053, -0.012),
+            section(0.148, 0.026, -0.046, -0.024)
+        ]
+        for let nr = 0; nr + 1 < sections.length; nr += 1 {
+            let nearer = sections[nr]
+            let farther = sections[nr + 1]
+            geometry.quad(nearer[3], farther[3], farther[2], nearer[2], texture, {
+                color: tint,
+                pieceSide: 9,
+                repeats: [0.4, 0.4],
+                flipNormal: 0,
+            })
+            geometry.quad(farther[1], nearer[1], nearer[2], farther[2], texture, {
+                color: tint,
+                pieceSide: 9,
+                repeats: [0.4, 0.4],
+            })
+            geometry.quad(nearer[0], farther[0], farther[3], nearer[3], texture, {
+                color: tint,
+                pieceSide: 9,
+                repeats: [0.4, 0.4],
+            })
+            geometry.quad(nearer[1], farther[1], farther[0], nearer[0], texture, {
+                color: tint.map((component) => component * 0.5),
+                pieceSide: 9,
+                repeats: [0.4, 0.4],
+            })
+        }
+        geometry.quad(
+            sections[0][1],
+            sections[0][0],
+            sections[0][3],
+            sections[0][2],
+            texture,
+            {
+                color: tint,
+                pieceSide: 9,
+                repeats: [0.4, 0.4],
+            }
+        )
+        geometry.quad(
+            sections[4][0],
+            sections[4][1],
+            sections[4][2],
+            sections[4][3],
+            texture,
+            {
+                color: tint,
+                pieceSide: 9,
+                repeats: [0.3, 0.3],
+            }
+        )
+    })
+}
+
+/// Hairstyles: perm, bun, curlers or long.
+function moldHair(appearance, geometry) {
+    if not appearance.hair { return }
+    let tint = colorFromHex(appearance.hair[0])
+    let hairLook = { color: tint, lid: true, repeatsU: 2 }
+    if appearance.hair[1] == "perm" {
+        geometry.lathe(
+            [
+                { y: 0.07, rx: 0.105, rz: 0.08, offsetZ: -0.055 },
+                { y: 0.14, rx: 0.142, rz: 0.115, offsetZ: -0.045 },
+                { y: 0.22, rx: 0.144, rz: 0.132, offsetZ: -0.025 },
+                { y: 0.29, rx: 0.105, rz: 0.105, offsetZ: -0.012 },
+                { y: 0.315, radius: 0.05 }
+            ],
+            8,
+            "wool",
+            hairLook
+        )
+    }
+    if appearance.hair[1] == "kok" {
+        geometry.lathe(
+            [
+                { y: 0.12, rx: 0.11, rz: 0.08, offsetZ: -0.06 },
+                { y: 0.22, rx: 0.118, rz: 0.11, offsetZ: -0.024 },
+                { y: 0.285, rx: 0.08, rz: 0.08 }
+            ],
+            8,
+            "wool",
+            hairLook
+        )
+        geometry.at(
+            0,
+            0.27,
+            -0.03,
+            0,
+            (geometry) => geometry.lathe(
+                [{ y: 0, radius: 0.055 }, { y: 0.05, radius: 0.072 }, { y: 0.11, radius: 0.04 }],
+                7,
+                "wool",
+                hairLook
+            )
+        )
+        geometry.box(-0.06, 0.26, 0.055, 0.06, 0.3, 0.085, "whiteness", { color: [0.95, 0.95, 0.95] })
+    }
+    if appearance.hair[1] == "papiloty" {
+        geometry.lathe(
+            [
+                { y: 0.1, rx: 0.108, rz: 0.08, offsetZ: -0.05 },
+                { y: 0.2, rx: 0.114, rz: 0.112, offsetZ: -0.02 },
+                { y: 0.285, rx: 0.07, rz: 0.08 }
+            ],
+            8,
+            "wool",
+            hairLook
+        )
+        for [x, y, z] in [
+            [-0.06, 0.27, 0.05],
+            [0, 0.29, 0.05],
+            [0.06, 0.27, 0.05],
+            [-0.075, 0.29, -0.03],
+            [0, 0.315, -0.03],
+            [0.075, 0.29, -0.03],
+            [-0.115, 0.2, -0.02],
+            [0.115, 0.2, -0.02],
+            [-0.12, 0.12, -0.04],
+            [0.12, 0.12, -0.04]
+        ] {
+            geometry.box(
+                x - 0.026,
+                y - 0.017,
+                z - 0.02,
+                x + 0.026,
+                y + 0.017,
+                z + 0.02,
+                "whiteness",
+                { color: [0.95, 0.6, 0.7] }
+            )
+        }
+    }
+    if appearance.hair[1] == "longOnes" {
+        geometry.lathe(
+            [
+                { y: -0.13, rx: 0.1, rz: 0.035, offsetZ: -0.085 },
+                { y: 0.06, rx: 0.124, rz: 0.07, offsetZ: -0.06 },
+                { y: 0.2, rx: 0.12, rz: 0.11, offsetZ: -0.024 },
+                { y: 0.285, rx: 0.07, rz: 0.08 }
+            ],
+            8,
+            "wool",
+            hairLook
+        )
+    }
+}
+
+/// Berets, hats, a crown, a top hat and a headscarf.
+function moldHeadwear(appearance, geometry) {
+    let hatLook = (tint) => ({ color: tint, lid: true, repeatsU: 2 })
+    if appearance.hat == "moher" or appearance.hat == "moher2" {
+        geometry.lathe(
+            [
+                { y: 0.185, rx: 0.112, rz: 0.12, offsetZ: -0.01 },
+                { y: 0.22, rx: 0.155, rz: 0.16, offsetZ: -0.02 },
+                { y: 0.27, rx: 0.15, rz: 0.152, offsetZ: -0.02 },
+                { y: 0.315, rx: 0.08, rz: 0.085, offsetZ: -0.02 }
+            ],
+            9,
+            appearance.hat,
+            { lid: true, repeatsU: 2 }
+        )
+    }
+    if appearance.hat == "flatCap" {
+        geometry.lathe(
+            [
+                { y: 0.2, rx: 0.114, rz: 0.124 },
+                { y: 0.225, rx: 0.138, rz: 0.148, offsetZ: 0.008 },
+                { y: 0.262, rx: 0.125, rz: 0.13, offsetZ: 0.002 },
+                { y: 0.285, rx: 0.06, rz: 0.07 }
+            ],
+            9,
+            "czapkat",
+            { lid: true, repeatsU: 2 }
+        )
+        geometry.quad(
+            [-0.08, 0.196, 0.185],
+            [0.08, 0.196, 0.185],
+            [0.105, 0.222, 0.09],
+            [-0.105, 0.222, 0.09],
+            "czapkat",
+            {
+                color: [0.7, 0.7, 0.7],
+            }
+        )
+    }
+    if appearance.hat == "pompon" { moldPomponHat(appearance, geometry, hatLook) }
+    if appearance.hat == "crown" { moldCrown(geometry) }
+    if appearance.hat == "cylinder" {
+        let feltLook = { lid: true, color: [0.5, 0.5, 0.55] }
+        geometry.lathe(
+            [{ y: 0.19, rx: 0.178, rz: 0.19 }, { y: 0.205, rx: 0.178, rz: 0.19 }],
+            10,
+            "shoes",
+            feltLook
+        )
+        geometry.lathe(
+            [{ y: 0.2, rx: 0.116, rz: 0.127 }, { y: 0.43, rx: 0.124, rz: 0.134 }],
+            10,
+            "shoes",
+            feltLook
+        )
+    }
+    if appearance.hat == "uszanka" {
+        geometry.lathe(
+            [
+                { y: 0.17, rx: 0.118, rz: 0.128 },
+                { y: 0.27, rx: 0.12, rz: 0.126 },
+                { y: 0.295, rx: 0.08, rz: 0.085 }
+            ],
+            8,
+            "wool",
+            hatLook([0.32, 0.27, 0.24])
+        )
+        for whichSide in [-1, 1] {
+            geometry.box(
+                whichSide * 0.118 - 0.018,
+                0.04,
+                -0.045,
+                whichSide * 0.118 + 0.018,
+                0.2,
+                0.045,
+                "wool",
+                {
+                    color: [0.38, 0.32, 0.28],
+                }
+            )
+        }
+        geometry.box(-0.085, 0.185, 0.11, 0.085, 0.262, 0.137, "wool", { color: [0.38, 0.32, 0.28] })
+    }
+    if appearance.hat == "chusta" { moldHeadscarf(appearance, geometry, hatLook) }
+}
+
+/// Builds a person's body parts once and remembers them: trunk, head, arms, legs, cane and bag.
+function personMesh(personId) {
+    if peopleMeshes[personId] { return peopleMeshes[personId] }
+    let appearance = PEOPLE[personId]
+    let girth = appearance.girth or 1
+    let sleeveColor = colorFromHex(appearance.sleeve or "#666666")
+    let parts = (peopleMeshes[personId] = { appearance })
+    let trunkOfBody = (isSitting) => meshFrom((geometry) => {
+        let hipWidth = (appearance.isWoman ? 0.19 : 0.21) * girth
+        let shoulderWidth = appearance.isWoman ? 0.19 : 0.235
+        geometry.lathe(
+            [
+                { y: 0, rx: hipWidth * 0.98, rz: hipWidth * 0.74 },
+                { y: 0.16, rx: hipWidth * (appearance.isWoman ? 0.88 : 0.98), rz: hipWidth * 0.72 },
+                { y: 0.4, rx: shoulderWidth * girth, rz: hipWidth * 0.74 },
+                { y: 0.53, rx: shoulderWidth * 0.92 * girth, rz: hipWidth * 0.56 },
+                { y: 0.6, rx: 0.075, rz: 0.07 }
+            ],
+            8,
+            appearance.coat
+        )
+        if appearance.skirt and isSitting {
+            layLapSkirt(appearance, geometry, hipWidth)
+        } else if appearance.skirt {
+            geometry.lathe(
+                [
+                    { y: -appearance.skirt, rx: hipWidth * 1.22, rz: hipWidth * 1.0, textureV: 1 },
+                    { y: 0, rx: hipWidth * 0.99, rz: hipWidth * 0.75, textureV: 0.55 }
+                ],
+                8,
+                appearance.coat
+            )
+        }
+        geometry.lathe([{ y: 0.55, radius: 0.058 }, { y: 0.68, radius: 0.055 }], 6, "leather")
+    })
+    parts.torso = trunkOfBody(0)
+    parts.seatedTorso = appearance.skirt ? trunkOfBody(1) : parts.torso
+    parts.head = meshFrom((headMesh) => {
+        let scaling = appearance.headScale or 1.04
+        headMesh.at(
+            0,
+            0,
+            0,
+            0,
+            (geometry) => {
+                moldFace(appearance, geometry)
+                moldHair(appearance, geometry)
+                moldHeadwear(appearance, geometry)
+            },
+            scaling
+        )
+    })
+    moldArm(girth, sleeveColor, parts)
+    moldLeg(appearance, girth, parts)
+    moldCaneAndBag(personId, appearance, parts)
+    return parts
+}
+/// A character in the scene. Poses: stoi, siedzi, idzie, wskazuje, kuca, lada, stol. It is drawn by draw() from engine/peopleMotion.bleed.
+class Person {
+    function new(personId, x, y, z, rotation, options = {}) {
+        self.id = personId
+        self.x = x
+        self.y = y
+        self.z = z
+        self.yaw = rotation
+        self.home = rotation
+        self.pose = options.pose or "standing"
+        self.options = options
+        self.time = Math.random() * 9
+        self.talk = 0
+        self.alpha = 1
+        self.condition = options.condition
+        self.look = options.look != false
+        self.headTurn = 0
+        self.headTilt = 0
+    }
+    /// Turns the person and their head towards Tomek when he is close or when he is talking to them; whoever has their back
+    /// to him first looks at his shadow. Counted by the engine.
+    function update(dt, player) {
+        Beings.step(self, dt, player, beingsKit)
+    }
+    /// Eye height above the ground, depending on the pose.
+    function headHeight() {
+        let stature = PEOPLE[self.id].stature or 1
+        return (self.pose == "sits" ? 1.1 : self.pose == "crouches" ? 0.95 : 1.5) * stature
+    }
+}
+
+/// What the engine needs from the scripts to move and draw people and animals; others add their parts.
+const beingsKit = { person: Person, people: PEOPLE, personUpdate: Person.prototype.update }
+
+/// One frame of everybody in a scene who is there.
+function updateCharacters(characters, dt, player) {
+    Beings.update(characters, dt, player, beingsKit)
+}
+
+/// Headlight on one side.
+function placeCarHeadlight(geometry, hoodHeight, halfSpan, fromFront, isLit, whichSide) {
+    geometry.at(
+        whichSide * halfSpan * 0.78,
+        hoodHeight * 0.97 - 0.15,
+        fromFront + 0.02,
+        0,
+        (geometry) => geometry.quad(
+            [-0.1, -0.09, 0],
+            [0.1, -0.09, 0],
+            [0.1, 0.09, 0],
+            [-0.1, 0.09, 0],
+            "lamp",
+            {
+                glowing: isLit,
+                color: isLit ? [1.3, 1.25, 1] : [0.7, 0.7, 0.7],
+            }
+        )
+    )
+}
+
+/// Red light at the back.
+function placeCarTailLight(geometry, trunkHeight, halfSpan, fromBack, isLit, whichSide) {
+    geometry.at(
+        whichSide * halfSpan * 0.8,
+        trunkHeight * 0.97 - 0.16,
+        fromBack - 0.02,
+        PI,
+        (geometry) => geometry.quad(
+            [-0.1, -0.07, 0],
+            [0.1, -0.07, 0],
+            [0.1, 0.07, 0],
+            [-0.1, 0.07, 0],
+            "whiteness",
+            {
+                glowing: isLit,
+                color: isLit ? [1, 0.1, 0.06] : [0.45, 0.06, 0.05],
+            }
+        )
+    )
+}
+
+/// Front license plate; on a car without plates a dark rectangle remains.
+function placeCarPlate(geometry, options, chassisHeight, fromFront) {
+    geometry.quad(
+        [-0.22, chassisHeight + 0.1, fromFront + 0.035],
+        [0.22, chassisHeight + 0.1, fromFront + 0.035],
+        [0.22, chassisHeight + 0.2, fromFront + 0.035],
+        [-0.22, chassisHeight + 0.2, fromFront + 0.035],
+        "whiteness",
+        { color: options.withoutPlates ? [0.05, 0.05, 0.05] : [0.12, 0.12, 0.13], pieceSide: 9 }
+    )
+}
+
+/// Front grille; the maluch has none, because its engine is at the back.
+function placeCarGrille(geometry, dimensions, hoodHeight, chassisHeight, halfSpan, fromFront) {
+    if not dimensions.radiatorGrille { return }
+    geometry.quad(
+        [-halfSpan * 0.62, chassisHeight + 0.24, fromFront + 0.012],
+        [halfSpan * 0.62, chassisHeight + 0.24, fromFront + 0.012],
+        [halfSpan * 0.62, hoodHeight * 0.93, fromFront + 0.012],
+        [-halfSpan * 0.62, hoodHeight * 0.93, fromFront + 0.012],
+        "grille",
+        { pieceSide: 9, color: dimensions.radiatorGrille == 2 ? [1.1, 1.1, 1.1] : [0.6, 0.6, 0.6] }
+    )
+}
+
+/// Front and rear wheel on one side.
+function placeCarWheels(geometry, dimensions, wheelRadius, halfSpan, whichSide) {
+    for z in [-dimensions.wheelbase / 2, dimensions.wheelbase / 2] {
+        let segmentCount = 8
+        let tyreX = whichSide * (halfSpan - 0.06)
+        let hubcapX = whichSide * (halfSpan + 0.012)
+        for i in 0..segmentCount {
+            let angle = (i / segmentCount) * FULL_TURN
+            let nextAngle = ((i + 1) / segmentCount) * FULL_TURN
+            let wheelPoint = (pointAngle, pointX) => [
+                pointX,
+                wheelRadius + Math.sin(pointAngle) * wheelRadius,
+                z + Math.cos(pointAngle) * wheelRadius
+            ]
+            geometry.quad(
+                wheelPoint(angle, hubcapX),
+                wheelPoint(nextAngle, hubcapX),
+                [hubcapX, wheelRadius, z],
+                [hubcapX, wheelRadius, z],
+                "tyre",
+                {
+                    pieceSide: 9,
+                    uv: [0.1, 0.1, 0.3, 0.3],
+                    color: [0.8, 0.8, 0.8],
+                }
+            )
+            geometry.quad(
+                wheelPoint(angle, tyreX - whichSide * 0.1),
+                wheelPoint(nextAngle, tyreX - whichSide * 0.1),
+                wheelPoint(nextAngle, hubcapX),
+                wheelPoint(angle, hubcapX),
+                "tyre",
+                {
+                    pieceSide: 9,
+                    uv: [0, 0, 0.1, 0.1],
+                    color: [0.7, 0.7, 0.7],
+                }
+            )
+        }
+        geometry.quad(
+            [hubcapX + whichSide * 0.006, wheelRadius * 0.5, z - wheelRadius * 0.5 * whichSide * -1],
+            [hubcapX + whichSide * 0.006, wheelRadius * 0.5, z + wheelRadius * 0.5 * whichSide * -1],
+            [hubcapX + whichSide * 0.006, wheelRadius * 1.5, z + wheelRadius * 0.5 * whichSide * -1],
+            [hubcapX + whichSide * 0.006, wheelRadius * 1.5, z - wheelRadius * 0.5 * whichSide * -1],
+            "tyre",
+            { pieceSide: 9, uv: [0.22, 0.22, 0.78, 0.78] }
+        )
+    }
+}
+
+/// Length, width, heights and cabin position (four window boundaries from back to front) for each make.
+function carDimensions(carMake) {
+    let dimensions =
+        {
+            maluch: {
+                length: 3.0,
+                width: 1.36,
+                wheelbase: 1.82,
+                windowLine: 0.78,
+                hoodHeight: 0.74,
+                trunkHeight: 0.76,
+                roofHeight: 1.3,
+                cabinBounds: [-1.2, -0.72, 0.22, 0.72],
+                wheelRadius: 0.25,
+                radiatorGrille: 0,
+                chassisHeight: 0.22,
+            },
+            fiat: {
+                length: 4.2,
+                width: 1.6,
+                wheelbase: 2.5,
+                windowLine: 0.86,
+                hoodHeight: 0.82,
+                trunkHeight: 0.82,
+                roofHeight: 1.4,
+                cabinBounds: [-1.25, -0.8, 0.45, 0.9],
+                wheelRadius: 0.3,
+                radiatorGrille: 1,
+                chassisHeight: 0.24,
+            },
+            polonez: {
+                length: 4.25,
+                width: 1.64,
+                wheelbase: 2.5,
+                windowLine: 0.85,
+                hoodHeight: 0.78,
+                trunkHeight: 0.84,
+                roofHeight: 1.38,
+                cabinBounds: [-1.85, -0.95, 0.4, 0.98],
+                wheelRadius: 0.3,
+                radiatorGrille: 1,
+                chassisHeight: 0.24,
+            },
+            syrena: {
+                length: 4.0,
+                width: 1.56,
+                wheelbase: 2.3,
+                windowLine: 0.86,
+                hoodHeight: 0.86,
+                trunkHeight: 0.74,
+                roofHeight: 1.5,
+                cabinBounds: [-1.55, -0.7, 0.4, 0.8],
+                wheelRadius: 0.32,
+                radiatorGrille: 1,
+                chassisHeight: 0.25,
+            },
+            trabant: {
+                length: 3.5,
+                width: 1.48,
+                wheelbase: 2.02,
+                windowLine: 0.84,
+                hoodHeight: 0.8,
+                trunkHeight: 0.82,
+                roofHeight: 1.44,
+                cabinBounds: [-1.15, -0.9, 0.32, 0.78],
+                wheelRadius: 0.27,
+                radiatorGrille: 1,
+                chassisHeight: 0.24,
+            },
+            wolga: {
+                length: 4.75,
+                width: 1.8,
+                wheelbase: 2.8,
+                windowLine: 0.92,
+                hoodHeight: 0.9,
+                trunkHeight: 0.88,
+                roofHeight: 1.5,
+                cabinBounds: [-1.35, -0.95, 0.5, 0.98],
+                wheelRadius: 0.34,
+                radiatorGrille: 2,
+                chassisHeight: 0.27,
+            },
+        }[carMake]
+    return {
+        ..dimensions,
+        halfSpan: dimensions.width / 2,
+        fromBack: -dimensions.length / 2,
+        fromFront: dimensions.length / 2,
+    }
+}
+
+// ---------- cars (front = +z) ----------
+const DEFAULT_PAINTWORK = [0.8, 0.8, 0.8]
+
+/// Hood, hatch and roof: under snow or painted.
+function carTopSide(options) {
+    let topTexture = options.snow ? "snow" : "paintwork"
+    let topLook =
+        options.snow
+            ? { pieceSide: 9, repeats: [1, 1] }
+            : { color: options.paintwork or DEFAULT_PAINTWORK, pieceSide: 9, repeats: [1, 0.3] }
+    return { topTexture, topLook }
+}
+
+/// Fenders, doors and side windows on one side (side: 1 or -1).
+function placeCarSide(geometry, dimensions, options, whichSide) {
+    let {
+        fromFront,
+        fromBack,
+        halfSpan,
+        chassisHeight,
+        hoodHeight,
+        trunkHeight,
+        windowLine,
+        roofHeight,
+        cabinBounds
+    } = dimensions
+    let x = whichSide * halfSpan
+    let paintworkLook = { color: options.paintwork or DEFAULT_PAINTWORK, pieceSide: 9 }
+    let wall = (first, second, third, fourth, texture, appearance) => (
+        whichSide > 0
+            ? geometry.quad(first, second, third, fourth, texture, appearance)
+            : geometry.quad(second, first, fourth, third, texture, appearance)
+    )
+    wall(
+        [x, chassisHeight, fromFront],
+        [x, chassisHeight, cabinBounds[3]],
+        [x, hoodHeight, cabinBounds[3]],
+        [x, hoodHeight * 0.97, fromFront],
+        "paintwork",
+        paintworkLook
+    )
+    wall(
+        [x, chassisHeight, cabinBounds[3]],
+        [x, chassisHeight, cabinBounds[0]],
+        [x, windowLine, cabinBounds[0]],
+        [x, windowLine, cabinBounds[3]],
+        "side",
+        paintworkLook
+    )
+    wall(
+        [x, chassisHeight, cabinBounds[0]],
+        [x, chassisHeight, fromBack],
+        [x, trunkHeight * 0.97, fromBack],
+        [x, trunkHeight, cabinBounds[0]],
+        "paintwork",
+        paintworkLook
+    )
+    let roofX = whichSide * (halfSpan - 0.1)
+    wall(
+        [x, windowLine, cabinBounds[3]],
+        [x, windowLine, cabinBounds[0]],
+        [roofX, roofHeight - 0.03, cabinBounds[1]],
+        [roofX, roofHeight - 0.03, cabinBounds[2]],
+        options.netCurtains ? "firankaauto" : "szybaauto",
+        { pieceSide: 9, color: options.netCurtains ? [0.9, 0.9, 0.9] : [1, 1, 1] }
+    )
+}
+
+/// Front, back, hood and trunk lid.
+function placeCarPanel(geometry, dimensions, options) {
+    let { fromFront, fromBack, halfSpan, chassisHeight, hoodHeight, trunkHeight, cabinBounds } = dimensions
+    let paintworkLook = { color: options.paintwork or DEFAULT_PAINTWORK, pieceSide: 9 }
+    geometry.quad(
+        [-halfSpan, chassisHeight, fromFront],
+        [halfSpan, chassisHeight, fromFront],
+        [halfSpan, hoodHeight * 0.97, fromFront],
+        [-halfSpan, hoodHeight * 0.97, fromFront],
+        "paintwork",
+        paintworkLook
+    )
+    geometry.quad(
+        [halfSpan, chassisHeight, fromBack],
+        [-halfSpan, chassisHeight, fromBack],
+        [-halfSpan, trunkHeight * 0.97, fromBack],
+        [halfSpan, trunkHeight * 0.97, fromBack],
+        "paintwork",
+        paintworkLook
+    )
+    let { topTexture, topLook } = carTopSide(options)
+    geometry.quad(
+        [-halfSpan, hoodHeight * 0.97, fromFront],
+        [halfSpan, hoodHeight * 0.97, fromFront],
+        [halfSpan, hoodHeight, cabinBounds[3]],
+        [-halfSpan, hoodHeight, cabinBounds[3]],
+        topTexture,
+        topLook
+    )
+    geometry.quad(
+        [-halfSpan, trunkHeight, cabinBounds[0]],
+        [halfSpan, trunkHeight, cabinBounds[0]],
+        [halfSpan, trunkHeight * 0.97, fromBack],
+        [-halfSpan, trunkHeight * 0.97, fromBack],
+        topTexture,
+        topLook
+    )
+}
+
+/// Front and rear window, roof and underside.
+function placeCarGlassAndRoof(geometry, dimensions, options) {
+    let {
+        fromFront,
+        fromBack,
+        halfSpan,
+        chassisHeight,
+        hoodHeight,
+        trunkHeight,
+        windowLine,
+        roofHeight,
+        cabinBounds
+    } = dimensions
+    let paintworkLook = { color: options.paintwork or DEFAULT_PAINTWORK, pieceSide: 9 }
+    let { topTexture, topLook } = carTopSide(options)
+    let glassTexture = options.snow ? "szybasnieg" : "szybaauto"
+    geometry.quad(
+        [-halfSpan, hoodHeight, cabinBounds[3]],
+        [halfSpan, hoodHeight, cabinBounds[3]],
+        [halfSpan - 0.1, roofHeight - 0.03, cabinBounds[2]],
+        [-halfSpan + 0.1, roofHeight - 0.03, cabinBounds[2]],
+        options.netCurtains ? "szybaauto" : glassTexture,
+        { pieceSide: 9, color: options.netCurtains ? [0.35, 0.35, 0.4] : [1, 1, 1] }
+    )
+    geometry.quad(
+        [halfSpan, windowLine, cabinBounds[0]],
+        [-halfSpan, windowLine, cabinBounds[0]],
+        [-halfSpan + 0.1, roofHeight - 0.03, cabinBounds[1]],
+        [halfSpan - 0.1, roofHeight - 0.03, cabinBounds[1]],
+        options.netCurtains ? "firankaauto" : glassTexture,
+        { pieceSide: 9 }
+    )
+    // strip of metal between the trunk lid and the rear window
+    if windowLine > trunkHeight {
+        geometry.quad(
+            [halfSpan, trunkHeight, cabinBounds[0]],
+            [-halfSpan, trunkHeight, cabinBounds[0]],
+            [-halfSpan, windowLine, cabinBounds[0]],
+            [halfSpan, windowLine, cabinBounds[0]],
+            "paintwork",
+            paintworkLook
+        )
+    }
+    geometry.box(
+        -halfSpan + 0.1,
+        roofHeight - 0.03,
+        cabinBounds[1],
+        halfSpan - 0.1,
+        roofHeight + (options.snow ? 0.07 : 0.02),
+        cabinBounds[2],
+        topTexture,
+        {
+            ..topLook,
+            repeats: none,
+            meters: 1.6,
+        }
+    )
+    geometry.quad(
+        [-halfSpan, chassisHeight, fromBack],
+        [halfSpan, chassisHeight, fromBack],
+        [halfSpan, chassisHeight, fromFront],
+        [-halfSpan, chassisHeight, fromFront],
+        "shoes",
+        { pieceSide: 9 }
+    )
+}
+
+/// A whole car. Options: paintwork (tint), snow (snow on top), on (lights on), netCurtains (as in a black Volga),
+/// withoutPlates.
+function car(geometry, carMake, options = {}) {
+    let dimensions = carDimensions(carMake)
+    let {
+        fromFront,
+        fromBack,
+        halfSpan,
+        chassisHeight,
+        hoodHeight,
+        trunkHeight,
+        windowLine,
+        cabinBounds,
+        wheelRadius
+    } = dimensions
+    placeCarSide(geometry, dimensions, options, 1)
+    placeCarSide(geometry, dimensions, options, -1)
+    placeCarPanel(geometry, dimensions, options)
+    placeCarGlassAndRoof(geometry, dimensions, options)
+    let chrome = [1.05, 1.05, 1.08]
+    for [z, facing] in [[fromFront, 1], [fromBack, -1]] {
+        geometry.box(
+            -halfSpan - 0.02,
+            chassisHeight + 0.08,
+            z - 0.05 * facing - 0.05,
+            halfSpan + 0.02,
+            chassisHeight + 0.19,
+            z + 0.05 * facing + 0.02,
+            "metal",
+            {
+                color: dimensions.radiatorGrille ? chrome : [0.5, 0.5, 0.5],
+                pieceSide: 9,
+            }
+        )
+    }
+    placeCarGrille(geometry, dimensions, hoodHeight, chassisHeight, halfSpan, fromFront)
+    let isLit = options.on ? 1 : 0
+    for whichSide in [-1, 1] {
+        placeCarHeadlight(geometry, hoodHeight, halfSpan, fromFront, isLit, whichSide)
+        placeCarTailLight(geometry, trunkHeight, halfSpan, fromBack, isLit, whichSide)
+        placeCarWheels(geometry, dimensions, wheelRadius, halfSpan, whichSide)
+        if dimensions.radiatorGrille {
+            geometry.box(
+                whichSide * (halfSpan + 0.02) - 0.05,
+                windowLine + 0.02,
+                cabinBounds[3] - 0.12,
+                whichSide * (halfSpan + 0.02) + 0.05,
+                windowLine + 0.13,
+                cabinBounds[3] - 0.06,
+                "metal",
+                { pieceSide: 9, color: chrome }
+            )
+        }
+    }
+    placeCarPlate(geometry, options, chassisHeight, fromFront)
+}
+
+// ---------- props ----------
+/// Props placed in the mesh layout, with the middle at zero (furniture with its back to -z).
+const Props = {
+    function table(geometry, width, depth, height, tabletop, legsPair = "wood") {
+        geometry.box(
+            -width / 2,
+            height - 0.04,
+            -depth / 2,
+            width / 2,
+            height,
+            depth / 2,
+            { all: legsPair, py: tabletop },
+            { meters: 1 }
+        )
+        for x in [-1, 1] {
+            for z in [-1, 1] {
+                geometry.box(
+                    x * (width / 2 - 0.06) - 0.025,
+                    0,
+                    z * (depth / 2 - 0.06) - 0.025,
+                    x * (width / 2 - 0.06) + 0.025,
+                    height - 0.04,
+                    z * (depth / 2 - 0.06) + 0.025,
+                    legsPair
+                )
+            }
+        }
+        geometry.solid(-width / 2, -depth / 2, width / 2, depth / 2, 0, height)
+    },
+    function chair(geometry, upholstery = "sofaBed", legsPair = "gloss") {
+        for x in [-0.17, 0.17] {
+            for z in [-0.17, 0.17] {
+                geometry.box(x - 0.018, 0, z - 0.018, x + 0.018, z < 0 ? 0.9 : 0.44, z + 0.018, legsPair)
+            }
+        }
+        geometry.box(-0.2, 0.42, -0.2, 0.2, 0.47, 0.2, upholstery, { meters: 1 })
+        geometry.box(-0.19, 0.62, -0.19, 0.19, 0.88, -0.16, upholstery, { meters: 1 })
+        geometry.solid(-0.2, -0.2, 0.2, 0.2, 0, 0.9)
+    },
+    function bed() {},
+    function sofaBed() {},
+    /// TV set on a cabinet, with a doily and an aerial.
+    function tvset() {},
+    /// A 3.2 m wall unit.
+    function wallUnit() {},
+    /// A home Christmas tree in a pot with baubles and a topper.
+    function christmasTree(geometry, height = 1.5) {
+        geometry.cylinder(0, 0, 0, 0.14, 0.16, 8, "enamel", { color: [0.7, 0.3, 0.25] })
+        let floorCount = 4
+        for floorNo in 0..floorCount {
+            let y = 0.16 + ((floorNo * (height - 0.2)) / floorCount) * 0.82
+            let radius = 0.5 * (1 - (floorNo / floorCount) * 0.8)
+            geometry.at(
+                0,
+                y,
+                0,
+                floorNo,
+                (geometry) => geometry.lathe(
+                    [{ y: 0, radius }, { y: ((height - 0.2) / floorCount) * 1.35, radius: radius * 0.18 }],
+                    9,
+                    "christmasTree",
+                    { repeatsU: 2 }
+                )
+            )
+        }
+        let randomFn = randomDraw(5)
+        let baubleColors = ["#c0261f", "#d9a83a", "#3a6fb8", "#d8dce2", "#8a3a8a", "#3f8a4a"]
+        for i in 0..24 {
+            let floorNo = Math.floor(randomFn() * floorCount)
+            let angle = randomFn() * FULL_TURN
+            let y = 0.18 + ((floorNo * (height - 0.2)) / floorCount) * 0.82
+            let radius = 0.5 * (1 - (floorNo / floorCount) * 0.8)
+            geometry.at(
+                Math.cos(angle) * radius,
+                y - 0.03,
+                Math.sin(angle) * radius,
+                0,
+                (geometry) => geometry.lathe(
+                    [{ y: 0, radius: 0.01 }, { y: 0.03, radius: 0.032 }, { y: 0.065, radius: 0.012 }],
+                    5,
+                    "bauble",
+                    { color: colorFromHex(baubleColors[i % 6]), glowing: 0.3 }
+                )
+            )
+        }
+        geometry.at(
+            0,
+            height * 0.9525 - 0.07,
+            0,
+            0,
+            (geometry) => geometry.lathe(
+                [
+                    { y: 0, radius: 0.02 },
+                    { y: 0.05, radius: 0.045 },
+                    { y: 0.1, radius: 0.012 },
+                    { y: 0.24, radius: 0.003 }
+                ],
+                6,
+                "bauble",
+                { color: [1.1, 0.85, 0.3], glowing: 0.4 }
+            )
+        )
+        geometry.solid(-0.35, -0.35, 0.35, 0.35, 0, 1.4)
+    },
+    function bench(geometry) {
+        for x in [-0.75, 0.75] {
+            geometry.box(x - 0.06, 0, -0.2, x + 0.06, 0.42, 0.2, "concrete")
+        }
+        for z in [-0.15, 0, 0.15] {
+            geometry.box(-0.95, 0.42, z - 0.06, 0.95, 0.46, z + 0.06, "wood", { color: [0.8, 1, 0.8] })
+        }
+        for y in [0.62, 0.8] {
+            geometry.box(-0.95, y - 0.05, -0.26, 0.95, y + 0.05, -0.22, "wood", { color: [0.8, 1, 0.8] })
+        }
+        for x in [-0.75, 0.75] { geometry.box(x - 0.02, 0.3, -0.24, x + 0.02, 0.84, -0.2, "rod") }
+        geometry.solid(-0.95, -0.28, 0.95, 0.22, 0, 0.5)
+    },
+    function carpetFrame() {},
+    /// Swing: frame.
+    function swingR() {},
+    /// Swing: a seat on two rods, hung at zero.
+    function swingS(geometry) {
+        for x in [-0.22, 0.22] { geometry.tube([x, -1.75, 0], [x, 0, 0], 0.012, "rod") }
+        geometry.box(-0.27, -1.79, -0.12, 0.27, -1.75, 0.12, "wood")
+    },
+    function sandbox() {},
+    /// A rocket made of rods on the playground.
+    function rocket() {},
+    /// Street lamp; side (1 or -1) says which way the arm sticks out.
+    function streetLamp(geometry, whichSide = 1, glowing = 1, tint = [1.3, 0.95, 0.5]) {
+        geometry.lathe([{ y: 0, radius: 0.13 }, { y: 1, radius: 0.09 }, { y: 6, radius: 0.06 }], 6, "concrete")
+        geometry.tube([0, 6, 0], [whichSide * 0.9, 6.4, 0], 0.035, "rod")
+        geometry.box(whichSide * 0.9 - 0.3, 6.32, -0.1, whichSide * 0.9 + 0.3, 6.44, 0.1, "metal")
+        geometry.quad(
+            [whichSide * 0.9 - 0.25, 6.31, -0.08],
+            [whichSide * 0.9 + 0.25, 6.31, -0.08],
+            [whichSide * 0.9 + 0.25, 6.31, 0.08],
+            [whichSide * 0.9 - 0.25, 6.31, 0.08],
+            "lamp",
+            { glowing, color: tint }
+        )
+        geometry.solid(-0.13, -0.13, 0.13, 0.13, 0, 6)
+    },
+    /// Cables. "drut" is a cable hanging between start and end: a parabola, the longer the span, the more
+    /// segments (from 12), so it never kinks. Without a given droop, it follows from the length and is
+    /// a bit different in each span. Returns point(progress), progress from 0 to 1: crows sit and bulbs hang on it.
+    function metalWire(geometry, startPoint, end, options = {}) {
+        let endsDistance = distance(end[0] - startPoint[0], end[1] - startPoint[1], end[2] - startPoint[2])
+        let droop =
+            options.droop == none
+                ? endsDistance *
+                    (0.034 + 0.012 * Math.abs(Math.sin(startPoint[0] * 3.1 + end[2] * 1.7 + end[0])))
+                : options.droop
+        let segmentCount = options.segmentCount or clamp(Math.ceil(endsDistance * 0.8), 12, 30)
+        let point = (progress) => [
+            lerp(startPoint[0], end[0], progress),
+            lerp(startPoint[1], end[1], progress) - 4 * droop * progress * (1 - progress),
+            lerp(startPoint[2], end[2], progress)
+        ]
+        for i in 0..segmentCount {
+            geometry.tube(
+                point(i / segmentCount),
+                point((i + 1) / segmentCount),
+                options.radius or 0.02,
+                options.texture or "shoes",
+                {
+                    sides: 3,
+                    pieceSide: 99,
+                    color: options.color,
+                }
+            )
+        }
+        return point
+    },
+    /// A soft curve through the given points: for loops, coils and what lies on the ground.
+    function wire(geometry, points, radius = 0.012, texture = "shoes", options = {}) {},
+    /// A pin with an insulator turned towards an angle. The pole radius is computed at the holder's position; 0 means a plate on
+    /// a wall. Returns the place where the cable starts.
+    function holder(structure, spot, angle = 0, poleRadius = 0.07, options = {}) {
+        let length = poleRadius + (options.pinLength or 0.2)
+        return [spot[0] + Math.sin(angle) * length, spot[1] + 0.055, spot[2] + Math.cos(angle) * length]
+    },
+    /// A cable from pole to pole. Start and end are the pole axes at holder height; the ends meet the insulators,
+    /// and from the insulator a short loop returns to the pole (options.loopHeight = 0: no loop). When an end sits on a wall,
+    /// options.startAngle and options.endAngle are the wall's outward direction.
+    function textLine(structure, startPoint, end, options = {}) {
+        let direction = Math.atan2(end[0] - startPoint[0], end[2] - startPoint[2])
+        let hangEnd = (post, angle, wallAngle) => {
+            let insulator = Props.holder(
+                structure,
+                post,
+                wallAngle == none ? angle : wallAngle,
+                wallAngle == none ? options.poleRadius or 0.07 : 0,
+                options
+            )
+            if wallAngle == none and options.loopHeight != 0 {
+                structure.at(post[0], post[1], post[2], angle, (poleStructure) => {
+                    let poleRadius = options.poleRadius or 0.07
+                    Props.wire(
+                        poleStructure,
+                        [
+                            [0, 0.055, poleRadius + 0.2],
+                            [0.02, -0.09, poleRadius + 0.13],
+                            [0.02, -0.1, poleRadius + 0.05],
+                            [0.015, 0.06, poleRadius + 0.015],
+                            [0.01, options.loopHeight or 0.42, poleRadius + 0.005]
+                        ],
+                        0.012,
+                        "shoes",
+                        { segments: 2 }
+                    )
+                })
+            }
+            return insulator
+        }
+        return Props.metalWire(
+            structure,
+            hangEnd(startPoint, direction, options.startAngle),
+            hangEnd(end, direction + PI, options.endAngle),
+            options
+        )
+    },
+    /// One span of overhead line. Start and end are the contact wire at the poles (taut, straight); above it,
+    /// options.height higher, hangs the messenger rope, and between them the hangers.
+    function overheadLine(geometry, startPoint, end, options = {}) {
+        let ropeHeight = options.height or 1.1
+        let radius = options.radius or 0.02
+        let spanLength = distance(end[0] - startPoint[0], end[2] - startPoint[2])
+        let higher = (point) => [point[0], point[1] + ropeHeight, point[2]]
+        let ropePoint = Props.metalWire(geometry, higher(startPoint), higher(end), {
+            droop: ropeHeight * 0.66,
+            radius: radius * 0.85,
+            texture: "rod",
+            segmentCount: 12,
+        })
+    },
+    /// Tree: trunk, three crossing planes of branches and a mound of snow.
+    function tree(geometry, height = 6, isBirch = 0) {
+        geometry.lathe(
+            [{ y: 0, radius: 0.2 }, { y: height * 0.3, radius: 0.13 }, { y: height * 0.72, radius: 0.05 }],
+            6,
+            isBirch ? "birch" : "bark",
+            { repeatsV: 2 }
+        )
+        // branches in quarters: a whole plane at once came off the trunk up close (textures without perspective correction)
+        for i in 0..12 {
+            let angle = ((i >> 2) / 3) * PI + height
+            let half = i & 1
+            let floorNo = (i >> 1) & 1
+            let rangeX = Math.cos(angle) * height * 0.425
+            let rangeZ = Math.sin(angle) * height * 0.425
+            let y = height * (0.26 + floorNo * 0.39)
+            let branchPoint = (ratio, pointHeight) => [rangeX * ratio, pointHeight, rangeZ * ratio]
+            geometry.quad(
+                branchPoint(half - 1, y),
+                branchPoint(half, y),
+                branchPoint(half, y + height * 0.39),
+                branchPoint(half - 1, y + height * 0.39),
+                isBirch ? "branches2" : "branches",
+                {
+                    pieceSide: 9,
+                    uv: [half / 2, (1 - floorNo) / 2, half / 2 + 0.5, 1 - floorNo / 2],
+                }
+            )
+        }
+        geometry.lathe([{ y: 0, radius: 0.5 }, { y: 0.1, radius: 0.2 }], 6, "snow")
+        geometry.solid(-0.2, -0.2, 0.2, 0.2, 0, 4)
+    },
+    function snowman(geometry) {
+        rollSnowball(geometry, [[0, 0.42], [0.62, 0.3], [1.08, 0.2]])
+        geometry.quad(
+            [-0.03, 1.26, 0.19],
+            [0.03, 1.24, 0.19],
+            [0, 1.27, 0.44],
+            [0, 1.27, 0.44],
+            "whiteness",
+            {
+                color: [1, 0.45, 0.1],
+            }
+        )
+        geometry.quad(
+            [0.03, 1.24, 0.19],
+            [-0.03, 1.26, 0.19],
+            [0, 1.27, 0.44],
+            [0, 1.27, 0.44],
+            "whiteness",
+            {
+                color: [1, 0.45, 0.1],
+            }
+        )
+        for whichSide in [-1, 1] {
+            geometry.box(whichSide * 0.07 - 0.018, 1.32, 0.16, whichSide * 0.07 + 0.018, 1.36, 0.2, "coal")
+        }
+        geometry.lathe(
+            [{ y: 1.38, radius: 0.17 }, { y: 1.64, radius: 0.14 }],
+            8,
+            "enamel",
+            { lid: true, color: [0.45, 0.5, 0.8] }
+        )
+        geometry.tube([0.26, 0.8, 0], [0.7, 1.15, 0.1], 0.015, "bark")
+        geometry.tube([-0.26, 0.8, 0], [-0.66, 1.2, 0], 0.015, "bark")
+        geometry.solid(-0.4, -0.4, 0.4, 0.4, 0, 1.4)
+    },
+    function dumpster() {},
+    function sled(geometry) {
+        for whichSide in [-1, 1] {
+            geometry.tube([whichSide * 0.2, 0.03, -0.45], [whichSide * 0.2, 0.03, 0.4], 0.015, "metal")
+            geometry.tube([whichSide * 0.2, 0.03, 0.4], [whichSide * 0.2, 0.24, 0.55], 0.015, "metal")
+            geometry.tube([whichSide * 0.2, 0.03, -0.3], [whichSide * 0.2, 0.2, -0.3], 0.015, "metal")
+            geometry.tube([whichSide * 0.2, 0.03, 0.3], [whichSide * 0.2, 0.2, 0.3], 0.015, "metal")
+        }
+        for x in [-0.18, -0.06, 0.06, 0.18] {
+            geometry.box(x - 0.045, 0.2, -0.45, x + 0.045, 0.225, 0.42, "wood", { color: [1.4, 1.2, 0.9] })
+        }
+    },
+    /// Bicycle: two spoked wheels, frame, handlebars and saddle.
+    function bicycle() {},
+    function jar(geometry, texture = "jar") {
+        geometry.lathe(
+            [
+                { y: 0, radius: 0.05 },
+                { y: 0.13, radius: 0.052 },
+                { y: 0.15, radius: 0.04 },
+                { y: 0.175, radius: 0.043 }
+            ],
+            8,
+            texture,
+            { lid: "metal" }
+        )
+    },
+    function bottle(geometry, tint = [0.35, 0.55, 0.35]) {
+        geometry.lathe(
+            [
+                { y: 0, radius: 0.035 },
+                { y: 0.15, radius: 0.035 },
+                { y: 0.2, radius: 0.014 },
+                { y: 0.27, radius: 0.014 }
+            ],
+            6,
+            "whiteness",
+            { lid: true, color: tint }
+        )
+    },
+    function fern(structure, y = 0, side = 0.7) {
+        structure.at(0, y, 0, 0, (geometry) => {
+            geometry.lathe(
+                [{ y: 0, radius: 0.07 }, { y: 0.14, radius: 0.1 }],
+                7,
+                "brick",
+                { repeatsU: 1, color: [1.1, 0.8, 0.7] }
+            )
+            geometry.cross(0, 0.06, 0, side, side * 0.8, "paproc", { sides: 3 })
+        })
+    },
+    /// Carp from the bathtub: a trunk of rings, eyes, tail and fin.
+    function carp(structure) {
+        structure.at(0, 0, 0, 0, (geometry) => {
+            let sections = [
+                [-0.2, 0.02, 0.035],
+                [-0.1, 0.035, 0.06],
+                [0.02, 0.052, 0.088],
+                [0.12, 0.048, 0.075],
+                [0.2, 0.03, 0.045],
+                [0.24, 0.012, 0.018]
+            ]
+            for let i = 0; i < sections.length - 1; i += 1 {
+                let sideCount = 8
+                let nearer = sections[i]
+                let farther = sections[i + 1]
+                let fishPoint = (section, nr) => {
+                    let angle = (nr / sideCount) * FULL_TURN
+                    return [Math.cos(angle) * section[1], Math.sin(angle) * section[2], section[0]]
+                }
+                for side in 0..sideCount {
+                    geometry.quad(
+                        fishPoint(nearer, side),
+                        fishPoint(nearer, side + 1),
+                        fishPoint(farther, side + 1),
+                        fishPoint(farther, side),
+                        "carp",
+                        {
+                            pieceSide: 9,
+                            uv: [side / 8, i / 5, (side + 1) / 8, (i + 1) / 5],
+                        }
+                    )
+                }
+            }
+            for whichSide in [-1, 1] {
+                geometry.quad(
+                    [whichSide * 0.036, 0.012, 0.2],
+                    [whichSide * 0.042, 0.012, 0.172],
+                    [whichSide * 0.042, 0.04, 0.172],
+                    [whichSide * 0.036, 0.04, 0.2],
+                    "eye",
+                    { pieceSide: 9 }
+                )
+            }
+            geometry.quad(
+                [0, -0.07, -0.31],
+                [0, -0.02, -0.19],
+                [0, 0.02, -0.19],
+                [0, 0.07, -0.31],
+                "pletwa",
+                {
+                    pieceSide: 9,
+                    uv: [1, 0, 0, 1],
+                }
+            )
+            geometry.quad(
+                [0, 0.07, -0.08],
+                [0, 0.08, 0.06],
+                [0, 0.12, 0.03],
+                [0, 0.115, -0.1],
+                "carp",
+                { pieceSide: 9 }
+            )
+        })
+    },
+}

@@ -1,0 +1,1220 @@
+// The Projection object: the film in the “Zorza” cinema painted live (12 frames a second, 256 × 256, black and white), its projection
+// onto the screen of four tiles, the hall dimensions and the state of the showing. Talks and the course of the visit are added by interiors/cinemaPeople.bleed.
+// In the painting functions “ekran” is Projection, “chwila” is the second of the skit, and the last number is brightness 0…255.
+
+/// Two hands on the backrest right in front of the stranger.
+function paintHandsOnBackrest(screenView, toss, stranger, i, x, y) {
+    if stranger and stranger[0] == i and stranger[2] > 0.2 {
+        let [handX, handY, scaling] = toss(x + 0.82, y + 0.97, Projection.zFromStreet(stranger[1]))
+        for whichSide in [
+            -1,
+            1
+        ] {
+            screenView.circleBuffer(
+                handX + whichSide * scaling * 0.2,
+                handY,
+                scaling * 0.06,
+                22,
+                scaling * 0.032
+            )
+        }
+    }
+}
+
+/// A brick wall that the bricklayer raises during the first six seconds. Returns the number of new courses.
+function paintRisingWall(screenView, moment) {
+    let wallCourses = clamp(moment / 6, 0, 1) * 4
+    for layer in 0..(3 + wallCourses) {
+        for x in 0..4 {
+            if layer < 2 + wallCourses or x < (wallCourses % 1) * 4 {
+                screenView.rectangle(
+                    182 + x * 20 - (layer % 2) * 10,
+                    214 - layer * 13,
+                    19,
+                    11,
+                    108 + ((layer * 5 + x * 7) % 5) * 7
+                )
+            }
+        }
+    }
+    return wallCourses
+}
+
+/// The dark head and shoulders of the one who is not in the hall.
+function paintStrangerSilhouette(screenView, canvasSurface, headX, headY, scaling) {
+    screenView.polygon(
+        [
+            [headX - scaling * 0.32, headY + scaling * 1.1],
+            [headX - scaling * 0.28, headY + scaling * 0.24],
+            [headX - scaling * 0.1, headY + scaling * 0.13],
+            [headX + scaling * 0.1, headY + scaling * 0.13],
+            [headX + scaling * 0.28, headY + scaling * 0.24],
+            [headX + scaling * 0.32, headY + scaling * 1.1]
+        ],
+        7
+    )
+    screenView.circleBuffer(headX, headY - scaling * 0.02, scaling * 0.105, 11, scaling * 0.14)
+    canvasSurface.globalAlpha = 0.5
+    screenView.circleBuffer(headX, headY - scaling * 0.1, scaling * 0.09, 34, scaling * 0.05)
+    canvasSurface.globalAlpha = 1
+}
+
+/// Who else sits in the film's hall: row, seat and how much they lean. With dread turned off nobody.
+function whereStrangerSits(moment) {
+    if Projection.dread() < 1 { return null }
+    if moment >= 9.9 and moment < 13.4 { return [6, 6, 0] }
+    if moment >= 13.9 and moment < 19.6 { return [8, 7, clamp((moment - 14.5) / 3, 0, 1)] }
+    return null
+}
+
+/// Three knocks with the trowel handle in the air, straight at the camera.
+function paintTrowelTapping(screenView, moment, breath, tapStrength) {
+    let liftUp = clamp((moment - 8.9) * 2, 0, 1)
+    let armX = lerp(50, 72, liftUp) - tapStrength * 5 + 5
+    let armY = lerp(212, 124, liftUp)
+    screenView.dash(42, 150 + breath, 60, 186 - liftUp * 14, 17, 84)
+    screenView.dash(60, 186 - liftUp * 14, armX, armY, 13, 90)
+    screenView.circleBuffer(armX, armY, 8, 180)
+    screenView.dash(armX - 3, armY + 3, armX + 15, armY - 3, 5, 60)
+    screenView.polygon(
+        [[armX - 5, armY - 4], [armX - 36, armY - 14], [armX - 30, armY + 9], [armX - 5, armY + 6]],
+        208
+    )
+    if tapStrength > 0.3 {
+        for i in 0..6 {
+            screenView.rectangle(
+                armX + 14 + ((i * 5) % 11),
+                armY - 8 + i * 5 + (1 - tapStrength) * 12,
+                2,
+                2,
+                226
+            )
+        }
+    }
+    screenView.dash(-42, 150 + breath, -58, 206, 17, 84)
+}
+
+/// Grandpa from behind: a back with a sewn-on patch and a flat cap.
+function paintBricklayerBack(screenView, breath) {
+    screenView.polygon([[8, 150 + breath], [36, 153 + breath], [34, 183 + breath], [7, 180 + breath]], 122)
+    for i in 0..7 {
+        screenView.dash(9 + i * 4, 148 + breath, 10 + i * 4, 153 + breath, 1.4, 14)
+        screenView.dash(8 + i * 4, 179 + breath, 9 + i * 4, 184 + breath, 1.4, 14)
+    }
+    for i in 0..6 {
+        screenView.dash(5, 154 + breath + i * 4.4, 10, 155 + breath + i * 4.4, 1.4, 14)
+        screenView.dash(33, 156 + breath + i * 4.4, 38, 157 + breath + i * 4.4, 1.4, 14)
+    }
+    screenView.rectangle(-13, 108 + breath, 26, 22, 150)
+    screenView.circleBuffer(0, 96 + breath, 24, 158, 27)
+    screenView.rectangle(-24, 84 + breath, 48, 24, 58)
+    screenView.polygon([[-29, 88 + breath], [-25, 66 + breath], [25, 66 + breath], [29, 88 + breath]], 74)
+    screenView.circleBuffer(0, 68 + breath, 27, 74, 8)
+}
+
+/// Tomek in his row, as the camera sees him from the screen side; he turns his head together with the player.
+function paintTomekOnScreen(screenView, shimmer, headAngle, headX, headY, scaling) {
+    let isTurned = Math.cos(headAngle) < 0.05
+    let faceOffset = -Math.sin(headAngle) * scaling * 0.06
+    screenView.polygon(
+        [
+            [headX - scaling * 0.2, headY + scaling * 0.6],
+            [headX - scaling * 0.18, headY + scaling * 0.2],
+            [headX - scaling * 0.07, headY + scaling * 0.1],
+            [headX + scaling * 0.07, headY + scaling * 0.1],
+            [headX + scaling * 0.18, headY + scaling * 0.2],
+            [headX + scaling * 0.2, headY + scaling * 0.6]
+        ],
+        92 * shimmer
+    )
+    screenView.rectangle(headX - scaling * 0.012, headY + scaling * 0.13, scaling * 0.024, scaling * 0.5, 60)
+    screenView.circleBuffer(headX, headY, scaling * 0.1, 190 * shimmer, scaling * 0.125)
+    screenView.circleBuffer(
+        headX - faceOffset * 0.5,
+        headY - scaling * 0.088,
+        scaling * 0.106,
+        44,
+        scaling * 0.05
+    )
+    if isTurned {
+        screenView.circleBuffer(headX, headY - scaling * 0.01, scaling * 0.104, 44, scaling * 0.115)
+    } else {
+        for whichSide in [-1, 1] {
+            screenView.circleBuffer(
+                headX + faceOffset + whichSide * scaling * 0.036,
+                headY + scaling * 0.006,
+                scaling * 0.015,
+                20
+            )
+        }
+        screenView.rectangle(
+            headX + faceOffset - scaling * 0.022,
+            headY + scaling * 0.062,
+            scaling * 0.044,
+            scaling * 0.01,
+            90
+        )
+        screenView.rectangle(
+            headX + faceOffset - scaling * 0.008,
+            headY + scaling * 0.02,
+            scaling * 0.016,
+            scaling * 0.03,
+            150
+        )
+    }
+}
+
+/// Walls, floor, sconces and the lit window of the booth.
+function paintEmptyAuditorium(screenView, canvasSurface, focalLength, toss, quad, shimmer) {
+    quad([[10, 0, 0], [10, 0, 10.2], [10, 5.9, 10.2], [10, 5.9, 0]], 58)
+    quad([[10, 0, 0], [28, -0.7, 0], [28, 5.9, 0], [10, 5.9, 0]], 42)
+    quad([[10, 0, 10.2], [28, -0.7, 10.2], [28, 5.9, 10.2], [10, 5.9, 10.2]], 37)
+    quad([[10, 0, 0], [10, 0, 10.2], [28, -0.7, 10.2], [28, -0.7, 0]], 34)
+    quad([[10, 0, 4.4], [10, 0, 5.8], [10, 2.2, 5.8], [10, 2.2, 4.4]], 16)
+    for i in 0..5 {
+        for z in [0.06, 10.14] {
+            let lamp = toss(13 + i * 3, 2.6, z)
+            screenView.circleBuffer(lamp[0], lamp[1], lamp[2] * 0.12, 60)
+        }
+    }
+    let [windowSlotX, windowSlotY] = toss(10, 4.35, 6)
+    let afterglow = canvasSurface.createRadialGradient(
+        windowSlotX,
+        windowSlotY,
+        1,
+        windowSlotX,
+        windowSlotY,
+        60 + focalLength * 0.05
+    )
+    afterglow.addColorStop(0, "rgba(255,248,225,${0.95 * shimmer})")
+    afterglow.addColorStop(0.12, "rgba(240,230,200,${0.5 * shimmer})")
+    afterglow.addColorStop(1, "rgba(240,230,200,0)")
+    canvasSurface.fillStyle = afterglow
+    canvasSurface.fillRect(0, 0, 256, 256)
+}
+
+/// Tomek's raised hand. flap: 0…1, how high the hand is.
+function paintTomekWaving(screenView, moment, flap, shimmer, headX, headY, scaling) {
+    let swaying = Math.sin(moment * 11) * 0.07
+    screenView.dash(
+        headX - scaling * 0.19,
+        headY + scaling * 0.28,
+        headX - scaling * (0.3 + swaying),
+        headY - scaling * 0.08 * flap,
+        scaling * 0.075,
+        92 * shimmer
+    )
+    screenView.circleBuffer(
+        headX - scaling * (0.31 + swaying),
+        headY - scaling * 0.14 * flap,
+        scaling * 0.045,
+        190 * shimmer
+    )
+}
+
+/// The backrests and folded seats of one row; the seat behind Tomek's back may be lowered.
+function paintSeatRow(screenView, toss, rowNo, x, y, brightness, loweredSeat) {
+    for fromSpot in [Projection.zFromStreet, Projection.zFromYard] {
+        for spot in 0..8 {
+            let z = fromSpot(spot)
+            let topCorner = toss(x + 0.12, y + 0.9, z + 0.22)
+            let bottomCorner = toss(x + 0.12, y + 0.42, z - 0.22)
+            if topCorner[0] > 270 or bottomCorner[0] < -14 { continue }
+            let isLowered = loweredSeat and fromSpot == Projection.zFromStreet and spot == 7 and rowNo == 8
+            screenView.rectangle(
+                topCorner[0],
+                topCorner[1],
+                bottomCorner[0] - topCorner[0],
+                bottomCorner[1] - topCorner[1],
+                brightness
+            )
+            screenView.rectangle(
+                topCorner[0],
+                topCorner[1],
+                bottomCorner[0] - topCorner[0],
+                Math.max(1, topCorner[2] * 0.03),
+                brightness + 26
+            )
+            if isLowered {
+                let seatFrom = toss(x + 0.42, y + 0.46, z + 0.22)
+                let seatTo = toss(x + 0.42, y + 0.36, z - 0.22)
+                screenView.rectangle(
+                    seatFrom[0],
+                    seatFrom[1],
+                    seatTo[0] - seatFrom[0],
+                    seatTo[1] - seatFrom[1],
+                    brightness + 44
+                )
+            } else {
+                screenView.rectangle(
+                    topCorner[0] + topCorner[2] * 0.03,
+                    topCorner[1] + topCorner[2] * 0.5,
+                    bottomCorner[0] - topCorner[0] - topCorner[2] * 0.06,
+                    topCorner[2] * 0.36,
+                    brightness - 12
+                )
+            }
+        }
+    }
+}
+
+/// Grandpa from the front: moustache, flat cap and a smile that appears after the eighth second.
+function paintBricklayerFace(screenView, moment, breath) {
+    let headMotion = Math.sin(moment * 1.4) * 1.4
+    let smile = clamp((moment - 8.2) * 1.6, 0, 1)
+    screenView.rectangle(-1, 130 + breath, 2, 126, 40)
+    for let y = 146; y < 250; y += 22 { screenView.circleBuffer(6, y + breath, 2.4, 40) }
+    screenView.polygon([[-16, 124 + breath], [0, 146 + breath], [16, 124 + breath]], 176)
+    screenView.rectangle(-12, 112 + breath, 24, 16, 146)
+    screenView.circleBuffer(headMotion, 98 + breath, 23, 186, 28)
+    screenView.circleBuffer(headMotion - 23, 99 + breath, 4, 168, 7)
+    screenView.circleBuffer(headMotion + 23, 99 + breath, 4, 168, 7)
+    screenView.rectangle(headMotion - 18, 84 + breath, 36, 11, 92)
+    for eyeX in [-9, 9] {
+        screenView.circleBuffer(headMotion + eyeX, 95 + breath, 4.6, 206, 2.6)
+        screenView.circleBuffer(headMotion + eyeX, 95 + breath, 2.1, 22)
+        screenView.rectangle(headMotion + eyeX - 6, 89 + breath, 12, 2.4, 40)
+    }
+    screenView.polygon(
+        [
+            [headMotion - 3, 96 + breath],
+            [headMotion + 3, 96 + breath],
+            [headMotion + 5, 106 + breath],
+            [headMotion - 5, 106 + breath]
+        ],
+        164
+    )
+    screenView.polygon(
+        [
+            [headMotion - 16, 116 + breath],
+            [headMotion - 9, 109 + breath],
+            [headMotion, 107 + breath],
+            [headMotion + 9, 109 + breath],
+            [headMotion + 16, 116 + breath],
+            [headMotion + 8, 114 + breath],
+            [headMotion, 112 + breath],
+            [headMotion - 8, 114 + breath]
+        ],
+        38
+    )
+    screenView.dash(
+        headMotion - 5 - smile * 2,
+        119 + breath - smile,
+        headMotion,
+        120 + breath + smile,
+        1.4,
+        120
+    )
+    screenView.dash(
+        headMotion,
+        120 + breath + smile,
+        headMotion + 5 + smile * 2,
+        119 + breath - smile,
+        1.4,
+        120
+    )
+    screenView.polygon([[-28, 84 + breath], [-25, 64 + breath], [25, 64 + breath], [28, 84 + breath]], 82)
+    screenView.polygon([[-27, 82 + breath], [27, 82 + breath], [21, 90 + breath], [-21, 90 + breath]], 40)
+    screenView.circleBuffer(0, 66 + breath, 27, 82, 8)
+}
+
+/// An empty canvas of the given side.
+function squareCanvas(sideLength) {
+    let image = document.createElement("canvas")
+    image.width = (image.height = sideLength)
+    return image
+}
+
+const Projection = {
+    /// The building's position on the estate: that much has to be added to the interior's x and z to come out in the “polnoc” scene.
+    offsetX: 52.5,
+    offsetZ: -60.8,
+    /// Number of rows in the hall.
+    rowTotal: 14,
+    /// The row where Tomek sits down; each row has sixteen seats.
+    tomekRow: 9,
+    /// The row's position into the depth of the hall (x).
+    X: (i) => 12.8 + i * 0.95,
+    /// Seats in the block on the street side: the eighth (number 7) is by the aisle.
+    zFromStreet: (k) => 0.55 + k * 0.5,
+    /// Seats in the block on the yard side: the first (number 0) is by the aisle.
+    zFromYard: (k) => 6.15 + k * 0.5,
+    /// Floor height; the hall slopes down towards the screen.
+    under: (x) => -0.7 * clamp((x - 11.5) / 14.5, 0, 1),
+    /// The light in the hall, 0…1, and below the one it is now heading to.
+    light: 1,
+    targetLight: 1,
+    /// Screen brightness, 0…1.
+    brightness: 0,
+    /// The film playing now (set up by start_).
+    film: null,
+    /// Whether Tomek is sitting and whether someone else sits in the twelfth row.
+    sits: 0,
+    someone: 0,
+    /// Minigame in the booth: splicing the film or focus.
+    game: null,
+    /// The showing belongs to this playthrough; after loading another game the cinema returns to the start.
+    playthroughNo: -1,
+    /// Movable seats; set up by interiors/cinemaInterior.bleed.
+    armchairs: [],
+    /// Seconds since the neon was switched off; -1: nobody is switching it off.
+    fading: -1,
+    /// Seconds since the last drawn frame.
+    sinceLastFrame: 0,
+    openOnes: () => State.stage >= 1 and State.stage < 4 and not State.flags.cinemaCompleted,
+    /// Visit stage: 0 nothing, 1 I have a ticket, 2 the film snapped, 3 spliced, 4 sharp, 5 after the showing.
+    st: () => State.flags.cinemaStage or 0,
+    /// Dread level from the settings; 0 turns off what is scary in the hall.
+    dread: () => Settings.dread == none ? 2 : Settings.dread,
+    /// Greyness like in an old film, a bit warm.
+    grayness: (brightness) => {
+        brightness = clamp(brightness, 0, 255)
+        return "rgb(${brightness | 0},${(brightness * 0.965) | 0},${(brightness * 0.86) | 0})"
+    },
+    function rectangle(x, y, width, height, brightness) {
+        self.context.fillStyle = self.grayness(brightness)
+        self.context.fillRect(x, y, width, height)
+    },
+    function polygon(points, brightness) {
+        polygon(self.context, self.grayness(brightness), points)
+    },
+    function circleBuffer(x, y, radius, brightness, verticalRadius) {
+        disc(self.context, self.grayness(brightness), x, y, radius, verticalRadius)
+    },
+    function dash(x0, y0, x1, y1, thickness, brightness) {
+        textLine(self.context, self.grayness(brightness), x0, y0, x1, y1, thickness)
+    },
+    function sky(topBrightness, bottomBrightness, height = 256) {
+        let gradient = self.context.createLinearGradient(0, 0, 0, height)
+        gradient.addColorStop(0, self.grayness(topBrightness))
+        gradient.addColorStop(1, self.grayness(bottomBrightness))
+        self.context.fillStyle = gradient
+        self.context.fillRect(0, 0, 256, height)
+    },
+    function clouds(moment, y, brightness) {
+        let canvasSurface = self.context
+        canvasSurface.globalAlpha = 0.5
+        for i in 0..6 {
+            let x = ((i * 67 + moment * (4 + i)) % 330) - 40
+            self.circleBuffer(x, y + ((i * 37) % 44), 34, brightness, 9)
+            self.circleBuffer(x + 20, y - 6 + ((i * 37) % 44), 22, brightness, 10)
+        }
+        canvasSurface.globalAlpha = 1
+    },
+    function text(subtitle, x, y, sizing, brightness = 226, typeface = "Georgia, serif", thickness = "bold") {
+        textOnTexture(
+            self.context,
+            subtitle,
+            x,
+            y,
+            sizing,
+            self.grayness(brightness),
+            typeface,
+            "center",
+            thickness
+        )
+    },
+    /// A figure from afar: cap, quilted jacket, walking legs. Options: isStill, hands_ (arm ends relative to the feet).
+    function stickFigure(x, y, scaling, moment, brightness = 40, options = {}) {
+        let step = Math.sin(moment * 7) * (options.standing ? 0 : 1)
+        let screenView = self
+        screenView.dash(x, y - 9 * scaling, x - 3.4 * scaling * step - scaling, y, 2.4 * scaling, brightness)
+        screenView.dash(x, y - 9 * scaling, x + 3.4 * scaling * step + scaling, y, 2.4 * scaling, brightness)
+        screenView.rectangle(
+            x - 3.2 * scaling,
+            y - 18 * scaling,
+            6.4 * scaling,
+            10 * scaling,
+            brightness + 14
+        )
+        screenView.circleBuffer(x, y - 21 * scaling, 2.6 * scaling, brightness + 110)
+        screenView.rectangle(x - 3 * scaling, y - 24.4 * scaling, 6 * scaling, 2.6 * scaling, brightness)
+        for [dx, dy] in options.armPair or [] {
+            screenView.dash(
+                x,
+                y - 16 * scaling,
+                x + dx * scaling,
+                y + dy * scaling,
+                2 * scaling,
+                brightness + 14
+            )
+        }
+    },
+    /// The film skits. Each paints the whole frame and returns its brightness 0…1.
+    vignettes: {
+        /// Countdown before the film: 5, 4, 3, 2.
+        function compute(screenView, moment) {
+            let digit = 5 - Math.floor(moment)
+            let secondFraction = moment % 1
+            let canvasSurface = screenView.context
+            screenView.rectangle(0, 0, 256, 256, 176)
+            canvasSurface.save()
+            canvasSurface.beginPath()
+            canvasSurface.moveTo(128, 128)
+            canvasSurface.arc(128, 128, 220, -PI / 2, -PI / 2 + secondFraction * FULL_TURN)
+            canvasSurface.closePath()
+            canvasSurface.fillStyle = screenView.grayness(120)
+            canvasSurface.fill()
+            canvasSurface.restore()
+            screenView.dash(0, 128, 256, 128, 1.5, 50)
+            screenView.dash(128, 0, 128, 256, 1.5, 50)
+            for radius in [84, 96] {
+                canvasSurface.strokeStyle = screenView.grayness(232)
+                canvasSurface.lineWidth = 3
+                canvasSurface.beginPath()
+                canvasSurface.arc(128, 128, radius, 0, FULL_TURN)
+                canvasSurface.stroke()
+            }
+            screenView.text(String(Math.max(2, digit)), 128, 134, 128, 26, "Arial")
+            return 0.62
+        },
+        function heading(screenView, moment) {
+            screenView.rectangle(0, 0, 256, 256, 20)
+            let canvasSurface = screenView.context
+            canvasSurface.globalAlpha = clamp(moment * 1.6, 0, 1)
+            screenView.text(Texts.cinema.filmCaptions.newsreel, 128, 82, 44)
+            screenView.text(Texts.cinema.filmCaptions.estateShop, 128, 122, 34)
+            screenView.rectangle(58, 148, 140, 2, 200)
+            screenView.text("nr 22", 128, 168, 20, 200)
+            screenView.text("rok 1978", 128, 192, 20, 200)
+            canvasSurface.globalAlpha = 1
+            return 0.3
+        },
+        /// A block's skeleton, a crane and a wall with a window on the hook. Under the crane hangs a board that Tomek has to bring into focus.
+        function crane(screenView, moment) {
+            let jibAngle = Math.sin(moment * 0.22) * 0.5
+            let swaying = Math.sin(moment * 1.3) * 4
+            screenView.sky(206, 158, 190)
+            screenView.clouds(moment, 34, 226)
+            screenView.rectangle(0, 186, 256, 70, 84)
+            for i in 0..9 {
+                screenView.circleBuffer(20 + i * 31, 192 + ((i * 13) % 12), 26, 70 + ((i * 17) % 26), 6)
+            }
+            // finished blocks, at the back
+            for i in 0..6 {
+                screenView.rectangle(i * 44 - 6, 142 - (i % 3) * 9, 38, 48, 142 + (i % 2) * 8)
+                for y in 0..3 {
+                    for x in 0..4 {
+                        screenView.rectangle(i * 44 + x * 9 - 3, 148 - (i % 3) * 9 + y * 12, 5, 5, 96)
+                    }
+                }
+            }
+            for floorNo in 0..5 {
+                let y = 188 - floorNo * 24
+                let x1 = floorNo < 3 ? 176 : floorNo == 3 ? 138 : 92
+                screenView.rectangle(18, y - 24, x1 - 18, 3, 62)
+                for let x = 20; x < x1; x += 26 { screenView.rectangle(x, y - 24, 4, 25, 70) }
+                if floorNo < 3 {
+                    for let x = 24 + (floorNo % 2) * 26; x < x1 - 26; x += floorNo ? 52 : 26 {
+                        screenView.rectangle(x, y - 21, 22, 21, 156)
+                        screenView.rectangle(x + 6, y - 16, 10, 9, 60)
+                    }
+                }
+            }
+            let towerX = 206
+            let jibY = 30
+            for let y = jibY; y < 190; y += 10 {
+                screenView.dash(towerX - 5, y, towerX + 5, y + 10, 1.2, 46)
+                screenView.dash(towerX + 5, y, towerX - 5, y + 10, 1.2, 46)
+            }
+            screenView.dash(towerX - 5, jibY, towerX - 5, 190, 2, 40)
+            screenView.dash(towerX + 5, jibY, towerX + 5, 190, 2, 40)
+            let range = 128 * Math.cos(jibAngle)
+            let hookX = towerX - range * 0.8
+            let hookY = jibY + 60 + Math.sin(moment * 0.5) * 14
+            screenView.dash(towerX + 34, jibY, towerX - range, jibY, 2.4, 40)
+            screenView.dash(towerX, jibY - 18, towerX - range, jibY, 1.2, 50)
+            screenView.dash(towerX, jibY - 18, towerX + 34, jibY, 1.2, 50)
+            for fenceSpan in 0..12 {
+                screenView.dash(
+                    towerX - (range * fenceSpan) / 12,
+                    jibY,
+                    towerX - (range * (fenceSpan + 0.5)) / 12,
+                    jibY - 5,
+                    1,
+                    50
+                )
+            }
+            screenView.rectangle(towerX + 24, jibY, 12, 12, 52)
+            screenView.dash(hookX, jibY, hookX + swaying, hookY, 1.2, 40)
+            screenView.dash(hookX + swaying, hookY, hookX + swaying - 13, hookY + 9, 1, 40)
+            screenView.dash(hookX + swaying, hookY, hookX + swaying + 13, hookY + 9, 1, 40)
+            screenView.rectangle(hookX + swaying - 17, hookY + 9, 34, 26, 150)
+            screenView.rectangle(hookX + swaying - 8, hookY + 14, 16, 13, 214)
+            screenView.rectangle(hookX + swaying - 1, hookY + 14, 1.6, 13, 90)
+            screenView.rectangle(182, 176, 50, 20, 232)
+            screenView.rectangle(182, 176, 50, 1.6, 40)
+            screenView.rectangle(182, 194.4, 50, 1.6, 40)
+            screenView.text(Texts.cinema.filmCaptions.noStanding, 207, 186.6, 10.5, 24, "Arial")
+            screenView.dash(190, 196, 190, 210, 2, 40)
+            screenView.dash(224, 196, 224, 210, 2, 40)
+            screenView.stickFigure(((moment * 11) % 300) - 20, 226, 1.25, moment)
+            screenView.stickFigure(60, 214, 1, moment, 44, {
+                standing: 1,
+                armPair: [[6, -24], [-6, -22]],
+            })
+            return 0.7
+        },
+        /// The panel comes down onto the mortar, two men catch it.
+        function panel(screenView, moment) {
+            let y = lerp(6, 74, clamp(moment / 4.2, 0, 1)) + Math.sin(moment * 3) * (moment < 4.2 ? 1.5 : 0)
+            let x = 74 + Math.sin(moment * 1.7) * (moment < 4.2 ? 4 : 0)
+            screenView.sky(212, 176)
+            screenView.clouds(moment + 9, 50, 232)
+            screenView.rectangle(0, 190, 256, 66, 116)
+            screenView.rectangle(0, 188, 256, 5, 160)
+            screenView.rectangle(0, 90, 52, 100, 150)
+            screenView.rectangle(10, 108, 26, 34, 58)
+            screenView.rectangle(50, 90, 3, 100, 84)
+            screenView.dash(128, 0, x + 16, y, 2, 40)
+            screenView.dash(128, 0, x + 92, y, 2, 40)
+            screenView.rectangle(x, y, 108, 114, 168)
+            screenView.rectangle(x, y, 108, 3, 200)
+            screenView.rectangle(x + 105, y, 3, 114, 120)
+            screenView.rectangle(x + 30, y + 26, 48, 44, 222)
+            screenView.rectangle(x + 53, y + 26, 3, 44, 110)
+            screenView.rectangle(x + 26, y + 69, 56, 4, 130)
+            for i in 0..26 { screenView.rectangle(x + ((i * 41) % 104), y + 4 + ((i * 29) % 106), 2, 1, 146) }
+            let progress = clamp(moment / 4.2, 0, 1)
+            for [workerX, whichSide] in [[58, 1], [198, -1]] {
+                let bounce = Math.sin(moment * 5 + workerX) * 1.5
+                screenView.rectangle(workerX - 13, 168 + bounce, 26, 50, 74)
+                screenView.circleBuffer(workerX, 154 + bounce, 10, 178, 12)
+                screenView.rectangle(workerX - 11, 141 + bounce, 22, 8, 52)
+                screenView.dash(
+                    workerX,
+                    172 + bounce,
+                    lerp(workerX + whichSide * 22, x + (whichSide > 0 ? 6 : 102), 0.6),
+                    lerp(150, y + 78, progress),
+                    8,
+                    82
+                )
+                screenView.rectangle(workerX - 12, 216, 9, 40, 50)
+                screenView.rectangle(workerX + 3, 216, 9, 40, 50)
+            }
+            return 0.74
+        },
+        /// A cement mixer and a shovel.
+        function concrete(screenView, moment) {
+            let canvasSurface = screenView.context
+            let drumAngle = moment * 1.5
+            let windup = Math.sin(moment * 2.4)
+            screenView.sky(196, 150, 170)
+            screenView.rectangle(0, 160, 256, 96, 96)
+            screenView.rectangle(150, 60, 106, 104, 132)
+            for i in 0..4 {
+                for j in 0..3 { screenView.rectangle(158 + i * 25, 68 + j * 32, 14, 18, 50) }
+            }
+            screenView.circleBuffer(30, 196, 60, 126, 22)
+            screenView.dash(66, 214, 88, 150, 5, 40)
+            screenView.dash(116, 214, 92, 150, 5, 40)
+            canvasSurface.save()
+            canvasSurface.translate(90, 138)
+            canvasSurface.rotate(-0.5)
+            screenView.circleBuffer(0, 0, 36, 92, 30)
+            screenView.circleBuffer(0, -24, 22, 34, 9)
+            for i in 0..5 {
+                let swing = Math.sin(drumAngle + (i * FULL_TURN) / 5)
+                if Math.cos(drumAngle + (i * FULL_TURN) / 5) >
+                    0 { screenView.rectangle(swing * 32 - 2, -18, 4, 38, 56) }
+            }
+            canvasSurface.restore()
+            let workerX = 176
+            let feetY = 224
+            screenView.rectangle(workerX - 15, feetY - 88 + windup * 3, 32, 50, 66)
+            screenView.circleBuffer(workerX - 6 + windup * 3, feetY - 100 + windup * 4, 10, 180, 12)
+            screenView.rectangle(workerX - 18 + windup * 3, feetY - 114 + windup * 4, 24, 8, 44)
+            screenView.rectangle(workerX - 12, feetY - 40, 11, 44, 44)
+            screenView.rectangle(workerX + 4, feetY - 40, 11, 44, 44)
+            screenView.dash(
+                workerX + 6,
+                feetY - 74 + windup * 3,
+                workerX - 34 - windup * 14,
+                feetY - 46 - windup * 26,
+                4,
+                150
+            )
+            screenView.polygon(
+                [
+                    [workerX - 32 - windup * 14, feetY - 52 - windup * 26],
+                    [workerX - 52 - windup * 16, feetY - 44 - windup * 30],
+                    [workerX - 46 - windup * 16, feetY - 34 - windup * 28],
+                    [workerX - 28 - windup * 14, feetY - 42 - windup * 26]
+                ],
+                60
+            )
+            screenView.dash(
+                workerX - 8,
+                feetY - 78 + windup * 3,
+                workerX - 14 - windup * 8,
+                feetY - 58 - windup * 14,
+                7,
+                74
+            )
+            if windup > 0.4 {
+                for i in 0..9 {
+                    screenView.rectangle(108 + i * 3, 122 - Math.sin(i + moment * 9) * 8, 2, 2, 70)
+                }
+            }
+            return 0.55
+        },
+        /// Children pick their windows. There are no windows yet.
+        function kids(screenView, moment) {
+            screenView.sky(216, 184, 200)
+            screenView.clouds(moment + 30, 30, 236)
+            screenView.rectangle(0, 176, 256, 80, 122)
+            for floorNo in 0..4 {
+                screenView.rectangle(120, 60 + floorNo * 30, 136, 3, 78)
+                for let x = 122; x < 256; x += 30 { screenView.rectangle(x, 60 + floorNo * 30, 4, 32, 86) }
+            }
+            screenView.rectangle(154, 93, 26, 27, 164)
+            screenView.rectangle(160, 99, 13, 13, 70)
+            for [x, scaling, offset, armPair] in [
+                [44, 2.7, 0, [[13, -31], [-5, -8]]],
+                [84, 2.3, 2, [[14, -28], [5, -8]]],
+                [118, 1.8, 4, [[-5, -8], [5, -9]]]
+            ] {
+                let bounce = Math.max(0, Math.sin(moment * 3 + offset)) * 5
+                screenView.stickFigure(x, 236 - bounce, scaling, moment, 54, { standing: 1, armPair })
+                screenView.circleBuffer(x, 236 - bounce - 25 * scaling, 1.6 * scaling, 220)
+            }
+            let dogX = 262 - moment * 34
+            screenView.rectangle(dogX, 214, 24, 9, 40)
+            screenView.circleBuffer(dogX - 1, 211, 6, 40, 5)
+            for i in 0..4 {
+                screenView.dash(
+                    dogX + 3 + i * 6,
+                    222,
+                    dogX + 3 + i * 6 + Math.sin(moment * 14 + i * 2) * 4,
+                    234,
+                    2,
+                    40
+                )
+            }
+            screenView.dash(dogX + 24, 215, dogX + 31, 207 + Math.sin(moment * 20) * 3, 2, 40)
+            return 0.78
+        },
+        /// The bricklayer. First the back with the patch, then him.
+        function bricklayer(screenView, moment) {
+            let canvasSurface = screenView.context
+            let rotation = clamp((moment - 6.2) / 1.1, 0, 1)
+            let forward = rotation > 0.5
+            let narrowing = Math.abs(Math.cos(rotation * PI)) * 0.7 + 0.3
+            let breath = Math.sin(moment * 2.2) * (moment < 6 ? 1.6 : 0.7)
+            let bricklayerX = 118
+            let tapMoments = [9.8, 10.55, 11.3]
+            let tapStrength = Math.max(
+                0,
+                ..tapMoments.map((knocking) => 1 - Math.abs(moment - knocking) / 0.16)
+            )
+            screenView.sky(204, 182, 70)
+            screenView.rectangle(0, 44, 256, 212, 150)
+            for x in [-20, 104, 228] { screenView.rectangle(x, 44, 3, 212, 96) }
+            screenView.rectangle(0, 132, 256, 4, 92)
+            screenView.rectangle(0, 40, 256, 5, 116)
+            for i in 0..40 { screenView.rectangle((i * 71) % 256, 48 + ((i * 53) % 204), 3, 1, 138) }
+            screenView.rectangle(0, 226, 256, 30, 88)
+            let wallCourses = paintRisingWall(screenView, moment)
+            canvasSurface.save()
+            canvasSurface.translate(bricklayerX, 0)
+            canvasSurface.scale(narrowing, 1)
+            screenView.polygon(
+                [
+                    [-50, 256],
+                    [-47, 150 + breath],
+                    [-34, 126 + breath],
+                    [34, 126 + breath],
+                    [47, 150 + breath],
+                    [50, 256]
+                ],
+                forward ? 84 : 78
+            )
+            for let y = 140; y < 256; y += 15 { screenView.rectangle(-48, y + breath, 96, 2, 62) }
+            for let x = -40; x < 50; x += 20 { screenView.rectangle(x, 128 + breath, 1.6, 130, 66) }
+            if not forward {
+                paintBricklayerBack(screenView, breath)
+            } else {
+                paintBricklayerFace(screenView, moment, breath)
+            }
+            if not forward {
+                let trowelMotion = Math.sin(moment * 2.2)
+                screenView.dash(42, 150 + breath, 66, 172 + trowelMotion * 6, 17, 80)
+                screenView.dash(
+                    66,
+                    172 + trowelMotion * 6,
+                    82 + trowelMotion * 8,
+                    158 - wallCourses * 5,
+                    13,
+                    88
+                )
+                screenView.polygon(
+                    [
+                        [78 + trowelMotion * 8, 154 - wallCourses * 5],
+                        [106 + trowelMotion * 8, 148 - wallCourses * 5],
+                        [80 + trowelMotion * 8, 164 - wallCourses * 5]
+                    ],
+                    206
+                )
+            } else if moment < 12.4 {
+                paintTrowelTapping(screenView, moment, breath, tapStrength)
+            } else {
+                let liftUp = clamp((moment - 12.4) * 2.4, 0, 1)
+                screenView.dash(-42, 150 + breath, -58, 206, 17, 84)
+                screenView.dash(42, 150 + breath, 62, 142 - liftUp * 14, 17, 84)
+                screenView.dash(
+                    62,
+                    142 - liftUp * 14,
+                    lerp(72, 30, liftUp),
+                    lerp(120, 82, liftUp) + breath,
+                    13,
+                    90
+                )
+                screenView.circleBuffer(lerp(72, 28, liftUp), lerp(120, 80, liftUp) + breath, 8, 182)
+            }
+            canvasSurface.restore()
+            return 0.66
+        },
+        function end(screenView) {
+            screenView.rectangle(0, 0, 256, 256, 18)
+            screenView.text(Texts.cinema.filmCaptions.end, 128, 116, 46)
+            screenView.text(Texts.cinema.filmCaptions.partOne, 128, 152, 20, 190)
+            return 0.26
+        },
+        function emptyOne(screenView, moment) {
+            screenView.rectangle(0, 0, 256, 256, 12)
+            if Math.sin(moment * 9) > 0.93 { screenView.circleBuffer(196, 52, 9, 230) }
+            return 0.06
+        },
+        /// The hall seen from the screen. The camera slowly moves up to the only viewer.
+        function hallRoom(screenView, moment) {
+            let canvasSurface = screenView.context
+            let crossing = clamp((moment - 3) / 11, 0, 1)
+            let closeUp = crossing * crossing * (3 - 2 * crossing)
+            let focalLength = lerp(205, 1050, closeUp)
+            let viewerX = Projection.X(9)
+            let viewerZ = Projection.zFromStreet(7)
+            let viewerY = Projection.under(viewerX)
+            let cameraZ = lerp(5.1, viewerZ + 0.1, closeUp)
+            let targetY = lerp(2.0, viewerY + 1.16, closeUp)
+            let cameraX = 30.2
+            let cameraY = lerp(2.1, 1.7, closeUp)
+            let toss = (x, y, z) => {
+                let distanceFromCamera = cameraX - x
+                let slope = (cameraY - targetY) / (cameraX - viewerX)
+                return [
+                    128 + ((cameraZ - z) * focalLength) / distanceFromCamera,
+                    122 - ((y - (cameraY - slope * distanceFromCamera)) * focalLength) / distanceFromCamera,
+                    focalLength / distanceFromCamera
+                ]
+            }
+            let quad = (corners, brightness) => screenView.polygon(
+                corners.map((corner) => toss(..corner)),
+                brightness
+            )
+            let shimmer = 0.86 + 0.14 * Math.sin(moment * 23) * Math.sin(moment * 7.1)
+            screenView.rectangle(0, 0, 256, 256, 14)
+            paintEmptyAuditorium(screenView, canvasSurface, focalLength, toss, quad, shimmer)
+            let stranger = whereStrangerSits(moment)
+            let loweredSeat = moment > 13.6
+            let headPart = Projection.boyHeadAngle(moment)
+            let waves = moment > 6.6 and moment < 8.6 ? Math.sin(((moment - 6.6) / 2) * PI) : 0
+            for let i = 0; i < Projection.rowTotal; i += 1 {
+                let x = Projection.X(i)
+                let y = Projection.under(x)
+                let brightness = 74 + i * 6 * shimmer
+                if stranger and stranger[0] == i {
+                    let z = Projection.zFromStreet(stranger[1])
+                    let tilting = stranger[2]
+                    let [
+                        headX,
+                        headY,
+                        scaling
+                    ] = toss(
+                        x + tilting * 0.34,
+                        y + 1.2 + (i == 8 ? 0.3 - tilting * 0.04 : 0),
+                        z + (i == 8 ? -0.1 : 0)
+                    )
+                    paintStrangerSilhouette(screenView, canvasSurface, headX, headY, scaling)
+                }
+                if i == 9 {
+                    let [headX, headY, scaling] = toss(x, y + 1.1, viewerZ)
+                    paintTomekOnScreen(screenView, shimmer, headPart, headX, headY, scaling)
+                    if waves >
+                        0 { paintTomekWaving(screenView, moment, waves, shimmer, headX, headY, scaling) }
+                }
+                paintSeatRow(screenView, toss, i, x, y, brightness, loweredSeat)
+                paintHandsOnBackrest(screenView, toss, stranger, i, x, y)
+            }
+            return 0.34 + 0.06 * shimmer
+        },
+        function light(screenView) {
+            screenView.rectangle(0, 0, 256, 256, 252)
+            return 1
+        },
+        /// End of the film: the hall brightens to white, because the bulb popped.
+        function whiteness(screenView, moment) {
+            let whitenessLevel = clamp(moment / 1.6, 0, 1)
+            screenView.vignettes.hallRoom(screenView, 22 + moment)
+            screenView.context.globalAlpha = whitenessLevel
+            screenView.rectangle(0, 0, 256, 256, 252)
+            screenView.context.globalAlpha = 1
+            return 0.4 + whitenessLevel * 0.6
+        },
+    },
+    /// Where the boy on the screen looks, in radians: first he lags behind the player by a second, after the seventeenth
+    /// second he looks round first.
+    function boyHeadAngle(moment) {
+        if moment > 17 {
+            return (
+                moment < 17.7
+                    ? lerp(self.lastHeadAngle or 0, PI * 0.98, (moment - 17) / 0.7)
+                    : moment < 20
+                        ? PI * 0.98
+                        : lerp(PI * 0.98, 0, clamp((moment - 20) / 0.6, 0, 1))
+            )
+        }
+        let tale = self.playerAngles
+        let oldAngle = tale.length ? tale[Math.max(0, tale.length - 13)] : PI / 2
+        return (
+            self.lastHeadAngle = clamp(
+                ((((oldAngle - PI / 2 + PI * 5) % FULL_TURN) + FULL_TURN) % FULL_TURN) - PI,
+                -PI * 0.98,
+                PI * 0.98
+            )
+        )
+    },
+    /// Film wear: dust, scratches, a hair in the gate, jitter, flicker, dark corners.
+    function dirt(moment, strength = 1) {
+        let canvasSurface = self.context
+        let pickRandom = Math.random
+        for i in 0..(26 * strength) {
+            canvasSurface.globalAlpha = 0.5
+            canvasSurface.fillStyle = pickRandom() < 0.6 ? "#0b0a08" : "#f4eedc"
+            canvasSurface.fillRect(
+                pickRandom() * 256,
+                pickRandom() * 256,
+                1 + pickRandom() * 2,
+                1 + pickRandom() * 2
+            )
+        }
+        canvasSurface.globalAlpha = 0.28
+        for i in 0..3 {
+            let x = (i * 97 + Math.floor(moment * 1.3 + i) * 53) % 256
+            if pickRandom() < 0.7 {
+                canvasSurface.fillStyle = i % 2 ? "#0e0c0a" : "#f2ead2"
+                canvasSurface.fillRect(x + pickRandom() * 2, 0, 1, 256)
+            }
+        }
+        if pickRandom() < 0.05 {
+            canvasSurface.globalAlpha = 0.7
+            self.circleBuffer(
+                pickRandom() * 256,
+                pickRandom() * 256,
+                4 + pickRandom() * 9,
+                14,
+                3 + pickRandom() * 5
+            )
+        }
+        canvasSurface.globalAlpha = 0.6
+        canvasSurface.strokeStyle = "#0c0a08"
+        canvasSurface.lineWidth = 1.5
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(40, 256)
+        canvasSurface.quadraticCurveTo(52 + Math.sin(moment * 9) * 3, 238, 44 + Math.sin(moment * 7) * 4, 226)
+        canvasSurface.stroke()
+        canvasSurface.globalAlpha = 0.1 + pickRandom() * 0.1
+        canvasSurface.fillStyle = "#000"
+        canvasSurface.fillRect(0, 0, 256, 256)
+        canvasSurface.globalAlpha = 1
+        if not self.vignette {
+            let vignette = (self.vignette = document.createElement("canvas"))
+            vignette.width = (vignette.height = 256)
+            let canvasSurface = vignette.getContext("2d")
+            let gradient = canvasSurface.createRadialGradient(128, 128, 90, 128, 128, 186)
+            gradient.addColorStop(0, "rgba(0,0,0,0)")
+            gradient.addColorStop(1, "rgba(0,0,0,.62)")
+            canvasSurface.fillStyle = gradient
+            canvasSurface.fillRect(0, 0, 256, 256)
+        }
+        canvasSurface.drawImage(self.vignette, 0, 0)
+    },
+    /// Sets up three canvases: the whole frame, one screen tile and a small one for blurring.
+    function canvasSurface() {
+        self.screenCanvas = squareCanvas(256)
+        self.context = self.screenCanvas.getContext("2d", { willReadFrequently: true })
+        self.context.lineCap = "round"
+        self.tileCanvas = squareCanvas(128)
+        self.tileContext = self.tileCanvas.getContext("2d", { willReadFrequently: true })
+        self.blurCanvas = squareCanvas(64)
+        self.blurContext = self.blurCanvas.getContext("2d", { willReadFrequently: true })
+    },
+    /// Puts a screen tile in place of a texture.
+    function upload(textureNo) {
+        Draw.changeTexture(textureNo, self.tileCanvas)
+    },
+    /// Splits the frame into four tiles and uploads them onto the screen in the hall.
+    function show() {
+        for i in 0..4 {
+            self.tileContext.drawImage(
+                self.screenCanvas,
+                (i % 2) * 128,
+                (i >> 1) * 128,
+                128,
+                128,
+                0,
+                0,
+                128,
+                128
+            )
+            self.upload(TEXTURE_INDEX["ki_e" + i])
+        }
+    },
+    /// One frame onto the screen, together with film wear, slide down and blur. Returns its brightness.
+    function drawFrame(skitName, moment, options = {}) {
+        if not self.screenCanvas { self.canvasSurface() }
+        let canvasSurface = self.context
+        canvasSurface.save()
+        let brightness = 0
+        if skitName == "nothing" {
+            self.rectangle(0, 0, 256, 256, 8 + 92 * self.light)
+            for i in 0..9 { self.rectangle(0, 28 * i + 3, 256, 1, 4 + 84 * self.light) }
+        } else {
+            let dy = (Math.random() - 0.5) * 2.4
+            let dx = (Math.random() - 0.5) * 1.4
+            canvasSurface.translate(dx, dy)
+            canvasSurface.globalAlpha = 1
+            brightness = self.vignettes[skitName](self, moment)
+            canvasSurface.translate(-dx, -dy)
+            if options.slideDown {
+                let y = options.slideDown * 256
+                canvasSurface.drawImage(self.screenCanvas, 0, 0, 256, 256 - y, 0, y, 256, 256 - y)
+                self.rectangle(0, y - 16, 256, 16, 6)
+                if options.slideDown > 0.6 {
+                    self.rectangle(0, 0, 256, y - 16, 250)
+                    self.polygon(
+                        [[0, y - 40], [90, y - 8], [170, y - 30], [256, y - 4], [256, y - 60], [0, y - 60]],
+                        252
+                    )
+                    brightness = 0.9
+                }
+            }
+            self.dirt(moment, options.dirt)
+        }
+        canvasSurface.restore()
+        if options.blurAmount > 0.02 {
+            let sideLength = Math.max(5, Math.round(64 / (1 + options.blurAmount * 11)))
+            self.blurContext.imageSmoothingEnabled = (canvasSurface.imageSmoothingEnabled = true)
+            self.blurContext.clearRect(0, 0, 64, 64)
+            self.blurContext.drawImage(self.screenCanvas, 0, 0, sideLength, sideLength)
+            canvasSurface.drawImage(self.blurCanvas, 0, 0, sideLength, sideLength, 0, 0, 256, 256)
+            if options.blurAmount < 0.5 {
+                canvasSurface.globalAlpha = 0.3
+                canvasSurface.drawImage(self.screenCanvas, 3, 0)
+                canvasSurface.globalAlpha = 1
+            }
+        }
+        self.show()
+        return brightness
+    },
+
+    // ---------- course ----------
+    /// Plays a film: the list is pairs [skit, seconds], the events are pairs [second, action]. The promise resolves with
+    /// the last frame.
+    function launch(listing, incidents = [], options = {}) {
+        self.playerAngles = []
+        return new Promise((finish) => {
+            self.film = {
+                scenes: listing,
+                filmMoments: incidents.slice().sort((a, b) => a[0] - b[0]),
+                time: 0,
+                length: listing.reduce((sum, [_pomin, seconds]) => sum + seconds, 0),
+                finish,
+                options,
+            }
+            self.playthroughNo = Game.playthroughNo
+        })
+    },
+    /// One moment of the cinema: hall light, the next film frame, the minigame and seat motion.
+    function step(dt) {
+        if (self.film or self.game or self.sits or self.targetLight != 1 or self.someone or self.peak) and
+            self.playthroughNo != Game.playthroughNo {
+            self.clearAll()
+        }
+        if Game.paused { return }
+        dt *= Game.tempo or 1
+        self.light += clamp(self.targetLight - self.light, -dt * 0.8, dt * 1.3)
+        let film = self.film
+        let goalBrightness = 0
+        self.sinceLastFrame += dt
+        if film {
+            film.time += dt
+            while film.filmMoments.length and film.filmMoments[0][0] <= film.time {
+                try {
+                    film.filmMoments.shift()[1]()
+                } catch failure {
+                    console.error(failure)
+                }
+            }
+            if film.time >= film.length {
+                if film.options.looping {
+                    film.time %= film.length
+                } else {
+                    self.film = null
+                    self.sinceLastFrame = 9
+                    film.finish()
+                }
+            }
+            if self.film == film and self.sinceLastFrame >= 0.08 {
+                self.sinceLastFrame = 0
+                self.playerAngles.push(Game.player.yaw)
+                if self.playerAngles.length > 40 { self.playerAngles.shift() }
+                let moment = film.time
+                let i = 0
+                while i < film.scenes.length - 1 and
+                    moment >= film.scenes[i][1] { moment -= film.scenes[i++][1] }
+                let slideDown =
+                    film.options.breaksOff and film.time > film.length - 1.1
+                        ? (film.time - film.length + 1.1) / 1.1
+                        : 0
+                film.brightness = self.drawFrame(film.scenes[i][0], moment, {
+                    blurAmount:
+                        self.game and self.game.type == "ostr"
+                            ? Math.abs(self.game.deviation)
+                            : film.options.blurAmount or 0,
+                    slideDown,
+                    dirt: film.options.dirt,
+                })
+                film.brightness *= 0.9 + Math.random() * 0.14
+            }
+            goalBrightness = film.brightness or 0
+        } else {
+            goalBrightness = self.white_tile or 0
+            if self.white_tile and self.sinceLastFrame > 0.08 {
+                self.sinceLastFrame = 0
+                self.drawFrame("light", 0, { dirt: 1.6 })
+                self.previousLight = -1
+            } else if not self.white_tile and
+                Math.abs((self.previousLight == none ? -1 : self.previousLight) - self.light) > 0.02 {
+                self.previousLight = self.light
+                self.drawFrame("nothing", 0)
+            }
+        }
+        if film { self.previousLight = -1 }
+        self.brightness += clamp(goalBrightness - self.brightness, -dt * 9, dt * 9)
+        if self.game { self.playSound(dt) }
+        for armchair in self.armchairs {
+            let targetAngle = armchair.angle
+            if armchair.time > 0 and (armchair.time -= dt) <= 0 {
+                armchair.angle = armchair.later
+                self.crack(
+                    armchair.later ? "ki_opada" : "ki_klap",
+                    armchair.x,
+                    armchair.y + 0.4,
+                    armchair.z,
+                    armchair.volume or 0.8,
+                    {
+                        tempo: Sound.randomly(0.9, 1.1),
+                    }
+                )
+            }
+            if armchair.targetAngle != targetAngle {
+                let step = (targetAngle ? 1.6 : 9) * dt
+                armchair.targetAngle += clamp(targetAngle - armchair.targetAngle, -step, step)
+                armchair.seat.rx = lerp(-1.42, 0.02, armchair.targetAngle)
+            }
+        }
+    },
+    /// Restores the cinema to the state before the showing, also after loading a game.
+    function clearAll() {
+        self.film = null
+        self.game = null
+        self.sits = 0
+        self.someone = 0
+        self.peak = 0
+        self.white_tile = 0
+        self.targetLight = (self.light = 1)
+        self.brightness = 0
+        self.previousLight = -1
+        self.gauge = 0
+        self.sewerynInHall = 0
+        self.fading = -1
+        self.playthroughNo = Game.playthroughNo
+        for armchair in self.armchairs {
+            armchair.time = 0
+            armchair.angle = (armchair.targetAngle = armchair.fixedOne and State.flags.takenCinemaSeat ? 1 : 0)
+            armchair.seat.rx = armchair.targetAngle ? 0.02 : -1.42
+        }
+    },
+    /// The movable seat in this row and at this place.
+    function seatCushion(rowNo, z) {
+        return self.armchairs.find((armchair) => armchair.rowNo == rowNo and Math.abs(armchair.z - z) < 0.05)
+    },
+    /// Makes the seat drop or fold after the given time.
+    function moveSeat(armchair, seconds, later, volume) {
+        if armchair {
+            armchair.time = Math.max(0.001, seconds)
+            armchair.later = later
+            armchair.volume = volume
+        }
+    },
+    /// Minigames in the booth (splicing the film and focus): sliding with A and D, arrows, thumb or mouse.
+    function playSound(dt) {
+        let minigame = self.game
+        let armMotion = clamp(
+            (Keys.KeyD or Keys.ArrowRight ? 1 : 0) -
+                (Keys.KeyA or Keys.ArrowLeft ? 1 : 0) +
+                leftThumb.dx * 1.1 +
+                (minigame.mouseMotion or 0) * 0.05,
+            -1.4,
+            1.4
+        )
+        minigame.mouseMotion = 0
+        minigame.time += dt
+        if minigame.stop { return }
+        minigame.speed += (armMotion * minigame.power - minigame.speed * 5) * dt
+        minigame.deviation = clamp(
+            minigame.deviation +
+                minigame.speed * dt +
+                (minigame.drift ? Math.sin(minigame.time * 1.7) * minigame.drift * dt : 0),
+            -minigame.max,
+            minigame.max
+        )
+        if Math.abs(minigame.speed) > minigame.power * 0.02 and
+            (minigame.untilCreak = (minigame.untilCreak or 0) - dt) < 0 {
+            minigame.untilCreak = 0.16
+            Director.game(
+                minigame.sound,
+                Game.camera ? Game.camera.x : 8,
+                4,
+                Game.camera ? Game.camera.z : 5,
+                0.28,
+                { tempo: 1 + minigame.deviation },
+                9
+            )
+        }
+        minigame.hitTime = Math.abs(minigame.deviation) < minigame.tolerance ? minigame.hitTime + dt : 0
+    },
+    /// Text and voice outside the talk window, for example when mr Seweryn reads through the speaker.
+    function speak(speaker, text) {
+        let height = VOICE_PITCH[speaker]
+        subtitle(
+            "${speaker == SEWERYN_ON_SPEAKER ? Texts.cinema.speakThroughSpeaker.mrSewerynOnSpeaker : speaker}: „${text}”",
+            2.2 + text.length * 0.055
+        )
+        if not AdultVoices.speak(speaker, text) and not Mumbling.speak(speaker, text) {
+            (
+                task () => {
+                    for let i = 0; i < text.length; i += 3 {
+                        Sound.voice(height, i)
+                        wait 0.065
+                    }
+                }
+            )()
+        }
+    },
+}
+addEventListener("mousemove", (e) => {
+    if Projection.game and not Game.paused {
+        Projection.game.mouseMotion = (Projection.game.mouseMotion or 0) + clamp(e.movementX or 0, -60, 60)
+    }
+})

@@ -1,0 +1,482 @@
+// What happens in the boiler house: its sounds, the steel door, the pallet, steps on the gantry over the duct, the dying torch and the gauge
+// of the dead boiler. It is added to the BoilerRoom object from interiors/boilerHouse.bleed; the scene itself is put up by interiors/boilerHouseScene.bleed.
+
+// ---------- sounds: the warmth hums, the cold listens ----------
+SoundSources.PAUSE.boilerHouse = [3, 9]
+SoundSources.power.boilerHouse = 2.4
+Sound.PLACE_AMBIENCES.boilerHouse = { basement_amb: 0.34, wind: [0.1, 360] }
+Sound.PLACE_REVERBS.boilerHouse = ["hallName", 0.5]
+Sound.PLACE_PRELOADS.boilerHouse = [
+    "step_concrete",
+    "step_earth",
+    "step_metal",
+    "droplet",
+    "drzwi_stal",
+    "pipes_knock",
+    "skrzyp_metal"
+]
+{
+    let onlyInZone = (zone) => () => BoilerRoom.inWhichZone() == zone
+    let cold = () => BoilerRoom.inWhichZone() > 1
+    SOURCES.boilerHouse = [
+        {
+            position: [4, 1.4, 5.2],
+            range: 13,
+            volume: 0.8,
+            masonry: 420,
+            reverbStrength: 0.4,
+            freshScale: 1,
+            loops: [["rury_szum", 0.8], ["boiler", 0.35]],
+            what: [7, 18],
+            noises: [
+                ["rury_bulgot", 0.6],
+                ["valve", 0.5],
+                ["para_syk", 0.35],
+                ["stuk_metal", 0.3, { timesCount: [1, 2], tempo: [1.1, 1.3] }]
+            ],
+        },
+        {
+            position: [0.7, 0.5, 3.5],
+            range: 12,
+            volume: 0.75,
+            masonry: 380,
+            reverbStrength: 0.4,
+            freshScale: 1,
+            loops: [["pompa_loop", 0.8], ["neon", 0.25, { tempo: 0.5 }]],
+        },
+        // duty room
+        {
+            position: [9.1, 0.9, 1],
+            range: 6,
+            volume: 0.6,
+            masonry: 900,
+            reverbStrength: 0.3,
+            freshScale: 1,
+            condition: () => State.stage == 2.5,
+            what: [16, 40],
+            noises: [
+                ["kettle", 0.3, { length: [2, 4] }],
+                ["glassCup", 0.5],
+                ["kaszel_m", 0.5],
+                ["paper", 0.4]
+            ],
+        },
+        // hole in the roof
+        {
+            position: [9.5, 6, 11.5],
+            range: 16,
+            volume: 0.6,
+            masonry: 900,
+            reverbStrength: 1,
+            freshScale: 1,
+            loops: [["wind_gap", 0.7]],
+            what: [14, 34],
+            noises: [["snieg_spada", 0.5], ["golab_skrzydla", 0.4], ["wind_whistle", 0.4]],
+        },
+        {
+            position: [12.6, 0.1, 10.6],
+            range: 11,
+            volume: 0.8,
+            reverbStrength: 1.2,
+            freshScale: 1,
+            key: "kt_hala",
+            function whenHit(moment, emitter) {
+                SoundPlayer.playSound("droplet", {
+                    moment,
+                    exit: emitter.exit,
+                    volume: 0.5,
+                    tempo: Sound.randomly(0.72, 0.95),
+                })
+            },
+        },
+        {
+            position: [11.3, -0.7, 23],
+            range: 9,
+            volume: 0.8,
+            reverbStrength: 1,
+            freshScale: 1,
+            key: "kt_kan",
+            function whenHit(moment, emitter) {
+                SoundPlayer.playSound("droplet", {
+                    moment,
+                    exit: emitter.exit,
+                    volume: 0.5,
+                    tempo: Sound.randomly(0.95, 1.25),
+                })
+            },
+        },
+        // the metal is cooling, though it cooled down long ago
+        {
+            livePosition: () => [9.9, 2, 17],
+            range: 18,
+            volume: 0.7,
+            reverbStrength: 1.3,
+            freshScale: 1,
+            condition: cold,
+            what: [12, 30],
+            noises: [
+                ["skrzyp_metal", 0.5, { tempo: [0.55, 0.75] }],
+                ["sheetMetal", 0.4, { tempo: [0.6, 0.8] }],
+                ["stuk_metal", 0.4, { timesCount: [1, 3], from: [0.6, 1.6], tempo: [0.5, 0.7] }]
+            ],
+        },
+        {
+            position: [7.5, 0.7, 22.5],
+            range: 13,
+            volume: 0.75,
+            masonry: 700,
+            reverbStrength: 0.9,
+            freshScale: 1,
+            condition: onlyInZone(3),
+            loops: [["rury_szum", 0.22]],
+            what: [6, 13],
+            noises: [
+                ["pipe_tapping", 0.7, { timesCount: [3, 3], from: [0.62, 0.7] }],
+                ["pipes_knock", 0.7, { timesCount: [3, 3], from: [0.62, 0.7] }],
+                ["rury_bulgot", 0.4]
+            ],
+        },
+        // behind the glass it is an ordinary afternoon
+        {
+            livePosition: () => [3.2, 1.2, 27.4],
+            range: 7,
+            volume: 0.5,
+            masonry: 900,
+            reverbStrength: 0.3,
+            freshScale: 1,
+            condition: onlyInZone(4),
+            loops: [["wind_gap", 0.5]],
+            what: [18, 44],
+            noises: [["dzieci_smiech", 0.25], ["dog_d", 0.2], ["sled", 0.3, { length: [2, 3] }]],
+        }
+    ]
+    /// The music goes quiet when someone walks overhead, and has a different level in every zone.
+    wrap Sound.goal() {
+        let scene = Game.scene
+        if not scene or scene.id != "boilerHouse" or Game.menu { return next() }
+        let steps = BoilerRoom.steps
+        return (
+            steps and steps.situation
+                ? steps.standing > 0 ? 0.8 : 0.62
+                : [0, 0, 0.3, 0.42, 0.1][BoilerRoom.inWhichZone()]
+        )
+    }
+}
+
+// ---------- what happens here ----------
+// Flags: stokerKey (given by the stoker), boilerRoomOpen, palletMoved, boilerRoomSteps (the steps have already happened),
+// waitedBreathless (they passed without stopping), pytalPalaczaOKroki.
+Object.assign(BoilerRoom, {
+    /// The brick sticks out only when someone is looking for it.
+    isBrickWaiting: () => State.stage == 2.5 and State.chapter == 2,
+    function soundAtSpot(x, y, z, sound, volume, options = {}, range = 18) {
+        Incidents.dz(
+            x,
+            y,
+            z,
+            (start, exit, soundPlayer) => soundPlayer.playBack(sound, start, exit, volume, options),
+            range
+        )
+    },
+    function removeFromList(listing, element) {
+        let i = listing.indexOf(element)
+        if i >= 0 { listing.splice(i, 1) }
+    },
+    /// Opening the padlock with the stoker's key; behind the door it is cold and dark.
+    task openDoor() {
+        wait for actOut(Talks.boilerHouse.doorOpening, {
+            isAlreadyOpening: () => self.opening,
+            startsOpening: () => {
+                self.opening = 1
+            },
+            opensPadlock: task () => {
+                try {
+                    play("key", 0.6)
+                    wait 0.7
+                    play("padlock", 0.7)
+                    wait 0.5
+                    State.flags.boilerRoomOpen = 1
+                    save()
+                    self.soundAtSpot(11, 1, 9, "drzwi_stal", 0.8, { tempo: 0.8 })
+                    self.soundAtSpot(11, 1.6, 9, "skrzyp_metal", 0.7, { tempo: 0.6 })
+                    wait 1.5
+                } finally {
+                    Game.lock -= 1
+                    self.opening = 0
+                }
+                self.soundAtSpot(9.9, 3, 16, "sheetMetal", 0.5, { tempo: 0.55 }, 26)
+            },
+            isTorchOn: () => Game.flash,
+        })
+    },
+    /// The pallet covering the hiding place slides sideways; after that you can walk freely in the hiding place.
+    task moveAsidePallet() {
+        if State.flags.palletMoved { return }
+        Game.lock += 1
+        try {
+            self.soundAtSpot(1.9, -0.5, 23.4, "skrobanie", 0.8, { tempo: 0.62 })
+            self.soundAtSpot(1.9, -0.5, 23.4, "skrzyp_drewno", 0.5, { tempo: 0.8 })
+            State.flags.palletMoved = 1
+            Incidents.scatterParticles(1.9, 0.4, 23.4, 8, {
+                kind: "crumb",
+                momentum: 0.3,
+                upwardToss: 0.2,
+                scatter: 0.6,
+            })
+            wait 1.6
+            save()
+        } finally {
+            Game.lock -= 1
+        }
+        wait for actOut(Talks.boilerHouse.palletDragging.dragMark)
+    },
+    /// Entering the boiler house or loading a save: door and pallet stand right away as the flags say.
+    function entrance(scene) {
+        self.steps = { situation: 0 }
+        self.fading = 0
+        self.darkTime = 0
+        self.unseenSince = 0
+        let flags = State.flags
+        if BoilerRoom.inWhichZone() == 4 { flags.palletMoved = 1 }
+        if BoilerRoom.inWhichZone() > 1 and flags.stokerKey { flags.boilerRoomOpen = 1 }
+        scene.doorOpenAmount = flags.boilerRoomOpen ? 1 : 0
+        scene.palletShift = flags.palletMoved ? 1 : 0
+        self.setDoorAndPallet(scene)
+        self.setObstacles(scene)
+    },
+    /// The leaf and the pallet stand where the progress of opening and moving aside puts them.
+    function setDoorAndPallet(scene) {
+        let gently = (progress) => progress * progress * (3 - 2 * progress)
+        scene.door.ry = -gently(scene.doorOpenAmount) * 1.72
+        scene.palette.x = 1.96 + gently(scene.palletShift) * 1.16
+        scene.palette.ry = Math.sin(gently(scene.palletShift) * PI) * 0.1
+    },
+    /// Obstacles and occluders of the door and the pallet: they disappear when the opening passes half way.
+    function setObstacles(scene) {
+        let lump = scene.builder
+        self.removeFromList(lump.obstacles, scene.doorObstacle)
+        self.removeFromList(lump.occluders, scene.doorOccluder)
+        self.removeFromList(lump.obstacles, scene.palletObstacle)
+        if scene.doorOpenAmount < 0.5 {
+            lump.obstacles.push(scene.doorObstacle)
+            lump.occluders.push(scene.doorOccluder)
+        }
+        if scene.palletShift < 0.6 { lump.obstacles.push(scene.palletObstacle) }
+        scene.obstacleSet = self.obstacleSet(scene)
+    },
+    /// What is in the way now: 1 door, 2 pallet, 3 both.
+    obstacleSet: (scene) => (scene.doorOpenAmount < 0.5 ? 1 : 0) + (scene.palletShift < 0.6 ? 2 : 0),
+    /// Every frame: motion of the door and pallet, escape in the duct, steps on the gantry and the dying torch.
+    function frame(dt) {
+        let scene = Game.scene
+        if not scene or scene.id != "boilerHouse" {
+            self.currentScene = null
+            return
+        }
+        if self.currentScene != scene or self.currentFlags != State.flags {
+            self.currentScene = scene
+            self.currentFlags = State.flags
+            self.entrance(scene)
+        }
+        if Game.paused or Game.menu { return }
+        let player = Game.player
+        let flags = State.flags
+        let zone = self.inWhichZone()
+        // whoever is already past the obstacle must have opened it: that happens after resuming the game inside
+        if zone == 4 and not flags.palletMoved { flags.palletMoved = 1 }
+        if zone > 1 and flags.stokerKey and not flags.boilerRoomOpen { flags.boilerRoomOpen = 1 }
+        // with the key in hand there is no need to aim at the padlock
+        if flags.stokerKey and
+            not flags.boilerRoomOpen and
+            not self.opening and
+            not Game.lock and
+            distance(player.x - 10.95, player.z - 8.6) < 0.85 {
+            self.openDoor()
+        }
+        let opening = clamp(scene.doorOpenAmount + (flags.boilerRoomOpen ? dt : -dt) / 1.6, 0, 1)
+        let offset = clamp(scene.palletShift + (flags.palletMoved ? dt : -dt) / 1.5, 0, 1)
+        if opening != scene.doorOpenAmount or offset != scene.palletShift {
+            scene.doorOpenAmount = opening
+            scene.palletShift = offset
+            self.setDoorAndPallet(scene)
+            if self.obstacleSet(scene) != scene.obstacleSet { self.setObstacles(scene) }
+        }
+        // the end of the duct backs away from someone who runs
+        if zone == 3 and not Game.camera {
+            if not Breath.corridor and Breath.previousScene == scene {
+                Breath.lengthenCorridor({
+                    os: "x",
+                    facing: -1,
+                    escapeEnd: 2,
+                    from: 14.5,
+                    once: "channel",
+                    max: 3.4,
+                    always: 1,
+                    condition: () => BoilerRoom.inWhichZone() == 3,
+                })
+                self.fleeing = Breath.corridor
+            }
+        } else if self.fleeing and Breath.corridor == self.fleeing {
+            Breath.lengthenCorridor(null)
+            self.fleeing = null
+        }
+        if zone == 3 {
+            self.stepsOverDuct(dt, scene, player)
+        } else {
+            self.steps.situation = 0
+        }
+        if self.darkTime > 0 {
+            self.darkTime -= dt
+            Game.flash = false
+            if self.darkTime <= 0 {
+                Game.flash = true
+                Game.blink = 0.35
+                Sound.click()
+            }
+        }
+        self.deadGauge(dt, scene, player, zone)
+    },
+    /// Steps over the duct. Once the torch goes out, and then someone walks along the gantry and stops when they hear Tomek's breathing
+    /// or running.
+    function stepsOverDuct(dt, scene, player) {
+        let flags = State.flags
+        let steps = self.steps
+        if not self.fading and player.x < 4.9 and player.x > 2.6 and Game.flash {
+            self.fading = 1
+            Game.blink = 0.25
+            self.darkTime = 1
+            Breath.fear = Math.max(Breath.fear, 0.6)
+            Sound.click()
+        }
+        if not steps.situation {
+            if not flags.boilerRoomSteps and player.x < 12.2 and player.x > 5 and not Game.lock {
+                Object.assign(steps, {
+                    situation: 1,
+                    x: player.x + 5.6,
+                    standing: 0,
+                    count: 0,
+                    toStep: 0.5,
+                    intermission: 0,
+                    time: 0,
+                    leg: 1,
+                    noiseTime: 0,
+                })
+                subtitle(Texts.boilerHouse.stepsOverhead.someoneWalking, 4)
+                Breath.fear = Math.max(Breath.fear, 0.5)
+            }
+            return
+        }
+        // walks above from the hall inwards. Breathing or running below: stops and listens. Silence: passes by
+        steps.time += dt
+        let stepsDistance = steps.x - player.x
+        let isAudible = not Breath.isHeld or Breath.speed > 2.7
+        steps.intermission -= dt
+        steps.toStep -= dt
+        if steps.standing > 0 {
+            steps.standing -= dt * (Breath.isHeld ? 1.7 : 1)
+            Breath.fear = Math.max(Breath.fear, 0.7)
+            if steps.standing <= 0 {
+                steps.intermission = 2.6
+                steps.toStep = 0.2
+            }
+            return
+        }
+        steps.noiseTime =
+            Math.abs(stepsDistance) < 4.4 and steps.intermission <= 0
+                ? Math.max(0, steps.noiseTime + (isAudible ? dt : -dt * 1.5))
+                : 0
+        if steps.noiseTime > 0.7 and stepsDistance < 1.2 and steps.count < 2 {
+            steps.standing = 3.6
+            steps.count += 1
+            steps.noiseTime = 0
+            self.soundAtSpot(steps.x, 1.25, 23, "skrzyp_metal", 0.5, { tempo: 0.7 })
+            Incidents.scatterParticles(steps.x, 1.16, 23.05, 5, {
+                kind: "crumb",
+                momentum: 0.12,
+                upwardToss: 0,
+                scatter: 0.3,
+                lifetime: 1.4,
+            })
+            if Pr.recipes.breath_stranger { self.soundAtSpot(steps.x, 1.8, 23, "breath_stranger", 0.4) }
+            Incidents.jolted(0.3)
+            Game.blink = 0.3
+            return
+        }
+        if steps.toStep <= 0 {
+            steps.toStep = 0.62 + Math.random() * 0.08
+            steps.x -= 0.84
+            steps.leg = -steps.leg
+            let sound = Pr.recipes.step_kratownica ? "step_kratownica" : "step_metal"
+            let proximity = clamp(1 - Math.abs(stepsDistance) / 5, 0, 1)
+            self.soundAtSpot(
+                steps.x,
+                1.3,
+                23.05 + steps.leg * 0.12,
+                sound,
+                0.9,
+                { tempo: 0.8 + Math.random() * 0.06 },
+                15
+            )
+            if proximity > 0.1 {
+                Incidents.scatterParticles(steps.x, 1.16, 23.05, (4 + proximity * 9) | 0, {
+                    kind: "crumb",
+                    momentum: 0.18,
+                    upwardToss: 0,
+                    scatter: 0.7,
+                    agitation: 0.8,
+                    lifetime: 1.5,
+                    gravity: 5,
+                    scaling: 1.2,
+                })
+            }
+            if proximity > 0.6 { Game.blink = Math.max(Game.blink, 0.06) }
+        }
+        if steps.x < player.x - 5.4 or steps.x < 0.4 or steps.time > 32 {
+            steps.situation = 0
+            flags.boilerRoomSteps = 1
+            if not steps.count { flags.waitedBreathless = 1 }
+            save()
+            setTimeout(
+                () => {
+                    if Game.scene == scene and not Game.lock {
+                        subtitle(
+                            steps.count
+                                ? Texts.boilerHouse.stepsOverhead.stoppedAndListened
+                                : Texts.boilerHouse.stepsOverhead.passedBy,
+                            4.5
+                        )
+                    }
+                },
+                1100
+            )
+        }
+    },
+    /// The second boiler has had no pressure for ten years. The needle moves only when nobody is looking.
+    function deadGauge(dt, scene, player, zone) {
+        let clockHand = scene.gaugeNeedle
+        let dx = clockHand.x - player.x
+        let dy = clockHand.y - player.y - 1.22
+        let dz = clockHand.z - player.z
+        let distanceFromClock = distance(dx, dy, dz) or 1
+        let lookDirection = Graphics.forward or [0, 0, -1]
+        let centerOfView =
+            (dx * lookDirection[0] + dy * lookDirection[1] + dz * lookDirection[2]) / distanceFromClock
+        if centerOfView > 0.55 and distanceFromClock < 9 {
+            self.clockSeen = 1
+            self.unseenSince = 0
+            return
+        }
+        if centerOfView > 0.1 or zone != 2 { return }
+        self.unseenSince += dt
+        if self.unseenSince > 0.9 and self.clockSeen and distanceFromClock < 12 {
+            self.clockSeen = 0
+            clockHand.rz = clockHand.rz > 1.9 ? -0.3 - Math.random() * 0.8 : 2.2
+            self.soundAtSpot(clockHand.x, clockHand.y, clockHand.z, "click", 0.16, { tempo: 0.7 }, 9)
+        }
+    },
+})
+
+wrap story(dt) {
+    next(dt)
+    BoilerRoom.frame(dt)
+}

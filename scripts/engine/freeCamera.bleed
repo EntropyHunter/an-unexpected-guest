@@ -1,0 +1,103 @@
+// The camera that leaves Tomek's eyes while the game is played in the editor (“Free camera”). The game itself doesn't
+// load this file: it only draws from `Game.freeEye` when there is one.
+const FreeCamera = {
+    /// Metres per second; the mouse wheel changes it, and Shift speeds up four times.
+    speed: 6,
+    pressed: {},
+    drags: false,
+    showsTomek: false,
+
+    /// Detaches the camera from what is seen at the moment.
+    function detach() {
+        let source = Game.camera or Object.assign({}, Game.player, { y: Game.player.y + 1.22 })
+        Game.freeEye = { x: source.x, y: source.y, z: source.z, yaw: source.yaw or 0, pitch: source.pitch or 0 }
+        document.body.classList.add("freeCamera")
+    },
+    function returnToTomek() {
+        if Game.freeEye and Game.scene.shotTomek and self.showsTomek { Game.scene.shotTomek.visible = 0 }
+        self.showsTomek = false
+        self.pressed = {}
+        Game.freeEye = null
+        document.body.classList.remove("freeCamera")
+    },
+    /// Puts Tomek where the camera is, on the nearest floor below it.
+    function placeTomek() {
+        let eye = Game.freeEye
+        let floor = Game.scene.floorY(eye.x, eye.z, eye.y)
+        Object.assign(Game.player, {
+            x: eye.x,
+            y: floor ? floor.y : eye.y - 1.22,
+            z: eye.z,
+            yaw: eye.yaw,
+            pitch: clamp(eye.pitch, -1.35, 1.35),
+        })
+        self.returnToTomek()
+    },
+    /// Forward and back where you look, sideways level, up and down with separate keys.
+    function fly(dt) {
+        let eye = Game.freeEye
+        let held = (..names) => names.some((name) => self.pressed[name]) ? 1 : 0
+        let forward = held("KeyW", "ArrowUp") - held("KeyS", "ArrowDown")
+        let side = held("KeyD", "ArrowRight") - held("KeyA", "ArrowLeft")
+        let up = held("KeyE", "Space") - held("KeyQ", "KeyC")
+        let path = self.speed * dt * (held("ShiftLeft", "ShiftRight") ? 4 : 1)
+        let level = Math.cos(eye.pitch) * forward
+        eye.x += (Math.sin(eye.yaw) * level + Math.cos(eye.yaw) * side) * path
+        eye.z += (-Math.cos(eye.yaw) * level + Math.sin(eye.yaw) * side) * path
+        eye.y += (Math.sin(eye.pitch) * forward + up) * path
+    },
+    /// Every frame: the flight, and Tomek seen from outside unless some shot is using him.
+    function step(dt) {
+        if not Game.freeEye { return }
+        self.fly(dt)
+        if Game.menu or Game.camera or Shots.z or TalkCamera.shotFromPlan { return }
+        TalkCamera.showTomek([Game.player.x, Game.player.y, Game.player.z, PI - Game.player.yaw])
+        self.showsTomek = true
+    },
+    function turn(dx, dy) {
+        let eye = Game.freeEye
+        let sensitivity = 0.0024 * Settings.sensitivity
+        eye.yaw += clamp(dx, -160, 160) * sensitivity
+        eye.pitch = clamp(eye.pitch - clamp(dy, -160, 160) * sensitivity, -1.55, 1.55)
+    },
+
+    // ---------- keys and mouse ----------
+
+    /// Listens earlier than the game (capture phase) and takes from it what the camera uses.
+    function attachControls() {
+        let takenFromGame = (kind, work) => addEventListener(
+            kind,
+            (incident) => {
+                if not Game.freeEye { return }
+                incident.stopImmediatePropagation()
+                work(incident)
+            },
+            true
+        )
+        takenFromGame("keydown", (incident) => self.key(incident))
+        addEventListener("keyup", (incident) => (self.pressed[incident.code] = 0), true)
+        addEventListener("blur", () => (self.pressed = {}))
+        takenFromGame("mousedown", (incident) => {
+            self.drags = true
+            blockIt()
+        })
+        addEventListener("mouseup", () => (self.drags = false), true)
+        takenFromGame("mousemove", (incident) => {
+            if mouseBtn or self.drags { self.turn(incident.movementX, incident.movementY) }
+        })
+        takenFromGame("wheel", (incident) => {
+            self.speed = clamp(self.speed * (incident.deltaY > 0 ? 0.8 : 1.25), 0.5, 60)
+        })
+    },
+    function key(incident) {
+        let name = incident.code
+        if regex(r"^Arrow|^Space$|^Tab$").test(name) { incident.preventDefault() }
+        if name == "KeyV" {
+            self.returnToTomek()
+        } else if name == "KeyT" {
+            self.placeTomek()
+        } else {
+            self.pressed[name] = 1
+        }
+    },
+}

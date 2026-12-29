@@ -1,0 +1,711 @@
+// The “Ania” projector (Łódź Cinema Equipment Works) and a box of slides: a fairy tale on the wall, on a bedsheet. In the
+// day there are eight frames, two of them taped over with a plaster. At night, after pasterka, the same box shows more than
+// fits in it: the tale knows the whole day and is put together from what Tomek really did (State.flags,
+// story/consequences.bleed).
+const Projector = {
+    /// 0 = off, 1 = lit, 0.5 = the bulb has just burnt out.
+    shines: 0,
+    /// The slide on the wall; null is an empty, bright frame between slides.
+    picture: null,
+    /// The middle of the bedsheet the projector shines on.
+    screenPosX: 4.72,
+    screenPosY: 1.5,
+    screenZ: 5.5,
+    /// The day tale: pairs [slide, caption].
+    DAY_TALE: [
+        "tyt",
+        "house",
+        "zajac",
+        "lis",
+        "wolf",
+        "plaster",
+        "end"
+    ].map((picture) => [picture, Texts.projector.dayTale[picture]]),
+    /// The night tale: fixed slides and at most two from Tomek's deeds of the whole day.
+    function nightTale() {
+        let flags = State.flags
+        let tomekDid = (deed) => Effects.remembers(deed)
+        let goodDeeds = []
+        if tomekDid("ball") { goodDeeds.push(["ball", Texts.projector.nightTale.glovesForSnowman]) }
+        if tomekDid("wr") { goodDeeds.push(["crow", Texts.projector.nightTale.crow]) }
+        if flags.wardrobeCompleted { goodDeeds.push(["wardrobe", Texts.projector.nightTale.wardrobe]) }
+        if flags.mentionedThirteen { goodDeeds.push(["key", Texts.projector.nightTale.carKey]) }
+        if (flags.sandingTheIce or 0) >= 2 { goodDeeds.push(["sand", Texts.projector.nightTale.sandOnIce]) }
+        if flags.invitedMietek { goodDeeds.push(["teddy", Texts.projector.nightTale.bearFromBench]) }
+        return [
+            ["tyt2", Texts.projector.nightTale.firstOne],
+            ["wolf2", Texts.projector.nightTale.fifth],
+            ["badger", Texts.projector.nightTale.sixth],
+            ["prg", Texts.projector.nightTale.seventh],
+            ["day", Texts.projector.nightTale.eighthInRow],
+            ..goodDeeds.slice(0, 2),
+            ["table", Texts.projector.nightTale.badgerPlate],
+            ["my", Texts.projector.nightTale.asPair]
+        ]
+    },
+    /// The fan hum every 1,4 seconds. An interrupted game does not reach `finally` in playTale, but it turns off the projector, and then
+    /// the hum stops by itself.
+    function turnOnFan() {
+        clearInterval(self.fanClock)
+        if not Sound.on { return }
+        self.fanClock = setInterval(
+            () => {
+                if self.shines {
+                    play("wind", 0.12, { tempo: 1.9, length: 1.6, fadeInTime: 0.3, decaying: 0.4 })
+                } else {
+                    clearInterval(self.fanClock)
+                }
+            },
+            1400
+        )
+    },
+    /// Darkens the screen while the frame changes, shows the next picture and reads its caption.
+    task showSlide(picture, line) {
+        wait for actOut(Talks.projector.slideChange, {
+            screenGoesDark: () => {
+                self.picture = null
+            },
+            isSoundWorking: () => Sound.on,
+            showsPicture: () => {
+                self.picture = picture
+            },
+            caption: () => line,
+        })
+    },
+    /// The room where Tomek is sitting right now, first without grandpa, then with grandpa; at the end a bulb is lit.
+    task lastNightSlides(frameBorders) {
+        self.picture = null
+        wait 0.5
+        self.picture = "my"
+        if Sound.on { play("stuk_tepy", 0.3, { tempo: 2 }) }
+        wait for actOut(Talks.projector.projectorAnimation.ourRoom)
+        self.picture = null
+        wait 0.35
+        self.picture = "my2"
+        if Sound.on {
+            play("skrzyp_drewno", 0.5, { tempo: 0.8 })
+            play("breath", 0.5, { tempo: 0.75 })
+        }
+        Breath.fear = 1
+        wait 2.2
+        wait for say("", frameBorders[frameBorders.length - 1][1])
+        wait 0.8
+        State.flags.projectorBulbBurnt = 1
+        State.flags.projectorCompleted = 1
+        if Sound.on { play("click", 0.8, { tempo: 0.8 }) }
+        self.picture = null
+        self.shines = 0.5
+        wait 1.8
+    },
+    /// Tomek turns on the projector; what he sees then depends on the time of day.
+    task playTale() {
+        let player = Game.player
+        let atNight = State.stage >= 5.5
+        if State.stage >= 7 {
+            wait for actOut(Talks.projector.projectorAnimation.inMorning)
+            return
+        }
+        if State.stage == 4 or State.stage == 5 {
+            wait for actOut(Talks.projector.projectorAnimation.duringChristmasEve)
+            return
+        }
+        if atNight and State.flags.projectorBulbBurnt {
+            wait for actOut(Talks.projector.projectorAnimation.bulbBlown)
+            return
+        }
+        let choice = wait for ask(Talks.projector.projectorAnimation.shouldTurnOn, {
+            isNight: not not atNight,
+        })
+        if choice { return }
+        Game.lock += 1
+        try {
+            wait for fadeOut(1, 0.5)
+            self.shines = 1
+            Game.camera = {
+                x: 6.62,
+                y: 1.18,
+                z: 5.3,
+                yaw: -PI / 2 - 0.02,
+                pitch: 0.1,
+                fov: 0.86,
+                handheld: 1,
+            }
+            self.turnOnFan()
+            try {
+                wait for fadeOut(0, 0.6)
+                wait 0.4
+                if not atNight {
+                    for [picture, line] in self.DAY_TALE { wait for self.showSlide(picture, line) }
+                    wait for actOut(Talks.projector.projectorAnimation.afterDayTale)
+                } else {
+                    let frameBorders = self.nightTale()
+                    for [picture, line] in frameBorders {
+                        if picture == "my" { break }
+                        wait for self.showSlide(picture, line)
+                        if picture == "badger" { Breath.fear = 0.5 }
+                    }
+                    wait for actOut(Talks.projector.projectorAnimation.tooManySlides, {
+                        whichSlide: Texts.projector.numerals[frameBorders.length -
+                            7], // there are from seven to nine frames
+                    })
+                    wait for self.lastNightSlides(frameBorders)
+                }
+            } finally {
+                clearInterval(self.fanClock)
+            }
+            wait for fadeOut(1, 0.4)
+            self.shines = 0
+            self.picture = null
+            Object.assign(player, {
+                x: 5.95,
+                z: 5.2,
+                yaw: atNight ? -1.1 : -PI / 2,
+                pitch: atNight ? -0.35 : 0,
+            })
+            Game.camera = null
+            wait for fadeOut(0, 0.8)
+            if atNight { wait for actOut(Talks.projector.projectorAnimation.warmBlanket) }
+        } finally {
+            self.shines = 0
+            self.picture = null
+            Game.camera = null
+            Game.lock -= 1
+            save()
+        }
+    },
+}
+// Pictures: a cut-out of colored paper, lit from behind. The hare is Tomek, the badger in a cap is grandpa. At
+// the end each picture gets the scratches, dust and dark edges of an old slide.
+{
+    /// Evening sky, usually with falling snow.
+    let background = (canvasSurface, topTint = "#20304e", bottomTint = "#4a5b80", isSnowing = 1) => {
+        let passage = canvasSurface.createLinearGradient(0, 0, 0, 128)
+        passage.addColorStop(0, topTint)
+        passage.addColorStop(1, bottomTint)
+        rectangle(canvasSurface, passage)
+        if isSnowing {
+            for i in 0..26 {
+                rectangle(
+                    canvasSurface,
+                    "#e8ecf4",
+                    randomFn(4, 124),
+                    randomFn(6, 90),
+                    randomFn(1, 2.6),
+                    randomFn(1, 2.6)
+                )
+            }
+        }
+    }
+
+    /// A snowdrift at the bottom of the picture; `y` is its height.
+    let snow = (canvasSurface, y = 96, tint = "#dfe6f0") => {
+        canvasSurface.fillStyle = tint
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(0, 128)
+        canvasSurface.lineTo(0, y + 4)
+        canvasSurface.quadraticCurveTo(40, y - 8, 74, y + 3)
+        canvasSurface.quadraticCurveTo(104, y + 10, 128, y - 2)
+        canvasSurface.lineTo(128, 128)
+        canvasSurface.fill()
+    }
+
+    /// A little house with a snowy roof.
+    let cottage = (canvasSurface, x, y, width, windowTint = "#f0c65a") => {
+        rectangle(canvasSurface, "#7d4a34", x, y, width, width * 0.6)
+        polygon(canvasSurface, "#a8433a", [
+            [x - 6, y + 1],
+            [x + width / 2, y - width * 0.5],
+            [x + width + 6, y + 1]
+        ])
+        polygon(canvasSurface, "#eef2f7", [
+            [x - 6, y - 1],
+            [x + width / 2, y - width * 0.56],
+            [x + width + 6, y - 1],
+            [x + width / 2, y - width * 0.42]
+        ])
+        rectangle(canvasSurface, "#4a2a20", x + width * 0.58, y + width * 0.18, width * 0.24, width * 0.42)
+        rectangle(canvasSurface, windowTint, x + width * 0.16, y + width * 0.16, width * 0.26, width * 0.22)
+        textLine(
+            canvasSurface,
+            "#4a2a20",
+            x + width * 0.29,
+            y + width * 0.16,
+            x + width * 0.29,
+            y + width * 0.38,
+            1.6
+        )
+    }
+
+    /// A hare in a green scarf; (x, y) is the middle of the belly.
+    let zajac = (canvasSurface, x, y, scaling = 1, tint = "#c9bfae") => {
+        disc(canvasSurface, tint, x, y, 9 * scaling, 11 * scaling)
+        disc(canvasSurface, tint, x, y - 15 * scaling, 7 * scaling)
+        disc(canvasSurface, tint, x - 3.5 * scaling, y - 28 * scaling, 2.4 * scaling, 9 * scaling)
+        disc(canvasSurface, tint, x + 3.5 * scaling, y - 28 * scaling, 2.4 * scaling, 9 * scaling)
+        disc(canvasSurface, "#e8a9a0", x + 3.5 * scaling, y - 27 * scaling, 1.1 * scaling, 6 * scaling)
+        disc(canvasSurface, "#1c1a1a", x + 3 * scaling, y - 16 * scaling, 1.3 * scaling)
+        rectangle(canvasSurface, "#4d7a52", x - 8 * scaling, y - 9 * scaling, 16 * scaling, 4 * scaling)
+    }
+
+    /// A wolf with a suitcase.
+    let wolf = (canvasSurface, x, y, scaling = 1, tint = "#69718a") => {
+        disc(canvasSurface, tint, x, y, 11 * scaling, 17 * scaling)
+        polygon(canvasSurface, tint, [
+            [x - 9 * scaling, y - 20 * scaling],
+            [x - 8 * scaling, y - 38 * scaling],
+            [x - 2 * scaling, y - 29 * scaling],
+            [x + 4 * scaling, y - 38 * scaling],
+            [x + 7 * scaling, y - 24 * scaling],
+            [x + 20 * scaling, y - 18 * scaling],
+            [x + 6 * scaling, y - 13 * scaling],
+            [x - 6 * scaling, y - 12 * scaling]
+        ])
+        disc(canvasSurface, "#f4e3a0", x + 4 * scaling, y - 24 * scaling, 1.7 * scaling)
+        rectangle(canvasSurface, "#8a5a34", x + 9 * scaling, y + 2 * scaling, 13 * scaling, 10 * scaling)
+        rectangle(canvasSurface, "#5e3a20", x + 13 * scaling, y - 1 * scaling, 5 * scaling, 3 * scaling)
+    }
+
+    /// A badger in a cap.
+    let badger = (canvasSurface, x, y, scaling = 1) => {
+        disc(canvasSurface, "#5a5c60", x, y, 13 * scaling, 17 * scaling)
+        disc(canvasSurface, "#ece6da", x, y - 20 * scaling, 9 * scaling)
+        rectangle(canvasSurface, "#2c2c30", x - 6 * scaling, y - 28 * scaling, 3.6 * scaling, 14 * scaling)
+        rectangle(canvasSurface, "#2c2c30", x + 2.6 * scaling, y - 28 * scaling, 3.6 * scaling, 14 * scaling)
+        canvasSurface.fillStyle = "#4a4238"
+        canvasSurface.beginPath()
+        canvasSurface.ellipse(x, y - 27 * scaling, 11 * scaling, 4.4 * scaling, 0, 0, FULL_TURN)
+        canvasSurface.fill()
+        rectangle(canvasSurface, "#332d26", x + 2 * scaling, y - 26 * scaling, 12 * scaling, 2.4 * scaling)
+        disc(canvasSurface, "#1c1a1a", x, y - 13 * scaling, 1.8 * scaling)
+    }
+
+    /// Dark edges, scratches and dust.
+    let ageSlide = (canvasSurface) => {
+        let dimFactor = canvasSurface.createRadialGradient(64, 64, 34, 64, 64, 92)
+        dimFactor.addColorStop(0, "rgba(255,214,140,.12)")
+        dimFactor.addColorStop(1, "rgba(30,10,0,.72)")
+        rectangle(canvasSurface, dimFactor)
+        for i in 0..5 {
+            canvasSurface.globalAlpha = 0.3
+            let x = randomFn(6, 122)
+            textLine(canvasSurface, "#fff4d8", x, 0, x + randomFn(-3, 3), 128, 0.7)
+        }
+        canvasSurface.globalAlpha = 0.5
+        for i in 0..9 {
+            disc(canvasSurface, "#2a1408", randomFn(0, 128), randomFn(0, 128), randomFn(0.6, 1.7))
+        }
+        canvasSurface.globalAlpha = 1
+        grain(canvasSurface, 9, 2)
+    }
+
+    /// Registers the slide texture `rz_…`.
+    let slide = (title, drawPicture) => texture("rz_" + title)
+
+    /// A table with plates.
+    let table = (canvasSurface, y, plateCount = 4) => {
+        rectangle(canvasSurface, "#f3efe4", 14, y, 100, 9)
+        rectangle(canvasSurface, "#d8d0be", 14, y + 9, 100, 13)
+        for i in 0..plateCount {
+            disc(canvasSurface, "#fff", 28 + i * 24, y + 2, 9, 3)
+            disc(canvasSurface, "#c8d4e0", 28 + i * 24, y + 2, 6, 1.8)
+        }
+    }
+    /// The title frame; at night the window of the little house is lit.
+    let bookCover = (windowTint) => (canvasSurface) => {
+        background(canvasSurface)
+        snow(canvasSurface, 100)
+        cottage(canvasSurface, 44, 72, 40, windowTint)
+        textOnTexture(canvasSurface, Texts.projector.bookCover.whoKnocks, 64, 24, 19, "#f3d47a")
+        textOnTexture(
+            canvasSurface,
+            Texts.projector.bookCover.slidesForChildren,
+            64,
+            40,
+            8,
+            "#cfd8e8",
+            "Arial",
+            "center",
+            "normal"
+        )
+    }
+    slide("tyt", bookCover("#2b3550"))
+    slide("tyt2", bookCover("#ffd873"))
+    slide("house", (canvasSurface) => {
+        rectangle(canvasSurface, "#6b4430")
+        rectangle(canvasSurface, "#8d5f40", 0, 0, 128, 60)
+        rectangle(canvasSurface, "#26365a", 50, 14, 30, 26)
+        rectangle(canvasSurface, "#e8d9b8", 63, 14, 3, 26)
+        rectangle(canvasSurface, "#e8d9b8", 50, 26, 30, 3)
+        table(canvasSurface, 70)
+        badger(canvasSurface, 26, 62, 0.8)
+        disc(canvasSurface, "#ffd873", 64, 58, 3, 6)
+        rectangle(canvasSurface, "#f4efe2", 62, 62, 5, 9)
+    })
+    /// The house door and the guest standing before it.
+    let beforeDoor = (canvasSurface, drawGuest, isLit) => {
+        background(canvasSurface, "#1b2742", "#39496c")
+        snow(canvasSurface, 104)
+        rectangle(canvasSurface, "#7d4a34", 72, 0, 56, 112)
+        rectangle(canvasSurface, "#4a2a20", 82, 34, 34, 78)
+        disc(canvasSurface, "#d8b050", 87, 76, 2)
+        rectangle(canvasSurface, isLit ? "#ffd873" : "#c99a48", 88, 42, 22, 14)
+        drawGuest(canvasSurface)
+    }
+    slide(
+        "zajac",
+        (canvasSurface) => beforeDoor(canvasSurface, (canvasSurface) => zajac(canvasSurface, 46, 92, 1.2), 1)
+    )
+    slide(
+        "lis",
+        (canvasSurface) => beforeDoor(
+            canvasSurface,
+            (canvasSurface) => {
+                disc(canvasSurface, "#c0602c", 44, 90, 12, 16)
+                polygon(canvasSurface, "#c0602c", [
+                    [34, 70],
+                    [35, 52],
+                    [42, 61],
+                    [50, 52],
+                    [53, 66],
+                    [66, 73],
+                    [50, 79]
+                ])
+                disc(canvasSurface, "#f2e6d2", 46, 94, 6, 10)
+                disc(canvasSurface, "#1c1a1a", 49, 67, 1.6)
+                disc(canvasSurface, "#c0602c", 24, 98, 14, 6)
+                disc(canvasSurface, "#f2e6d2", 13, 97, 5, 4)
+            },
+            1
+        )
+    )
+    slide(
+        "wolf",
+        (canvasSurface) => beforeDoor(canvasSurface, (canvasSurface) => wolf(canvasSurface, 42, 92, 1.15), 0)
+    )
+    slide(
+        "wolf2",
+        (canvasSurface) => beforeDoor(
+            canvasSurface,
+            (canvasSurface) => {
+                wolf(canvasSurface, 42, 92, 1.15)
+                for i in 0..3 {
+                    canvasSurface.strokeStyle = "#f3d47a"
+                    canvasSurface.lineWidth = 2
+                    canvasSurface.beginPath()
+                    canvasSurface.arc(80, 62, 6 + i * 6, PI * 0.75, PI * 1.25)
+                    canvasSurface.stroke()
+                }
+            },
+            0
+        )
+    )
+    slide("plaster", (canvasSurface) => {
+        rectangle(canvasSurface, "#14100c")
+        for [x, y, angle] in [[64, 50, -0.12], [64, 80, 0.09]] {
+            canvasSurface.save()
+            canvasSurface.translate(x, y)
+            canvasSurface.rotate(angle)
+            rectangle(canvasSurface, "#c9a184", -58, -12, 116, 24)
+            for i in 0..60 {
+                rectangle(canvasSurface, "#b58c70", randomFn(-56, 56), randomFn(-11, 11), 1.6, 1.6)
+            }
+            canvasSurface.restore()
+        }
+    })
+    slide("end", (canvasSurface) => {
+        rectangle(canvasSurface, "#6b4430")
+        table(canvasSurface, 74)
+        badger(canvasSurface, 28, 62, 0.8)
+        zajac(canvasSurface, 64, 66, 0.8)
+        disc(canvasSurface, "#c0602c", 96, 58, 9, 13)
+        polygon(canvasSurface, "#c0602c", [
+            [88, 44],
+            [88, 32],
+            [94, 38],
+            [101, 32],
+            [104, 43],
+            [112, 47],
+            [100, 50]
+        ])
+        textOnTexture(canvasSurface, Texts.projector.misc.endCaption, 64, 114, 13, "#f3d47a")
+    })
+    slide("badger", (canvasSurface) => {
+        rectangle(canvasSurface, "#2e1f18")
+        rectangle(canvasSurface, "#4a2f22", 70, 8, 50, 112)
+        rectangle(canvasSurface, "#38231a", 76, 16, 38, 98)
+        rectangle(canvasSurface, "#b0a890", 62, 58, 28, 5)
+        disc(canvasSurface, "#b0a890", 62, 60, 4)
+        badger(canvasSurface, 40, 82, 1.7)
+        textLine(canvasSurface, "#5a5c60", 50, 72, 72, 61, 9)
+        textLine(canvasSurface, "#ece6da", 40, 60, 42, 70, 3)
+        canvasSurface.globalAlpha = 0.35
+        disc(canvasSurface, "#ffd873", 98, 118, 26, 5)
+        canvasSurface.globalAlpha = 1
+    })
+    slide("prg", (canvasSurface) => {
+        rectangle(canvasSurface, "#24272e")
+        for i in 0..6 {
+            rectangle(canvasSurface, i % 2 ? "#5b5f68" : "#4c5058", 40 + i * 15, 104 - i * 13, 90, 13)
+        }
+        wolf(canvasSurface, 22, 96, 0.9)
+        disc(canvasSurface, "#7a6a58", 104, 34, 8, 13)
+        disc(canvasSurface, "#d8c0a0", 104, 16, 6)
+        rectangle(canvasSurface, "#3c3028", 96, 9, 16, 4)
+        rectangle(canvasSurface, "#fff", 92, 32, 8, 6)
+        canvasSurface.globalAlpha = 0.4
+        polygon(canvasSurface, "#111", [[96, 48], [112, 48], [60, 128], [20, 128]])
+        canvasSurface.globalAlpha = 1
+    })
+    slide("day", (canvasSurface) => {
+        background(canvasSurface, "#30405e", "#7b88a4")
+        for [x, width, height] in [[4, 30, 74], [40, 42, 60], [88, 34, 82]] {
+            rectangle(canvasSurface, "#8f8a82", x, 102 - height, width, height)
+            for i in 0..4 {
+                for let j = 0; j < height / 13 - 1; j += 1 {
+                    rectangle(
+                        canvasSurface,
+                        (i * 7 + j * 5) % 3 ? "#3c4a66" : "#ffd873",
+                        x + 4 + (i * width) / 4.4,
+                        106 - height + j * 12,
+                        4.5,
+                        6
+                    )
+                }
+            }
+        }
+        snow(canvasSurface, 100)
+        zajac(canvasSurface, 64, 106, 0.85)
+    })
+    slide("ball", (canvasSurface) => {
+        background(canvasSurface)
+        snow(canvasSurface, 98)
+        disc(canvasSurface, "#f2f5fa", 84, 92, 20)
+        disc(canvasSurface, "#f2f5fa", 84, 66, 14)
+        disc(canvasSurface, "#f2f5fa", 84, 46, 10)
+        polygon(canvasSurface, "#e0752c", [[78, 46], [64, 49], [78, 50]])
+        disc(canvasSurface, "#222", 80, 42, 1.5)
+        disc(canvasSurface, "#222", 87, 42, 1.5)
+        rectangle(canvasSurface, "#5f6aa8", 76, 26, 17, 12)
+        textLine(canvasSurface, "#5a4030", 72, 64, 56, 56, 2)
+        textLine(canvasSurface, "#5a4030", 96, 64, 112, 54, 2)
+        disc(canvasSurface, "#c22a22", 55, 55, 5, 6)
+        disc(canvasSurface, "#c22a22", 113, 53, 5, 6)
+        zajac(canvasSurface, 28, 100, 1)
+    })
+    slide("crow", (canvasSurface) => {
+        background(canvasSurface, "#3a4660", "#8b97b0")
+        snow(canvasSurface, 90)
+        disc(canvasSurface, "#5c5f68", 78, 84, 18, 11)
+        disc(canvasSurface, "#1d1f26", 92, 70, 9)
+        polygon(canvasSurface, "#1d1f26", [[99, 67], [114, 72], [99, 75]])
+        polygon(canvasSurface, "#1d1f26", [[70, 76], [44, 92], [74, 92]])
+        disc(canvasSurface, "#fff", 94, 68, 1.6)
+        textLine(canvasSurface, "#111", 76, 94, 76, 104, 2)
+        textLine(canvasSurface, "#111", 84, 94, 84, 104, 2)
+        disc(canvasSurface, "#27356e", 108, 102, 5)
+        for [x, y] in [[106, 100], [110, 102], [107, 105]] {
+            disc(canvasSurface, "#fff", x, y, 0.9)
+        }
+        zajac(canvasSurface, 26, 98, 0.95)
+    })
+    slide("wardrobe", (canvasSurface) => {
+        rectangle(canvasSurface, "#6f7480")
+        for i in 0..6 {
+            rectangle(canvasSurface, i % 2 ? "#8a8f98" : "#7c8089", 0, 122 - i * 11, 30 + i * 17, 11)
+        }
+        canvasSurface.save()
+        canvasSurface.translate(72, 52)
+        canvasSurface.rotate(-0.42)
+        rectangle(canvasSurface, "#6b3f22", -26, -38, 52, 74)
+        rectangle(canvasSurface, "#8a5632", -23, -35, 22, 68)
+        rectangle(canvasSurface, "#8a5632", 1, -35, 22, 68)
+        disc(canvasSurface, "#d8b050", -4, 0, 2)
+        disc(canvasSurface, "#d8b050", 4, 0, 2)
+        disc(canvasSurface, "#ffe9a8", 5, -20, 1.8)
+        disc(canvasSurface, "#ffe9a8", 11, -20, 1.8)
+        canvasSurface.restore()
+        zajac(canvasSurface, 26, 104, 0.75)
+    })
+    slide("key", (canvasSurface) => {
+        rectangle(canvasSurface, "#3a3c42")
+        disc(canvasSurface, "#151618", 42, 92, 11)
+        disc(canvasSurface, "#151618", 104, 92, 11)
+        canvasSurface.fillStyle = "#d0ac3c"
+        canvasSurface.beginPath()
+        canvasSurface.moveTo(20, 84)
+        canvasSurface.lineTo(26, 64)
+        canvasSurface.lineTo(48, 58)
+        canvasSurface.lineTo(60, 40)
+        canvasSurface.lineTo(94, 40)
+        canvasSurface.lineTo(108, 62)
+        canvasSurface.lineTo(122, 68)
+        canvasSurface.lineTo(122, 84)
+        canvasSurface.fill()
+        polygon(canvasSurface, "#7f9cc0", [[54, 58], [64, 45], [90, 45], [100, 58]])
+        textLine(canvasSurface, "#23242a", 66, 106, 50, 116, 7)
+        textLine(canvasSurface, "#23242a", 78, 106, 90, 118, 7)
+        textLine(canvasSurface, "#c8ccd4", 22, 112, 48, 112, 4)
+        disc(canvasSurface, "#c8ccd4", 20, 112, 5)
+        rectangle(canvasSurface, "#3f6fc0", 32, 109, 8, 6)
+    })
+    slide("sand", (canvasSurface) => {
+        background(canvasSurface, "#1b2742", "#39496c")
+        snow(canvasSurface, 92)
+        rectangle(canvasSurface, "#7d4a34", 78, 6, 50, 92)
+        rectangle(canvasSurface, "#4a2a20", 88, 30, 30, 68)
+        zajac(canvasSurface, 32, 92, 1.05)
+        for i in 0..90 {
+            let ratio = randomForTextures()
+            rectangle(
+                canvasSurface,
+                "#b58a4c",
+                40 + ratio * 66 + randomFn(-7, 7),
+                80 + ratio * 30 + randomFn(-5, 6),
+                2,
+                2
+            )
+        }
+        for i in 0..4 {
+            disc(canvasSurface, "#5b4630", 60 + i * 12, 116 - i * 5, 4, 2.4)
+        }
+    })
+    slide("teddy", (canvasSurface) => {
+        background(canvasSurface)
+        snow(canvasSurface, 100)
+        rectangle(canvasSurface, "#5e3a20", 22, 88, 84, 6)
+        rectangle(canvasSurface, "#5e3a20", 30, 94, 5, 16)
+        rectangle(canvasSurface, "#5e3a20", 94, 94, 5, 16)
+        disc(canvasSurface, "#6d4a30", 78, 76, 18, 20)
+        disc(canvasSurface, "#6d4a30", 78, 48, 13)
+        disc(canvasSurface, "#6d4a30", 68, 38, 4.5)
+        disc(canvasSurface, "#6d4a30", 88, 38, 4.5)
+        disc(canvasSurface, "#a98058", 75, 53, 6, 5)
+        disc(canvasSurface, "#1c1a1a", 72, 46, 1.6)
+        disc(canvasSurface, "#1c1a1a", 82, 46, 1.6)
+        canvasSurface.globalAlpha = 0.28
+        badger(canvasSurface, 40, 74, 0.95)
+        canvasSurface.globalAlpha = 1
+        zajac(canvasSurface, 14, 112, 0.7)
+    })
+    slide("table", (canvasSurface) => {
+        rectangle(canvasSurface, "#5a3a2c")
+        rectangle(canvasSurface, "#26365a", 50, 10, 30, 28)
+        disc(canvasSurface, "#fff", 66, 20, 2.2)
+        table(canvasSurface, 72)
+        zajac(canvasSurface, 28, 64, 0.8)
+        disc(canvasSurface, "#a8745c", 54, 56, 9, 12)
+        disc(canvasSurface, "#e8d0b4", 54, 40, 6)
+        disc(canvasSurface, "#5c7090", 78, 56, 9, 12)
+        disc(canvasSurface, "#e8d0b4", 78, 40, 6)
+        rectangle(canvasSurface, "#4a2f22", 92, 44, 18, 26)
+        canvasSurface.globalAlpha = 0.5
+        disc(canvasSurface, "#ffd873", 101, 62, 12, 9)
+        canvasSurface.globalAlpha = 1
+    })
+    /// The room seen from grandpa's bed: the bedsheet, the projector and Tomek from behind; the second time grandpa sits beside him.
+    let ourRoom = (isGrandpaThere) => (canvasSurface) => {
+        rectangle(canvasSurface, "#1a1210")
+        rectangle(canvasSurface, "#e9dfc4", 46, 22, 40, 30)
+        cottage(canvasSurface, 58, 38, 14)
+        canvasSurface.globalAlpha = 0.22
+        polygon(canvasSurface, "#ffe6a8", [[46, 22], [86, 22], [70, 82], [62, 82]])
+        canvasSurface.globalAlpha = 1
+        rectangle(canvasSurface, "#6d7078", 58, 78, 17, 11)
+        disc(canvasSurface, "#2c3a5c", 88, 92, 11, 17)
+        disc(canvasSurface, "#5a3a26", 88, 70, 8)
+        if isGrandpaThere {
+            disc(canvasSurface, "#4c4a46", 34, 96, 17, 25)
+            disc(canvasSurface, "#8a7c6c", 34, 66, 9)
+            canvasSurface.fillStyle = "#5a5044"
+            canvasSurface.beginPath()
+            canvasSurface.ellipse(34, 60, 13, 5, 0, 0, FULL_TURN)
+            canvasSurface.fill()
+            rectangle(canvasSurface, "#3e372f", 38, 60, 13, 3)
+            textLine(canvasSurface, "#4c4a46", 46, 86, 78, 84, 7)
+        }
+        rectangle(canvasSurface, "#3a4a3c", 0, 112, 128, 16)
+    }
+    slide("my", ourRoom(0))
+    slide("my2", ourRoom(1))
+}
+
+/// The bedsheet on the wall, the slides, the projector (on a shelf or on a stool) and the spots where it is turned on.
+appendToScene("house", (scene) => {
+    let slideNames = [
+        "tyt",
+        "tyt2",
+        "house",
+        "zajac",
+        "lis",
+        "wolf",
+        "wolf2",
+        "plaster",
+        "end",
+        "badger",
+        "prg",
+        "day",
+        "ball",
+        "crow",
+        "wardrobe",
+        "key",
+        "sand",
+        "teddy",
+        "table",
+        "my",
+        "my2"
+    ]
+    let onWall = { x: Projector.screenPosX, y: Projector.screenPosY, z: Projector.screenZ, ry: PI / 2 }
+    scene.propItem(model("projector"), { ..onWall, condition: () => Projector.shines > 0 })
+    for title in slideNames {
+        scene.propItem(
+            (geometry) => geometry.quad(
+                [-0.68, -0.52, 0],
+                [0.68, -0.52, 0],
+                [0.68, 0.52, 0],
+                [-0.68, 0.52, 0],
+                "rz_" + title,
+                {
+                    glowing: 1.15,
+                }
+            ),
+            { ..onWall, condition: () => Projector.shines == 1 and Projector.picture == title }
+        )
+    }
+    scene.propItem(model(
+        "projector-2"
+    ), { ..onWall, condition: () => Projector.shines == 1 and not Projector.picture })
+    let isOnStool = () => Projector.shines or (State.stage >= 5.5 and State.stage < 7)
+    scene.propItem(model("projector-3"), { x: 6.05, z: 5.5, ry: -PI / 2, condition: isOnStool })
+    scene.propItem(model(
+        "projectorWithBox"
+    ), { x: 7.0, y: 0.8, z: 3.17, ry: 0, condition: () => not isOnStool() })
+    scene.halo(5.8, 0.54, 5.5, 0.32, [0.95, 0.8, 0.5], () => Projector.shines == 1 ? 1 : 0)
+    scene.spot(
+        "projectorAnimation",
+        () => Projector.playTale(),
+        { range: 1.7, condition: () => not isOnStool() }
+    )
+    scene.spot(
+        "projectorAnimation2",
+        () => Projector.playTale(),
+        {
+            range: 1.7,
+            condition: () => not not isOnStool() and not Projector.shines,
+        }
+    )
+})
+afterLoad(() => {
+    wrap ambience(scene) {
+        let surroundings = next(scene)
+        if scene.id != "house" or not Projector.shines { return surroundings }
+        let brightness =
+            Projector.shines == 1
+                ? 0.16 +
+                    (Projector.picture ? 0.03 * Math.sin(Game.time * 17) * Math.sin(Game.time * 5) : 0.06)
+                : 0.03
+        surroundings.surroundTint = [brightness * 1.5, brightness * 1.3, brightness]
+        surroundings.lampsTint = [brightness * 0.5, brightness * 0.4, brightness * 0.3]
+        return surroundings
+    }
+})
+Epilogue.PANELS.push(["projectorCompleted", () => Texts.projector.misc.epilogue])

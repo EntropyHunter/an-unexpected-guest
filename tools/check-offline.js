@@ -11,7 +11,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { playwright } = require('./game-pages');
+const { playwright, giveJump } = require('./game-pages');
 
 const SCENES = ['house', 'yard', 'church', 'shop', 'school', 'basement', 'cemetery', 'cinema', 'clinic', 'highRise'];
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', json: 'application/json', css: 'text/css', wasm: 'application/wasm' };
@@ -56,16 +56,14 @@ async function open(browser, origin, size) {
 
 const menuShown = (frame) => frame.waitForFunction('document.getElementById("menu")?.className == "on"', null, { timeout: 250000, polling: 500 });
 
-/** Jumps through the scenes with the debug menu; gives for each how many sounds started while it was looked at. */
+/** Jumps through the scenes; gives for each how many sounds started while it was looked at. */
 async function tour(page, frame) {
     const heard = [];
+    await giveJump(frame);
     for (const scene of SCENES) {
         const before = await frame.evaluate(() => window.__started);
         await frame.evaluate((name) => {
-            const list = document.getElementById('debugScene');
-            list.innerHTML = '';
-            list.add(new Option(name));
-            document.getElementById('debugJump').click();
+            Game.machine.run('visit.bleed', `window.Jump.to("${name}", 0)`);
         }, scene);
         await page.waitForTimeout(3500);
         for (let i = 0; i < 4; i++) {

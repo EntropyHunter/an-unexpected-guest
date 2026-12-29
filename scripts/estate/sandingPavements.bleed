@@ -1,0 +1,414 @@
+// Sanding the pavements with sand and salt. In the yard Mr Gienek from the housing office does it (he leaves three ice slides
+// for Tomek), in Colonia B the caretaker of number eleven, and on the platform the lineman. Where it's sanded, it isn't slippery and the ice crunches
+// underfoot like packed snow.
+Object.assign(PEOPLE, {
+    ps_gienek: {
+        face: "gPan",
+        coat: "kufajka",
+        legs: "trousers",
+        hat: "uszanka",
+        sleeve: "#4a5244",
+        shoe: "#2f2a26",
+        stature: 0.98,
+        girth: 1.06,
+    },
+    ps_turn: {
+        face: "gWozny",
+        coat: "kufajka",
+        legs: "trousers2",
+        hat: "flatCap",
+        sleeve: "#4a5244",
+        shoe: "#2a2624",
+        stature: 1,
+    },
+})
+Object.assign(FACES, { "Pan Gienek": "ps_gienek", "Pan z peronu": "ps_turn" })
+Object.assign(VOICE_PITCH, { "Pan Gienek": 112, "Pan z peronu": 94 })
+/// A handful flies now more to the left, now more to the right.
+function tossSandAhead(scene, person, throwCount) {
+    let angle = person.yaw + Math.sin(throwCount * 2.4) * 0.5
+    let x = person.x + Math.sin(angle) * 0.75
+    let z = person.z + Math.cos(angle) * 0.75
+    let stature = PEOPLE[person.id].stature or 1
+    Sand.layStain(scene, x, z, PI - angle, person.y, 0.85 + Math.abs(Math.sin(throwCount * 5.1)) * 0.3)
+    Sand.throwHandful(
+        person.x + Math.sin(angle) * 0.35,
+        person.y + 0.95 * stature,
+        person.z + Math.cos(angle) * 0.35,
+        angle
+    )
+}
+
+/// Right arm: into the bucket, a moment inside, a throw to the side and back.
+function moveSandHand(person, throwProgress, leftArm) {
+    let betweenPoses = (startPoint, end, progress) => startPoint.map(
+        (v, j) => lerp(v, end[j], progress * progress * (3 - 2 * progress))
+    )
+    let lowered = [0.02, -0.2, -0.1]
+    let inBucket = [-0.5, -0.95, 0.42]
+    let fling = [-0.95, -0.22, -0.62]
+    person.armPair = [
+        leftArm,
+        throwProgress < 0.3
+            ? betweenPoses(lowered, inBucket, throwProgress / 0.3)
+            : throwProgress < 0.42
+                ? inBucket
+                : throwProgress < 0.62
+                    ? betweenPoses(inBucket, fling, (throwProgress - 0.42) / 0.2)
+                    : betweenPoses(fling, lowered, (throwProgress - 0.62) / 0.38)
+    ]
+    person.tiltIt =
+        0.06 +
+        (
+            throwProgress > 0.15 and throwProgress < 0.5
+                ? Math.sin(((throwProgress - 0.15) / 0.35) * PI) * 0.12
+                : 0
+        )
+}
+
+/// Bent over the bin, scoops sand into the bucket.
+function scoopFromBin(person, bucket, options, scoopToEnd) {
+    person.pose = "standing"
+    person.home = options.sandBin[2]
+    let tilting = Math.sin(clamp(scoopToEnd / 3.2, 0, 1) * PI)
+    person.tiltIt = 0.75 * tilting
+    person.armPair = [
+        [-0.5 * tilting, -0.2, 0.1],
+        [-0.95 * tilting + Math.sin(Game.time * 5) * 0.16 * tilting, -0.35, 0]
+    ]
+    carries(person, bucket, 0.3, lerp(0.34, 0.16, tilting), 0.1 + tilting * 0.3, 0, BUCKET_HANDLE)
+}
+
+const Sand = {
+    /// The yard divided into cells of ninety centimetres; returns the cell's name.
+    cellArea: (x, z) => Math.round(x / 0.9) + "," + Math.round(z / 0.9),
+    sandedCells: (scene) => scene.sandedCells or (scene.sandedCells = new Set()),
+    /// Whether there is sand at this spot, i.e. whether it's no longer slippery.
+    function isSanded(someone) {
+        let scene = Game.scene
+        return not not (
+            scene and scene.sandedCells and scene.sandedCells.has(self.cellArea(someone.x, someone.z))
+        )
+    },
+    /// A patch of sand on the ground and the memory that it's no longer slippery here.
+    function layStain(scene, x, z, angle, y, scaling = 1) {
+        if (not Winter.layPrint(scene, "grit", "grit", x, z, angle, { y, scaling })) { return }
+        let fields = self.sandedCells(scene)
+        for i in [-1, 0, 1] {
+            for j in [-1, 0, 1] { fields.add(self.cellArea(x + i * 0.4, z + j * 0.4)) }
+        }
+    },
+    /// Crumbs flying from the hand and the rustle of sand.
+    function throwHandful(x, y, z, angle, crumbCount = 9) {
+        if distance(x - Game.player.x, z - Game.player.z) > 16 { return }
+        Incidents.scatterParticles(x, y, z, crumbCount, {
+            kind: "crumb",
+            momentum: 0.5,
+            upwardToss: 0.5,
+            dx: Math.sin(angle) * 1.7,
+            dz: Math.cos(angle) * 1.7,
+            scatter: 0.22,
+            scaling: 0.55,
+            lifetime: 0.7,
+            gravity: 7,
+        })
+        Incidents.dz(
+            x,
+            y - 0.6,
+            z,
+            (moment, exit, recordings) => recordings.playBack("piasek_sypie", moment + 0.12, exit, 0.7),
+            15
+        )
+    },
+    /// A workman with a bucket walks a route and throws a handful every few steps; when the bucket runs out, he scoops sand from
+    /// the bin. When someone talks to him, he stands. Options: soundbox [x, z, turn at it] and speed.
+    function startSander(scene, person, bucket, route, options = {}) {
+        let pointNumber = 0
+        let throwProgress = 0
+        let throwCount = 0
+        let scoopToEnd = 0
+        let isGoingToBin = 0
+        let previousUpdate = person.update.bind(person)
+        person.update = (dt, looker) => {
+            previousUpdate(dt, looker)
+            person.tiltIt = none
+            let isTalking =
+                person.talk > 0 or
+                person.looksAtTomek > 0 or
+                (
+                    distance(looker.x - person.x, looker.z - person.z) < 1.5 and
+                        Math.abs(looker.y - person.y) < 1
+                )
+            let leftArm = [-0.06, -0.12, 0.16]
+            if scoopToEnd > 0 {
+                scoopToEnd -= dt
+                scoopFromBin(person, bucket, options, scoopToEnd)
+                if scoopToEnd <= 0 { throwCount = 0 }
+                return
+            }
+            if isTalking {
+                person.pose = "standing"
+                person.armPair = [leftArm, [0.04, -0.16, -0.1]]
+                throwProgress = 0
+            } else {
+                let goal = isGoingToBin ? options.sandBin : route[pointNumber]
+                if stride(person, goal[0], goal[1], options.speed or 0.62, dt) {
+                    if isGoingToBin {
+                        isGoingToBin = 0
+                        scoopToEnd = 3.2
+                        return
+                    }
+                    if options.sandBin and
+                        throwCount > 14 and
+                        distance(goal[0] - options.sandBin[0], goal[1] - options.sandBin[1]) < 5 {
+                        isGoingToBin = 1
+                    }
+                    pointNumber = (pointNumber + 1) % route.length
+                }
+                let previousProgress = throwProgress
+                throwProgress += dt / 2.1
+                if previousProgress < 0.56 and throwProgress >= 0.56 {
+                    throwCount += 1
+                    tossSandAhead(scene, person, throwCount)
+                }
+                if throwProgress >= 1 { throwProgress -= 1 }
+                moveSandHand(person, throwProgress, leftArm)
+            }
+            carries(person, bucket, 0.31, 0.34, 0.05, 0, BUCKET_HANDLE)
+        }
+    },
+    /// To start with, a stretch is already sanded: the work has been going on since morning.
+    function sandSinceMorning(scene, segments) {
+        wrap story(dt) {
+            next(dt)
+            if scene.isSandedSinceMorning or Game.scene != scene { return }
+            scene.isSandedSinceMorning = 1
+            let stainNo = 0
+            for [x0, z0, x1, z1, y] in segments {
+                let length = distance(x1 - x0, z1 - z0)
+                let patchCount = (length / 1.25) | 0
+                for let i = 0; i <= patchCount; i += 1 {
+                    let progress = i / patchCount
+                    let angle = stainNo++ * 2.4
+                    Sand.layStain(
+                        scene,
+                        lerp(x0, x1, progress) + Math.sin(angle) * 0.35,
+                        lerp(z0, z1, progress) + Math.cos(angle) * 0.35,
+                        angle,
+                        y,
+                        0.8 + (stainNo % 4) * 0.1
+                    )
+                }
+            }
+        }
+    },
+}
+
+/// The ice slides left for Tomek: by the stairwell, by the bench and where you step off the kerb.
+Sand.ICE_SLIDES = [[-1.7, 2.5], [2.6, 2.9], [0.2, 4.75]]
+/// Mr Gienek walks with his bucket from stairwell to stairwell; the start of the pavement is already sanded.
+function placeMrGienek(scene) {
+    let mrGienek = scene.person("mrGienek", {
+        condition: () => State.stage < 2.5,
+        action: () => Actions.gienek(),
+    })
+    let bucket = scene.propItem(model("bucketOfSand"), { condition: () => State.stage < 2.5 })
+    Sand.startSander(
+        scene,
+        mrGienek,
+        bucket,
+        [[-32, 2.5], [0.2, 2.4], [0.2, 42], [0.2, 2.4], [32, 2.5], [0.2, 2.4]],
+        { sandBin: [3.5, 3.95, 0] }
+    )
+    Sand.sandSinceMorning(scene, [[-36, 2.5, -14, 2.5]])
+}
+
+/// Ice that Tomek may sand once he has promised Mr Gienek.
+function addIceSlide(scene, geometry, x, z, i) {
+    let flag = "ps_s${i}"
+    let y = z > 4 ? 0.034 : 0.03
+    scene.propItem(model("addIceSlide"), { x, y, z, castsShadow: 1 })
+    geometry.floor(x - 0.7, z - 0.6, x + 0.7, z + 0.6, 0.006, "ice")
+    let floorPanel = geometry.floors[geometry.floors.length - 1]
+    let interaction = scene.addInteraction(
+        x,
+        0.1,
+        z,
+        Texts.sandingPavements.iceSlides.sprinkle,
+        task () => {
+            if State.flags[flag] { return }
+            State.flags[flag] = 1
+            Arms.gesture("reachFor", 0.8, { x: 0.04, y: -0.12, z: -0.42 })
+            let player = Game.player
+            let angle = Math.atan2(x - player.x, z - player.z)
+            Sand.throwHandful(
+                player.x + Math.sin(angle) * 0.4,
+                0.8,
+                player.z + Math.cos(angle) * 0.4,
+                angle,
+                14
+            )
+            wait 0.35
+            Sand.sandIceSlide(scene, i)
+            floorPanel.surface = "packed"
+            let sandedCount = Sand.ICE_SLIDES.filter((_, j) => State.flags["ps_s" + j]).length
+            if sandedCount == 3 {
+                wait for actOut(Talks.sandingPavements.sandingIceSlides.thirdIceSlide)
+            } else {
+                subtitle(Texts.sandingPavements.iceSlides.afterSanding[sandedCount - 1], 3.5)
+            }
+            save()
+        },
+        { range: 2.2, condition: () => State.flags.sandingTheIce == 1 and not State.flags[flag] }
+    )
+    interaction.iceSlideFloor = floorPanel
+}
+
+/// Mr Gienek with his bucket outside the block and the three ice slides he leaves for Tomek.
+appendToScene("yard", (scene, geometry) => {
+    placeMrGienek(scene)
+    Sand.ICE_SLIDES.forEach(([x, z], i) => {
+        addIceSlide(scene, geometry, x, z, i)
+    })
+})
+/// Three patches of sand on one ice slide.
+Sand.sandIceSlide = (scene, i) => {
+    let [x, z] = Sand.ICE_SLIDES[i]
+    for [dx, dz] in [[-0.3, -0.1], [0.3, 0.12], [0, 0.3]] {
+        Sand.layStain(scene, x + dx, z + dz, dx * 3 + i, 0, 0.85)
+    }
+}
+
+// ---------- loaded game and evening tracks ----------
+{
+    let previousScene = null
+    /// What was sanded in the saved game is sanded again.
+    function restoreSandedSlides(scene, flags) {
+        let iceSlides = scene.items.filter((spot) => spot.iceSlideFloor)
+        Sand.ICE_SLIDES.forEach((_, i) => {
+            let interaction = iceSlides[i]
+            if interaction { interaction.iceSlideFloor.surface = flags["ps_s" + i] ? "packed" : "ice" }
+            if flags["ps_s" + i] { Sand.sandIceSlide(scene, i) }
+        })
+    }
+
+    /// Tracks appear while Tomek is far away, and he only notices them up close.
+    function showTracksOnSand(scene, flags) {
+        let fromStairwell = distance(Game.player.x - 0.2, Game.player.z - 3)
+        if not scene.areTracksOnSand and fromStairwell > 9 {
+            scene.areTracksOnSand = 1
+            let step = {}
+            for let z = 10.6; z > 1.5; z -= 0.62 {
+                Tracks.footShape(
+                    scene,
+                    "others",
+                    step,
+                    0.75 + Math.sin(z) * 0.06,
+                    z,
+                    0.04,
+                    0,
+                    "bootShape",
+                    1.12
+                )
+            }
+        } else if scene.areTracksOnSand and fromStairwell < 3.2 {
+            flags.tracksOnSand = 1
+            scene.areTracksOnSand = 0
+            save()
+            Incidents.jolted(0.22)
+            subtitle(Texts.sandingPavements.tracksOnSand.bigBoots, 6)
+        }
+    }
+
+    /// After loading the game restores the sanded ice slides, and in the evening lays prints of big boots on the sand, which lead
+    /// only to the stairwell.
+    wrap story(dt) {
+        next(dt)
+        let scene = Game.scene
+        let flags = State.flags
+        if not scene or scene.id != "yard" or Game.menu {
+            previousScene = null
+            return
+        }
+        if previousScene != scene {
+            previousScene = scene
+            restoreSandedSlides(scene, flags)
+        }
+        if flags.sandingTheIce >= 2 and
+            not flags.tracksOnSand and
+            State.stage >= 2.5 and
+            State.stage < 4 and
+            not Game.lock and
+            not Game.camera {
+            showTracksOnSand(scene, flags)
+        }
+    }
+}
+/// A talk with Mr Gienek.
+Actions.gienek = task () => {
+    let gienekLabel = Texts.sandingPavements.mrGienek.gienekName
+    wait for actOut(Talks.sandingPavements.mrGienek, {
+        isFirstTalk: () => Sand.gienekMetInGame != Game.playthroughNo,
+        rememberMeeting: () => {
+            Sand.gienekMetInGame = Game.playthroughNo
+        },
+        isThereSound: () => Sound.on,
+        gienekOnWork: () => say(
+            gienekLabel,
+            Texts.sandingPavements.mrGienek.whereIceSlides[(
+                Sand.gienekLineNo = (Sand.gienekLineNo or 0) + 1
+            ) %
+                2]
+        ),
+        gienekLater: () => say(
+            gienekLabel,
+            Texts.sandingPavements.mrGienek.afterWork[(Sand.gienekLineNo = (Sand.gienekLineNo or 0) + 1) % 4]
+        ),
+    })
+}
+/// The caretaker from Colonia B throws ash as he walks.
+appendToScene("north", (scene) => {
+    let person = scene.characters.find((character) => character.id == "pn_caretaker")
+    if not person { return }
+    let previousSwing = 0
+    let previousUpdate = person.update.bind(person)
+    person.update = (dt, looker) => {
+        previousUpdate(dt, looker)
+        if person.pose != "isWalking" { return }
+        let windup = Math.sin(Game.time * 2.6)
+        if previousSwing > 0.2 and windup <= 0.2 and Math.random() < 0.75 {
+            let angle = person.yaw + (Math.random() - 0.5)
+            Sand.layStain(
+                scene,
+                person.x + Math.sin(angle) * 0.7,
+                person.z + Math.cos(angle) * 0.7,
+                PI - angle,
+                person.y,
+                0.9
+            )
+            Sand.throwHandful(
+                person.x + Math.sin(angle) * 0.35,
+                person.y + 0.95,
+                person.z + Math.cos(angle) * 0.35,
+                angle,
+                7
+            )
+        }
+        previousSwing = windup
+    }
+    Sand.sandSinceMorning(scene, [[36, -106.2, 50, -106.2]])
+})
+/// The lineman sands the platform.
+appendToScene("railStation", (scene) => {
+    let isThere = () => State.stage < 4
+    let manFromPlatform = scene.person("manFromPlatform", {
+        condition: isThere,
+        action: inTurn(Talks.sandingPavements.manFromPlatform.aboutPlatform),
+    })
+    let bucket = scene.propItem(model("bucketOfSand"), { condition: isThere })
+    Sand.startSander(scene, manFromPlatform, bucket, [[282, 133.3], [204, 133.3]], { speed: 0.7 })
+    Sand.sandSinceMorning(scene, [[198, 133.3, 213, 133.3, 0.48]])
+})
+for sceneId in ["yard", "railStation", "north"] {
+    (Sound.PLACE_PRELOADS[sceneId] = Sound.PLACE_PRELOADS[sceneId] or []).push("piasek_sypie")
+}

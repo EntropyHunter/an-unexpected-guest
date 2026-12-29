@@ -1,0 +1,757 @@
+// Christmas Day on the other side of the block. Colonia B in the sun: the light burnt out just like in the yard
+// (story/morning.bleed), only with its own set of meshes and shadows. The evening acquaintances are still here, each one
+// day further on. Four chairs stand in front of the cinema. Whoever has two frames of film can look through them against the sun.
+// ColoniaBMorning – the view, chairs and lines; at the end of the file the hook-up into the Morning object.
+
+// ---------- estates on the horizon, by day ----------
+
+// A block wall seen from afar: 8 × 8 windows.
+texture("pb_fas")
+/// Two concrete superstructures on the roof of a distant block.
+function roofSuperstructures(geometry, height, west, east, north, south) {
+    for i in 0..2 {
+        let x = lerp(west, east, 0.25 + i * 0.5)
+        let z = lerp(north, south, 0.5)
+        geometry.box(x - 0.8, height, z - 0.6, x + 0.8, height + 1.4, z + 0.6, "concrete", {
+            meters: 3,
+            pieceSide: 99,
+            skip: "ny",
+        })
+    }
+}
+
+/// Morning in Colonia B: the distant view, the scene with chairs and the people in the sun.
+const ColoniaBMorning = {
+    /// Blocks on the horizon: the same solids which at night are silhouettes in estate/skyline.bleed, so in the morning nothing vanishes.
+    /// thisDistrictId says which district not to draw, because Tomek is standing in it.
+    function distantBlocks(geometry, thisDistrictId) {
+        let pickRandom = randomDraw(1978)
+        for [
+            x0,
+            z0,
+            x1,
+            z1,
+            height,
+            district,
+            isHouse
+        ] in Horizon.OUR_BLOCKS.concat(Horizon.computeOtherEstates()) {
+            if district == thisDistrictId or isHouse { continue }
+            let setback = 0.3
+            let west = x0 + setback
+            let east = x1 - setback
+            let north = z0 + setback
+            let south = z1 - setback
+            let isAlongX = east - west > south - north
+            let windowsAcross = Math.max(1, Math.round((isAlongX ? east - west : south - north) / 3))
+            let floorLevels = Math.floor(height / 2.8)
+            let shiftU = Math.floor(pickRandom() * 8) / 8
+            let shiftV = Math.floor(pickRandom() * 8) / 8
+            let cutout = [shiftU, shiftV, shiftU + windowsAcross / 8, shiftV + floorLevels / 8]
+            let brightness = 0.9 + pickRandom() * 0.14
+            let shade =
+                pickRandom() < 0.3
+                    ? [brightness, brightness * 0.94, brightness * 0.8]
+                    : [brightness * 0.97, brightness * 0.97, brightness]
+            let windowOptions = { uv: cutout, color: shade, pieceSide: 99 }
+            let slabOptions = { meters: 6, color: shade.map((component) => component * 0.92), pieceSide: 99 }
+            let southWall = [
+                [west, 0, south],
+                [east, 0, south],
+                [east, height, south],
+                [west, height, south]
+            ]
+            let northWall = [
+                [east, 0, north],
+                [west, 0, north],
+                [west, height, north],
+                [east, height, north]
+            ]
+            let eastWall = [
+                [east, 0, south],
+                [east, 0, north],
+                [east, height, north],
+                [east, height, south]
+            ]
+            let westWall = [
+                [west, 0, north],
+                [west, 0, south],
+                [west, height, south],
+                [west, height, north]
+            ]
+            for wall in [southWall, northWall] {
+                geometry.quad(..wall, isAlongX ? "pb_fas" : "panel", isAlongX ? windowOptions : slabOptions)
+            }
+            for wall in [eastWall, westWall] {
+                geometry.quad(..wall, isAlongX ? "panel" : "pb_fas", isAlongX ? slabOptions : windowOptions)
+            }
+            geometry.quad(
+                [west, height, south],
+                [east, height, south],
+                [east, height, north],
+                [west, height, north],
+                "snow",
+                { meters: 9, pieceSide: 99, color: [1.02, 0.98, 0.93] }
+            )
+            roofSuperstructures(geometry, height, west, east, north, south)
+        }
+    },
+    /// Everything that can be seen far from Colonia B: snowy fields, blocks, forest and the horizon.
+    function distantView() {
+        let geometry = new Mesh()
+        let pickRandom = randomDraw(92)
+        geometry.fineness = 26
+        let logs = (x0, z0, x1, z1) => geometry.quad(
+            [x0, -0.02, z1],
+            [x1, -0.02, z1],
+            [x1, -0.02, z0],
+            [x0, -0.02, z0],
+            "snow",
+            {
+                meters: 6,
+                color: [1.02, 0.98, 0.93],
+            }
+        )
+        logs(-340, -360, 440, -229)
+        logs(-340, -229, -199, 200)
+        logs(199, -229, 440, 200)
+        logs(-200, 1, -74, 40)
+        logs(62, 1, 200, 40)
+        logs(-74, 1, 62, 40)
+        logs(-200, 39, 200, 200)
+        ColoniaBMorning.distantBlocks(geometry, "north")
+        for i in 0..40 {
+            let x = -330 + i * 19 + pickRandom() * 9
+            let z = -205 - pickRandom() * 14
+            let height = 5 + pickRandom() * 3
+            geometry.at(
+                x,
+                0,
+                z,
+                pickRandom() * 3,
+                (geometry) => geometry.lathe(
+                    [
+                        { y: height * 0.1, radius: height * 0.3 },
+                        { y: height * 0.55, radius: height * 0.17 },
+                        { y: height, radius: 0.02 }
+                    ],
+                    5,
+                    "christmasTree",
+                    { color: [0.62, 0.8, 0.86], repeatsU: 2 }
+                )
+            )
+        }
+        let horizonMesh = layYardHorizon()
+        return [
+            {
+                geometry: Graphics.mesh(
+                    bakeLight(geometry.vertices, [], Morning.ambientLight, [], { ambientStrength: 0.8 })
+                ),
+            },
+            { geometry: Graphics.mesh(bakeModel(horizonMesh.vertices)), sky: 1 }
+        ]
+    },
+    characters: [],
+    items: [],
+    // third chair: x, z and the rotation of the one sitting
+    SHADOW_SPOT: [49.4, -58.5, -PI / 2 + 0.1],
+    isMorning: () => not not Morning.nightFields.north,
+    /// Tomek walks into Colonia B in the morning.
+    task comeIn() {
+        wait for actOut(Talks.morningInColoniaB.entrance)
+    },
+
+    // ==================== CHAIRS ====================
+
+    /// A character who cannot be seen but has a shadow: it is drawn only when Morning flattens solids on the snow.
+    function leaveOnlyShadow(person) {
+        let paint = person.draw.bind(person)
+        person.draw = (matrix, tint) => {
+            if ColoniaBMorning.drawsShadows { paint(matrix, tint) }
+        }
+        person.visible = 0
+        person.ghost = (person.spectreWithShadow = 1)
+        return person
+    },
+    /// The chairs from the cinema: Tomek looks through two frames against the sun, and from the third chair the shadow alone gets up.
+    task chairs() {
+        let flags = State.flags
+        let [chairX, chairZ] = self.SHADOW_SPOT
+        let person = self.cinemaViewer
+        if flags.thirdChairEmpty {
+            wait for actOut(Talks.morningInColoniaB.chairs.alreadyFolded)
+            return
+        }
+        wait for actOut(Talks.morningInColoniaB.chairs.looksAtChairs)
+        if not State.stuff.filmFrames { return }
+        let reply = wait for ask(Talks.morningInColoniaB.chairs.shouldLook)
+        if reply { return }
+        let playthroughNo = Game.playthroughNo
+        let isOngoing = () => (
+            playthroughNo == Game.playthroughNo and
+            Game.scene == SceneList.north and
+            ColoniaBMorning.isMorning()
+        )
+        Game.player.x = 47.75
+        Game.player.z = -56.3
+        self.seatFolding = 0
+        wait for ((sunshine, eyes, targetInSun, walkStart) => Sequences.shot("morningInColoniaB-chairs", {
+            points: {
+                eyesPoint: () => eyes,
+                targetInSun: () => [targetInSun[0], targetInSun[1], targetInSun[2]],
+            },
+            calls: {
+                step1: () => {
+                    sunshine = Morning.sunDirection
+                    eyes = [47.75, 1.25, -56.3]
+                    targetInSun = [
+                                        eyes[0] + sunshine[0] * 20,
+                                        eyes[1] + sunshine[1] * 20,
+                                        eyes[2] + sunshine[2] * 20
+                                    ]
+                    self.framesUnderSun.visible = 1
+                    self.framesUnderSun.whichFrame = 0
+                },
+                step2: () => {
+                    self.framesUnderSun.whichFrame = 1
+                },
+                step3: () => {
+                    self.framesUnderSun.visible = 0
+                },
+                step4: () => {
+                    Object.assign(person, {
+                                        x: chairX,
+                                        z: chairZ,
+                                        yaw: self.SHADOW_SPOT[2],
+                                        home: self.SHADOW_SPOT[2],
+                                        pose: "sits",
+                                        visible: 1,
+                                        armPair: [[-0.3, -1.0], [-0.3, -1.0]],
+                                    })
+                },
+                step5: () => {
+                    person.pose = "standing"
+                },
+                step6: () => {
+                    person.x -= 0.3
+                },
+                step7: () => {
+                    person.armPair = none
+                    flags.thirdChairEmpty = 1
+                    self.foldSeat(0.02)
+                },
+                step8: () => {
+                    person.armPair = [[0.05, -0.12], [-2.5, -0.9]]
+                },
+                step9: () => {
+                    person.armPair = none
+                },
+                step10: () => {
+                    walkStart = Game.time
+                    self.shadowTarget = [45.2, -61.4]
+                },
+                step11: task () => {
+                    while self.shadowTarget and
+                                        isOngoing() and
+                                        not Shots.cameraMoves.skipped and
+                                        Game.time - walkStart < 9 { wait 0.05 }
+                    self.shadowTarget = null
+                },
+                step12: () => {
+                    person.visible = 0
+                },
+                over: () => not isOngoing(),
+            },
+        }))()
+        self.framesUnderSun.visible = 0
+        person.visible = 0
+        self.shadowTarget = null
+        if not isOngoing() { return }
+        flags.thirdChairEmpty = 1
+        self.foldSeat(1)
+        wait for actOut(Talks.morningInColoniaB.chairs.shadowLeft)
+    },
+    /// The seat of the third chair starts to fold (stair = 0.02) or is already folded (stair = 1).
+    function foldSeat(stair) {
+        if not self.seatFolding {
+            self.seatFolding = stair
+            play("stuk_tepy", 0.6, { tempo: 1.7 })
+            play("skrzyp_drewno", 0.3, { tempo: 1.6 })
+        }
+        if stair == 1 { self.seatFolding = 1 }
+    },
+    /// Every frame: folds the seat and leads the shadow to the block's shadow.
+    function everyStairwell(dt) {
+        let person = self.cinemaViewer
+        if not person or not self.isMorning() { return }
+        if self.seatFolding and self.seatFolding < 1 {
+            self.seatFolding = Math.min(1, self.seatFolding + dt * 5)
+        }
+        if self.shadowTarget and
+            person.visible and
+            stride(person, self.shadowTarget[0], self.shadowTarget[1], 1.05, dt) {
+            self.shadowTarget = null
+        }
+        if not State.flags.thirdChairEmpty {
+            self.seatFolding = 0
+        } else if not self.seatFolding { self.seatFolding = 1 }
+        let animationFrames = self.framesUnderSun
+        if animationFrames.visible and not Shots.z { animationFrames.visible = 0 }
+    },
+}
+Object.assign(PEOPLE, {
+    pb_mum: {
+        face: "gHalina",
+        coat: "palto2",
+        legs: "rajstopy",
+        skirt: 0.55,
+        isWoman: 1,
+        hat: "chusta",
+        hatColor: "#7a3a4a",
+        sleeve: "#6a5a4a",
+        stature: 0.94,
+    },
+})
+Object.assign(FACES, { "Mama żołnierza": "pb_mum" })
+Object.assign(VOICE_PITCH, { "Mama żołnierza": 205 })
+
+// ---------- who says what on Christmas Day ----------
+ColoniaBMorning.LINES = {
+    caretaking: () => [
+        ..(State.flags.sandingTheIce or 0) >= 2 ? Texts.morningInColoniaB.dialogueLines.janitorOnSand : [],
+        Texts.morningInColoniaB.dialogueLines.janitorOnKey,
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.janitorOnAsh,
+            Texts.morningInColoniaB.dialogueLines.whatRemains,
+            Texts.morningInColoniaB.dialogueLines.janitorKeys
+        )
+    ],
+    carp: [
+        Texts.morningInColoniaB.dialogueLines.carpEugeniusz,
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.carpBreadcrumbs,
+            Texts.morningInColoniaB.dialogueLines.whatAreYouDoing,
+            Texts.morningInColoniaB.dialogueLines.waitingForGreen
+        )
+    ],
+    sldr: [
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.soldierArrived,
+            Texts.morningInColoniaB.dialogueLines.sleptInBoots
+        ),
+        Texts.morningInColoniaB.dialogueLines.soldierOnWalk
+    ],
+    smum: Texts.morningInColoniaB.dialogueLines.soldierMum,
+    drv: () => [
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.tramDriverSandwich,
+            Texts.morningInColoniaB.dialogueLines.soWhat,
+            Texts.morningInColoniaB.dialogueLines.noDepotRun
+        ),
+        ..State.flags.tramTicket > 1 ? Texts.morningInColoniaB.dialogueLines.punchedTicket : [],
+        Texts.morningInColoniaB.dialogueLines.wifeWithThermos
+    ],
+    artur: () => [
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.arturRules,
+            Texts.morningInColoniaB.dialogueLines.monikaPushed,
+            Texts.morningInColoniaB.dialogueLines.weBothRule
+        ),
+        ..State.flags.cinemaCompleted ? Texts.morningInColoniaB.dialogueLines.beenToCinema : [],
+        Texts.morningInColoniaB.dialogueLines.betterSnow
+    ],
+    monika: Texts.morningInColoniaB.dialogueLines.monika,
+    dish: [
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.aerialIsUp,
+            Texts.morningInColoniaB.dialogueLines.whatIsOn,
+            Texts.morningInColoniaB.dialogueLines.afraidToComeDown
+        ),
+        Texts.morningInColoniaB.dialogueLines.popeAtNoon
+    ],
+    dishw: Texts.morningInColoniaB.dialogueLines.windowLady,
+    stef: () => (
+        (State.chapter or 0) >= 5
+            ? [
+                talkFromLines(
+                    Texts.morningInColoniaB.dialogueLines.stefaniaKnowsAll,
+                    Texts.morningInColoniaB.dialogueLines.howDoYouKnow,
+                    Texts.morningInColoniaB.dialogueLines.fromShoes
+                ),
+                Texts.morningInColoniaB.dialogueLines.clockRunsFast,
+                State.flags.lettersForMum == 2
+                    ? Texts.morningInColoniaB.dialogueLines.lettersUnderCloth
+                    : Texts.morningInColoniaB.dialogueLines.cacheEmpty
+            ]
+            : Texts.morningInColoniaB.dialogueLines.drifted
+    ),
+    sew: () => [
+        talkFromLines(
+            Texts.morningInColoniaB.dialogueLines.sewerynOpens,
+            Texts.morningInColoniaB.dialogueLines.andKey,
+            Texts.morningInColoniaB.dialogueLines.keyReturned
+        ),
+        State.flags.putOutCinemaNeon
+            ? Texts.morningInColoniaB.dialogueLines.letterRLit
+            : Texts.morningInColoniaB.dialogueLines.somethingClapsInCinema,
+        Texts.morningInColoniaB.dialogueLines.furnitureMan
+    ],
+    lus: Texts.morningInColoniaB.dialogueLines.lusia,
+}
+// what the things that said something else in the evening say
+Morning.thingChanges.north = {
+    "Pod ladą": Texts.morningInColoniaB.stuff.underCounter,
+    "Wory i waga": Texts.morningInColoniaB.stuff.sacksAndScale,
+    "Krzesła z kina": () => ColoniaBMorning.chairs(),
+    "Kosz z żarem": Texts.morningInColoniaB.stuff.basketOfEmbers,
+    Krzyżaki: Texts.morningInColoniaB.stuff.teutonicKnights,
+    "Warsztat po karpiu": Texts.morningInColoniaB.stuff.workshopAfterCarp,
+    "Pióro na sznurku": Texts.morningInColoniaB.stuff.penOnString,
+    "Okna poczty": Texts.morningInColoniaB.stuff.postOfficeWindows,
+    "Tablica odjazdów": Texts.morningInColoniaB.stuff.departureBoard,
+    Ciemniej: Texts.morningInColoniaB.stuff.darker,
+    "Okno na ósmym": Texts.morningInColoniaB.stuff.paneOnEighth,
+    "Drugi wagon": Texts.morningInColoniaB.stuff.secondCar,
+    "Tylna szyba": Texts.morningInColoniaB.stuff.rearGlass,
+    Pranie: Texts.morningInColoniaB.stuff.washing,
+    Ślizgawka: Texts.morningInColoniaB.stuff.slide,
+    "Napis na szczycie": Texts.morningInColoniaB.stuff.writingOnGable,
+    Skrzynki: Texts.morningInColoniaB.stuff.crates,
+    "Klatka I": Texts.morningInColoniaB.stuff.stairwellOne,
+    "Klatka II": () => actOut(Talks.morningInColoniaB.stuff.stairwellTwo, {
+        stefaniaAfterTelegram: (State.chapter or 0) >= 5,
+    }),
+    "Klatka III": Texts.morningInColoniaB.stuff.stairwellThree,
+    Domofon: Texts.morningInColoniaB.stuff.intercom,
+    "Budka telefoniczna": () => actOut(Talks.morningInColoniaB.stuff.phoneBooth),
+    "Szkoła: zajrzeć przez szybę": () => actOut(Talks.morningInColoniaB.stuff.schoolThroughGlass),
+}
+
+/// A thermos on the tram driver's seat.
+function placeThermosInTram(scene, isMorning) {
+    scene.propItem(model(
+        "placeThermosInTram"
+    ), { x: 26.72, y: 0.18, z: -73.05, condition: isMorning, castsShadow: 1, shadowHeight: 0.18 })
+}
+
+/// The aerial man with his wife, mrs Stefania, mr Seweryn and mrs Lusia.
+function placePeopleAtCinema(scene, isMorning, LINES, addGesture) {
+    addGesture(
+        scene.addCharacter("pn_sat", -17.6, 1.42, -39.35, 0, {
+            name: "Pan od anteny",
+            action: successiveLines(Texts.morningInColoniaB.firstNames.antennaMan, LINES.dish),
+            condition: isMorning,
+        }),
+        (person) => {
+            person.armPair = [[-1.5, -0.5], [-1.5, -0.5]]
+        }
+    ).small = 1
+    scene.addCharacter("pn_satz", -14.85, 1.45, -40.24, 0, {
+        name: "Pani z okna",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.windowLady, LINES.dishw),
+        pose: "shopCounter",
+        condition: isMorning,
+    }).small = 1
+    scene.addCharacter("bk_stefania", 53.6, 0, -106.6, 0.5, {
+        name: "Pani Stefania",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.mrsStefania, LINES.stef),
+        condition: isMorning,
+    })
+    scene.addCharacter("ki_seweryn", 47.4, 0, -49.8, 1.9, {
+        name: "Pan Seweryn",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.mrSeweryn, LINES.sew),
+        condition: isMorning,
+    })
+    scene.addCharacter("ki_lusia", 48.2, 0, -49.0, 2.3, {
+        name: "Pani Lusia",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.mrsLusia, LINES.lus),
+        condition: isMorning,
+    })
+}
+
+/// The janitor, the man with the carp, the soldier with his mum and the tram driver.
+function placePeopleByBlocks(scene, isMorning, LINES, addGesture) {
+    addGesture(
+        scene.addCharacter("pn_caretaker", 41.5, 0, -105.4, 0, {
+            name: "Dozorca jedenastki",
+            action: successiveLines(Texts.morningInColoniaB.firstNames.elevenCaretaker, LINES.caretaking),
+            condition: isMorning,
+        }),
+        (person, time) => {
+            person.armPair = [
+                [-0.1, -0.1],
+                [-0.55 + Math.sin(time * 2.6) * 0.5, -0.3]
+            ]
+        }
+    )
+    scene.addCharacter("pn_carp", 41.6, 0, -62.9, PI, {
+        name: "Pan z karpiem",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.carpMan, LINES.carp),
+        condition: isMorning,
+    })
+    scene.addCharacter("pn_soldier", 46.2, 0, -28.5, 0.5, {
+        name: "Żołnierz",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.soldier, LINES.sldr),
+        condition: isMorning,
+    })
+    scene.addCharacter("pb_mum", 47.0, 0, -28.1, -0.7, {
+        name: "Mama żołnierza",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.soldierMum, LINES.smum),
+        condition: isMorning,
+    })
+    addGesture(
+        scene.addCharacter("pn_motor", 26.4, 0.18, -73.2, PI, {
+            name: "Motorniczy",
+            action: successiveLines(Texts.morningInColoniaB.firstNames.tramDriver, LINES.drv),
+            condition: isMorning,
+        }),
+        (person) => {
+            person.armPair = [[-0.55, -1.0], [-0.55, -1.0]]
+        }
+    )
+}
+
+/// Swaps the cinema chairs for ones in which the third seat folds by itself.
+function makeFoldingSeat(scene) {
+    let chairs = scene.props.find(
+        (thing) => (
+            Math.abs(thing.x - (Projection.offsetX - 3.2)) < 0.02 and
+            Math.abs(thing.z - (Projection.offsetZ + 1.3)) < 0.02 and
+            thing.large
+        )
+    )
+    if not chairs { return }
+    chairs.geometry = meshFrom(model("makeFoldingSeat")).geometry
+    chairs.castsShadow = 1
+    let rotation = ColoniaBMorning.SHADOW_SPOT[2]
+    scene.propItem(model("placeCinemaSeats"), {
+        x: ColoniaBMorning.SHADOW_SPOT[0] - Math.sin(rotation) * 0.06,
+        y: 0.46,
+        z: ColoniaBMorning.SHADOW_SPOT[1] - Math.cos(rotation) * 0.06,
+        ry: rotation,
+        large: 1,
+        castsShadow: 1,
+        condition: () => State.stage == 7,
+        refresh: (thing) => {
+            thing.rx = -(ColoniaBMorning.seatFolding or 0) * 1.45
+        },
+    })
+}
+
+/// Artur slides there and back, and Monika watches.
+function placeChildrenOnSlide(scene, isMorning, LINES, addGesture) {
+    let artur = scene.addCharacter("pn_kid1", 72, 0, -33.3, PI / 2, {
+        name: "Artur",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.artur, LINES.artur),
+        condition: isMorning,
+    })
+    let monika = scene.addCharacter("pn_kid2", 62.1, 0, -34.9, 0.6, {
+        name: "Monika",
+        action: successiveLines(Texts.morningInColoniaB.firstNames.monika, LINES.monika),
+        condition: isMorning,
+    })
+    monika.small = 1
+    let speed = 0
+    addGesture(artur, (person, time, dt) => {
+        let moment = time % 14
+        if moment < 1.4 {
+            person.x = lerp(person.x, 62.15, Math.min(1, dt * 6))
+            person.armPair = none
+            speed = 0
+        } else if moment < 4.6 {
+            speed = speed < 0.2 ? 5.4 : Math.max(0.3, speed - dt * 1.7)
+            if person.x < 74.6 { person.x += speed * dt }
+            person.yaw = (person.home = PI / 2 + 0.5)
+            person.armPair = [[-0.3, -0.2, 0.9], [-0.3, -0.2, -0.9]]
+        } else if moment > 8 {
+            if person.x > 62.2 {
+                person.x -= dt * 2.3
+                person.z = lerp(person.z, -34.9, Math.min(1, dt * 2))
+                person.yaw = (person.home = -PI / 2)
+                person.armPair = [
+                    [Math.sin(time * 9) * 0.5, -0.2],
+                    [-Math.sin(time * 9) * 0.5, -0.2]
+                ]
+            } else {
+                person.z = lerp(person.z, -33.3, Math.min(1, dt * 3))
+                person.home = PI / 2
+                person.armPair = none
+            }
+        }
+    })
+}
+
+/// Two frames of film held against the sun. They are visible only in the scene with the chairs.
+function placeFramesUnderSun(scene, isMorning) {
+    let sunshine = Morning.sunDirection
+    let eyes = [47.75, 1.25, -56.3]
+    let layFrame = (geometry, whichHour) => {
+        let halfSpan = 0.105
+        let halfHeight = 0.078
+        for [x0, y0, x1, y1] in [
+            [-halfSpan - 0.03, -halfHeight - 0.03, halfSpan + 0.03, -halfHeight],
+            [-halfSpan - 0.03, halfHeight, halfSpan + 0.03, halfHeight + 0.03],
+            [-halfSpan - 0.03, -halfHeight, -halfSpan, halfHeight],
+            [halfSpan, -halfHeight, halfSpan + 0.03, halfHeight]
+        ] {
+            geometry.quad(
+                [x0, y0, 0],
+                [x1, y0, 0],
+                [x1, y1, 0],
+                [x0, y1, 0],
+                "whiteness",
+                {
+                    glowing: 1,
+                    pieceSide: 9,
+                    color: [0.07, 0.045, 0.03],
+                }
+            )
+        }
+        for whichSide in [-1, 1] {
+            for i in 0..4 {
+                geometry.box(
+                    whichSide * (halfSpan + 0.015) - 0.006,
+                    -halfHeight + 0.01 + i * 0.042,
+                    0.001,
+                    whichSide * (halfSpan + 0.015) + 0.006,
+                    -halfHeight + 0.032 + i * 0.042,
+                    0.002,
+                    "whiteness",
+                    { glowing: 1, pieceSide: 9, color: [1.3, 1.1, 0.7] }
+                )
+            }
+        }
+        geometry.quad(
+            [-halfSpan, -halfHeight, 0],
+            [halfSpan, -halfHeight, 0],
+            [halfSpan, halfHeight, 0],
+            [-halfSpan, halfHeight, 0],
+            "pb_kl" + whichHour,
+            { glowing: 1, pieceSide: 9, color: [1.25, 1.2, 1.1] }
+        )
+    }
+    let x = eyes[0] + sunshine[0] * 0.62
+    let y = eyes[1] + (sunshine[1] - 0.1) * 0.62
+    let z = eyes[2] + sunshine[2] * 0.62
+    let rotation = Math.atan2(-sunshine[0], -sunshine[2])
+    ColoniaBMorning.framesUnderSun = { visible: 0, whichFrame: 0 }
+    for whichHour in [0, 1] {
+        scene.propItem(
+            (geometry) => layFrame(geometry, whichHour),
+            {
+                x,
+                y,
+                z,
+                ry: rotation,
+                rx: 0,
+                large: 1,
+                condition: () => (
+                    isMorning() and
+                    not not ColoniaBMorning.framesUnderSun.visible and
+                    ColoniaBMorning.framesUnderSun.whichFrame == whichHour
+                ),
+                refresh: (thing, time) => {
+                    thing.y = y + Math.sin(time * 1.3) * 0.004
+                },
+            }
+        )
+    }
+}
+
+// ==================== PEOPLE IN THE SUN ====================
+
+/// People and things of Christmas Day in Colonia B. I keep them apart, because the ordinary “polnoc” scene is not supposed
+/// to show them.
+appendToScene("north", (scene, geometry) => {
+    let previousCount = scene.characters.length
+    let previousItemCount = scene.items.length
+    let isMorning = ColoniaBMorning.isMorning
+    let LINES = ColoniaBMorning.LINES
+    /// Adds hand motion to a person when standing, talking to nobody and not looking at Tomek.
+    let addGesture = (person, gesture) => {
+        let previous = person.update.bind(person)
+        person.update = (dt, player) => {
+            previous(dt, player)
+            if person.pose != "isWalking" and not (person.talk > 0) and not (person.looksAtTomek > 0) {
+                gesture(person, Game.time, dt)
+            } else if person.pose != "sits" { person.armPair = none }
+        }
+        return person
+    }
+    placePeopleByBlocks(scene, isMorning, LINES, addGesture)
+    placeChildrenOnSlide(scene, isMorning, LINES, addGesture)
+    placePeopleAtCinema(scene, isMorning, LINES, addGesture)
+    // the tram went back to the depot or did not; inside it is empty, on the driver's seat a thermos
+    placeThermosInTram(scene, isMorning)
+    // the shadow from the third chair
+    ColoniaBMorning.cinemaViewer = ColoniaBMorning.leaveOnlyShadow(
+        scene.addCharacter(
+            "mietek",
+            ColoniaBMorning.SHADOW_SPOT[0],
+            0,
+            ColoniaBMorning.SHADOW_SPOT[1],
+            ColoniaBMorning.SHADOW_SPOT[2],
+            { look: false, condition: () => isMorning() and not not ColoniaBMorning.cinemaViewer.visible }
+        )
+    )
+    ColoniaBMorning.characters = scene.characters.splice(previousCount)
+    ColoniaBMorning.items = scene.items.splice(previousItemCount)
+    // seat: lowered for the night (interiors/cinema.bleed), after the showing it folds by itself. I take off the old one, put my own on a hinge
+    makeFoldingSeat(scene)
+    // two frames held against the sun
+    placeFramesUnderSun(scene, isMorning)
+    Morning.raw.north = geometry.vertices
+})
+// Two frames of film: the same film as in the pocket, only against the sun. On the second one the man in the flat cap is gone.
+for whichHour in [0, 1] {
+    texture("pb_kl" + whichHour)
+}
+
+// ==================== HOOK-UP INTO MORNING ====================
+
+Morning.MAPS.north = () => [{ x0: -112, z0: -176, nx: 1792, nz: 1408, pixelsPerMetre: 8, y0: 0, dy: 0.072 }]
+Morning.FAR_VIEWS.north = ColoniaBMorning.distantView
+Morning.divide = {
+    function north(scene) {
+        Morning.bake("north")
+        for thing in scene.props {
+            if thing.add { Morning.unlock(thing, () => false) }
+        }
+        Incidents.clearAll()
+        Morning.on = 1
+        return {
+            meshPieces: Morning.meshPieces,
+            glossMesh: null,
+            ambientLight: Morning.ambientLight,
+            lights: [],
+            halos: Morning.halo(),
+            flickeringLamps: null,
+            characters: Morning.animal(scene).concat(ColoniaBMorning.characters),
+            items: Morning.registry(scene, "north").concat(ColoniaBMorning.items),
+        }
+    },
+}
+Morning.noSparkles = (x, z) => Math.abs(x) > 104 or z > -12 or z < -166 or (z < -60.6 and z > -93)
+wrap Morning.shadows() {
+    ColoniaBMorning.drawsShadows = 1
+    try {
+        return next()
+    } finally {
+        ColoniaBMorning.drawsShadows = 0
+    }
+}
+wrap Morning.step(dt) {
+    next(dt)
+    if Game.scene and Game.scene.id == "north" and self.on and not Game.menu {
+        self.sparks(dt)
+        ColoniaBMorning.everyStairwell(dt)
+    }
+}
+wrap Actions.untilMidnight() {
+    return State.stage == 7 ? ColoniaBMorning.comeIn() : next()
+}
+// a sentence about the third chair in the game summary
+wrap Effects.tally() {
+    let rows = next()
+    if State.flags.thirdChairEmpty { rows.push(Texts.morningInColoniaB.tally.thirdChair) }
+    return rows
+}
