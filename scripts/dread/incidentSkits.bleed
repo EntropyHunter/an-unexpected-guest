@@ -2,18 +2,6 @@
 // (cars, carollers, a tumble on the ice, icicles). At the top of the file are parts of skits split into separate functions.
 // Who starts them and when: dread/incidents.bleed and dread/incidentConditions.bleed.
 
-/// Pulls their feet under themselves and gets up.
-function risesFromIce(person, time, stature) {
-    let progress = smoothly(0, 1, clamp(time / 1.3, 0, 1))
-    person.legsPair = Ruch.legAngles(
-        0.125 + 0.72 * progress,
-        lerp(0.76, 0, smoothly(0, 1, Math.min(1, progress * 1.7))),
-        lerp(0.5, 0.02, progress)
-    )
-    person.options.dy = -0.72 * stature * (1 - progress)
-    person.animation = "person-pushesUpFromIce"
-}
-
 /// The three kings, side by side.
 function placeCarolers(skit, path) {
     return ["caroler1", "caroler2", "caroler3"].map(
@@ -51,6 +39,50 @@ function scatterOranges(skit, lady) {
     return oranges
 }
 
+/// One frame of a plastic bag in the wind: the air drags it along, a gust picks it up.
+function blowBag(bag, scene, time, dt) {
+    let wind = Weather.mainDirection
+    let gust = 0.5 + 0.5 * Math.sin(time * 0.9) * Math.sin(time * 0.37 + 1)
+    let air = 0.6 + 2.4 * gust + 2 * Weather.windPower + Weather.gust
+    bag.vx += (wind.x * air - bag.vx) * Math.min(1, dt * 1.5)
+    bag.vz += (wind.z * air - bag.vz) * Math.min(1, dt * 1.5)
+    let lift = Math.max(0, gust - 0.5) * 9 * Math.max(0, 1 - bag.y / 2.6)
+    bag.vy = clamp(bag.vy + lift * dt, -0.6, 1.4)
+    Bodies.step(bag, scene, dt)
+    let speed = Math.hypot(bag.vx, bag.vz)
+    bag.ry = time * 1.7
+    bag.rx = Math.sin(time * 3) * Math.min(0.9, speed * 0.3)
+    bag.rz += speed * dt * 1.6
+}
+
+/// The tablecloth snaps at the top of a shake (an event of the movement person-shakesTablecloth): crumbs fly.
+function clothSnaps(person) {
+    Incidents.dz(
+        person.x,
+        person.y + 1,
+        person.z,
+        (moment, exit, sources) => sources.playBack("ubranie", moment, exit, 1.1, { tempo: Sound.randomly(0.6, 0.75) })
+    )
+    Particles.release(
+        "crumbsFromShakenCloth",
+        person.x + Math.sin(person.yaw) * 0.9, person.y + 0.6, person.z + Math.cos(person.yaw) * 0.9
+    )
+}
+afterLoad(() => {
+    Sequences.deeds.clothSnaps = clothSnaps
+})
+
+/// The torn bag slips out of the hand, falls and topples over.
+function dropNetBag(bag, lady) {
+    Object.assign(bag, {
+        matter: MatterData.netBag,
+        vx: Math.sin(lady.yaw) * 0.3,
+        vy: 0.4,
+        vz: Math.cos(lady.yaw) * 0.3,
+    })
+    glide(bag, { rx: 1.45 }, 0.45, "in")
+}
+
 /// The cat and dog of this skit are created once and wait hidden.
 function prepareCatAndDog(scene) {
     if not scene.sceneCat {
@@ -61,21 +93,6 @@ function prepareCatAndDog(scene) {
             animal.thought = () => {}
         }
     }
-}
-
-/// Arms windmilling, legs higher than planned, and down on the backside.
-function slipsOnIce(person, time, stature, sine, cosine) {
-    let progress = clamp(time / 0.62, 0, 1)
-    let swing = Math.sin(time * 24)
-    person.animation = "person-flailsArms"
-    person.legsPair = [
-        [-1.62 * progress, -1.35 * progress + swing * 0.15],
-        [0.2 + 0.1 * progress, 0.25 + 0.45 * progress]
-    ]
-    person.tiltIt = -0.75 * progress
-    person.options.dy = -0.72 * stature * progress * progress
-    person.x += sine * 0.02 * (1 - progress)
-    person.z += cosine * 0.02 * (1 - progress)
 }
 
 /// The driver and the brother-in-law walk bent over behind the boot.
@@ -127,13 +144,6 @@ function capFalls(skit, isLady, person) {
         ),
         { x: person.x, y: 0.4, z: person.z, visible: isLady ? 0 : 1 }
     )
-}
-
-/// Sits on the ice, at first propped on their hands, then waves for someone to help.
-function sitsOnIce(person, time, stature) {
-    person.legsPair = Ruch.legAngles(0.125, 0.76, 0.5)
-    person.animation = "person-sitsAndCallsForHelp"
-    person.options.dy = -0.72 * stature
 }
 
 /// Lying Christmas tree of five rings of branches.
@@ -925,8 +935,8 @@ const SCENES = {
             })
             let child = skit.person("small", { pose: "sits", small: 1 })
             let sled = skit.thing("sankiN", IncidentThings.sled)
-            let leftString = skit.thing("string", IncidentThings.string)
-            let rightString = skit.thing("string2", IncidentThings.string)
+            let leftString = tieString(skit.thing("string", model("invisibleSpeck")))
+            let rightString = tieString(skit.thing("string2", model("invisibleSpeck")))
             mum.palmPosition = []
             sled.x = mum.x
             sled.z = mum.z - 1
@@ -1011,24 +1021,19 @@ const SCENES = {
                 Object.assign(person, { bucket, animation: "person-carriesBucketAtSide" })
             }
             yield ..self.lead(skit, pan, path, 1.7, { what: carriesBucket })
-            let time = 0
-            while time < 2.2 {
-                time += yield
-                pan.animation = "person-emptiesBucket"
-                if time > 0.6 and isFull {
-                    isFull = 0
-                    self.dz(pan.x, 1, pan.z, (moment, exit, sources) => {
-                        sources.playBack("sheetMetal", moment, exit, 0.8)
-                        sources.playBack("paper", moment + 0.15, exit, 0.5)
-                    })
-                    Particles.release(
-                        "crumbsFromPan",
-                        pan.x + Math.sin(pan.yaw) * 0.6,
-                        0.9,
-                        pan.z + Math.cos(pan.yaw) * 0.6
-                    )
-                }
+            pan.animation = "person-emptiesBucket"
+            yield ..self.pause(0.6)
+            if isFull {
+                isFull = 0
+                self.dz(pan.x, 1, pan.z, (moment, exit) => Sequence.cue("bucketEmptied", { moment, output: exit }))
+                Particles.release(
+                    "crumbsFromPan",
+                    pan.x + Math.sin(pan.yaw) * 0.6,
+                    0.9,
+                    pan.z + Math.cos(pan.yaw) * 0.6
+                )
             }
+            yield ..self.pause(1.6)
             yield ..self.lead(
                 skit,
                 pan,
@@ -1083,21 +1088,9 @@ const SCENES = {
                 self.hatchLid(lady.x, lady.z)
                 return
             }
-            self.dz(lady.x, 0.5, lady.z, (moment, exit, sources) => {
-                sources.playBack("paper", moment, exit, 0.9, { tempo: 0.75 })
-                for k in 0..4 {
-                    sources.playBack(
-                        "stuk_tepy",
-                        moment + 0.3 + k * Sound.randomly(0.1, 0.18),
-                        exit,
-                        0.4 - k * 0.06,
-                        {
-                            tempo: Sound.randomly(1.3, 1.6),
-                        }
-                    )
-                }
-            })
+            self.dz(lady.x, 0.5, lady.z, (moment, exit) => Sequence.cue("netBagBursts", { moment, output: exit }))
             let oranges = scatterOranges(skit, lady)
+            dropNetBag(bag, lady)
             let gathered = 0
             lady.pose = "standing"
             lady.chatter = task () => actOut(Talks.incidents.scatteredOranges.despairs)
@@ -1139,8 +1132,7 @@ const SCENES = {
                 rollOranges(scene, oranges, dt)
                 lady.animation = "person-clutchesFace"
                 lady.look = true
-                bag.y += (0.05 - bag.y) * Math.min(1, dt * 7)
-                bag.rx = (bag.rx or 0) + (1.45 - (bag.rx or 0)) * Math.min(1, dt * 5)
+                Bodies.step(bag, scene, dt, { ground: 0.05 })
                 if distance(lady.x - Game.player.x, lady.z - Game.player.z) > 26 { time += dt * 3 }
             }
             removeInteractions()
@@ -1196,17 +1188,7 @@ const SCENES = {
                 return { thing: body, wings, x, y, z, heading, speed, phase: speed, off: -lag }
             })
             let time = 0
-            self.dz(
-                tree[0],
-                4,
-                tree[1],
-                (moment, exit, sources) => {
-                    sources.playBack("golab_skrzydla", moment, exit, 0.9, { tempo: 0.8 })
-                    sources.playBack("crow", moment + 0.25, exit, 0.9)
-                    sources.playBack("crow", moment + 1.6, exit, 0.6)
-                },
-                40
-            )
+            self.dz(tree[0], 4, tree[1], (moment, exit) => Sequence.cue("crowsTakeOff", { moment, output: exit }), 40)
             Particles.release("snowShakenByCrows", tree[0], 4, tree[1])
             while time < 13 {
                 let dt = yield
@@ -1218,40 +1200,22 @@ const SCENES = {
     bag: {
         group: "wind",
         stages: [1, 4],
-        /// A plastic bag carried by the wind across the yard.
+        /// A plastic bag carried by the weather's wind across the yard: gusts lift it, between them it lands and tumbles.
         generator course(skit) {
             let player = Game.player
-            let direction = player.yaw + Sound.randomly(-0.5, 0.5)
-            let x0 = player.x + Math.sin(direction) * Sound.randomly(9, 14)
-            let z0 = player.z - Math.cos(direction) * Sound.randomly(9, 14)
-            let whichSide = Math.random() < 0.5 ? 1 : -1
-            let bag = skit.thing("bag", IncidentThings.bag, { scaling: 1 })
-            let x = x0 - Math.cos(direction) * 14 * whichSide
-            let z = z0 - Math.sin(direction) * 14 * whichSide
-            let y = 0.4
+            let wind = Weather.mainDirection
+            // it starts upwind of a place in front of Tomek, so that it passes before his eyes
+            let ahead = Sound.randomly(9, 14)
+            let x = player.x + Math.sin(player.yaw) * ahead - wind.x * 9
+            let z = player.z - Math.cos(player.yaw) * ahead - wind.z * 9
+            let bag = skit.thing("bag", IncidentThings.bag, { x, y: 0.4, z, scaling: 1 })
+            Object.assign(bag, { matter: MatterData.plasticBag, vx: wind.x * 2, vy: 1, vz: wind.z * 2 })
             let time = 0
-            self.dz(
-                x0,
-                1,
-                z0,
-                (moment, exit, sources) => {
-                    for i in 0..3 {
-                        sources.playBack("paper", moment + i * Sound.randomly(1, 1.5), exit, 0.35, {
-                            tempo: Sound.randomly(1.15, 1.45),
-                        })
-                    }
-                },
-                22
-            )
+            self.dz(x, 1, z, (moment, exit) => Sequence.cue("rustlingBag", { moment, output: exit }), 22)
             while time < 17 {
                 let dt = yield
                 time += dt
-                let gust = 0.5 + 0.5 * Math.sin(time * 0.9) * Math.sin(time * 0.37 + 1)
-                let speed = 1.1 + 3 * gust
-                x += Math.cos(direction) * speed * whichSide * dt
-                z += Math.sin(direction) * speed * whichSide * dt
-                y += (0.2 + 2.3 * gust * gust - y) * dt * 1.2
-                Object.assign(bag, { x, y, z, ry: time * 1.7, rx: Math.sin(time * 3) * 0.9, rz: time * 2.3 })
+                blowBag(bag, skit.scene, time, dt)
             }
         },
     },
@@ -1429,28 +1393,7 @@ const SCENES = {
             if isTablecloth {
                 ember.visible = 0
                 Object.assign(person, { tablecloth, animation: "person-shakesTablecloth" })
-                while time < 9 {
-                    let dt = yield
-                    time += dt
-                    let flap = Math.sin(time * 7)
-                    let isBeating = time > 1.2 and time < 7.4 ? 1 : 0
-                    if isBeating and flap > 0.9 and untilNoise <= 0 {
-                        untilNoise = 0.5
-                        self.dz(
-                            person.x,
-                            person.y + 1,
-                            person.z,
-                            (moment, exit, sources) => sources.playBack("ubranie", moment, exit, 1.1, {
-                                tempo: Sound.randomly(0.6, 0.75),
-                            })
-                        )
-                        Particles.release(
-                            "crumbsFromShakenCloth",
-                            person.x + sine * 0.9, person.y + 0.6, person.z + cosine * 0.9
-                        )
-                    }
-                    untilNoise -= dt
-                }
+                yield ..self.pause(9)
             } else {
                 person.animation = "person-smokesDeeply"
                 while time < 16 {
@@ -1480,19 +1423,19 @@ const SCENES = {
                     }
                 }
                 person.animation = "person-flicksButt"
-                let speed = 0
-                let x = ember.x + sine * 0.3
-                let y = ember.y
-                let z = ember.z + cosine * 0.3
-                while y > 0.05 {
-                    let dt = yield
-                    speed += 5 * dt
-                    y -= speed * dt
-                    x += sine * 0.5 * dt
-                    z += cosine * 0.5 * dt
-                    Object.assign(ember, { x, y, z, sizing: 0.11, color: [1, 0.32, 0.06] })
-                }
-                Particles.release("snowUnderEmber", x, 0.05, z)
+                Object.assign(ember, {
+                    x: ember.x + sine * 0.3,
+                    z: ember.z + cosine * 0.3,
+                    sizing: 0.11,
+                    color: [1, 0.32, 0.06],
+                    matter: MatterData.cigaretteEnd,
+                    vx: sine * 0.5,
+                    vy: 0,
+                    vz: cosine * 0.5,
+                })
+                // past the balconies below, down to the snow
+                while ember.y > 0.05 { Bodies.step(ember, skit.scene, yield, { ground: 0.05, boxes: [] }) }
+                Particles.release("snowUnderEmber", ember.x, 0.05, ember.z)
                 ember.visible = 0
             }
             self.dz(
@@ -1696,12 +1639,13 @@ const SCENES = {
             if Game.forcedPower != none { return }
             let isPowerBack = 0
             skit.afterScene.push(() => {
+                Sequence.stop("incidents-voltageSags")
                 if not isPowerBack { Game.forcedPower = none }
             })
-            for [tension, seconds] in [[0.35, 0.09], [1, 0.12], [0.2, 0.16], [0.7, 0.08], [1, 0]] {
-                Game.forcedPower = tension
-                yield ..self.pause(seconds)
-            }
+            Sequence.play("incidents-voltageSags", { skippable: false })
+            yield ..self.pause(0.45)
+            // over before the last word on the light, so that its last key cannot come after it
+            Sequence.stop("incidents-voltageSags")
             Game.forcedPower = none
             isPowerBack = 1
             play("prad_siada", 0.35, { tempo: 1.2, length: 0.7, decaying: 0.35 })
@@ -1732,7 +1676,6 @@ const SCENES = {
             }
             person.look = false
             person.pose = "standing"
-            let stature = PEOPLE[person.id].stature or 1
             let direction = person.yaw
             let sine = Math.sin(direction)
             let cosine = Math.cos(direction)
@@ -1747,11 +1690,10 @@ const SCENES = {
                 }),
                 30
             )
-            let time = 0
-            while time < 0.62 {
-                time += yield
-                slipsOnIce(person, time, stature, sine, cosine)
-            }
+            // arms windmilling, legs higher than planned, and down on the backside
+            person.animation = "person-slipsOnIce"
+            glide(person, { x: person.x + sine * 0.37, z: person.z + cosine * 0.37 }, 0.62, "out")
+            yield ..self.pause(0.62)
             self.dz(
                 person.x,
                 0.1,
@@ -1772,12 +1714,12 @@ const SCENES = {
                 wait 0.9
                 Game.lock -= 1
             }
-            time = 0
+            person.animation = "person-sitsAndCallsForHelp"
+            let time = 0
             let lyingDuration = Sound.randomly(3.4, 5)
             while time < lyingDuration and not isTomekHelping {
                 let dt = yield
                 time += dt
-                sitsOnIce(person, time, stature)
                 if hat.visible { Bodies.step(hat, scene, dt, { ground: 0.02 }) }
                 if hat.landed { hat.spin = 0 }
                 if distance(person.x - Game.player.x, person.z - Game.player.z) <
@@ -1799,14 +1741,8 @@ const SCENES = {
                 }
             }
             person.chatter = null
-            time = 0
-            while time < 1.3 {
-                time += yield
-                risesFromIce(person, time, stature)
-            }
-            person.legsPair = none
-            person.tiltIt = none
-            person.options.dy = 0
+            person.animation = "person-pushesUpFromIce"
+            yield ..self.pause(1.3)
             person.look = true
             yield ..dustsSelfOff(person, sine, cosine)
             hat.visible = 0
@@ -1855,16 +1791,22 @@ const SCENES = {
                 (moment, exit, sources) => sources.playBack("step_ice", moment, exit, 1.1, { tempo: 1.5 }),
                 40
             )
+            icicles.forEach(
+                (icicle, i) => Object.assign(icicle, {
+                    y: 15.4 + (i - 1) * 0.3,
+                    matter: MatterData.icicle,
+                    vx: 0,
+                    vy: 0,
+                    vz: 0,
+                })
+            )
             yield ..self.pause(0.42)
-            let speed = 0
-            let y = 15.4
-            while y > 0.75 {
+            while icicles[1].y > 0.75 {
                 let dt = yield
-                speed += 9.8 * dt
-                y -= speed * dt
                 icicles.forEach((icicle, i) => {
-                    icicle.y = y + (i - 1) * 0.3
-                    icicle.rz = Math.sin(y + i) * 0.06
+                    // past the edge of the roof and the balconies, straight down
+                    Bodies.step(icicle, skit.scene, dt, { ground: 0.45, boxes: [] })
+                    icicle.rz = Math.sin(icicle.y + i) * 0.06
                 })
             }
             icicles.forEach((icicle) => (icicle.visible = 0))
@@ -1943,16 +1885,7 @@ const SCENES = {
                 }
             }
             yield ..self.pause(Math.max(0, fallTime - 0.9))
-            self.dz(
-                x,
-                0.2,
-                z,
-                (moment, exit, sources) => {
-                    sources.playBack("snieg_spada", moment, exit, 1.3, { from: 0.2, tempo: 0.85 })
-                    sources.playBack("upadek_snieg", moment + 0.05, exit, 0.7, { tempo: 0.75 })
-                },
-                44
-            )
+            self.dz(x, 0.2, z, (moment, exit) => Sequence.cue("roofSnowLands", { moment, output: exit }), 44)
             skit.thing("heap", IncidentThings.heap, {
                 x: x + nx * 0.8,
                 y: 0,
@@ -1984,6 +1917,13 @@ const SCENES = {
             let direction = angleTo(-32, 12) > angleTo(32, 12) ? 1 : -1
             let sled = skit.thing("sankiN", IncidentThings.sled, { x: -32 * direction, y: 0, z: 11.7 })
             let person = skit.person("jacek", { x: -37 * direction, y: 0, z: 11.9 })
+            Object.assign(sled, {
+                matter: MatterData.runawaySled,
+                vx: 6.4 * direction,
+                vy: 0,
+                vz: 0,
+                ry: (direction * PI) / 2,
+            })
             let speed = 6.4
             let time = 0
             let untilNoise = 0
@@ -2003,10 +1943,9 @@ const SCENES = {
             while time < 14 {
                 let dt = yield
                 time += dt
-                speed = Math.max(0, speed - dt * 0.62)
-                sled.x += speed * direction * dt
-                sled.z = 11.7 + Math.sin(sled.x * 0.3) * 0.12
-                sled.ry = (direction * PI) / 2
+                // down the middle of the pavement, past everything that stands beside it
+                Bodies.step(sled, skit.scene, dt, { ground: 0, boxes: [] })
+                speed = Math.hypot(sled.vx, sled.vz)
                 if speed > 0.5 and Math.random() < dt * 8 {
                     Particles.release("snowFromRunawaySled", sled.x, 0.05, sled.z)
                 }
@@ -2030,7 +1969,7 @@ const SCENES = {
                 if not hasTomekCaught and
                     distance(sled.x - Game.player.x, sled.z - Game.player.z) < 0.95 and
                     speed > 0.8 {
-                    speed = 0
+                    speed = (sled.vx = (sled.vz = 0))
                     hasTomekCaught = 1
                     subtitle(Texts.incidents.runawaySled.tomekCaught, 3.5)
                     State.flags.caughtRunawaySled = 1
@@ -2272,17 +2211,7 @@ const SCENES = {
         stages: [1, 2],
         /// Someone downstairs knocks on the door pane.
         generator course() {
-            self.dz(
-                1.3,
-                -0.6,
-                5.6,
-                (moment, exit, sources) => {
-                    for lag in [0, 0.25] {
-                        sources.playBack("stuk_tepy", moment + lag, exit, 0.5, { tempo: 1.5 })
-                    }
-                },
-                16
-            )
+            self.dz(1.3, -0.6, 5.6, (moment, exit) => Sequence.cue("knockOnGlass", { moment, output: exit }), 16)
             yield ..self.pause(2.2)
             if not Game.lock { subtitle(takeText(Texts.incidents.knockOnGlass.thoughts, "house"), 4) }
             yield ..self.pause(1)
@@ -2297,27 +2226,21 @@ const SCENES = {
             let scene = skit.scene
             if State.flags.wentOutInBasement { return }
             Game.blink = 0.1
-            for [brightness, seconds] in [
-                [0.4, 0.07],
-                [1, 0.2],
-                [0.15, 0.13],
-                [0.8, 0.05],
-                [0.1, 0.5],
-                [1, 0.1],
-                [0.6, 0.08]
-            ] {
-                scene.lampBrightness = brightness
-                if brightness < 0.3 {
-                    self.dz(
-                        Game.player.x,
-                        1.9,
-                        Game.player.z,
-                        (moment, exit, sources) => sources.playBack("zarowka_trzask", moment, exit, 0.5),
-                        8
-                    )
-                }
-                yield ..self.pause(seconds)
-            }
+            skit.afterScene.push(() => {
+                Sequence.stop("incidents-bulbsBlink")
+            })
+            // the glass crackles when the filament nearly goes out
+            self.dz(
+                Game.player.x,
+                1.9,
+                Game.player.z,
+                (moment, exit) => Sequence.cue("bulbCrackles", { moment: moment + 0.27, output: exit }),
+                8
+            )
+            Sequence.play("incidents-bulbsBlink", { skippable: false })
+            yield ..self.pause(1.13)
+            // over before the last word on the light, so that its last key cannot come after it
+            Sequence.stop("incidents-bulbsBlink")
             scene.lampBrightness = State.flags.wentOutInBasement ? 0 : 1
         },
     },
@@ -2354,17 +2277,7 @@ const SCENES = {
                 vz: Math.cos(direction) * 1.1,
                 ry: direction + PI / 2,
             })
-            self.dz(
-                x0,
-                0.1,
-                z0,
-                (moment, exit, sources) => {
-                    for [lag, volume] in [[0, 0.6], [0.5, 0.4], [1.15, 0.25]] {
-                        sources.playBack("bottle", moment + lag, exit, volume, { tempo: 0.8 })
-                    }
-                },
-                16
-            )
+            self.dz(x0, 0.1, z0, (moment, exit) => Sequence.cue("jarRolls", { moment, output: exit }), 16)
             while time < 24 {
                 let dt = yield
                 time += dt
@@ -2395,23 +2308,7 @@ const SCENES = {
             let angle = player.yaw + (Math.random() < 0.5 ? 1 : -1) * Sound.randomly(1.6, 2.6)
             let x = player.x + Math.sin(angle) * 4
             let z = player.z - Math.cos(angle) * 4
-            self.dz(
-                x,
-                0.4,
-                z,
-                (moment, exit, sources) => {
-                    for i in 0..7 {
-                        sources.playBack(
-                            "stuk_tepy",
-                            moment + i * 0.13 + Sound.randomly(0, 0.08),
-                            exit,
-                            Sound.randomly(0.25, 0.65) * (1 - i * 0.08),
-                            { tempo: Sound.randomly(1.1, 1.9) }
-                        )
-                    }
-                },
-                14
-            )
+            self.dz(x, 0.4, z, (moment, exit) => Sequence.cue("coalSlides", { moment, output: exit }), 14)
             self.jolted(0.12)
             yield ..self.pause(1.5)
             if not State.flags.coalSlid {
@@ -2485,21 +2382,7 @@ const SCENES = {
             let player = Game.player
             let x = player.x + Sound.randomly(-2.5, 2.5)
             let z = player.z + Sound.randomly(-2.5, 2.5)
-            self.dz(
-                x,
-                2.1,
-                z,
-                (moment, exit, sources) => {
-                    sources.playBack("woda_kran", moment, exit, 0.4, {
-                        tempo: 0.65,
-                        length: 3,
-                        fadeInTime: 0.6,
-                        decaying: 1,
-                    })
-                    sources.playBack("rury_bulgot", moment + 2.4, exit, 0.8)
-                },
-                11
-            )
+            self.dz(x, 2.1, z, (moment, exit) => Sequence.cue("waterInPipe", { moment, output: exit }), 11)
             yield ..self.pause(4.6)
             if not State.flags.flushedWaterInPipe {
                 State.flags.flushedWaterInPipe = 1
@@ -2512,16 +2395,7 @@ const SCENES = {
         group: "pipe",
         /// Someone looks into the basement and wants to switch off the light.
         generator course() {
-            self.dz(
-                0.8,
-                1.4,
-                0.4,
-                (moment, exit, sources) => {
-                    sources.playBack("skrzyp_metal", moment, exit, 0.8, { tempo: 0.7 })
-                    sources.playBack("drzwi_stal", moment + 1.3, exit, 0.9)
-                },
-                24
-            )
+            self.dz(0.8, 1.4, 0.4, (moment, exit) => Sequence.cue("basementDoorOpens", { moment, output: exit }), 24)
             yield ..self.pause(1)
             self.speaks(
                 "Głos z piwnicy",
@@ -2555,95 +2429,17 @@ const SCENES = {
             let x = 9.8
             let z = 9.6
             State.flags.shelfFell = 1
-            self.dz(
-                x,
-                1.5,
-                z,
-                (moment, exit, sources) => {
-                    sources.playBack("skrzyp_drewno", moment, exit, 0.7, { tempo: 0.75 })
-                    sources.playBack("stuk_metal", moment + 0.5, exit, 0.35, { tempo: 1.3 })
-                },
-                16
-            )
-            let time = 0
-            let hasStruck = 0
-            while time < 0.8 {
-                time += yield
-                shelf.plank.rx = Math.max(0, time - 0.45) * 1.1
-            }
-            let fallingOnes = shelf.jars.map((jar, i) => ({
-                jar: jar,
-                startTime: i * 0.11,
-                speed: 0,
-                z0: jar.z,
-                onFloor: 0,
-            }))
-            time = 0
-            while time < 2.6 {
-                let dt = yield
-                time += dt
-                shelf.plank.rx = Math.min(1.05, 0.38 + time * 1.6)
-                if time > 0.8 and not hasStruck {
-                    hasStruck = 1
-                    self.dz(
-                        x,
-                        0.2,
-                        z,
-                        (moment, exit, sources) => sources.playBack("stuk_tepy", moment, exit, 1.1, {
-                            tempo: 0.65,
-                        }),
-                        18
-                    )
-                }
-                if time > 0.8 {
-                    shelf.plank.y = Math.max(0.35, shelf.plank.y - dt * 5)
-                }
-                for drop in fallingOnes {
-                    if time < drop.startTime or drop.onFloor { continue }
-                    let jar = drop.jar
-                    drop.speed += 9.8 * dt
-                    jar.y -= drop.speed * dt
-                    jar.x += dt * 0.5
-                    jar.z += dt * (0.6 + drop.startTime)
-                    if not jar.standing { jar.rz = -(time - drop.startTime) * 4 }
-                    if jar.y < 0.01 {
-                        jar.y = 0
-                        drop.onFloor = 1
-                        if jar.standing {
-                            jar.rz = 0
-                            self.dz(
-                                jar.x,
-                                0.1,
-                                jar.z,
-                                (moment, exit, sources) => sources.playBack("jar", moment, exit, 0.6),
-                                14
-                            )
-                        } else {
-                            jar.visible = 0
-                            Particles.release("jarGlass", jar.x, 0.1, jar.z)
-                            Particles.release("jarPickles", jar.x, 0.1, jar.z)
-                            self.dz(
-                                jar.x,
-                                0.1,
-                                jar.z,
-                                (moment, exit, sources) => {
-                                    if drop.jar.number % 2 == 0 {
-                                        sources.playBack(
-                                            "szklo_tlucze",
-                                            moment,
-                                            exit,
-                                            drop.jar.number ? 0.6 : 1.1
-                                        )
-                                    } else {
-                                        sources.playBack("brzek_szklo", moment, exit, 0.5)
-                                    }
-                                },
-                                20
-                            )
-                        }
-                    }
-                }
-            }
+            self.dz(x, 1.5, z, (moment, exit) => Sequence.cue("shelfTears", { moment, output: exit }), 16)
+            let hasFinished = 0
+            // cut off by leaving the basement: the shelf is found as it has fallen
+            skit.afterScene.push(() => {
+                Sequence.stop("incidents-shelfTears")
+                if not hasFinished { shelf.arrange() }
+            })
+            Sequence.play("incidents-shelfTears", { skippable: false })
+            yield ..self.pause(0.8)
+            yield ..self.jarsFall(shelf)
+            hasFinished = 1
             shelf.blot.visible = 1
             self.jolted(0.75)
             yield ..self.pause(1.1)
@@ -2651,6 +2447,68 @@ const SCENES = {
             save()
         },
     },
+}
+/// The jars slide off the tipped shelf one after another and break where they land; the one that stays whole only jumps.
+Incidents.jarsFall = generator (shelf) {
+    let jars = shelf.jars.map((jar, i) => ({ jar: jar, startTime: i * 0.11 }))
+    for drop in jars {
+        Object.assign(drop.jar, { matter: MatterData.pickleJar, vx: 0.5, vy: 0, vz: 0.6 + drop.startTime })
+    }
+    let time = 0
+    let hasStruck = 0
+    while time < 2.6 {
+        let dt = yield
+        time += dt
+        // the plank hits the floor
+        if time > 0.8 and not hasStruck {
+            hasStruck = 1
+            self.dz(
+                shelf.plank.x,
+                0.2,
+                9.6,
+                (moment, exit, sources) => sources.playBack("stuk_tepy", moment, exit, 1.1, { tempo: 0.65 }),
+                18
+            )
+        }
+        for drop in jars {
+            let jar = drop.jar
+            if time < drop.startTime or not jar.visible { continue }
+            if not jar.standing and jar.y > 0 { jar.rz = -(time - drop.startTime) * 4 }
+            Bodies.step(jar, Game.scene, dt, { ground: 0, boxes: [] })
+            if jar.landed <= 0.5 { continue }
+            if jar.standing { self.jarLands(jar) } else { self.jarBreaks(jar) }
+        }
+    }
+}
+/// The jar that stays whole.
+Incidents.jarLands = function (jar) {
+    jar.rz = 0
+    self.dz(
+        jar.x,
+        0.1,
+        jar.z,
+        (moment, exit, sources) => sources.playBack("jar", moment, exit, 0.6),
+        14
+    )
+}
+/// Glass, brine and gherkins all over the floor.
+Incidents.jarBreaks = function (jar) {
+    jar.visible = 0
+    Particles.release("jarGlass", jar.x, 0.1, jar.z)
+    Particles.release("jarPickles", jar.x, 0.1, jar.z)
+    self.dz(
+        jar.x,
+        0.1,
+        jar.z,
+        (moment, exit, sources) => {
+            if jar.number % 2 == 0 {
+                sources.playBack("szklo_tlucze", moment, exit, jar.number ? 0.6 : 1.1)
+            } else {
+                sources.playBack("brzek_szklo", moment, exit, 0.5)
+            }
+        },
+        20
+    )
 }
 /// Walls you can't see through.
 const sceneObstacles = () => Game.scene.builder.occluders

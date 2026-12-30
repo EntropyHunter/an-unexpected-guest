@@ -325,8 +325,9 @@ Object.assign(Elections, {
     /// Layers from the top. Each comes off in two strokes, so there are ten strips.
     LAYERS: ["wy_trzeci", "wy_tm", "pl_czerwiec", "pl_obwiesz", "pl_rosla"],
     POSTER_ANGLE: 3.2,
-    /// When each strip came off (Game.time), so that it has time to fall; empty after loading a save.
-    tearMoments: [],
+    /// The strips torn off since the game was started, and each strip's thing on the pillar.
+    tornHere: [],
+    strips: [],
     /// A piece of poster bent on a round pillar; fromPart and toPart say which vertical strip to keep.
     function pasteOnPillar(geometry, textureName, angle, y, height, radius, fromPart = 0, toPart = 1) {
         let width = height * 0.72
@@ -375,7 +376,9 @@ Object.assign(Elections, {
             isLastPoster: () => tornCount == 8,
             scrapeStrip: task () => {
                 try {
-                    self.tearMoments[tornCount] = Game.time
+                    self.tornHere[tornCount] = true
+                    Game.scene.fallingStrip = self.strips[tornCount]
+                    Sequence.play("electionLeftovers-stripFalls", { skippable: false })
                     State.flags.scrapedPosters = tornCount + 1
                     if Sound.on {
                         Incidents.dz(
@@ -531,11 +534,11 @@ appendToScene("yard", (scene) => {
     Elections.LAYERS.forEach(
         (textureName, layer) => [0, 1].forEach((half) => {
             let stripeNumber = layer * 2 + half
-            scene.propItem(
+            Elections.strips[stripeNumber] = scene.propItem(
                 (geometry) => Elections.pasteOnPillar(
                     geometry,
                     textureName,
-                    posterAngle + [0, 0.03, -0.03, 0.02, 0][layer],
+                    [0, 0.03, -0.03, 0.02, 0][layer],
                     posterLevel + [0, 0.02, -0.02, 0.03, 0][layer],
                     0.98,
                     radius + 0.004 + (5 - layer) * 0.0025,
@@ -546,23 +549,13 @@ appendToScene("yard", (scene) => {
                     x: columnX,
                     y: 0,
                     z: columnZ,
-                    condition: () => (
-                        tornCount() <= stripeNumber or
-                        (
-                            Elections.tearMoments[stripeNumber] != none and
-                                Game.time - Elections.tearMoments[stripeNumber] < 1.1
-                        )
-                    ),
+                    // a torn one lies in the snow for as long as the player stays
+                    condition: () => tornCount() <= stripeNumber or Elections.tornHere[stripeNumber],
+                    ry: posterAngle,
+                    // a strip that has not been torn off yet stands on the pillar (again, in a new game)
                     refresh: (stripe) => {
-                        let sinceTearing =
-                            Elections.tearMoments[stripeNumber] == none or tornCount() <= stripeNumber
-                                ? 0
-                                : Game.time - Elections.tearMoments[stripeNumber]
-                        let falling = Math.max(0, sinceTearing - 0.28)
-                        stripe.y = -falling * falling * 2.1
-                        stripe.x = columnX + dx * falling * 0.5
-                        stripe.z = columnZ + dz * falling * 0.5
-                        stripe.rx = falling * 0.22
+                        if tornCount() > stripeNumber { return }
+                        Object.assign(stripe, { x: columnX, y: 0, z: columnZ, rx: 0 })
                     },
                 }
             )

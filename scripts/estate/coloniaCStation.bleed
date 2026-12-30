@@ -41,16 +41,15 @@ function buildFreightCars(scene, firstCar) {
 }
 
 /// Puffs of steam over the heating main, near Tomek.
-function steamAtPipes(scene, dt) {
-    if not scene.haze or (scene.haze -= dt) < 0 {
-        scene.haze = 0.8
-        if Math.random() < 0.7 {
-            let x = clamp(Game.player.x + Sound.randomly(-14, 14), 114, 320)
-            if Math.abs(Game.player.z - 90) < 24 {
-                Particles.release("stationHaze", x, 1.2, 90.3)
-            }
-        }
-    }
+function steamAtPipes(scene) {
+    scene.sources = [..(scene.sources or []), {
+        effect: "stationHaze",
+        prop x { return clamp(Game.player.x + Sound.randomly(-14, 14), 114, 320) },
+        y: 1.2,
+        z: 90.3,
+        every: [0.8, 1.6],
+        condition: () => Math.abs(Game.player.z - 90) < 24,
+    }]
 }
 
 /// By the first house: a maluch under a tarp and a bird feeder.
@@ -201,10 +200,8 @@ function lightWatchmansCigarette(scene) {
         prop sizing {
             return 0.16 + 0.16 * ColoniaC.smoothOut(Math.sin(Game.time * 0.55) * 3 - 1.6)
         },
-        prop color {
-            let brightness = 0.55 + 0.6 * ColoniaC.smoothOut(Math.sin(Game.time * 0.55) * 3 - 1.6)
-            return [1.1 * brightness, 0.28 * brightness, 0.06 * brightness]
-        },
+        color: [1.1, 0.28, 0.06],
+        rhythm: "cigaretteDrag",
     }
     scene.halos.push(cigaretteEmber)
 }
@@ -250,25 +247,19 @@ function placePlatformRailsAndBoards(geometry, place) {
 function decorateGardenTree(scene) {
     let xmasTreeX = 224.4
     let xmasTreeZ = 60.6
-    /// Two sets of lights shine alternately, and sometimes one blinks from a power surge.
-    let lightTwinkle = (whichLights) => {
-        let brightness = (Game.time * 0.8 + whichLights * 0.5) % 1 < 0.55 ? 1.25 : 0.16
-        let vibration = Math.sin(Game.time * 23 + whichLights) > 0.94 ? 0.4 : 1
-        return brightness * vibration * Math.max(0.03, Game.electricity)
-    }
+    let mains = () => Math.max(0.03, Game.electricity)
+    // two sets of lights shine in turns
     for whichLights in [0, 1] {
         scene.propItem(ColoniaC.christmasLights(4.6, whichLights), {
             x: xmasTreeX,
             z: xmasTreeZ,
             large: 1,
-            glowing: () => {
-                let brightness = lightTwinkle(whichLights)
-                return [brightness, brightness, brightness]
-            },
+            glowing: { rhythm: "treeLights", number: whichLights, tint: [1, 1, 1], power: mains },
         })
     }
-    scene.lamp("treeWarm").power = () => lightTwinkle(0) * 0.7
-    scene.lamp("treeCold").power = () => lightTwinkle(1) * 0.7
+    for [whichLights, name] in [[0, "treeWarm"], [1, "treeCold"]] {
+        Object.assign(scene.lamp(name), { rhythm: "treeLights", number: whichLights, power: () => mains() * 0.7 })
+    }
 }
 
 /// Hands on both sides of the clock. The minute hand tries to jump to the eighth minute and keeps changing its mind.
@@ -303,15 +294,7 @@ function addPlatformClockHands(scene) {
 
 /// Match, bang, smoke and laughter.
 function setOffFirecracker(scene, blastSpot) {
-    Incidents.dz(
-        ..blastSpot,
-        (moment, exit, sources) => {
-            sources.playBack("matchstick", moment, exit, 0.5)
-            sources.playBack("firecracker", moment + 1.6, exit, 1.2)
-            sources.playBack("dzieci_smiech", moment + 2.3, exit, 0.7)
-        },
-        60
-    )
+    Incidents.dz(..blastSpot, (moment, exit) => Sequence.cue("firecrackerPrank", { moment, output: exit }), 60)
     pause(1.6).then(() => {
         if Game.scene != scene { return }
         ColoniaC.firecrackerFlash = 1
@@ -564,17 +547,12 @@ function buildPassengerTrain(scene, train) {
     return [0, 1, 2].map((i) => {
         let platformSide = i == 2 ? 1 : -1
         let isVisible = () => train.stage > 0
-        let interiorLight = () => {
-            let brightness =
-                0.85 + 0.12 * Math.sin(Game.time * 31) * (Math.sin(Game.time * 1.7) > 0.6 ? 1 : 0)
-            return [1.15 * brightness, 1.05 * brightness, 0.86 * brightness]
-        }
         let trainUnit = scene.propItem(
             (geometry) => ColoniaC.buildUnit(geometry, i != 1, platformSide, i == 1, i == 2),
             {
                 large: 1,
                 condition: isVisible,
-                glowing: interiorLight,
+                glowing: { rhythm: "carriageLight", tint: [1.15, 1.05, 0.86] },
             }
         )
         trainUnit.doorLeaves = [-1, 1].map(
@@ -1032,7 +1010,7 @@ scene("railStation", (scene, geometry) => {
     })
     let freightCars = buildFreightCars(scene, firstCar)
     lightFreightHeadlights(scene, freightTrain)
-    /// Every frame: train motion, clock, placing of the cars, the boys' firecrackers and steam from the pipes.
+    /// Every frame: train motion, clock, placing of the cars, and the boys' firecrackers.
     scene.sceneStep = (dt) => {
         ColoniaC.trainsStep(dt)
         Construction.step(dt)
@@ -1049,9 +1027,9 @@ scene("railStation", (scene, geometry) => {
             if towardTomek < 70 { setOffFirecracker(scene, blastSpot) }
         }
         ColoniaC.firecrackerFlash = Math.max(0, (ColoniaC.firecrackerFlash or 0) - dt * 7)
-        steamAtPipes(scene, dt)
     }
     addFirecrackerFlash(scene, blastSpot)
+    steamAtPipes(scene)
     describeStationViews()
     shadowUnderThing(scene)
 })

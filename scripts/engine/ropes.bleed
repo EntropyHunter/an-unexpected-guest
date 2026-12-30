@@ -1,0 +1,72 @@
+// Ropes seen in scenes. A thing carries `ropes`; each is played by the engine (`Rope.step`) and drawn (`Draw.cord`) as long
+// as the thing is seen; `paint` draws them with the other things. What a rope is like is in data/ropes.json.
+
+const Ropes = {
+    /// The things with ropes in the scene, found anew when the scene gets other things.
+    scene: none,
+    count: 0,
+    last: none,
+    things: [],
+    meshes: {},
+    thread: { mesh: none, light: none, lampLight: [1, 1, 1], radius: 0.01, last: 0 },
+
+    /// Gives a thing a rope of a kind. `ends(thing, rope)` sets `rope.from` (and `rope.to`, when the other end is held
+    /// too) every frame and says whether the rope is there; `moved(thing, rope)` comes after it has moved.
+    function tie(thing, kind, ends, moved) {
+        let rope = { ..RopeData[kind], from: [0, 0, 0], to: none, points: none, ends, moved, stepped: none }
+        if not thing.ropes { thing.ropes = [] }
+        thing.ropes.push(rope)
+        self.scene = none
+        return rope
+    },
+    /// The mesh a rope is drawn with: a thin tube of unit length.
+    function mesh(rope) {
+        let key = "${rope.texture} ${rope.tint}"
+        if not self.meshes[key] {
+            self.meshes[key] = meshFrom(
+                (geometry) => geometry.tube([0, 0, 0], [0, 0, 1], 1, rope.texture, { sides: 5, color: rope.tint, pieceSide: 9 })
+            ).geometry
+        }
+        return self.meshes[key]
+    },
+    function draw(scene, surroundTint, lampsTint) {
+        let count = scene.props.length
+        if self.scene != scene or self.count != count or self.last != scene.props[count - 1] {
+            self.scene = scene
+            self.count = count
+            self.last = scene.props[count - 1]
+            self.things = scene.props.filter((thing) => thing.ropes)
+        }
+        for thing in self.things {
+            if thing.visible == 0 or thing.visible == false or (thing.condition and not thing.condition()) { continue }
+            for rope in thing.ropes { self.drawOne(scene, thing, rope, surroundTint, lampsTint) }
+        }
+    },
+    function drawOne(scene, thing, rope, surroundTint, lampsTint) {
+        if not rope.ends(thing, rope) { return }
+        let [x, y, z] = rope.from
+        if Math.hypot(x - Graphics.eye[0], z - Graphics.eye[2]) > rope.farthest { return }
+        // Its own clock: a paused game stops it, and after a while unseen it goes on from where it was.
+        let dt = rope.stepped == none ? 0 : Game.time - rope.stepped
+        rope.stepped = Game.time
+        if rope.touched { rope.bodies = [Game.player] }
+        Rope.step(rope, scene, dt, rope)
+        if rope.moved { rope.moved(thing, rope) }
+        let light = scene.lightAtPoint(x, y - 0.5, z, surroundTint, lampsTint)
+        for i in 0..3 { light[i] = light[i] * 1.05 + 0.015 }
+        self.thread.mesh = self.mesh(rope)
+        self.thread.light = light
+        self.thread.radius = rope.radius
+        Draw.cord(rope.points, self.thread)
+    },
+    /// The ends a script has set on the thing itself (`thing.from`, `thing.to`). With `slack` the rope is always that
+    /// much longer than the way between them, so it never drags through the ground.
+    function endsOfThing(thing, rope) {
+        if not thing.from { return false }
+        rope.from = thing.from
+        rope.to = thing.to
+        let [x, y, z] = thing.from
+        if rope.slack { rope.length = Math.hypot(thing.to[0] - x, thing.to[1] - y, thing.to[2] - z) * rope.slack }
+        return true
+    },
+}

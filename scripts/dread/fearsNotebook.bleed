@@ -419,17 +419,7 @@ const whistleFourNotes = (moment, exit) => {
 
     /// Three knocks on the shelter door from inside.
     function knockFromShelter() {
-        Incidents.dz(
-            13.3,
-            1.2,
-            0.4,
-            (moment, exit, sources) => {
-                for i in 0..3 {
-                    sources.playBack("puk_metal", moment + i * 0.55, exit, 0.9, { tempo: 0.7, variant: 0 })
-                }
-            },
-            16
-        )
+        Incidents.dz(13.3, 1.2, 0.4, (moment, exit) => Sequence.cue("knockFromShelter", { moment, output: exit }), 16)
     }
 
     /// A floor above someone lights a match, then a candle.
@@ -849,22 +839,25 @@ wrap story(dt) {
     FearTraces.step()
 }
 
-/// Snowball in the thrower's hand.
-function makeSnowball(skit) {
-    return skit.thing(
-        "kulaS",
-        (geometry) => geometry.lathe(
-            [
-                { y: -0.045, radius: 0.01 },
-                { y: -0.02, radius: 0.04 },
-                { y: 0.02, radius: 0.04 },
-                { y: 0.045, radius: 0.01 }
-            ],
-            7,
-            "snow",
-            { lid: true }
-        )
+/// A child's snowball flies like every other one: it can splash on a wall, on the ground or on Tomek. When it gets as far as
+/// the one it was meant for, it smashes there.
+generator throwsAtChild(thrower, goal, miss) {
+    let flight = 0.62
+    let from = [thrower.x, 1.25, thrower.z]
+    let pellet = Arms.throwIt(
+        from,
+        [
+            (goal.x + miss - from[0]) / flight,
+            (1.05 - from[1]) / flight + 4.6 * flight,
+            (goal.z + miss * 0.4 - from[2]) / flight
+        ],
+        thrower.id
     )
+    for let time = 0; time < flight and pellet.visible; time += (yield) {}
+    if pellet.visible and miss < 0.5 {
+        pellet.visible = 0
+        smashSnowball(goal, pellet, miss)
+    }
 }
 
 /// The snowball smashes; the child who was hit yells.
@@ -985,21 +978,8 @@ Object.assign(SCENES, {
                 if untilThrow < 0 and not Game.lock {
                     untilThrow = Sound.randomly(0.8, 1.5)
                     let [thrower, goal] = whichThrow++ % 2 ? [fatOne, aneta] : [aneta, fatOne]
-                    let pellet = makeSnowball(skit)
-                    let progress = 0
-                    let fromX = thrower.x
-                    let fromZ = thrower.z
                     let miss = Math.random() < 0.4 ? 1.1 : 0.1
-                    while progress < 1 {
-                        progress += (yield) * 2.1
-                        Object.assign(pellet, {
-                            x: lerp(fromX, goal.x + miss, progress),
-                            z: lerp(fromZ, goal.z + miss * 0.4, progress),
-                            y: 1.05 + Math.sin(progress * PI) * 0.55,
-                        })
-                    }
-                    pellet.visible = 0
-                    smashSnowball(goal, pellet, miss)
+                    yield ..throwsAtChild(thrower, goal, miss)
                 }
             }
         },

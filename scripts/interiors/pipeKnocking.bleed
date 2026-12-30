@@ -162,33 +162,24 @@ const RadioHam = {
     /// The same signal, but heard from a spot in the scene: the pipe sounds on another floor. Returns the duration in
     /// seconds.
     function tapFromAfar(x, y, z, signal, volume = 0.8, range = 14) {
-        let lag = 0
-        let episode = Game.playthroughNo
-        for sign in signal {
-            setTimeout(
-                () => {
-                    if episode == Game.playthroughNo {
-                        Incidents.dz(
-                            x,
-                            y,
-                            z,
-                            (moment, exit, transmitter) => {
-                                // the speaker's own scale of volume
-                                Sequence.cue(sign == "." ? "farDot" : "farDash", {
-                                    moment,
-                                    output: exit,
-                                    volume: volume / (transmitter.power[Game.scene.id] or 2),
-                                })
-                            },
-                            range
-                        )
-                    }
-                },
-                lag
-            )
-            lag += sign == "." ? 330 : 660
-        }
-        return lag / 1000
+        let length = 0
+        for sign in signal { length += sign == "." ? 0.33 : 0.66 }
+        Incidents.dz(
+            x,
+            y,
+            z,
+            (moment, exit, transmitter) => {
+                // the speaker's own scale of volume
+                let loudness = volume / (transmitter.power[Game.scene.id] or 2)
+                let lag = 0
+                for sign in signal {
+                    Sequence.cue(sign == "." ? "farDot" : "farDash", { moment: moment + lag, output: exit, volume: loudness })
+                    lag += sign == "." ? 0.33 : 0.66
+                }
+            },
+            range
+        )
+        return length
     },
     /// Whether at moment t the sign is “on” (lamp lit, pipe trembling); result 1 or 0. Dot length in seconds.
     function isSignOngoing(signal, t, dotLength = 0.2) {

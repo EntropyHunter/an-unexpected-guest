@@ -34,6 +34,17 @@ const WinterOnPeople = {
         if not self.isUnderSky(person) { return 0 }
         return clamp((Weather.windPower * (0.35 + 0.65 * Weather.opening(person.x, person.z)) - 0.34) * 2.2, 0, 1)
     },
+    /// One puff of breath just in front of a mouth at (x, y, z): `angle` is where the head looks, `speed` how fast the
+    /// breath goes that way and `rise` how fast up; `changes` alter the effect.
+    function puffAtMouth(effect, x, y, z, angle, speed, rise, changes = {}) {
+        let [aheadX, aheadZ] = [Math.sin(angle), Math.cos(angle)]
+        Particles.release(effect, x + aheadX * 0.2, y, z + aheadZ * 0.2,
+            { motion: [aheadX * speed, rise, aheadZ * speed], ..changes })
+    },
+    /// A puff of breath from somebody who holds the head straight above the feet, `height` metres above them.
+    function steamFrom(person, effect, height, changes) {
+        self.puffAtMouth(effect, person.x, person.y + height, person.z, person.yaw + (person.headTurn or 0), 0.22, 0.1, changes)
+    },
     /// A puff of breath from the mouth of a person.
     function breathOut(person, isSpeaking) {
         let look = PEOPLE[person.id] or {}
@@ -41,19 +52,16 @@ const WinterOnPeople = {
         let pose = Poses[person.pose] or Poses.standing
         let lean = person.tiltIt ?? person.bend ?? pose.lean
         let body = person.yaw
-        let head = body + (person.headTurn or 0)
-        let [aheadX, aheadZ] = [Math.sin(head), Math.cos(head)]
         let forward = 0.63 * Math.sin(lean) * stature
-        Particles.release(
+        self.puffAtMouth(
             "breath",
-            person.x + Math.sin(body) * forward + aheadX * 0.2,
+            person.x + Math.sin(body) * forward,
             person.y + (person.options.dy or 0) + (pose.hips + 0.63 * Math.cos(lean) + 0.07) * stature,
-            person.z + Math.cos(body) * forward + aheadZ * 0.2,
-            {
-                grows: isSpeaking ? 0.24 : 0.32,
-                brightness: 0.3 + 0.22 * Weather.situation.freeze,
-                motion: [aheadX * 0.28, 0.1, aheadZ * 0.28],
-            }
+            person.z + Math.cos(body) * forward,
+            body + (person.headTurn or 0),
+            0.28,
+            0.1,
+            { grows: isSpeaking ? 0.24 : 0.32, brightness: 0.3 + 0.22 * Weather.situation.freeze }
         )
     },
     function breathe(person, isWalking) {

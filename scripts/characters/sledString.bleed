@@ -1,4 +1,4 @@
-// The string of the little sled and Tomek's legs when he sits on one. The engine hangs and draws the string (`Ride.hang`,
+// The string of the little sled and Tomek's legs when he sits on one. The engine plays and draws the string (`Rope.step`,
 // `Draw.cord`) and bends the legs (`Draw.limb`); here the ends are found (the runners, the hand) and the pushing foot
 // moves by the keyframes of data/sled_run.json.
 
@@ -14,9 +14,11 @@ const SledString = {
     further: [0, 0, 0],
     looseEnd: [0, 0, 0],
     hanging: {
-        points: none, pieces: 18, length: 1.62, tautness: 0, start: 0.24, smoothing: 5, body: none, width: 0.25,
-        scene: none, ground: 0, above: 0.6, clearance: 0.018, rise: 0.012,
+        points: none, from: none, to: none, pieces: 18, length: 1.62, damping: 3, ground: 0, above: 0.6,
+        clearance: 0.02, bodies: [], stepped: none,
     },
+    /// The hip the string is bent round.
+    hip: { x: 0, y: 0, z: 0, radius: 0.25, height: 1.1 },
     thread: { mesh: none, light: none, lampLight: [1, 1, 1], radius: 0.0065, last: 0 },
     lying: { scene: none, ground: 0, above: 0.6, clearance: 0.018 },
 
@@ -117,32 +119,40 @@ const SledString = {
         palm[2] = known ? known[2] : shown.z - cosine * 0.16 + sine * 0.2
         if not shown.armPair { shown.armPair = [undefined, [0.42, -0.12]] }
     },
-    /// From both runners to a knot, then sagging to the hand.
+    /// From both runners to a knot, then a rope to the hand.
     function drawHanging(scene, sled, filmed) {
         let how = SledRunData.string
         let hanging = self.hanging
+        let front = self.front
+        let palm = self.palm
+        let apart = Math.hypot(palm[0] - front[0], palm[1] - front[1], palm[2] - front[2])
         hanging.pieces = how.pieces
-        hanging.length = how.length
-        hanging.start = how.start
-        hanging.smoothing = how.smoothing
-        hanging.width = how.hipWidth
+        // Wound round the hand, what would hang loose gets shorter.
+        hanging.length = apart + Math.max(0, how.length - apart) * (1 - Sled.winding * 0.8)
+        hanging.damping = how.damping
         hanging.above = how.above
         hanging.clearance = how.clearance
-        hanging.rise = how.rise
-        hanging.tautness = Sled.winding
-        hanging.scene = scene
         hanging.ground = sled.y
+        hanging.from = front
+        hanging.to = palm
         // The string doesn't go through the belly, only over the hip.
-        hanging.body = filmed ? none : Game.player
-        Ride.hang(self.front, self.palm, hanging)
+        hanging.bodies.length = 0
+        if not filmed {
+            let player = Game.player
+            Object.assign(self.hip, { x: player.x, y: player.y, z: player.z, radius: how.hipWidth })
+            hanging.bodies.push(self.hip)
+        }
+        let dt = hanging.stepped == none ? 0 : Game.time - hanging.stepped
+        hanging.stepped = Game.time
+        Rope.step(hanging, scene, dt, hanging)
         let points = hanging.points
-        let knot = points[0]
+        let knot = points[how.knot]
         // Wound tight round the hand, the heavy sled makes it tremble.
         if Sled.winding > 0.6 and Sled.heavyFor { knot[1] += Math.sin(Game.time * 60) * 0.003 }
         self.thread.radius = how.radius
         Draw.cord([self.leftRunner, knot, self.rightRunner], self.thread)
         self.thread.radius = how.hangingRadius
-        Draw.cord(points, self.thread)
+        Draw.cord(points.slice(how.knot), self.thread)
     },
     /// The bit of string right by the hand, drawn again over the arms.
     function drawAtHand(mesh, light) {

@@ -318,21 +318,14 @@ generator takesDownRug(carpet, person) {
 
 /// Returns a function that hits the rug once: a bang, dust and a rug that swings less and less.
 function prepareRugHits(skit, player, carpet, carpetFrameX, carpetFrameZ) {
-    let sinceHit = 0
     let whichSide = 1
-    carpet.swingUp = 0
-    carpet.refresh = (thing, time, dt) => {
-        sinceHit += dt or 0.016
-        thing.rz = carpet.swingUp * Math.exp(-sinceHit * 1.5) * Math.sin(sinceHit * 6.5) * whichSide
-    }
+    carpet.refresh = (thing, time, dt) => Hinge.step(thing, dt or 0.016, HingeData.hungRug)
     skit.afterScene.push(() => {
-        carpet.swingUp = 0
-        carpet.sx = (carpet.sy = none)
+        Object.assign(carpet, { rz: 0, momentumZ: 0, sx: none, sy: none })
     })
     let strike = (strength = 1) => {
-        carpet.swingUp = 0.3
-        sinceHit = 0
         whichSide = -whichSide
+        carpet.momentumZ = HingeData.hungRug.strike * whichSide
         Humor.game(
             "trzepak_echo",
             carpetFrameX,
@@ -881,17 +874,10 @@ SCENES.washingMachine = {
     },
 }
 /// The jacket slides off the hanger.
-generator ladyTakesDownJacket(balcony, balconyPoint, blazer) {
-    let takeDown = (progress) => {
-        let point = balconyPoint(lerp(0.25, 0.1, progress), 0.26, lerp(2.12, 1.9, progress))
-        Object.assign(blazer, {
-            x: point[0],
-            y: point[1],
-            z: point[2],
-            ry: balcony.rotation + progress * 0.5,
-        })
-    }
-    for let progress = 0; progress < 1; progress += ((yield)) * 1.6 { takeDown(progress) }
+generator ladyTakesDownJacket(incidents, balcony, balconyPoint, blazer) {
+    let point = balconyPoint(0.1, 0.26, 1.9)
+    glide(blazer, { x: point[0], y: point[1], z: point[2], ry: balcony.rotation + 0.5 }, 0.62, "line")
+    yield ..incidents.pause(0.62)
 }
 
 /// The lady stands on the balcony in the light from the room.
@@ -931,15 +917,11 @@ function jacketCloseUp(player, x, y, z) {
 }
 
 /// The lady steps back into the room with the jacket.
-generator ladyReturnsWithJacket(balconyPoint, blazer, lady) {
+generator ladyReturnsWithJacket(incidents, balconyPoint, blazer, lady) {
     lady.pose = "isWalking"
-    for let progress = 0; progress < 1; progress += ((yield)) * 1.2 {
-        let point = balconyPoint(-0.42, lerp(0.16, -0.5, progress), 0)
-        lady.x = point[0]
-        lady.z = point[2]
-        blazer.x = point[0]
-        blazer.z = point[2]
-    }
+    let inside = balconyPoint(-0.42, -0.5, 0)
+    for thing in [lady, blazer] { glide(thing, { x: inside[0], z: inside[2] }, 0.83, "line") }
+    yield ..incidents.pause(0.83)
     blazer.visible = (lady.visible = 0)
 }
 
@@ -996,6 +978,9 @@ SCENES.blazer = {
             z,
             ry: balcony.rotation,
             scaling: 1.12,
+            motion: HANGING_JACKET,
+            idle: 1,
+            haunted: 0,
             glowing: () => {
                 let brightness = lerp(0.34, 2.6, lightInPane) * visibility
                 return [
@@ -1029,7 +1014,6 @@ SCENES.blazer = {
             }
             rotation += clamp(goalRotation - rotation, -dt * 0.22, dt * 0.22)
             blazer.ry = rotation
-            blazer.rz = Math.sin(time * 0.9) * 0.008
             if time > 6 and not hasRustled {
                 hasRustled = 1
                 Humor.game("ubranie", x, y, z, 0.9, { tempo: 0.55 }, 30)
@@ -1059,9 +1043,10 @@ SCENES.blazer = {
             ry: balcony.rotation,
             scaling: 1.12,
         })
-        yield ..ladyTakesDownJacket(balcony, balconyPoint, blazer)
+        yield ..ladyTakesDownJacket(self, balcony, balconyPoint, blazer)
         lady.animation = "person-holdsJacket"
         lady.animation = "person-shakesJacket"
+        blazer.idle = 0
         for i in 0..4 {
             Humor.game("ubranie", x, y, z, 1.1, { tempo: 0.7 }, 34)
             Particles.release("crumbsBrushedOffJacket", x, y - 0.5, z)
@@ -1081,7 +1066,7 @@ SCENES.blazer = {
         lady.talk = 3
         self.speaks("Pani z balkonu", Texts.mood.blazer.ladySays, lady.x, balconyY + 1.5, lady.z, 216, 22)
         yield ..self.pause(4.4)
-        yield ..ladyReturnsWithJacket(balconyPoint, blazer, lady)
+        yield ..ladyReturnsWithJacket(self, balconyPoint, blazer, lady)
         Humor.game("drzwi_zam", x, y, z, 0.6, { tempo: 1.15 }, 34)
         yield ..self.pause(1.6)
         windowPane.visible = (afterglow.visible = (coatRack.visible = 0))
@@ -1172,11 +1157,11 @@ Humor.borrowCat = (skit, scene) => {
     return cat
 }
 /// Something scratches in a bag and rustles foil.
-generator bagScratchesInside(bagNoise, breathes) {
+generator bagScratchesInside(bagNoise) {
     for i in 0..4 {
         bagNoise("skrobanie", 0.9, { tempo: 1.7, length: 0.35 })
         bagNoise("foil_wind", 0.8, { length: 0.4, tempo: 1.4, decaying: 0.1 })
-        for let moment = 0; moment < 0.55; moment += (yield) { breathes(0.016) }
+        for let moment = 0; moment < 0.55; moment += (yield) {}
     }
 }
 
@@ -1189,14 +1174,22 @@ function computeBagDirection(player, sine, cosine, bag) {
     return { toTomekX, toTomekZ, directionX, directionZ }
 }
 
+/// A bag with something alive in it: it swells and shivers; its field `breathing` says how hard.
+const BREATHING = [
+    { kind: "sway", field: "width", by: 1, speed: 2.1, strength: "breathing" },
+    { kind: "sway", field: "height", by: -0.5, speed: 2.1, strength: "breathing" },
+    { kind: "sway", field: "turnZ", by: 0.25, speed: 9, strength: "breathing" }
+]
+/// The jacket on its hanger: barely stirring (`idle`) or swinging with no wind (`haunted`).
+const HANGING_JACKET = [
+    { kind: "sway", field: "turnZ", by: 0.008, speed: 0.9, strength: "idle" },
+    { kind: "sway", field: "turnZ", by: 0.09, speed: 1.7, strength: "haunted" }
+]
+
 /// The bag falls on the floor.
 generator bagFallsOffHook(bag) {
-    let speed = 0
-    while bag.y > 0.53 {
-        let dt = yield
-        speed += 9 * dt
-        bag.y = Math.max(0.53, bag.y - speed * dt)
-    }
+    Object.assign(bag, { matter: MatterData.hookBag, vx: 0, vy: 0, vz: 0 })
+    while bag.y > 0.53 { Bodies.step(bag, Game.scene, yield, { ground: 0.53, boxes: [] }) }
 }
 
 /// A cat comes out of the last bag. After the scene the ordinary basement cat returns.
@@ -1247,6 +1240,7 @@ function prepareBagSliding(skit, bag, bagNoise, lightOnBag, directionX, directio
             ry: Math.random() * 3,
             scaling: 0.1,
             sx: 0,
+            breathing: 0,
             glowing: lightOnBag,
         })
         bagNoise("foil_wind", 0.9, { length: 0.5, tempo: 1.3, decaying: 0.2 })
@@ -1287,6 +1281,8 @@ SCENES.bags = {
             ry: hookSpot[2],
             sx: 1,
             sy: 1,
+            motion: BREATHING,
+            breathing: 0.025,
         })
         skit.thing("hm_hak", HumorProps.hook, {
             x: hookSpot[0],
@@ -1308,20 +1304,12 @@ SCENES.bags = {
             return [brightness, brightness, brightness]
         }
         bag.glowing = lightOnBag
-        let breathStrength = 0.025
         let time = 0
-        let breathes = (dt) => {
-            time += dt
-            let inhalation = Math.sin(time * 2.1)
-            bag.sx = 1 + breathStrength * inhalation
-            bag.sy = 1 - breathStrength * 0.5 * inhalation
-            bag.rz = Math.sin(time * 9) * breathStrength * 0.25
-        }
         bagNoise("foil_wind", 1.1, { length: 0.35, tempo: 1.5, decaying: 0.1 })
         let lookingDuration = 0
         while time < 9 and lookingDuration < 1.6 {
             let dt = yield
-            breathes(dt)
+            time += dt
             let distanceTo = distance(player.x - bagX, player.z - bagZ)
             if distanceTo > 13 { return }
             lookingDuration =
@@ -1330,10 +1318,11 @@ SCENES.bags = {
                 bagNoise("foil_wind", 1, { length: 0.4, tempo: Sound.randomly(1.3, 1.6), decaying: 0.1 })
             }
         }
-        breathStrength = 0.07
+        bag.breathing = 0.07
         Breath.fear = 0.9
-        yield ..bagScratchesInside(bagNoise, breathes)
+        yield ..bagScratchesInside(bagNoise)
         // falls and walks by itself
+        bag.breathing = 0
         yield ..bagFallsOffHook(bag)
         bagNoise("stuk_tepy", 1.3, { tempo: 0.7 })
         bagNoise("ubranie", 1.2, { tempo: 0.6 })

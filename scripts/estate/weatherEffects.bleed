@@ -156,7 +156,11 @@ afterLoad(() => {
             y: brink[1] - 0.1,
             z,
             lifeCount: 1,
-            momentum: 0,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            spin: 0,
+            matter: MatterData.icicle,
             groundHeight: ground,
             rememberedLight: null,
         })
@@ -259,9 +263,9 @@ afterLoad(() => {
     function dropIcicle(dt, scene) {
         let icicle = scene.fallingIcicle
         if icicle and icicle.lifeCount > 0 {
-            icicle.momentum += 9.8 * dt
-            icicle.y -= icicle.momentum * dt
-            if icicle.y < icicle.groundHeight + 0.5 {
+            // the mesh hangs half a metre above its own point of touching the ground
+            Bodies.step(icicle, none, dt, { ground: icicle.groundHeight + 0.5, boxes: [] })
+            if icicle.landed {
                 icicle.lifeCount = 0
                 playSound("icicle", icicle.x, icicle.groundHeight + 0.2, icicle.z, 0.8, {}, 30)
             }
@@ -349,18 +353,13 @@ afterLoad(() => {
             isThereSlack() {
             flags.thunderInSnowstorm = 1
             incidents.thunder = { time: 0, count: 14 + Math.random() * 3 }
+            Sequence.play("weather-lightning", { skippable: false })
             if Sound.on { play("prad_siada", 0.1) }
         }
         if incidents.thunder {
             let thunder = incidents.thunder
             thunder.time += dt
             let sinceFlash = thunder.time
-            Weather.flash =
-                sinceFlash < 0.9
-                    ? Math.max(0, 1 - Math.abs(sinceFlash - 0.07) / 0.07) * 0.7 +
-                        Math.max(0, 1 - Math.abs(sinceFlash - 0.34) / 0.26) *
-                            (0.8 + 0.2 * Math.sin(sinceFlash * 90))
-                    : 0
             if sinceFlash > thunder.count and not thunder.hasThundered {
                 thunder.hasThundered = 1
                 if Sound.on {
@@ -515,3 +514,5 @@ wrap Weather.changeSurroundings(scene, surroundings) {
         () => Texts.weather.thoughtsAndTalks.manOnCoal
     )
 }
+
+afterLoad(() => { Sequences.owners.Weather = Weather })

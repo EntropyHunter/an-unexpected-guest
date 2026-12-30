@@ -35,7 +35,7 @@ function seatManInPew(scene) {
 
 /// Bellows with a lever that can be pumped. Returns the lever.
 function buildOrganBellows(scene, geometry, choirY, bellowsX) {
-    return scene.propItem(model("buildOrganBellows"), { x: bellowsX, y: choirY + 0.5, z: 0.82 })
+    return scene.propItem(model("buildOrganBellows"), { x: bellowsX, y: choirY + 0.5, z: 0.82, rx: -0.12 })
 }
 
 /// Three people in the pews you don't talk to, but can take a close look at.
@@ -59,7 +59,21 @@ function seatPraying(scene, foldHands) {
 function hangBellRope(scene, geometry, aisleKeystoneY) {
     let ropeX = 2.35
     let ropeZ = 2.45
-    return scene.propItem(model("hangBellRope"), { x: ropeX, y: aisleKeystoneY - 0.24, z: ropeZ })
+    let rope = scene.propItem(model("invisibleSpeck"), { x: ropeX, y: aisleKeystoneY - 0.24, z: ropeZ })
+    let knot = scene.propItem(model("hangBellRope"), { x: ropeX, y: aisleKeystoneY - 6.34, z: ropeZ })
+    Ropes.tie(
+        rope,
+        "bellRope",
+        (thing, line) => {
+            line.from = [thing.x, thing.y, thing.z]
+            return true
+        },
+        (thing, line) => {
+            let [x, y, z] = line.points[line.points.length - 1]
+            Object.assign(knot, { x, y, z })
+        }
+    )
+    return rope
 }
 
 /// Every so often someone near Tomek breathes out steam: that's how cold it is here.
@@ -78,15 +92,7 @@ function emitBreathSteam(scene) {
             )
             if not nearby.length { return }
             let person = nearby[Math.floor(Math.random() * nearby.length)]
-            let sinAngle = Math.sin(person.yaw + person.headTurn)
-            let cosAngle = Math.cos(person.yaw + person.headTurn)
-            Particles.release(
-                "worshipperBreath",
-                person.x + sinAngle * 0.2,
-                person.y + person.headHeight() - 0.06,
-                person.z + cosAngle * 0.2,
-                { motion: [sinAngle * 0.22, 0.09, cosAngle * 0.22] }
-            )
+            WinterOnPeople.steamFrom(person, "worshipperBreath", person.headHeight() - 0.06)
         },
     })
 }
@@ -159,9 +165,8 @@ function buildCribCarousel(scene, cribX, cribZ) {
         x: cribX - 0.05,
         y: 0.502,
         z: cribZ - 0.55,
-        refresh: (merryGoRound) => {
-            if scene.lampBrightness > 0.5 { merryGoRound.ry += Game.dt * 0.32 }
-        },
+        isPowered: () => scene.lampBrightness > 0.5 ? 1 : 0,
+        motion: [{ kind: "spin", field: "turnY", speed: 0.32, strength: "isPowered" }],
     })
 }
 
@@ -291,17 +296,7 @@ function placeAngelMoneybox(scene) {
     let angelX = 17.2
     let angelZ = 21.45
     scene.propItem(model("placeAngelMoneybox"), { x: angelX, y: 0.85, z: angelZ + 0.03, ry: PI })
-    scene.propItem(model("placeAngelMoneybox-2"), {
-        x: angelX,
-        y: 1.04,
-        z: angelZ + 0.02,
-        ry: PI,
-        refresh: (headPart) => {
-            let sinceNod = Game.time - (scene.nodMoment or -99)
-            headPart.rx =
-                sinceNod < 3.6 ? Math.max(0, Math.sin(sinceNod * 5.2)) * 0.55 * (1 - sinceNod / 4.4) : 0
-        },
-    })
+    scene.angelHead = scene.propItem(model("placeAngelMoneybox-2"), { x: angelX, y: 1.04, z: angelZ + 0.02, ry: PI })
     return { angelX, angelZ }
 }
 
@@ -325,25 +320,15 @@ function placeOrganistAndBellows(scene, choirY, bellowsX, bellowsLever) {
             organist.headTurn = organist.talk > 0 ? 1 : 0
         }
     }
-    bellowsLever.refresh = (lever) => {
-        lever.rx += ((scene.pumpsBellows ? 0.2 : -0.12) - lever.rx) * Math.min(1, Game.dt * 9)
-    }
     scene.spot(
         "miechOrganow",
         task () => {
             Game.lock += 1
             for i in 0..6 {
-                scene.pumpsBellows = 1
-                Incidents.dz(bellowsX, choirY + 0.4, 1, (moment, exit, tools) => {
-                    tools.playBack("para_syk", moment, exit, 0.22, {
-                        tempo: 0.55,
-                        length: 0.42,
-                        decaying: 0.15,
-                    })
-                    tools.playBack("skrzyp_drewno", moment + 0.1, exit, 0.4, { tempo: 0.8 })
-                })
+                Incidents.dz(bellowsX, choirY + 0.4, 1, (moment, exit) => Sequence.cue("bellowsPush", { moment, output: exit }))
+                glide(bellowsLever, { rx: 0.2 }, 0.3, "out")
                 wait 0.42
-                scene.pumpsBellows = 0
+                glide(bellowsLever, { rx: -0.12 }, 0.3, "out")
                 wait 0.34
             }
             Game.lock -= 1
@@ -380,13 +365,8 @@ function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angel
                 hasUnderHundred: () => Machines.spareMoney() < 100,
                 hasAnything: () => State.zlotys,
                 angelNodsHead: () => {
-                    scene.nodMoment = Game.time
-                    Incidents.dz(angelX, 1, angelZ, (moment, exit, tools) => {
-                        tools.playBack("coin", moment, exit, 0.9)
-                        for i in 0..3 {
-                            tools.playBack("glassCup", moment + 0.4 + i * 1.2, exit, 0.22, { tempo: 1.15 })
-                        }
-                    })
+                    Sequence.play("church-angelNods", { skippable: false })
+                    Incidents.dz(angelX, 1, angelZ, (moment, exit) => Sequence.cue("angelThanks", { moment, output: exit }))
                 },
             })
         },
@@ -397,7 +377,9 @@ function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angel
         task () => {
             wait for actOut(Talks.church.inChurch.pullsRope, {
                 yankRope: () => {
-                    scene.yankMoment = Game.time
+                    // the hand pulls the rope down through its hole and lets it up; how it dances then is its own weight
+                    bellRope.ropes[0].kick = RopeData.bellRope.yank
+                    Sequence.play("church-bellYanked", { skippable: false })
                 },
                 strikeBell: () => {
                     SoundSources.hit("dzwonK", 2)
@@ -406,16 +388,7 @@ function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angel
         },
         { range: 1.7, priority: 1 }
     )
-    bellRope.refresh = (clothesline) => {
-        let sinceYank = Game.time - (scene.yankMoment or -99)
-        clothesline.y =
-            aisleKeystoneY -
-            0.24 +
-            (sinceYank < 4 ? Math.max(0, Math.sin(sinceYank * 2.4)) * -0.5 * (1 - sinceYank / 4) : 0)
-        clothesline.rz =
-            Math.sin(Game.time * 0.8) * 0.004 +
-            (sinceYank < 6 ? Math.sin(sinceYank * 3) * 0.025 * (1 - sinceYank / 6) : 0)
-    }
+    scene.bellRope = bellRope
     scene.spot(
         "zawolac",
         task () => {

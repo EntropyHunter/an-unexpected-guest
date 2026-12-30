@@ -152,6 +152,23 @@ Object.assign(Morning, {
         [2.75, 5.32, "toldMumAboutJanek"],
         [3.03, 4.97, "invitedMietek"]
     ],
+    /// Steam over every plate on the table, or none: a particle source of the house for each.
+    function steam(isOn) {
+        let house = SceneList.house
+        house.sources = (house.sources or []).filter((source) => source.effect != "plateSteam")
+        if not isOn { return }
+        for [x, z, flag] in self.plateSpots {
+            house.sources.push({
+                effect: "plateSteam",
+                x,
+                y: 0.84,
+                z,
+                // together about one puff every 0.4 s
+                every: [1.3, 2.1],
+                condition: () => not flag or not not State.flags[flag],
+            })
+        }
+    },
     /// Mum cooks rosół in the kitchen, and dad and mr Mietek aren't home.
     function kitchen() {
         let [mum, dad, mietek] = self.houseN
@@ -193,22 +210,9 @@ Object.assign(Morning, {
                 mietek.visible = flags.invitedMietek ? 1 : 0
                 self.plates = 1
             },
-            startSteaming: () => {
-                self.steam = setInterval(
-                    () => {
-                        if Game.scene == SceneList.house and not Game.paused {
-                            let occupied = self.plateSpots.filter((spot) => not spot[2] or flags[spot[2]])
-                            let spot = occupied[(Math.random() * occupied.length) | 0]
-                            Particles.release("plateSteam", spot[0], 0.84, spot[1])
-                        }
-                    },
-                    420
-                )
-            },
+            startSteaming: () => self.steam(1),
             hasSounds: () => typeof(play) == "function",
-            stopSteaming: () => {
-                clearInterval(self.steam)
-            },
+            stopSteaming: () => self.steam(0),
             finishAtTable: () => self.finishes("table"),
         })
     },
@@ -293,7 +297,7 @@ Object.assign(Morning, {
             Telegram.janek.visible = 0
             Telegram.janek.options.bag = 0
         }
-        clearInterval(self.steam)
+        self.steam(0)
         if self.pigeons {
             for dove in self.pigeons {
                 dove.off = none

@@ -318,26 +318,21 @@ const slideSled = (sled, x, z, dt) => {
     Bodies.step(sled, none, dt, { ground: y, boxes: null, cord: MatterData.pulledSled.cord, holder: hand })
     sled.y = y
 }
-/// String from both runners to the hand that holds it (Person.palmPosition).
+/// String from both runners to the hand that holds it (Person.palmPosition). The strings are anchors made by `sledStrings`.
 const sledRope = (sled, leftString, rightString, palm) => {
     for [string, whichSide] in [[leftString, 1], [rightString, -1]] {
         let sine = Math.sin(sled.ry)
         let cosine = Math.cos(sled.ry)
-        let hitch = [
-            sled.x + sine * 0.55 + cosine * 0.2 * whichSide,
-            sled.y + 0.24,
-            sled.z + cosine * 0.55 - sine * 0.2 * whichSide
-        ]
-        let length = distance(palm[0] - hitch[0], palm[1] - hitch[1], palm[2] - hitch[2]) or 1
-        Object.assign(string, {
-            x: hitch[0],
-            y: hitch[1],
-            z: hitch[2],
-            ry: Math.atan2(palm[0] - hitch[0], palm[2] - hitch[2]),
-            rx: -Math.asin((palm[1] - hitch[1]) / length),
-            scaling: length,
-        })
+        let x = sled.x + sine * 0.55 + cosine * 0.2 * whichSide
+        let y = sled.y + 0.24
+        let z = sled.z + cosine * 0.55 - sine * 0.2 * whichSide
+        Object.assign(string, { x, y, z, from: [x, y, z], to: [..palm] })
     }
+}
+/// Ties a rope to an anchor of a sled's string; `from` and `to` of the anchor say where it is held.
+const tieString = (anchor) => {
+    Ropes.tie(anchor, "handString", Ropes.endsOfThing)
+    return anchor
 }
 /// Skit props: each function builds the solid of one thing.
 const IncidentThings = {
@@ -550,13 +545,6 @@ const IncidentThings = {
         { color: [0.62, 0.78, 0.92], lid: true }
     ),
     sled: (geometry) => Props.sled(geometry),
-    string: (geometry) => geometry.tube(
-        [0, 0, 0],
-        [0, 0, 1],
-        0.008,
-        "whiteness",
-        { color: [0.5, 0.42, 0.3], sides: 3 }
-    ),
     crow: (geometry) => {
         geometry.lathe(
             [

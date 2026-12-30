@@ -34,7 +34,7 @@ School.lampPower = (lampIndex, moment) => {
             ? 0
             : brightness > 0.97
                 ? 1
-                : brightness * (Math.sin(moment * 47 + lampIndex) > -0.3 ? 1 : 0.55)
+                : brightness * World.brightness({ rhythm: "warmingBulb", number: lampIndex }, moment)
     )
 }
 /// Resets everything temporary and places Bartek as the saved stage dictates.
@@ -60,7 +60,6 @@ School.prepareEntrance = (scene) => {
         bartekSlide: null,
         fading: 0,
         ropeCaught: stage > 2 ? 1 : 0,
-        ropeAngle: 0,
         entranceTime: Game.time,
         classroomDoorAjar: stage >= 3 ? 1.9 : 0,
     })
@@ -104,28 +103,15 @@ function holdBellInHand(scene, player, moment) {
     })
 }
 
-/// The swinging rope in the gym; once caught it calms down after a moment.
-function swaySchoolRope(dt, scene, moment, stage) {
-    if stage == 2 and not School.ropeCaught {
-        School.ropeAngle = Math.sin(moment * 1.32) * 0.36
-        let [x, y] = School.ropeEnd()
-        scene.ropeSpot.x = x
-        scene.ropeSpot.y = y + 0.25
-        School.untilRopeCreak = (School.untilRopeCreak or 0) - dt
-        if School.untilRopeCreak <= 0 {
-            School.untilRopeCreak = 2.38
-            Incidents.dz(
-                3.4,
-                5.6,
-                -4,
-                (when, exit, soundPlayer) => soundPlayer.playBack("hustawka", when, exit, 0.5, {
-                    tempo: 0.75,
-                }),
-                17
-            )
-        }
-    } else {
-        School.ropeAngle = (School.ropeAngle or 0) * Math.exp(-dt * 4)
+/// The swinging rope in the gym: where it can be caught, and its creak each time it turns back.
+function swaySchoolRope(scene, stage) {
+    if stage != 2 or School.ropeCaught { return }
+    let [x, y] = School.ropeEnd()
+    scene.ropeSpot.x = x
+    scene.ropeSpot.y = y + 0.25
+    if School.rope.turned {
+        School.rope.turned = false
+        Incidents.dz(3.4, 5.6, -4, (when, exit, soundPlayer) => soundPlayer.playBack("hustawka", when, exit, 0.5, { tempo: 0.75 }), 17)
     }
 }
 
@@ -333,7 +319,7 @@ School.everyStairwell = (dt) => {
     let floorLevel = School.floorLevel
     schoolLampsAndDoorsMotion(dt, scene, moment, stage, floorLevel)
     School.doorAjarness += clamp((School.doorAjarTarget or 0) - School.doorAjarness, -dt * 2, dt * 1.6)
-    swaySchoolRope(dt, scene, moment, stage)
+    swaySchoolRope(scene, stage)
     schoolHints(player, moment, stage)
     if stage == 5 and School.slipperInPlay {
         guideSlipper(dt, scene, player, moment, floorLevel)
@@ -477,12 +463,18 @@ appendToScene("yard", (scene) => {
         ry: PI,
         large: 1,
         condition: () => School.isShopOpen() and School.stage() < 7,
-        refresh: (shadow, moment, dt) => {
+        isHopping: () => Math.abs(self.goalX - self.x) > 0.05 ? 1 : 0,
+        // the two halves of the wave together: up on every step
+        motion: [
+            { kind: "nod", field: "y", by: 0.07, speed: 5, strength: "isHopping" },
+            { kind: "nod", field: "y", by: 0.07, speed: 5, phase: PI, strength: "isHopping" },
+        ],
+        refresh: (shadow) => {
             let spotInClassroom = [10.6, 13.4, 13.9, 16.3][Math.floor(Game.time / 9) % 4]
             let goalX = -14 - spotInClassroom
-            shadow.x += clamp(goalX - shadow.x, -1.2 * dt, 1.2 * dt)
-            shadow.y =
-                4.7 + Math.abs(Math.sin(Game.time * 5)) * (Math.abs(shadow.x - goalX) > 0.05 ? 0.07 : 0)
+            if goalX == shadow.goalX { return }
+            shadow.goalX = goalX
+            glide(shadow, { x: goalX }, Math.abs(goalX - shadow.x) / 1.2, "line")
         },
     })
     scene.halo(-27.5, 5.7, 113, 3.2, [0.2, 0.15, 0.07], areWindowsLit)

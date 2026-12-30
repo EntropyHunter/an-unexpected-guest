@@ -135,9 +135,7 @@ function furnishDovecote(scene, geometry, place, day) {
             y,
             z,
             ry: angle,
-            refresh: (bird, moment) => {
-                bird.rx = Math.max(0, Math.sin(moment * 1.7 + x * 9)) * 0.35
-            },
+            motion: [{ kind: "nod", field: "turnX", by: 0.35, speed: 1.7, phase: x * 9 }],
         }
     )
     dove(-51.72, 2.36, 21.5, 1.2, [0.62, 0.64, 0.72])
@@ -164,6 +162,19 @@ function makeIceRink(scene, geometry) {
     geometry.at(-13.8, 0, 88.2, -PI / 2, (geometry) => Props.bench(geometry))
 }
 
+/// A sled standing on the hill behind the block, as a body for `Bodies.step`, looking down towards the estate.
+const sledOnSlope = (x, y, z) => ({ x, y, z, vx: 0, vy: 0, vz: 0, ry: PI, spin: 0, matter: MatterData.sledOnHill })
+
+/// One frame of a sled going down this hill, by the same physics as the sleds of the children beyond the tracks.
+function slideDownHill(sled, slopeHeight, dt) {
+    let rise = (slopeHeight(sled.z + 0.1) - slopeHeight(sled.z - 0.1)) / 0.2
+    Bodies.step(sled, none, dt, {
+        ground: (x, z) => slopeHeight(z),
+        slope: [0, rise],
+        friction: SledRunData.hill.friction,
+    })
+}
+
 /// A sled you can ride down the hill on: three seconds with its own camera.
 function placeSledForTomek(scene, fromFoot, fromSummit, height, slopeHeight) {
     let tomekSled = scene.propItem((geometry) => Props.sled(geometry), { x: 46.2, y: height, z: 123.4, ry: PI })
@@ -185,11 +196,17 @@ function placeSledForTomek(scene, fromFoot, fromSummit, height, slopeHeight) {
             Sequence.cue("sledDown")
             Camera.shake("sledDown")
             let start = Game.time
+            let previous = start
             let progress = 0
-            while progress < 1 {
-                progress = Math.min(1, (Game.time - start) / 3.3)
-                let path = progress * progress * (1.7 - 0.7 * progress)
-                let z = lerp(123, 106.4, path)
+            // a push at the top, then the hill does the rest
+            let ride = sledOnSlope(46.2, height, 123)
+            ride.vz = -3
+            while ride.z > 106.4 and progress < 3 {
+                progress = (Game.time - start) / 3.3
+                slideDownHill(ride, slopeHeight, clamp(Game.time - previous, 0, 0.05))
+                previous = Game.time
+                let z = Math.max(106.4, ride.z)
+                let path = (123 - z) / 16.6
                 Game.camera.z = z
                 Game.camera.x = 46.2 + Math.sin(path * 5) * 0.5
                 Game.camera.y = slopeHeight(z) + 0.85
@@ -300,14 +317,15 @@ function furnishBazaar(scene, geometry, place, day) {
         x: 13.4,
         y: 0.29,
         z: 82.4,
+        ry: PI / 2,
         scaling: 0.55,
         condition: () => State.stage < 3,
-        refresh: (carp, moment) => {
-            let angle = moment * 0.3
-            carp.ry = angle + PI / 2
-            carp.x = 13.4 + Math.sin(angle) * 0.17
-            carp.z = 82.4 + Math.cos(angle) * 0.17
-        },
+        // round and round the tub
+        motion: [
+            { kind: "sway", field: "x", by: 0.17, speed: 0.3 },
+            { kind: "sway", field: "z", by: 0.17, speed: 0.3, phase: PI / 2 },
+            { kind: "spin", field: "turnY", speed: 0.3 },
+        ],
     })
     EstateProps.bazaar(scene, geometry)
 }
@@ -326,6 +344,7 @@ function placeJacekOnSled(scene, day, fromFoot, fromSummit, height, slopeHeight)
     )
     let isReturning = 0
     let fromStart = 0
+    let ride = sledOnSlope(43, height, 122.3)
     let previousUpdate = jacek.update.bind(jacek)
     jacek.small = 1
     jacek.update = (dt, player) => {
@@ -337,15 +356,16 @@ function placeJacekOnSled(scene, day, fromFoot, fromSummit, height, slopeHeight)
             jacek.yaw = (jacek.home = PI)
             jacek.animation = "person-holdsSledRope"
             if fromStart < 1.4 {
+                Object.assign(ride, sledOnSlope(43, height, 122.3))
+                ride.vz = -SledRunData.downhill.startSpeed
                 jacek.z = 122.3
             } else {
-                let progress = Math.min(1, (fromStart - 1.4) / 3.1)
-                let path = progress * progress * (1.6 - 0.6 * progress)
-                if distance(player.x - jacek.x, player.z - jacek.z) < 1.4 and player.z < jacek.z {
-                    fromStart -= dt
+                // he waits for whoever stands in front of the sled
+                if not (distance(player.x - jacek.x, player.z - jacek.z) < 1.4 and player.z < jacek.z) {
+                    slideDownHill(ride, slopeHeight, dt)
                 }
-                jacek.z = lerp(122.3, 107.6, path)
-                if progress >= 1 {
+                jacek.z = Math.max(107.6, ride.z)
+                if jacek.z <= 107.6 {
                     isReturning = 1
                     fromStart = 0
                     if distance(player.x - jacek.x, player.z - jacek.z) <

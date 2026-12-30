@@ -68,7 +68,7 @@ personFace("sf_gI", {
 // ---------- puzzle ----------
 /// The wardrobe puzzle: Tomek says which way to move, and Dorotka's Dad and StarMan shift it by one
 /// placement (0–8, saved in State.flags.wardrobePlacement). The most important fields: on – conducting is in progress, position –
-/// where the wardrobe is now, motions – ongoing animations, errorCount – misses in a row, peopleProgress – how far the carriers are
+/// where the wardrobe is now, errorCount – misses in a row, peopleProgress – how far the carriers are
 /// on the way to the next placement (0–1), exertion – how hard they push, holding – the fading camera shake after
 /// a hit, ajarWardrobe – a wing ajar, currentCamera and cameraTarget – where the camera is and where it glides,
 /// T, M, G, I, Z – Dorotka's Dad and Mum, StarMan, the engineer and the lady with borscht.
@@ -128,7 +128,6 @@ const Cabinet = {
     stages: Texts.wardrobeOnLanding.stages.placementSequence,
     wrongReplies: Texts.wardrobeOnLanding.badCommands.answers,
     position: null,
-    motions: [],
     errorCount: 0,
     boxNumbers: {},
     holding: 0,
@@ -141,33 +140,6 @@ const Cabinet = {
         if z >= 4.5 { return 2.8 }
         if z <= 1.7 { return personLevel > 3.5 ? 4.2 : 1.4 }
         return x < 1.3 ? Cabinet.upperFlightHeight(z) : Cabinet.lowerFlightHeight(z)
-    },
-    /// Adds a movement lasting the given number of seconds: the function gets the progress 0–1 every frame, the promise is fulfilled
-    /// at the end. The animation runs in the scene's step, so it stops with the pause; after leaving to the menu nobody finishes it.
-    function move(time, motionFrame) {
-        return new Promise((readyOnes) => {
-            let elapsed = 0
-            self.motions.push({
-                playthroughNo: Game.playthroughNo,
-                motionFrame: (dt) => {
-                    elapsed += dt * Game.tempo
-                    let progress = Math.min(1, elapsed / time)
-                    motionFrame(progress, dt)
-                    if progress >= 1 {
-                        readyOnes()
-                        return 1
-                    }
-                },
-            })
-        })
-    },
-    /// Advances the ongoing movements by one frame; movements from the previous playthrough are lost.
-    function step(dt) {
-        let motions = self.motions.splice(0)
-        for motion in motions {
-            if motion.playthroughNo == Game.playthroughNo and
-                not motion.motionFrame(dt) { self.motions.push(motion) }
-        }
     },
     intermediatePosition: (startPoint, end, progress) => {
         let position = {}
@@ -269,7 +241,6 @@ Object.assign(Cabinet, {
     function abort() {
         self.on = 0
         self.choose = (self.stand = null)
-        self.motions = []
         self.position = null
         self.pan.className = ""
         self.currentCamera = null
@@ -439,22 +410,24 @@ Cabinet.fromStops = task function (stage, motionFrame, zoneStart, zoneEnd) {
             if performance.now() - start > 250 { isEnd = 1 }
         }
         nextLine = () => self.stand and self.stand()
-        self.motions.push({
-            playthroughNo: Game.playthroughNo,
-            motionFrame: (dt) => {
-                if not isEnd {
-                    progress = Math.min(1, progress + (dt * Game.tempo) / motionTime)
-                    clockHand.style.left = progress * 100 + "%"
-                    motionFrame(progress)
-                    if Math.random() < dt * 2.4 { self.bang("skrzyp_drewno", 0.5, [0.7, 1]) }
-                    if progress >= 1 { isEnd = 1 }
-                }
-                if isEnd {
-                    readyOnes()
-                    return 1
-                }
-            },
-        })
+        let isOver = 0
+        let previous = 0
+        passage(motionTime, (share) => {
+            if isOver { return }
+            if not isEnd {
+                let dt = (share - previous) * motionTime
+                previous = share
+                progress = share
+                clockHand.style.left = progress * 100 + "%"
+                motionFrame(progress)
+                if Math.random() < dt * 2.4 { self.bang("skrzyp_drewno", 0.5, [0.7, 1]) }
+                if progress >= 1 { isEnd = 1 }
+            }
+            if isEnd {
+                isOver = 1
+                readyOnes()
+            }
+        }, "line")
     })
     self.stand = null
     nextLine = null

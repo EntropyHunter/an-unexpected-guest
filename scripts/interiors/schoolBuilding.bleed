@@ -204,15 +204,29 @@ function buildBiologyRoom(geometry, ceilingHeight, floorLevel, wallOptions, wain
 
 /// Three ropes hang still, the fourth cannot stop swinging.
 function hangGymRopes(scene) {
-    scene.rope = scene.propItem(model("buildRope"), {
-        x: 3.4,
-        y: 5.95,
-        z: -4,
-        refresh: (rope) => {
-            rope.rz = School.ropeAngle or 0
-            rope.rx = (School.ropeAngle or 0) * 0.14
+    let hook = scene.propItem(model("invisibleSpeck"), { x: 3.4, y: 5.95, z: -4 })
+    let knots = [3, 6, 9].map((point) => scene.propItem(model("ropeKnot"), { x: 3.4, y: 5.95 - point * 0.4, z: -4 }))
+    let end = scene.propItem(model("buildRope"), { x: 3.4, y: 0.75, z: -4 })
+    School.rope = Ropes.tie(
+        hook,
+        "gymRope",
+        (thing, rope) => {
+            let swinging = School.stage() == 2 and not School.ropeCaught
+            rope.restless = swinging ? RopeData.gymRope.reach : 0
+            rope.damping = School.ropeCaught ? RopeData.gymRope.caughtDamping : RopeData.gymRope.damping
+            rope.axis = [1, -0.14]
+            rope.from = [thing.x, thing.y, thing.z]
+            return true
         },
-    })
+        (thing, rope) => {
+            for i in 0..knots.length {
+                let [x, y, z] = rope.points[i * 3 + 3]
+                Object.assign(knots[i], { x, y, z })
+            }
+            let [x, y, z] = rope.points[rope.points.length - 1]
+            Object.assign(end, { x, y, z })
+        }
+    )
 }
 
 /// Corridor and classroom walls upstairs.

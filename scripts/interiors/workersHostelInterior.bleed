@@ -101,16 +101,24 @@ function layPhoneOnCounter(scene) {
         y: 1.065,
         z: 16.42,
         ry: 0,
-        refresh: (thing, moment) => {
-            let trembles = Hotel.isRinging and moment % 5 < 2.2
-            thing.y =
-                (Hotel.stage() == 1 ? 0.95 : 1.055) + (trembles ? Math.abs(Math.sin(moment * 60)) * 0.004 : 0)
-            thing.x = Hotel.stage() == 1 ? 4.84 : 4.98
-            thing.ry = Hotel.stage() == 1 ? 0.5 : PI / 2
+        isRinging: () => Hotel.isRinging and Hotel.whoHasReceiver == 0 ? 1 : 0,
+        // it trembles on the cradle while the phone rings
+        motion: [{ kind: "burst", field: "y", by: 0.004, speed: 60, every: 5, lasts: 2.2, strength: "isRinging" }],
+        refresh: (thing) => {
+            let lifted = Hotel.stage() == 1
+            thing.x = lifted ? 4.84 : 4.98
+            thing.ry = lifted ? 0.5 : PI / 2
             thing.rz = 0
-            if Hotel.whoHasReceiver == 1 { thing.y = -50 }
             thing.rx = 0
-            if Hotel.whoHasReceiver == 2 { Hotel.atEar(thing, scene.ignacyCharacter, 0.125) }
+            // the height is written only when it changes, so that the trembling is not undone
+            let height = Hotel.whoHasReceiver == 1 ? -50 : lifted ? 0.95 : 1.055
+            if Hotel.whoHasReceiver == 2 {
+                Hotel.atEar(thing, scene.ignacyCharacter, 0.125)
+                thing.restHeight = none
+            } else if height != thing.restHeight {
+                thing.y = height
+                thing.restHeight = height
+            }
         },
     })
 }

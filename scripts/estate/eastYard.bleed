@@ -157,10 +157,7 @@ function furnishBandGarage(scene, geometry, isDaytime, northGarage) {
         x: spot[0] + 1.5,
         z: spot[1],
         condition: isDaytime,
-        glowing: () => {
-            let brightness = Game.electricity * (0.42 + 0.12 * Math.sin(Game.time * 5.1))
-            return [brightness, brightness * 0.62, brightness * 0.3]
-        },
+        glowing: { rhythm: "crackLight", tint: [1, 0.62, 0.3], power: () => Game.electricity },
     })
     scene.addInteraction(
         spot[0] + 1.47,
@@ -213,10 +210,11 @@ function furnishMaluchGarage(scene, geometry, isDaytime, northGarage, lightBulb)
         y: 0.05,
         z: spot[1] - 0.78,
         condition: isDaytime,
-        refresh: (legsPair, t) => {
-            legsPair.rz = Math.sin(t * 0.9) > 0.8 ? Math.sin(t * 9) * 0.05 : 0
-            legsPair.z = spot[1] - 0.78 + (Math.sin(t * 0.23) > 0.9 ? 0.06 : 0)
-        },
+        // now and then a foot shakes, and for a few seconds the man slides a bit further out
+        motion: [
+            { kind: "twitch", field: "turnZ", by: 0.05, speed: 9, calmSpeed: 0.9, above: 0.8 },
+            { kind: "burst", field: "z", by: 0.06, speed: 0, phase: PI / 2, every: 27.32, lasts: 3.92 },
+        ],
     })
     scene.addInteraction(
         spot[0] + 1.62,
@@ -327,27 +325,19 @@ function furnishCardPlayersGarage(scene, geometry, isDaytime, northGarage, light
 }
 
 /// Bluish glow of the arc on the ground and wall, and sparks.
-function addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness) {
+function addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness, isDaytime) {
     scene.halo(weldX, weldY + 0.1, weldZ, 2.6, [0.42, 0.55, 0.95], () => arcBrightness() > 0.35, 1)
     scene.propItem(model("addWeldingLightAndSparks"), {
         add: 1,
-        glowing: () => {
-            let brightness = arcBrightness()
-            return [0.28 * brightness, 0.42 * brightness, 0.8 * brightness]
-        },
+        glowing: { rhythm: "welding", tint: [0.28, 0.42, 0.8], power: () => isDaytime() ? Game.electricity : 0 },
         x: weldX,
         z: weldZ,
     })
-    scene.propItem(model("addWeldingLightAndSparks-2"), {
-        x: weldX,
-        y: weldY,
-        z: weldZ,
-        refresh: (sparks, time) => {
-            sparks.condition = () => arcBrightness() > 0.5
-            sparks.ry = Math.floor(time * 14) * 1.7
-            sparks.scaling = 0.6 + ((time * 7) % 1) * 0.8
-        },
-    })
+    // sparks fly while the arc burns bright
+    scene.sources = [
+        ..(scene.sources or []),
+        { effect: "weldSparks", x: weldX, y: weldY, z: weldZ, condition: () => arcBrightness() > 0.5 },
+    ]
 }
 
 /// Two cars joined by cables and a man who is short of a third hand.
@@ -427,16 +417,12 @@ function furnishTvRepair(scene, geometry, isDaytime, pickRandom, inGarage, spot)
                 add: 1,
                 x: spot[0] - x,
                 z: spot[1] + 4.4,
-                glowing: () => {
-                    // the upper TV shows snow with no cable, so with no power either
-                    let brightness =
-                        (y > 1 ? 1 : Game.electricity) *
-                        (
-                            0.42 +
-                                0.3 *
-                                    Math.abs(Math.sin(Game.time * 13 + x) * Math.sin(Game.time * 5.7 + y * 3))
-                        )
-                    return [brightness * 0.75, brightness * 0.88, brightness]
+                // the upper TV shows snow with no cable, so with no power either
+                glowing: {
+                    rhythm: "snowOnScreen",
+                    number: x,
+                    tint: [0.75, 0.88, 1],
+                    power: () => y > 1 ? 1 : Game.electricity,
                 },
             }
         )
@@ -484,7 +470,7 @@ function furnishWelderGarage(scene, geometry, isDaytime, northGarage, lightBulb)
     scene.weldFlash = arcBrightness
     lightBulb(spot, [1, 0.7, 0.38], 1.2, 1.8, -3.6)
     insertWelderWorkshop(geometry, spot)
-    addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness)
+    addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness, isDaytime)
     let welder = scene.addCharacter("welder", spot[0] + 1.35, 0.01, spot[1] - 2.35, 0, {
         name: "Spawacz",
         condition: isDaytime,

@@ -69,6 +69,7 @@ const Clinic = {
         self.tubeBrightness = 1
         self.readsWithRightEye = 0
         self.officeOpen = doorOpen ? 1 : 0
+        scene.officeDoor.ry = doorOpen ? 1.45 : 0
         self.setOfficeLock(scene, not doorOpen)
     },
     /// Adds or removes the invisible obstacle in the office door.
@@ -155,14 +156,11 @@ const Clinic = {
             Object.assign(player, { x: 5.5, z: 3.05, yaw: 0.4 })
             wait for actOut(Talks.clinic.sitsAndWaits.waitDrags)
             if playthroughNo != Game.playthroughNo { return }
-            for brightness in [0.2, 0.9, 0.1, 1, 0.05] {
-                self.tubeBrightness = brightness
-                play("fluorescent_start", 0.25)
-                wait 0.13 + Math.random() * 0.15
-            }
-            self.tubeBrightness = 0.35
+            wait for Sequence.play("clinic-tubeStutters", { skippable: false })
             play("drzwi_otw", 0.7, { tempo: 0.82 })
             self.officeOpen = 1
+            // it opens slowly for those who have waited their turn
+            glide(Game.scene.officeDoor, { ry: 1.45 }, self.waitedInPlaythrough ? 2.5 : 0.5, "out")
             wait for Actions.turnCamera(1.0, 0.02, 0.9)
             if playthroughNo != Game.playthroughNo { return }
             wait for actOut(Talks.clinic.sitsAndWaits.callingTwelfth)
@@ -416,17 +414,12 @@ function hangClinicLights(scene, ceilingHeight) {
 
 /// The office door on a hinge; while closed, a separate obstacle blocks it.
 function buildOfficeDoor(scene, geometry) {
-    scene.propItem(model("buildOfficeDoor"), {
+    scene.officeDoor = scene.propItem(model("buildOfficeDoor"), {
         x: 7,
         y: 0,
         z: 1.11,
         large: 1,
         ry: 0,
-        refresh: (officeDoor, moment, dt) => {
-            let targetAngle = Clinic.officeOpen ? 1.45 : 0
-            officeDoor.ry =
-                Math.approach(officeDoor.ry, targetAngle, Clinic.waitedInPlaythrough ? 1.1 : 6, dt)
-        },
     })
     geometry.solid(6.92, 1.1, 7.08, 2.05, 0, 2.1)
     scene.officeDoorObstacle = geometry.obstacles[geometry.obstacles.length - 1]
@@ -581,6 +574,7 @@ Sound.PLACE_PRELOADS.clinic = [
 ]
 FilmCamera.WHERE.clinic = Texts.clinic.placeName.clinic
 afterLoad(() => {
+    Sequences.owners.Clinic = Clinic
     wrap entrance(scene) {
         next(scene)
         if scene.id == "clinic" {

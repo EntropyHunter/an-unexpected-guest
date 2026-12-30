@@ -811,7 +811,7 @@ const Projection = {
                 corners.map((corner) => toss(..corner)),
                 brightness
             )
-            let shimmer = 0.86 + 0.14 * Math.sin(moment * 23) * Math.sin(moment * 7.1)
+            let shimmer = World.brightness({ rhythm: "filmShimmer" }, moment)
             screenView.rectangle(0, 0, 256, 256, 14)
             paintEmptyAuditorium(screenView, canvasSurface, focalLength, toss, quad, shimmer)
             let stranger = whereStrangerSits(moment)
@@ -1103,7 +1103,6 @@ const Projection = {
         self.brightness += clamp(goalBrightness - self.brightness, -dt * 9, dt * 9)
         if self.game { self.playSound(dt) }
         for armchair in self.armchairs {
-            let targetAngle = armchair.angle
             if armchair.time > 0 and (armchair.time -= dt) <= 0 {
                 armchair.angle = armchair.later
                 self.crack(
@@ -1117,10 +1116,10 @@ const Projection = {
                     }
                 )
             }
-            if armchair.targetAngle != targetAngle {
-                let step = (targetAngle ? 1.6 : 9) * dt
-                armchair.targetAngle += clamp(targetAngle - armchair.targetAngle, -step, step)
-                armchair.seat.rx = lerp(-1.42, 0.02, armchair.targetAngle)
+            // Sat down it is pushed slowly; let go, its spring throws it up and it bounces a little at the end.
+            let seat = armchair.seat
+            if seat.momentumX or seat.rx != (armchair.angle ? 0.02 : -1.42) {
+                Hinge.step(seat, dt, armchair.angle ? HingeData.seatSatDown : HingeData.seatFlipsUp)
             }
         }
     },
@@ -1141,8 +1140,9 @@ const Projection = {
         self.playthroughNo = Game.playthroughNo
         for armchair in self.armchairs {
             armchair.time = 0
-            armchair.angle = (armchair.targetAngle = armchair.fixedOne and State.flags.takenCinemaSeat ? 1 : 0)
-            armchair.seat.rx = armchair.targetAngle ? 0.02 : -1.42
+            armchair.angle = armchair.fixedOne and State.flags.takenCinemaSeat ? 1 : 0
+            armchair.seat.rx = armchair.angle ? 0.02 : -1.42
+            armchair.seat.momentumX = 0
         }
     },
     /// The movable seat in this row and at this place.

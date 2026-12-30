@@ -741,6 +741,9 @@ SCENES.p_blazer = {
             z: spot[2],
             ry: spot[3],
             scaling: 1.12,
+            motion: HANGING_JACKET,
+            idle: 0,
+            haunted: 1,
             glowing: () => [visibility * 0.1, visibility * 0.1, visibility * 0.13],
         })
         let visibility = 0
@@ -755,8 +758,6 @@ SCENES.p_blazer = {
             let dt = yield
             time += dt
             visibility = Math.min(1, visibility + dt * 0.4)
-            blazer.rz = Math.sin(time * 1.7) * 0.09
-            Humor.coatRackMotion = blazer.rz
             if angleTo(spot[0], spot[2]) < 0.4 { lookingDuration += dt }
             if distance(Game.player.x - spot[0], Game.player.z - spot[2]) < 8 { break }
             if time % 3.7 <
@@ -783,7 +784,17 @@ SCENES.p_bags = {
         let cosine = Math.cos(hookSpot[2])
         let x = hookSpot[0] + sine * 0.24
         let z = hookSpot[1] + cosine * 0.24
-        let bag = skit.thing("hm_torba", HumorProps.bag, { x, y: 1.5, z, ry: hookSpot[2], sx: 1, sy: 1 })
+        // every seven seconds it takes a few deeper breaths
+        let bag = skit.thing("hm_torba", HumorProps.bag, {
+            x,
+            y: 1.5,
+            z,
+            ry: hookSpot[2],
+            sx: 1,
+            sy: 1,
+            motion: BREATHING,
+            breathing: () => Game.time % 7 > 5 ? 0.07 : 0.025,
+        })
         skit.thing("hm_hak", HumorProps.hook, { x: hookSpot[0], y: 1.6, z: hookSpot[1], ry: hookSpot[2] })
         let cat = Humor.borrowCat(skit, scene)
         Object.assign(cat, {
@@ -802,11 +813,6 @@ SCENES.p_bags = {
         while time < 120 {
             let dt = yield
             time += dt
-            let inhalation = Math.sin(time * 2.1)
-            let breathStrength = time % 7 > 5 ? 0.07 : 0.025
-            bag.sx = 1 + breathStrength * inhalation
-            bag.sy = 1 - breathStrength * 0.5 * inhalation
-            bag.rz = Math.sin(time * 9) * breathStrength * 0.25
             if time % 5.2 <
                 dt { Humor.game("foil_wind", x, 1.3, z, 1, { length: 0.4, tempo: 1.5, decaying: 0.1 }, 12) }
         }
@@ -862,9 +868,11 @@ SCENES.p_lift = {
         if Sound.on { play("lift_flap", 0.7, { tempo: 0.8 }) }
         Humor.game("skrzyp_metal", player.x, 2, player.z, 0.8, { tempo: 0.5 }, 8)
         if ourCamera {
-            for let time = 0; time < 1.4; time += (yield) {
-                ourCamera.y = player.y + 1.22 - 0.028 * (1 - Math.exp(-time * 7) * Math.cos(time * 16))
-            }
+            skit.afterScene.push(() => {
+                Sequence.stop("dread-liftSettles")
+            })
+            Sequence.play("dread-liftSettles", { skippable: false })
+            yield ..self.pause(1.4)
         }
         yield ..self.pause(1.6)
         setDoor(0)

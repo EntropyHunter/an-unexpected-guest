@@ -101,6 +101,7 @@ Object.assign(BoilerRoom, {
                     Sequence.cue("padlockOpens")
                     wait 1.2
                     State.flags.boilerRoomOpen = 1
+                    self.swingDoor(Game.scene)
                     save()
                     self.soundAtSpot(11, 1, 9, "drzwi_stal", 0.8, { tempo: 0.8 })
                     self.soundAtSpot(11, 1.6, 9, "skrzyp_metal", 0.7, { tempo: 0.6 })
@@ -122,6 +123,7 @@ Object.assign(BoilerRoom, {
             self.soundAtSpot(1.9, -0.5, 23.4, "skrobanie", 0.8, { tempo: 0.62 })
             self.soundAtSpot(1.9, -0.5, 23.4, "skrzyp_drewno", 0.5, { tempo: 0.8 })
             State.flags.palletMoved = 1
+            self.movePallet(Game.scene)
             Particles.release("crumbsFromMovedPallet", 1.9, 0.4, 23.4)
             wait 1.6
             save()
@@ -144,6 +146,10 @@ Object.assign(BoilerRoom, {
         self.setDoorAndPallet(scene)
         self.setObstacles(scene)
     },
+    /// The door opens.
+    function swingDoor(scene) { glide(scene, { doorOpenAmount: 1 }, 1.6, "line") },
+    /// The pallet slides aside.
+    function movePallet(scene) { glide(scene, { palletShift: 1 }, 1.5, "line") },
     /// The leaf and the pallet stand where the progress of opening and moving aside puts them.
     function setDoorAndPallet(scene) {
         let gently = (progress) => smoothStep(0, 1, progress)
@@ -183,16 +189,16 @@ Object.assign(BoilerRoom, {
         let flags = State.flags
         let zone = self.inWhichZone()
         // whoever is already past the obstacle must have opened it: that happens after resuming the game inside
-        if zone == 4 and not flags.palletMoved { flags.palletMoved = 1 }
-        if zone > 1 and flags.stokerKey and not flags.boilerRoomOpen { flags.boilerRoomOpen = 1 }
-        let opening = clamp(scene.doorOpenAmount + (flags.boilerRoomOpen ? dt : -dt) / 1.6, 0, 1)
-        let offset = clamp(scene.palletShift + (flags.palletMoved ? dt : -dt) / 1.5, 0, 1)
-        if opening != scene.doorOpenAmount or offset != scene.palletShift {
-            scene.doorOpenAmount = opening
-            scene.palletShift = offset
-            self.setDoorAndPallet(scene)
-            if self.obstacleSet(scene) != scene.obstacleSet { self.setObstacles(scene) }
+        if zone == 4 and not flags.palletMoved {
+            flags.palletMoved = 1
+            self.movePallet(scene)
         }
+        if zone > 1 and flags.stokerKey and not flags.boilerRoomOpen {
+            flags.boilerRoomOpen = 1
+            self.swingDoor(scene)
+        }
+        self.setDoorAndPallet(scene)
+        if self.obstacleSet(scene) != scene.obstacleSet { self.setObstacles(scene) }
         // the end of the duct backs away from someone who runs
         if zone == 3 and not Game.camera {
             if not Breath.corridor and Breath.previousScene == scene {

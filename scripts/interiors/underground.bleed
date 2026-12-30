@@ -175,14 +175,14 @@ function stream(scene, x, y0, z, dx, dz, y1, width, condition) {
             y: y1 + 0.012,
             z: z + dz,
             transparentOnes: 1,
-            transparency: 0,
-            scaling: 0.1,
+            transparency: 0.5,
+            scaling: 0.05,
             condition,
-            refresh: (thing, moment) => {
-                let phase = (moment * 0.9 + k * 0.5) % 1
-                thing.scaling = 0.05 + phase * width * 5
-                thing.transparency = (1 - phase) * 0.5
-            },
+            // a ring grows and fades, and the next one starts
+            motion: [
+                { kind: "repeat", field: "size", by: width * 5, speed: 0.9, phase: k * 0.5 },
+                { kind: "repeat", field: "transparency", by: -0.5, speed: 0.9, phase: k * 0.5 },
+            ],
         })
     }
 }
@@ -242,68 +242,37 @@ function steamPipe(scene) {
                     steam.untilHiss = Sound.randomly(7, 19)
                     steam.hissStrength = 1
                     SoundSources.hit("steam")
+                    for i in 0..5 {
+                        Particles.release("pipeSteamJet", outletX, outletY, outletZ, { motion: [0.06, -0.5, -0.5] })
+                    }
                 }
             },
         }
     )
-    for i in 0..16 {
-        let phaseShift = i / 16
-        let deviationX = Math.sin(i * 5.1)
-        let deviationZ = Math.cos(i * 3.7)
-        let puff = {
-            prop phase {
-                return (Game.time * (0.36 + (i % 3) * 0.05) + phaseShift) % 1
-            },
-            prop x {
-                let phase = self.phase
-                return (
-                    outletX +
-                    deviationX * 0.1 * phase +
-                    0.22 * phase * phase +
-                    Math.sin(Game.time * 0.7 + i) * 0.1 * phase
-                )
-            },
-            prop y {
-                let phase = self.phase
-                return outletY - 0.42 * Math.sin((Math.min(1, phase * 2.6) * PI) / 2) + 0.55 * phase * phase
-            },
-            prop z {
-                let phase = self.phase
-                return (
-                    outletZ -
-                    (0.62 + scene.steam.hissStrength * 0.3) * Math.sin((phase * PI) / 2) +
-                    deviationZ * 0.12 * phase
-                )
-            },
-            smoke: 1,
-            prop sizing {
-                return 0.12 + self.phase * (0.95 + scene.steam.hissStrength * 0.4)
-            },
-            w: 1,
-            prop color {
-                let phase = self.phase
-                let brightness =
-                    (0.12 + scene.steam.hissStrength * 0.07) *
-                    Math.sin((Math.min(1, phase * 5) * PI) / 2) *
-                    Math.pow(1 - phase, 1.3) *
-                    (
-                        0.22 +
-                            (scene.lampBrightness == none ? 1 : scene.lampBrightness) +
-                            (Game.flash ? 0.5 : 0)
-                    )
-                return [brightness, brightness * 0.97, brightness * 0.92]
-            },
-        }
-        scene.halos.push(puff)
-    }
+    // the jet: down from under the bandage and along the corridor, then up under the ceiling
+    let hiss = () => scene.steam.hissStrength
+    scene.sources = [..(scene.sources or []), {
+        effect: "pipeSteamJet",
+        x: outletX,
+        y: outletY,
+        z: outletZ,
+        // the hiss throws it further and makes it thicker; in the dark it can hardly be seen
+        prop motion { return [0.06, -0.5, -0.25 - hiss() * 0.15] },
+        prop grows { return 0.95 + hiss() * 0.4 },
+        prop brightness {
+            let light = 0.22 + (scene.lampBrightness ?? 1) + (Game.flash ? 0.5 : 0)
+            return (0.05 + hiss() * 0.03) * light
+        },
+    }]
     scene.spot("steamPipe", null, { x: outletX })
 }
 
 /// A control cabinet with two pilot lights; the red one blinks.
 function hangControlCabinet(scene) {
     smallLamp(scene, 8.6, 1.42, 0.284, [0.3, 1.2, 0.35], () => 1)
-    smallLamp(scene, 8.9, 1.42, 0.284, [1.4, 0.3, 0.2], () => Game.time % 1.4 < 0.7)
-    scene.halo(8.9, 1.42, 0.33, 0.3, [0.4, 0.06, 0.03], () => Game.time % 1.4 < 0.7)
+    let pilot = { rhythm: "pilotLamp" }
+    smallLamp(scene, 8.9, 1.42, 0.284, [1.4, 0.3, 0.2], () => World.brightness(pilot, Game.time) > 0)
+    scene.halos.push({ x: 8.9, y: 1.42, z: 0.33, sizing: 0.3, color: [0.4, 0.06, 0.03], ..pilot })
 }
 
 /// A pipe wrapped in an inner tube and a rag. While the valve is open the water pours in a stream, afterwards it only drips.
