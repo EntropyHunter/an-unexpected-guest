@@ -26,7 +26,10 @@ The game speaks **Polish only**. The whole story is retold in English in [STORY.
 
 ## Play it
 
-There is no public copy yet, so build your own. You need [node](https://nodejs.org) and any web server.
+**[Play in the browser](https://entropyhunter.github.io/an-unexpected-guest/)**, or look behind the curtain
+[in the editor](https://entropyhunter.github.io/an-unexpected-guest/editor.html).
+
+To build your own copy you need [node](https://nodejs.org) and any web server.
 
 ```sh
 git clone --recurse-submodules https://github.com/EntropyHunter/an-unexpected-guest.git
