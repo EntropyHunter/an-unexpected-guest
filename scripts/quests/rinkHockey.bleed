@@ -138,7 +138,6 @@ function giveBeaterToPrzemek(scene, kids, isNear, isItTime) {
 /// Marek, who always skates around the rink, gets separate motion for the match, and before it skates beside the „pokój”.
 function takeOverMarekSkating(scene, kids, isItTime, marek) {
     let hockeyStick = marek.grip.thing
-    let usualStickMotion = hockeyStick.refresh
     let stickNumber = scene.props.indexOf(hockeyStick)
     let disc = scene.props[stickNumber + 1]
     let usualMarekMotion = Person.prototype.update.bind(marek)
@@ -148,14 +147,15 @@ function takeOverMarekSkating(scene, kids, isItTime, marek) {
     wrap disc.condition() {
         return next() and not isItTime()
     }
-    hockeyStick.refresh = (thing, moment, dt) => {
+    // in a match the stick is played; otherwise it rides with Marek
+    hockeyStick.refresh = (thing) => {
+        thing.carriedBy = Hockey.on ? none : marek
         if Hockey.on {
             Hockey.stickOn(kids.marek, thing)
         } else {
             thing.rx = -0.55
             thing.rz = 0
             thing.scaling = 1
-            usualStickMotion(thing, moment, dt)
         }
     }
     marek.update = (dt, player) => {
@@ -235,15 +235,7 @@ Hockey.stickOn = (child, hockeyStick) => {
     let person = child.person
     let stature = PEOPLE[person.id].stature
     let scaling = stature / 0.8
-    let windup = child.windup
-    let progress = 1 - windup
-    let swingAngle =
-        windup > 0
-            ? progress < 0.3
-                ? (progress / 0.3) * 0.7
-                : lerp(0.7, -0.8, clamp((progress - 0.3) / 0.3, 0, 1)) *
-                    (1 - clamp((progress - 0.65) / 0.35, 0, 1))
-            : 0
+    let swingAngle = Sequence.pose("hockey-childSwing", 1 - child.windup).swing.value
     let sine = Math.sin(person.yaw)
     let cosine = Math.cos(person.yaw)
     let liftUp = (child.liftUp or 0) + (child.knockSound or 0) * 0.22

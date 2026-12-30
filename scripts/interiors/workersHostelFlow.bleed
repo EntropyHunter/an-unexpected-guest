@@ -420,9 +420,10 @@ Hotel.waitForPhone = () => Hotel.playOutScene(task () => {
     wait for actOut(Talks.workersHostel.waitingOnPhone, {
         notebookWaits: () => Hotel.notebookWaits,
         phoneRings: () => Hotel.isRinging,
-        riserSwaying: () => Hotel.plumbSway > 0,
+        riserSwaying: () => Hotel.riserSwing() > 0,
         swayRiser: () => {
-            Hotel.plumbSway = 0.5
+            // at its widest to one side and already going round
+            Object.assign(Game.scene.riser, { rz: 0.5, momentumX: 1.64 })
         },
     })
 })
@@ -512,7 +513,6 @@ Hotel.setAfterEntry = (scene) => {
         isSceneRunning: 0,
         whoHasReceiver: 0,
         isRinging: 0,
-        plumbSway: 0,
         notebookWaits: stage == 4 and State.flags.hotelPhoneHappened ? 1 : 0,
         permanentLight: 0,
         afterLoop: 0,
@@ -527,6 +527,7 @@ Hotel.setAfterEntry = (scene) => {
         shownCaptions: {},
         stopNumber: stage == 4 ? 9 : 0,
     })
+    Hotel.stillRiser()
     Hotel.litFrom.fill(-99)
     Hotel.litTo.fill(0)
     Hotel.wasLitBefore.fill(0)
@@ -625,6 +626,32 @@ function playLightsSwitchingOn(timeNow) {
     }
 }
 
+/// The plumb line swings about two axes; it calms down only when nothing shakes it and nobody talks.
+Hotel.swingRiser = (riser, dt) => {
+    for data in [HingeData.plumbAlong, HingeData.plumbAside] {
+        let calming = Game.lock or riser.isShaken ? 0 : Breath.isHeld ? data.heldFriction : data.friction
+        Hinge.step(riser, dt, { ..data, friction: calming })
+    }
+}
+
+/// How wide the plumb line swings aside, from its angle and momentum; 0 when it hangs still.
+Hotel.riserSwing = () => {
+    let riser = Game.scene and Game.scene.riser
+    if not riser { return 0 }
+    return Math.hypot(riser.rz or 0, (riser.momentumZ or 0) / Math.sqrt(HingeData.plumbAside.pull))
+}
+
+Hotel.stillRiser = () => {
+    Object.assign(Game.scene.riser, { rx: 0, rz: 0, momentumX: 0, momentumZ: 0, isShaken: 0 })
+}
+
+/// Pushes the plumb line the way it goes, so that its swing grows by about `wider` radians.
+function pushRiser(riser, wider) {
+    let push = wider * PI / 2
+    riser.momentumX += push * 0.8 * Math.sqrt(HingeData.plumbAlong.pull) * (Math.sign(riser.momentumX) or 1)
+    riser.momentumZ += push * Math.sqrt(HingeData.plumbAside.pull) * (Math.sign(riser.momentumZ) or 1)
+}
+
 /// Every movement swings the plumb line; after it calms down the phone rings.
 function calmRiser(dt, player) {
     let headMotion =
@@ -633,18 +660,18 @@ function calmRiser(dt, player) {
     let speed = Breath.speed or 0
     Hotel.previousTurn = player.yaw
     Hotel.previousLean = player.pitch
-    if speed > 0.15 or headMotion > 0.004 {
-        Hotel.plumbSway = Math.min(0.6, Hotel.plumbSway + dt * (speed * 0.18 + 0.1))
+    let riser = Game.scene.riser
+    riser.isShaken = speed > 0.15 or headMotion > 0.004
+    if riser.isShaken {
+        if Hotel.riserSwing() < 0.6 { pushRiser(riser, dt * (speed * 0.18 + 0.1)) }
         Hotel.motionMoment = (Hotel.motionMoment or 0) + dt
         if Hotel.motionMoment > 2.5 {
             Hotel.motionMoment = -6
             subtitle(Texts.workersHostel.inCorridor.riserLies, 3.5)
         }
-    } else {
-        Hotel.plumbSway *= Math.exp(-dt * (Breath.isHeld ? 0.62 : 0.27))
     }
-    if Hotel.plumbSway < 0.03 {
-        Hotel.plumbSway = 0
+    if Hotel.riserSwing() < 0.03 {
+        Hotel.stillRiser()
         Hotel.isRinging = 1
         Hotel.untilRing = 0
         subtitle(Texts.workersHostel.inCorridor.riserStopped, 3)
@@ -816,7 +843,6 @@ Hotel.step = (dt) => {
         Hotel.lastState = State
         if Hotel.lastScene and Hotel.lastScene.id == "hotel" {
             Hotel.phase = ""
-            Hotel.plumbSway = 0
             if Breath.corridor and Breath.corridor.from == 21 { Breath.lengthenCorridor(null) }
         }
         Hotel.lastScene = scene
@@ -843,7 +869,7 @@ Hotel.step = (dt) => {
     if stage == 1 and not Hotel.phase { runForIgnacy(dt, player, timeNow, dread) }
     if Hotel.phase == "D" and waitForSilenceInLoop(dt, player, timeNow, dread) { return }
     if stage == 3 and not Game.lock and not Hotel.isSceneRunning { leadIgnacyToLobby(dt, player, ignacy) }
-    if Hotel.plumbSway > 0 and not Game.lock { calmRiser(dt, player) }
+    if Hotel.riserSwing() > 0 and not Game.lock { calmRiser(dt, player) }
     if Hotel.isRinging {
         Hotel.untilRing = (Hotel.untilRing or 0) - dt
         if Hotel.untilRing <= 0 {
