@@ -667,8 +667,8 @@ const TalkCamera = {
             home: angleToTalker,
             pose: "standing",
         })
-        tomek.headTilt +=
-            (clamp(-(self.headPart(talker)[1] - player.y - 1.2) * 0.5, -0.4, 0.3) - tomek.headTilt) * 0.1
+        let lookAt = clamp(-(self.headPart(talker)[1] - player.y - 1.2) * 0.5, -0.4, 0.3)
+        tomek.headTilt = Math.approach(tomek.headTilt, lookAt, 6.3, dt)
         if talkScene.tomekSpeakingTime > 0 and not Game.paused {
             talkScene.tomekSpeakingTime -= dt
             tomek.talk = 0.2
@@ -1090,20 +1090,16 @@ TalkCamera.planStep = function () {
             let startPoint = Game.time
             scene.slipperInHallway = 1
             Object.assign(person, { x: 3.9, z: 2.3, pose: "isWalking" })
-            (
-                task () => {
-                    let shot = TalkCamera.shotFromPlan.shot
-                    while episode == Game.playthroughNo and
-                        TalkCamera.shotFromPlan and
-                        TalkCamera.shotFromPlan.shot == shot and
-                        Game.time - startPoint < 6 and
-                        not stride(person, 6.7, 2.3, 1.55, 0.033) {
-                        wait 0.033
-                    }
-                    if episode == Game.playthroughNo and
-                        person.pose == "isWalking" { person.pose = "standing" }
-                }
-            )()
+            let shot = TalkCamera.shotFromPlan.shot
+            Walks.walk(person, [[6.7, 2.3]], {
+                speed: 1.55,
+                stopIf: () => (
+                    episode != Game.playthroughNo or
+                        not TalkCamera.shotFromPlan or
+                        TalkCamera.shotFromPlan.shot != shot or
+                        Game.time - startPoint >= 6
+                ),
+            })
         },
         figurineOnTable: () => {
             Game.scene.figurineOnTable = 1

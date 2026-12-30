@@ -282,37 +282,28 @@ const upStairsPoints = (fromFloor, toFloor) => {
 /// Leads a person up the stairs, with the sound of steps. Stops when Tomek is talking nearby.
 generator walksStairs(skit, person, points, speed) {
     let player = Game.player
-    let scene = skit.scene
-    let toStep = 0
-    for [x, z] in points {
-        while true {
-            let dt = yield
-            if Game.lock and
+    yield ..walking(person, points, {
+        speed,
+        turnSpeed: 8,
+        floor: skit.scene,
+        hold: (person) => (
+            Game.lock and
                 distance(player.x - person.x, player.z - person.z) < 4 and
-                Math.abs(player.y - person.y) < 1.6 {
-                person.pose = "standing"
-                continue
-            }
-            let hasArrived = stride(person, x, z, speed, dt, 8)
-            let floorPanel = scene.floorY(person.x, person.z, person.y + 0.25)
-            if floorPanel { person.y += (floorPanel.y - person.y) * Math.min(1, dt * 14) }
-            toStep -= dt
-            if toStep < 0 {
-                toStep = 0.4
-                Humor.game(
-                    "step_concrete",
-                    person.x,
-                    person.y,
-                    person.z,
-                    0.4,
-                    { tempo: Sound.randomly(1, 1.15) },
-                    12
-                )
-            }
-            if hasArrived { break }
-        }
-    }
-    person.pose = "standing"
+                Math.abs(player.y - person.y) < 1.6
+        ),
+        stepLength: speed * 0.4,
+        stepped: (person) => {
+            Humor.game(
+                "step_concrete",
+                person.x,
+                person.y,
+                person.z,
+                0.4,
+                { tempo: Sound.randomly(1, 1.15) },
+                12
+            )
+        },
+    })
 }
 
 /// Reaches for the rug and rolls it up onto the carpet frame.

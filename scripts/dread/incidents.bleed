@@ -134,7 +134,7 @@ const Incidents = {
             scene.halos.push(afterglow)
             pool.push(afterglow)
         }
-        Object.assign(afterglow, { visible: 1, color: color, sizing: sizing, w: intensity })
+        Object.assign(afterglow, { visible: 1, color: color, sizing: sizing, w: intensity, rhythm: null, carriedBy: null })
         return afterglow
     },
     /// Shiver: adds fear and, when bigger, gives a hit in the music.
@@ -153,6 +153,9 @@ const Incidents = {
             requisites: [],
             glows: [],
             obstacles: [],
+            /// What rides with something of this skit and the smoke it leaves behind.
+            riders: [],
+            emitters: [],
             /// A person from the scene's pool; before the skit arranges them, they return to the usual pose.
             function person(who, options = {}) {
                 let pools = scene.peoplePool or (scene.peoplePool = {})
@@ -210,6 +213,24 @@ const Incidents = {
                 skit.glows.push(afterglow)
                 return afterglow
             },
+            /// A glow (or anything with x, y, z) that stays `at` [ahead, up, side] of a carrier until the skit ends.
+            function ride(follower, carrier, at) {
+                Object.assign(follower, { carriedBy: carrier, carriedAt: at })
+                skit.riders.push(follower)
+                scene.riders = scene.riders or []
+                scene.riders.push(follower)
+                return follower
+            },
+            /// Smoke from a place on a carrier: a puff of `effect` every so many seconds (or [least, most]), with `blows`
+            /// [ahead, up, side] instead of the motion of the effect.
+            function emit(carrier, effect, every, at, blows) {
+                let source = skit.ride({ effect, every }, carrier, at)
+                if blows { source.blows = blows }
+                skit.emitters.push(source)
+                scene.sources = scene.sources or []
+                scene.sources.push(source)
+                return source
+            },
             /// Obstacle Tomek won't get through.
             function lump(x0, z0, x1, z1, y1 = 1.6) {
                 let obstacle = { x0, z0, x1, z1, y0: 0, y1 }
@@ -226,6 +247,8 @@ const Incidents = {
                 }
                 for keepsake in skit.requisites { keepsake.visible = 0 }
                 for afterglow in skit.glows { afterglow.visible = 0 }
+                for follower in skit.riders { scene.riders.splice(scene.riders.indexOf(follower), 1) }
+                for source in skit.emitters { scene.sources.splice(scene.sources.indexOf(source), 1) }
                 for obstacle in skit.obstacles {
                     let i = scene.builder.obstacles.indexOf(obstacle)
                     if i >= 0 { scene.builder.obstacles.splice(i, 1) }
@@ -378,47 +401,42 @@ const Incidents = {
     /// Leads a person along points. The person stops when Tomek is talking to them or stands in their way (at most 2,6
     /// seconds, then they squeeze past).
     generator lead(skit, person, points, speed, options = {}) {
-        let toStep = 0
         let waitTime = 0
-        for [x, z] in points {
-            while true {
-                let dt = yield
+        let isBlocking = false
+        yield ..walking(person, points, {
+            speed,
+            stepLength: 0.62,
+            /// Stands when talked to or looked at, and for a moment when Tomek is in the way.
+            hold: (person, dt) => {
                 let player = Game.player
                 let dx = player.x - person.x
                 let dz = player.z - person.z
                 let distanceTo = distance(dx, dz)
-                let isBlocking =
-                    distanceTo < 1.15 and
-                    Math.abs(shortWay(person.yaw, Math.atan2(dx, dz))) < 1.1
+                isBlocking = distanceTo < 1.15 and Math.abs(shortWay(person.yaw, Math.atan2(dx, dz))) < 1.1
                 if options.what { options.what(person, dt) }
                 if person.looksAtPlayer > 0 or
                     person.talk > 0 or
                     (Game.lock and distanceTo < 4.5) or
                     (isBlocking and waitTime < 2.6) {
-                    person.pose = "standing"
                     if isBlocking { waitTime += dt }
-                    continue
+                    return true
                 }
                 person.small = isBlocking ? 1 : 0
                 if not isBlocking { waitTime = Math.max(0, waitTime - dt) }
-                toStep -= dt * speed
-                if toStep < 0 {
-                    toStep = 0.62
-                    self.crunch(person)
-                    if Math.random() < 0.25 {
-                        Particles.release(
-                            "walkerBreath",
-                            person.x + Math.sin(person.yaw) * 0.2,
-                            person.y + 1.5 * (PEOPLE[person.id].stature or 1),
-                            person.z + Math.cos(person.yaw) * 0.2,
-                            { motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4] }
-                        )
-                    }
+            },
+            stepped: (person) => {
+                self.crunch(person)
+                if Math.random() < 0.25 {
+                    Particles.release(
+                        "walkerBreath",
+                        person.x + Math.sin(person.yaw) * 0.2,
+                        person.y + 1.5 * (PEOPLE[person.id].stature or 1),
+                        person.z + Math.cos(person.yaw) * 0.2,
+                        { motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4] }
+                    )
                 }
-                if stride(person, x, z, speed, dt) { break }
-            }
-        }
-        person.pose = "standing"
+            },
+        })
     },
     /// The skit waits this many seconds.
     generator pause(seconds) {
@@ -492,7 +510,6 @@ const Incidents = {
         if scene.sceneStep { scene.sceneStep(dt) }
         // crumbs fly, bounce and lie; puffs of smoke rise and fade
         Particles.step(scene, dt)
-        if scene.sources { Particles.run(scene.sources) }
         for ongoing in self.ongoingOnes.slice() {
             let result
             try {
@@ -503,6 +520,8 @@ const Incidents = {
             }
             if result.done { self.takeOut(ongoing) }
         }
+        if scene.riders { World.carry(scene.riders) }
+        if scene.sources { Particles.run(scene.sources) }
         if Game.lock or State.stage < 1 { return }
         let ruleText = INCIDENT_CONDITIONS[scene.id]
         if not ruleText { return }

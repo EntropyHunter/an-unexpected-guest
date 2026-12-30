@@ -261,8 +261,8 @@ appendToScene("yard", (scene) => {
         x: crowX,
         z: crowZ,
         condition: () => State.stage >= 1 and State.stage < 2.5,
-        refresh: (bird) => {
-            Effects.pecking = Math.max(0, (Effects.pecking or 0) - 0.016)
+        refresh: (bird, moment, dt) => {
+            Effects.pecking = Math.max(0, (Effects.pecking or 0) - 0.96 * dt)
             let gameMoment = Game.time
             let cyclePart = (gameMoment * 0.21) % 1
             bird.y =
@@ -270,7 +270,7 @@ appendToScene("yard", (scene) => {
                 (cyclePart < 0.12 ? Math.abs(Math.sin(cyclePart * 78)) * 0.05 : 0)
             if cyclePart < 0.12 {
                 let freshTurn = Math.sin(Math.floor(gameMoment * 0.21) * 2.4) * 2.6
-                bird.ry += (freshTurn - bird.ry) * 0.06
+                bird.ry = Math.approach(bird.ry, freshTurn, 3.7, dt)
             }
             bird.rx = Effects.pecking > 0 or gameMoment % 5 < 0.7 ? 0.5 + Math.sin(gameMoment * 16) * 0.3 : 0
         },
@@ -356,7 +356,9 @@ SCENES.threeBolts = {
             "malZ",
             (geometry) => car(geometry, "maluch", { paintwork: [0.86, 0.72, 0.3], snow: 0 })
         )
-        let headlights = [0, 1].map(() => scene.halo([0.95, 0.85, 0.55], 1.1, 1))
+        let headlights = [0, 1].map(
+            (i) => scene.ride(scene.halo([0.95, 0.85, 0.55], 1.1, 1), maluch, [1.55, 0.58, i ? -0.42 : 0.42])
+        )
         let player = Game.player
         let busStop = clamp(player.x + 1, -8, 14)
         let x = -44
@@ -372,14 +374,7 @@ SCENES.threeBolts = {
                 z: 9.8,
                 rz: Math.sin(moment * 19) * 0.008,
             })
-            headlights.forEach(
-                (floodlight, i) => Object.assign(floodlight, {
-                    x: x + 1.55,
-                    y: 0.58,
-                    z: 9.8 + (i ? 0.42 : -0.42),
-                    sizing: 1 + Math.sin(moment * 31) * 0.06,
-                })
-            )
+            for floodlight in headlights { floodlight.sizing = 1 + Math.sin(moment * 31) * 0.06 }
         }
         Sound.engine(7)
         while x < busStop {

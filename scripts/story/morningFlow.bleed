@@ -296,13 +296,13 @@ Object.assign(Morning, {
         clearInterval(self.steam)
         if self.pigeons {
             for dove in self.pigeons {
-                dove.situation = 0
+                dove.off = none
                 Object.assign(dove.thing, {
                     x: dove.x,
-                    y: dove.white_tile ? 33.35 : 32.825,
+                    y: dove.y,
                     z: dove.z,
                     scaling: 1.2,
-                    geometry: dove.standingMesh,
+                    geometry: dove.stands,
                 })
             }
         }
@@ -321,10 +321,8 @@ Object.assign(Morning, {
         let wallZAt = wait for approachWall(player)
         let dadGoal = [48.56, wallZAt - 1.45]
         // dad goes around Tomek from behind
-        for [x, z] in [[51.5, clamp(person.z, wallZAt - 1.45, 99)], [51.5, wallZAt - 1.45], dadGoal] {
-            for let i = 0; i < 260 and not stride(person, x, z, 1.6, 0.033, 8); i += 1 { wait 0.033 }
-        }
-        person.pose = "standing"
+        let behindTomek = [[51.5, clamp(person.z, wallZAt - 1.45, 99)], [51.5, wallZAt - 1.45], dadGoal]
+        wait for Walks.walk(person, behindTomek, { speed: 1.6, turnSpeed: 8 })
         person.home = -PI / 2
         let camera = Game.camera
         glide(person, { yaw: -PI / 2 }, 0.8, "out")
@@ -364,46 +362,19 @@ Object.assign(Morning, {
         if not flock { return }
         let near = self.onRoof() and not self.camera
         for dove in flock {
-            if dove.situation == 0 {
-                dove.time += dt
-                dove.thing.geometry = dove.standingMesh
-                dove.thing.rx = Math.max(0, Math.sin(Game.time * 2.1 + dove.phase * 9)) * 0.4
-                if near and
-                    not dove.white_tile and
-                    (distance(player.x - dove.x, player.z - dove.z) < 3.6 or self.spurt > 0) {
-                    dove.situation = 1
-                    dove.time = -dove.phase * 0.35
-                    if not (self.spurt > 0) {
-                        self.spurt = 1.2
-                        if typeof(play) == "function" { play("golab_skrzydla", 0.7) }
-                        Particles.release("snowFromDoves", dove.x, 32.9, dove.z)
-                    }
+            if dove.off == none and
+                near and
+                not dove.isWhite and
+                (distance(player.x - dove.x, player.z - dove.z) < 3.6 or self.spurt > 0) {
+                dove.off = -dove.phase * 0.35
+                if not (self.spurt > 0) {
+                    self.spurt = 1.2
+                    if typeof(play) == "function" { play("golab_skrzydla", 0.7) }
+                    Particles.release("snowFromDoves", dove.x, 32.9, dove.z)
                 }
-                continue
             }
-            dove.time += dt
-            if dove.time < 0 { continue }
-            let progress = Math.min(1, dove.time / 4.5)
-            let gently = smoothStep(0, 1, progress)
-            let flightAngle = dove.initialAngle + dove.time * 0.42
-            let radius = 13 + dove.phase * 5
-            let flightX = 38 + Math.cos(flightAngle) * radius * 1.3
-            let flightZ = 74 + Math.sin(flightAngle) * radius * 1.5
-            let flightY = 38 + dove.phase * 3 + Math.sin(dove.time * 0.6 + dove.phase * 7) * 1.4
-            let thing = dove.thing
-            let previousX = thing.x
-            let previousZ = thing.z
-            thing.x = lerp(dove.x, flightX, gently)
-            thing.y = lerp(32.83, flightY, Math.sqrt(gently))
-            thing.z = lerp(dove.z, flightZ, gently)
-            thing.rx = 0
-            thing.geometry = ((dove.time * 9 + dove.phase * 5) | 0) % 2 ? dove.wingsUp : dove.wingsDown
-            if distance(thing.x - previousX, thing.z - previousZ) > 0.001 {
-                thing.ry = Math.atan2(thing.x - previousX, thing.z - previousZ)
-            }
-            thing.scaling = 1.35
-            thing.rememberedLight = null
         }
+        World.flock(flock, Flocks.roofPigeons, dt, Game.time)
         self.spurt = Math.max(0, (self.spurt or 0) - dt)
     },
     /// On the roof: after a moment dad comes (dadStage 1) and walks up to Tomek (2).

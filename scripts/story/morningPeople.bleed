@@ -128,14 +128,9 @@ function placeJacekWithSatchel(scene, isMorning, LINES, place) {
     let satchel = scene.propItem(model(
         "placeJacekWithSatchel"
     ), { x: 1.9, y: 0.72, z: 15.4, condition: isMorning })
-    let previousChange = jacek.update.bind(jacek)
-    jacek.update = (dt, player) => {
-        previousChange(dt, player)
-        let rotation = jacek.motionState and jacek.motionState.yaw != none ? jacek.motionState.yaw : jacek.yaw
-        satchel.x = jacek.x - Math.sin(rotation) * 0.15
-        satchel.z = jacek.z - Math.cos(rotation) * 0.15
-        satchel.ry = rotation
-    }
+    Object.assign(satchel, { carriedBy: jacek, carriedAt: [-0.15, 0.72, 0], carriedTurn: 0 })
+    scene.riders = scene.riders or []
+    scene.riders.push(satchel)
 }
 
 /// Roof of the high-rise: roofing felt under snow, low wall and lift machine room.
@@ -170,14 +165,10 @@ function placeKidsOnIce(scene, isMorning, LINES, place, trackPerson) {
         z: 87.0,
         rx: -0.55,
         condition: isMorning,
-        refresh: (thing) => {
-            let sine = Math.sin(marek.yaw)
-            let cosine = Math.cos(marek.yaw)
-            thing.x = marek.x + sine * 0.3 - cosine * 0.04
-            thing.z = marek.z + cosine * 0.3 + sine * 0.04
-            thing.ry = marek.yaw
-        },
     })
+    Object.assign(hockeyStick, { carriedBy: marek, carriedAt: [0.3, 0.8, -0.04], carriedTurn: 0 })
+    scene.riders = scene.riders or []
+    scene.riders.push(hockeyStick)
     marek.grip = {
         thing: hockeyStick,
         hands: [[0, -0.05, 0.013], [0, -0.4, 0.107]],
@@ -423,16 +414,14 @@ function placePigeons(scene, ROOF, isMorning) {
         )
         Morning.pigeons.push({
             thing,
-            standingMesh: thing.geometry,
-            wingsUp: flightMeshes[whichTint][0],
-            wingsDown: flightMeshes[whichTint][1],
+            stands: thing.geometry,
+            frames: flightMeshes[whichTint],
             x,
+            y: thing.y,
             z,
             phase,
-            initialAngle: pickRandom() * FULL_TURN,
-            situation: 0,
-            time: 0,
-            white_tile: isWhite,
+            angle: pickRandom() * FULL_TURN,
+            isWhite,
         })
     }
 }
@@ -586,7 +575,7 @@ appendToScene("yard", (scene, geometry) => {
         position: [50, 33.4, 87],
         range: 12,
         volume: 0.6,
-        condition: () => Morning.on and Morning.pigeons and not Morning.pigeons[0].situation,
+        condition: () => Morning.on and Morning.pigeons and Morning.pigeons[0].off == none,
         noises: [["golab_grucha", 0.5, {}]],
         what: [2, 6],
     })

@@ -321,12 +321,16 @@ const SCENES = {
             let halfLength = { maluch: 1.5, fiat: 2.1, polonez: 2.12, trabant: 1.75, syrena: 2 }[model]
             let headlights = [-1, 1].map(() => skit.halo([0.62, 0.52, 0.3], 1.5, 1))
             let tailLights = [-1, 1].map(() => skit.halo([0.5, 0.05, 0.03], 0.55, 1))
-            let beacon = options.isPatrol ? skit.halo([0.1, 0.25, 0.9], 1.5, 1) : null
+            headlights.forEach((light, i) => skit.ride(light, car, [halfLength + 0.1, 0.66, i ? 0.5 : -0.5]))
+            tailLights.forEach((light, i) => skit.ride(light, car, [-halfLength - 0.1, 0.68, i ? 0.5 : -0.5]))
+            if options.isPatrol {
+                skit.ride(skit.halo([0.08, 0.22, 0.95], 1.5, 1), car, [0, 1.62, 0]).rhythm = "beacon"
+            }
+            skit.emit(car, "carExhaust", 0.28, [-halfLength, 0.28, 0], [-0.4, 0.2, 0])
             let obstacle = skit.lump(0, 0, 0, 0)
             let speed = options.speed or Sound.randomly(7, 9.5)
             let constantSpeed = speed
             let untilHonk = 0
-            let untilExhaust = 0
             let time = 0
             self.car = {
                 skit: skit,
@@ -376,38 +380,6 @@ const SCENES = {
                     z0: z0 - 0.8,
                     z1: z0 + 0.8,
                 })
-                headlights.forEach(
-                    (light, i) => Object.assign(light, {
-                        x: x + direction * (halfLength + 0.1),
-                        y: 0.66,
-                        z: z0 + (i ? 0.5 : -0.5),
-                    })
-                )
-                tailLights.forEach(
-                    (light, i) => Object.assign(light, {
-                        x: x - direction * (halfLength + 0.1),
-                        y: 0.68,
-                        z: z0 + (i ? 0.5 : -0.5),
-                    })
-                )
-                if beacon {
-                    let flash = Math.max(0, Math.sin(time * 7))
-                    Object.assign(beacon, {
-                        x,
-                        y: 1.62,
-                        z: z0,
-                        color: [0.08 * flash, 0.22 * flash, 0.95 * flash],
-                    })
-                }
-                untilExhaust -= dt
-                if untilExhaust < 0 {
-                    untilExhaust = 0.28
-                    Particles.release(
-                        "carExhaust",
-                        x - direction * halfLength, 0.28, z0,
-                        { motion: [-direction * 0.4, 0.2, 0] }
-                    )
-                }
             }
         },
     },
@@ -454,12 +426,12 @@ const SCENES = {
             let driver = skit.person("sheepskinCoat", { title: Texts.incidents.pushedMaluch.title })
             let brotherInLaw = skit.person("neighbor", {})
             let obstacle = skit.lump(0, 0, 0, 0)
-            let headlights = [-1, 1].map(() => skit.halo([0.3, 0.25, 0.14], 0.8, 1))
             let speed = 0
             let time = 0
             let attempts = 0
             let sinceIgnition = 0
             let isTomekPushing = 0
+            for side in [-0.5, 0.5] { skit.ride(skit.halo([0.3, 0.25, 0.14], 0.8, 1), maluch, [1.6, 0.62, side]) }
             self.car = { skit: skit, x, z, speed: 0, engineTone: 0 }
             driver.chatter = task () => {
                 wait for actOut(Talks.incidents.pushedMaluch, {
@@ -532,13 +504,6 @@ const SCENES = {
                 if not sinceIgnition { self.car.engineTone = 0 }
                 Object.assign(maluch, { x, y: 0, z, ry: (direction * PI) / 2 })
                 Object.assign(obstacle, { x0: x - 1.6, x1: x + 1.6, z0: z - 0.7, z1: z + 0.7 })
-                headlights.forEach(
-                    (light, i) => Object.assign(light, {
-                        x: x + direction * 1.6,
-                        y: 0.62,
-                        z: z + (i ? 0.5 : -0.5),
-                    })
-                )
                 if not sinceIgnition {
                     placeMaluchPushers(direction, z, x, driver, brotherInLaw, speed)
                 } else {
@@ -573,7 +538,8 @@ const SCENES = {
         generator course(skit) {
             let bus = skit.thing("ikarus", (geometry) => Estate.ikarus(geometry))
             let obstacle = skit.lump(0, 0, 0, 0)
-            let headlights = [-1, 1].map(() => skit.halo([0.7, 0.6, 0.38], 2, 1))
+            for side in [-0.9, 0.9] { skit.ride(skit.halo([0.7, 0.6, 0.38], 2, 1), bus, [4.75, 0.85, side]) }
+            skit.emit(bus, "busExhaust", [0.1, 0.57], [-4.4, 0.4, 0.9])
             let x = 132
             let z = 102.6
             let speed = 8
@@ -637,12 +603,6 @@ const SCENES = {
                 Object.assign(self.car, { x, z, speed: speed })
                 Object.assign(bus, { x, y: 0, z, ry: -PI / 2 })
                 Object.assign(obstacle, { x0: x - 4.7, x1: x + 4.7, z0: z - 1.3, z1: z + 1.3, y1: 3 })
-                headlights.forEach(
-                    (light, i) => Object.assign(light, { x: x - 4.75, y: 0.85, z: z + (i ? 0.9 : -0.9) })
-                )
-                if Math.random() < dt * 3 {
-                    Particles.release("busExhaust", x + 4.4, 0.4, z + 0.9)
-                }
             }
         },
     },
@@ -683,7 +643,7 @@ const SCENES = {
                     )
                 )
             }
-            let floodlight = skit.halo([0.95, 0.85, 0.6], 4, 1)
+            skit.ride(skit.halo([0.95, 0.85, 0.6], 4, 1), trainSet[0], [6.3, 2.76, 0])
             let speed = isFreightTrain ? 13 : 19
             let x = -190 * direction
             self.movingTrain = { skit: skit, z, x0: 0, x1: 0, speed }
@@ -705,7 +665,6 @@ const SCENES = {
                         ry: (direction * PI) / 2,
                     })
                 )
-                Object.assign(floodlight, { x: x + direction * 6.3, y: 5, z })
                 let forward = x + direction * 6
                 let back = x - direction * (12 + wagonCount * 11.9)
                 self.movingTrain.x0 = Math.min(forward, back)
@@ -719,9 +678,10 @@ const SCENES = {
         /// Just little lights high above the estate: red and white, each blinks in its own way.
         generator course(skit) {
             let direction = Sound.randomly(0, FULL_TURN)
-            let redLight = skit.halo([0.6, 0.1, 0.08], 1.6, 1)
-            let whiteLight = skit.halo([0.8, 0.8, 0.85], 1.2, 1)
-            let time = 0
+            // the lights ride with a place in the sky that nobody draws
+            let plane = { x: 0, y: 96, z: 0, ry: PI / 2 - direction }
+            skit.ride(skit.halo([0.9, 0.12, 0.08], 1.6, 1), plane, [0, 0, 0]).rhythm = "planeRed"
+            skit.ride(skit.halo([0.8, 0.8, 0.9], 1.2, 1), plane, [3, 0, 0]).rhythm = "planeWhite"
             let path = -190
             if Sound.on {
                 self.dz(
@@ -741,25 +701,9 @@ const SCENES = {
                 )
             }
             while path < 190 {
-                let dt = yield
-                time += dt
-                path += dt * 15
-                let x = Math.cos(direction) * path - Math.sin(direction) * 70
-                let z = 60 + Math.sin(direction) * path + Math.cos(direction) * 70
-                let redFlash = time % 1.3 < 0.16 ? 1 : 0.08
-                Object.assign(redLight, {
-                    x,
-                    y: 96,
-                    z,
-                    color: [0.9 * redFlash, 0.12 * redFlash, 0.08 * redFlash],
-                })
-                let whiteFlash = (time + 0.6) % 1.3 < 0.1 ? 1 : 0.15
-                Object.assign(whiteLight, {
-                    x: x + Math.cos(direction) * 3,
-                    y: 96,
-                    z: z + Math.sin(direction) * 3,
-                    color: [0.8 * whiteFlash, 0.8 * whiteFlash, 0.9 * whiteFlash],
-                })
+                path += (yield) * 15
+                plane.x = Math.cos(direction) * path - Math.sin(direction) * 70
+                plane.z = 60 + Math.sin(direction) * path + Math.cos(direction) * 70
             }
         },
     },
@@ -774,7 +718,7 @@ const SCENES = {
             if not path { return }
             let kings = placeCarolers(skit, path)
             let star = skit.thing("star", IncidentThings.star)
-            let shine = skit.halo([0.45, 0.3, 0.1], 1.1, 1)
+            skit.ride(skit.halo([0.45, 0.3, 0.1], 1.1, 1), star, [0, 0, 0])
             self.hatchLid(..path[0])
             let shouldSing = 0
             let hasIntroduced = 0
@@ -805,9 +749,6 @@ const SCENES = {
             kings[0].chatter = (kings[1].chatter = chatter)
             let time = 0
             Object.assign(kings[0], { star, animation: "person-carriesStar" })
-            let setStar = () => {
-                Object.assign(shine, { x: star.x, y: star.y, z: star.z })
-            }
             let spotsBeside = (point) => kings.map(
                 (king, j) => [point[0] + (j - 1) * 0.55, point[1] + (j == 1 ? 0.3 : -0.15)]
             )
@@ -818,7 +759,6 @@ const SCENES = {
                 while walkerCount {
                     let dt = yield
                     time += dt
-                    setStar()
                     let distanceTo = distance(kings[0].x - Game.player.x, kings[0].z - Game.player.z)
                     if Game.lock and distanceTo < 6 {
                         kings.forEach((person) => (person.pose = "standing"))
@@ -856,7 +796,6 @@ const SCENES = {
                         let singing = 0
                         while singing < singingTime {
                             singing += yield
-                            setStar()
                             kings.forEach((person) => {
                                 person.pose = "standing"
                                 person.looksAtPlayer = 1
@@ -1239,17 +1178,23 @@ const SCENES = {
                 })[0]
             if not tree { return }
             let direction = Math.random() * 6
-            let crows = [0, 1, 2, 3, 4, 5, 6].map((i) => ({
-                trunkOfBody: skit.thing("crow", IncidentThings.crow),
-                leftWing: skit.thing("crateProp", IncidentThings.crateProp),
-                rightWing: skit.thing("skrzP", (geometry) => IncidentThings.crateProp(geometry)),
-                lag: i * Sound.randomly(0.08, 0.2),
-                direction: direction + Sound.randomly(-0.5, 0.5),
-                x: tree[0] + Sound.randomly(-1.3, 1.3),
-                y: Sound.randomly(3, 4.6),
-                z: tree[1] + Sound.randomly(-1.3, 1.3),
-                speed: Sound.randomly(5, 7),
-            }))
+            let crows = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+                let body = skit.thing("crow", IncidentThings.crow)
+                let wings = [
+                    skit.thing("crateProp", IncidentThings.crateProp),
+                    skit.thing("skrzP", (geometry) => IncidentThings.crateProp(geometry)),
+                ]
+                body.scaling = (wings[0].scaling = 1.7)
+                Object.assign(wings[1], { sx: -1.7, sy: 1.7, scaling: 0 })
+                let lag = i * Sound.randomly(0.08, 0.2)
+                let heading = direction + Sound.randomly(-0.5, 0.5)
+                let x = tree[0] + Sound.randomly(-1.3, 1.3)
+                let y = Sound.randomly(3, 4.6)
+                let z = tree[1] + Sound.randomly(-1.3, 1.3)
+                let speed = Sound.randomly(5, 7)
+                Object.assign(body, { x, y, z, ry: heading })
+                return { thing: body, wings, x, y, z, heading, speed, phase: speed, off: -lag }
+            })
             let time = 0
             self.dz(
                 tree[0],
@@ -1266,41 +1211,7 @@ const SCENES = {
             while time < 13 {
                 let dt = yield
                 time += dt
-                for crow in crows {
-                    let inFlight = Math.max(0, time - crow.lag)
-                    if inFlight {
-                        crow.x += Math.sin(crow.direction) * crow.speed * dt
-                        crow.z += Math.cos(crow.direction) * crow.speed * dt
-                        crow.y += (inFlight < 3 ? 2.2 : 0.7) * dt
-                        crow.direction += dt * 0.12
-                    }
-                    let flap = inFlight ? Math.sin(inFlight * 13 + crow.speed) * 0.8 : -0.9
-                    crow.trunkOfBody.scaling = (crow.leftWing.scaling = 1.7)
-                    crow.rightWing.sx = -1.7
-                    crow.rightWing.sy = 1.7
-                    Object.assign(crow.trunkOfBody, {
-                        x: crow.x,
-                        y: crow.y,
-                        z: crow.z,
-                        ry: crow.direction,
-                        rx: -0.2,
-                    })
-                    Object.assign(crow.leftWing, {
-                        x: crow.x,
-                        y: crow.y,
-                        z: crow.z,
-                        ry: crow.direction,
-                        rz: flap,
-                    })
-                    Object.assign(crow.rightWing, {
-                        x: crow.x,
-                        y: crow.y,
-                        z: crow.z,
-                        ry: crow.direction,
-                        rz: -flap,
-                        scaling: 0,
-                    })
-                }
+                World.flock(crows, Flocks.crows, dt, Game.time)
             }
         },
     },
@@ -2201,36 +2112,32 @@ const SCENES = {
             let points = []
             for let number = startFloorNo; number >= 1; number -= 1 { points.push(..stairsFromFloor(number)) }
             points.push([2, 1.5, 0], [2, 4.9, -1.4], [1.3, 5.75, -1.4])
-            let toStep = 0
-            for [x, z] in points {
-                while true {
-                    let dt = yield
-                    let distanceTo = distance(player.x - person.x, player.z - person.z)
-                    if person.talk > 0 or
+            yield ..walking(person, points, {
+                speed: 1.05,
+                turnSpeed: 7,
+                floor: scene,
+                hold: (person) => (
+                    person.talk > 0 or
                         person.looksAtPlayer > 0 or
-                        (Game.lock and distanceTo < 4 and Math.abs(player.y - person.y) < 1.6) {
-                        person.pose = "standing"
-                        continue
-                    }
-                    let hasArrived = stride(person, x, z, 1.05, dt, 7)
-                    let floorPanel = scene.floorY(person.x, person.z, person.y)
-                    if floorPanel { person.y += (floorPanel.y - person.y) * Math.min(1, dt * 14) }
-                    toStep -= dt
-                    if toStep < 0 {
-                        toStep = 0.52
-                        self.dz(
-                            person.x,
-                            person.y,
-                            person.z,
-                            (moment, exit, sources) => sources.playBack("step_concrete", moment, exit, 0.6, {
-                                tempo: Sound.randomly(0.8, 0.92),
-                            }),
-                            14
+                        (
+                            Game.lock and
+                                distance(player.x - person.x, player.z - person.z) < 4 and
+                                Math.abs(player.y - person.y) < 1.6
                         )
-                    }
-                    if hasArrived { break }
-                }
-            }
+                ),
+                stepLength: 0.55,
+                stepped: (person) => {
+                    self.dz(
+                        person.x,
+                        person.y,
+                        person.z,
+                        (moment, exit, sources) => sources.playBack("step_concrete", moment, exit, 0.6, {
+                            tempo: Sound.randomly(0.8, 0.92),
+                        }),
+                        14
+                    )
+                },
+            })
             self.dz(
                 1.3,
                 -1,

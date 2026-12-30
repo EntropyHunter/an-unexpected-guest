@@ -142,25 +142,37 @@ function hearConcreteMixing(pan) {
     }
 }
 
-/// Leads the man in the flat cap along a route [points, speed, what next]; every step is heard and leaves a track.
-function walkManAlongRoute(dt, scene, pan) {
-    if not Dream.manRoute { return }
-    let [points, speed, later] = Dream.manRoute
-    let nextPoint = points[0]
-    if not nextPoint {
-        Dream.manRoute = null
-        if later { later() }
-        return
+/// Sends the man in the flat cap along a route; every step is heard and, when he walks off, leaves a track.
+function manSetsOff(scene, points, speed, later) {
+    Dream.manRoute = {
+        later,
+        course: walking(scene.pan, points, {
+            speed,
+            turnSpeed: 3,
+            floor: (pan) => {
+                let panel = scene.floorY(pan.x, pan.z, pan.y + 0.3)
+                return panel ? panel.y : 0
+            },
+            before: (pan, dt) => {
+                pan.mixes = 0
+                if Dream.manWalksOff { Dream.visibleTracks += (speed * dt) / 0.64 }
+                let stepNo = Math.floor(pan.time / PI)
+                if stepNo != pan.stepNo {
+                    pan.stepNo = stepNo
+                    Dream.playFromSpot("step_snow", [pan.x, 0.1, pan.z], 0.5, 16, { tempo: 0.82 })
+                }
+            },
+        }),
     }
-    pan.mixes = 0
-    if Dream.manWalksOff { Dream.visibleTracks += (speed * dt) / 0.64 }
-    if stride(pan, nextPoint[0], nextPoint[1], speed, dt, 3) { points.shift() }
-    let floorPanel = scene.floorY(pan.x, pan.z, pan.y + 0.3)
-    pan.y = floorPanel ? floorPanel.y : 0
-    let stepNo = Math.floor(pan.time / PI)
-    if stepNo != pan.stepNo {
-        pan.stepNo = stepNo
-        Dream.playFromSpot("step_snow", [pan.x, 0.1, pan.z], 0.5, 16, { tempo: 0.82 })
+}
+
+/// One frame of the man's walk.
+function walkManAlongRoute(dt) {
+    let route = Dream.manRoute
+    if not route { return }
+    if route.course.next(dt).done {
+        Dream.manRoute = null
+        if route.later { route.later() }
     }
 }
 
@@ -208,7 +220,7 @@ Dream.step = (dt) => {
         let difference = Dream.goalBrightness[group] - Dream.lightsBrightness[group]
         Dream.lightsBrightness[group] += clamp(difference, -dt * 3, dt * (group == "coke" ? 0.45 : 2))
     }
-    walkManAlongRoute(dt, scene, pan)
+    walkManAlongRoute(dt)
     hearConcreteMixing(pan)
     pan.knocks = Math.max(0, (pan.knocks or 0) - dt * 2.6)
     scene.manShovel.scaling = 1
@@ -424,13 +436,9 @@ task talkAfterKindling(scene) {
         Dream.setMan(3)
         Object.assign(scene.pan, { x: -3.3, z: 20.2 })
     })
-    Dream.manRoute = [
-        [[-2.6, 17], [-1.95, 14.15]],
-        1.25,
-        () => {
-            Dream.setMan(Dream.stageNo(), 1)
-        }
-    ]
+    manSetsOff(scene, [[-2.6, 17], [-1.95, 14.15]], 1.25, () => {
+        Dream.setMan(Dream.stageNo(), 1)
+    })
     Dream.goToStage(4)
 }
 
@@ -823,7 +831,7 @@ Dream.manWalksIntoSnow = task () => {
     Object.assign(Dream.goalBrightness, { windowPane: 0, door: 0, gateway: 1, field1: 1, field2: 1 })
     Object.assign(pan, { x: Dream.DEPARTURE_ROUTE[0][0], z: Dream.DEPARTURE_ROUTE[0][1], yaw: 0, mixes: 0 })
     Dream.visibleTracks = 0
-    Dream.manRoute = [Dream.DEPARTURE_ROUTE.slice(1), 1.8]
+    manSetsOff(scene, Dream.DEPARTURE_ROUTE.slice(1), 1.8)
     Dream.setCamera(0.9, 1.5, 23.8, 4.4, 1.5, 36, 0.92)
     Game.player.x = 0.9
     Game.player.z = 23.8

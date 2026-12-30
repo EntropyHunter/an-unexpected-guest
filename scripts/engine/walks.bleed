@@ -1,0 +1,93 @@
+// People going to a place and turning there. Who walks where is the business of scripts; here is only the walk itself,
+// counted by the time of each frame.
+
+/// Walks a person along `points` [x, z] and leaves them standing. Give it the time of every frame (`next(dt)`, or
+/// `yield ..` inside another generator). Options, all optional:
+/// speed (1), turnSpeed (4); `floor`: a scene whose floors the feet follow, or a function of the person that gives the height;
+/// `before(person, dt)`: every frame; `hold(person, dt)`: true to stand and wait this frame; `stopIf()`: give the walk up;
+/// `stepLength` and `stepped(person)`: called every so many metres, the first time at once; `face`: at the end they turn
+/// to this angle, or to the place [x, z].
+generator walking(person, points, options = {}) {
+    let { speed = 1, turnSpeed = 4, stepLength = 0.6 } = options
+    let toStep = 0
+    for [x, z] in points {
+        while true {
+            let dt = yield
+            if options.stopIf and options.stopIf() {
+                if person.pose == "isWalking" { person.pose = "standing" }
+                return
+            }
+            if options.before { options.before(person, dt) }
+            if options.hold and options.hold(person, dt) {
+                person.pose = "standing"
+                continue
+            }
+            toStep -= dt * speed
+            if toStep < 0 and options.stepped {
+                toStep = stepLength
+                options.stepped(person)
+            }
+            let arrived = stride(person, x, z, speed, dt, turnSpeed)
+            if options.floor { Walks.onFloor(person, options.floor, dt) }
+            if arrived { break }
+        }
+    }
+    person.pose = "standing"
+    if options.face != none {
+        let angle = Array.isArray(options.face) ? Math.atan2(options.face[0] - person.x, options.face[1] - person.z) : options.face
+        while Math.abs(Math.shortWay(person.yaw, angle)) > 0.02 {
+            Walks.turn(person, angle, turnSpeed, yield)
+        }
+    }
+}
+
+const Walks = {
+    /// Walks under way that nobody else steps: see `walk`.
+    going: [],
+    /// `walking` for a task: `wait for Walks.walk(person, [[x, z]], { speed: 1.2 })`. It waits while the game is paused.
+    function walk(person, points, options) {
+        return new Promise((arrived) => {
+            self.going.push({ course: walking(person, points, options), arrived })
+        })
+    },
+    /// Every frame of the game that is not paused.
+    function step(dt) {
+        for one in self.going.slice() {
+            if one.course.next(dt).done {
+                self.going.splice(self.going.indexOf(one), 1)
+                one.arrived()
+            }
+        }
+    },
+    /// Turns a person towards an angle, the short way.
+    function turn(person, angle, rate, dt) {
+        person.yaw += Math.shortWay(person.yaw, angle) * Math.min(1, dt * rate)
+        person.home = person.yaw
+    },
+    /// Keeps the feet on the floor: softly over a step of the stairs of a scene, at once over a height a function gives.
+    function onFloor(person, floor, dt) {
+        if typeof(floor) == "function" {
+            person.y = floor(person)
+            return
+        }
+        let panel = floor.floorY(person.x, person.z, person.y + 0.3)
+        if panel { person.y += (panel.y - person.y) * Math.min(1, dt * 14) }
+    },
+    /// One frame on the way to a place that may move: true once there (`within` metres). Closer than `settle` they only
+    /// shuffle: no walking pose and no turning.
+    function towards(person, x, z, speed, dt, how = {}) {
+        let { within = 0.04, settle = 0.12, turnSpeed = 8 } = how
+        let dx = x - person.x
+        let dz = z - person.z
+        let away = distance(dx, dz)
+        if away <= within { return true }
+        let part = Math.min(away, speed * dt) / away
+        person.x += dx * part
+        person.z += dz * part
+        if away > settle {
+            person.pose = "isWalking"
+            self.turn(person, Math.atan2(dx, dz), turnSpeed, dt)
+        }
+        return false
+    },
+}
