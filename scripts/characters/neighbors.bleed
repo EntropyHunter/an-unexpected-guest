@@ -43,7 +43,6 @@ const Neighbors = {
     caretakerShouted: 0,
     /// The phone at flat two and the light from under its door.
     phoneHasRung: 0,
-    ringCount: 0,
     isShining: 0,
     SIX_FLOOR: 2.8,
     WISNIEWSKI_FLOOR: 5.6,
@@ -129,6 +128,7 @@ const Neighbors = {
         let scene = Game.scene
         if self.scene != scene {
             self.scene = scene
+            Sequence.stop("neighbors-phoneNextDoor")
             if scene.id == "stairwell" and State.stage < 6 {
                 self.comeIn(scene)
             } else {
@@ -181,50 +181,39 @@ const Neighbors = {
                 AdultVoices.speak("Dozorczyni", Texts.neighbors.callOuts.youFlyOnWet)
                 subtitle(Texts.neighbors.callOuts.youFlyOnWet, 4)
             }
-        } else if skit == "canada" { self.canada(dt, scene, player) }
+        } else if skit == "canada" { self.canada(player) }
     },
     /// Nobody lives at flat two. The phone rings and someone answers halfway through a ring.
-    function canada(dt, scene, player) {
-        let doorX = 1.3
+    function canada(player) {
         let near = player.y < 2.2 and player.y > -0.6
-        if self.phoneHasRung == 0 {
-            if near and not Game.lock and Director.phase != "peak" and not glimpse {
-                self.phoneHasRung = 1
-                self.time = 0
-                self.ringCount = 0
-                Director.abandon(0)
-                Director.changePhase("breath", 70)
-                Director.thought = null
-            }
-            return
+        if self.phoneHasRung == 0 and near and not Game.lock and Director.phase != "peak" and not glimpse {
+            self.phoneHasRung = 1
+            Director.abandon(0)
+            Director.changePhase("breath", 70)
+            Director.thought = null
+            Sequence.play("neighbors-phoneNextDoor", { skippable: false })
         }
-        if Game.lock { return }
-        self.time += dt
-        if self.ringCount < 3 and self.time > 0.4 + self.ringCount * 3.1 {
-            self.ringCount += 1
-            self.game(
-                "telefon_dzwon",
-                doorX,
-                1,
-                -0.5,
-                1,
-                self.ringCount == 3 ? { length: 0.55, decaying: 0.02, tempo: 0.96 } : { tempo: 0.96 }
-            )
-            if self.ringCount == 3 {
-                self.time = 100
-                self.remember("canada")
-                Breath.fear = 0.75
-                self.game("stuk_tepy", doorX, 1, -0.4, 0.8, { tempo: 1.2 })
-            }
-        }
-        if self.time > 101.6 and self.isShining {
-            self.isShining = 0
-            self.game("click", doorX, 1, -0.3, 0.8)
-        }
-        if self.time > 103.4 {
-            self.skit = null
-            subtitle(Texts.neighbors.phoneAtTwo.someoneAnswered, 5.5)
-        }
+    },
+    /// The phone rings in the empty flat.
+    function phoneRings() {
+        self.game("telefon_dzwon", 1.3, 1, -0.5, 1, { tempo: 0.96 })
+    },
+    /// The third ring breaks off halfway: somebody has picked up.
+    function phoneAnswered() {
+        self.game("telefon_dzwon", 1.3, 1, -0.5, 1, { length: 0.55, decaying: 0.02, tempo: 0.96 })
+        self.remember("canada")
+        Breath.fear = 0.75
+        self.game("stuk_tepy", 1.3, 1, -0.4, 0.8, { tempo: 1.2 })
+    },
+    /// The light under the door goes out.
+    function phoneLightOut() {
+        self.isShining = 0
+        self.game("click", 1.3, 1, -0.3, 0.8)
+    },
+    /// Nothing more is heard.
+    function phoneSilence() {
+        self.skit = null
+        subtitle(Texts.neighbors.phoneAtTwo.someoneAnswered, 5.5)
     },
     // ---------- talks ----------
     /// A talk with the camera set at the gap in the door.
@@ -465,3 +454,9 @@ wrap story(dt) {
     next(dt)
     Neighbors.step(dt)
 }
+
+afterLoad(() => {
+    for deed in ["phoneRings", "phoneAnswered", "phoneLightOut", "phoneSilence"] {
+        Sequences.calls[deed] = () => Neighbors[deed]()
+    }
+})

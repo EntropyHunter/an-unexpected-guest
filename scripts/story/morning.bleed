@@ -1243,63 +1243,42 @@ const Morning = {
             })
             hallName.push(puff)
         }
-        // snow sparkles: for a moment, here and there, only in the sun
-        self.snowSparkles = []
-        for i in 0..46 {
-            let spark = { w: 1, x: 0, y: -9, z: 0, sizing: 0.05, color: [0, 0, 0], time: 0, lifetime: -1 }
-            spark.condition = () => spark.visible
-            hallName.push(spark)
-            self.snowSparkles.push(spark)
-        }
         return hallName
     },
-    /// Snow sparkles in front of Tomek: each spark glows a moment and moves elsewhere.
+    /// Snow sparkles in front of Tomek, for a moment, here and there, only in the sun.
     function sparks(dt) {
+        self.sparklesDue += dt * 130
+        while self.sparklesDue >= 1 {
+            self.sparklesDue -= 1
+            for attempt in 0..3 {
+                if self.sparkle() { break }
+            }
+        }
+    },
+    /// The sparkles not let go yet, as a share of one too.
+    sparklesDue: 0,
+    /// Picks a place ahead of Tomek and lets one sparkle shine there; false when nothing can glitter at that place.
+    function sparkle() {
         let player = Game.player
         let roof = player.y > 30
-        for spark in self.snowSparkles or [] {
-            spark.time += dt
-            if spark.time > spark.lifetime {
-                spark.visible = 0
-                if Math.random() > 0.5 { continue }
-                let direction = player.yaw + Sound.randomly(-0.75, 0.75)
-                let distanceTo = 1.6 + Math.pow(Math.random(), 1.6) * 17
-                spark.x = player.x + Math.sin(direction) * distanceTo
-                spark.z = player.z - Math.cos(direction) * distanceTo
-                spark.time = 0
-                spark.lifetime = Sound.randomly(0.12, 0.5)
-                if roof {
-                    if spark.x < 48.5 or spark.x > 59 or spark.z < 52.4 or spark.z > 93.6 { continue }
-                    spark.y = 32.83
-                } else if Game.scene.id != "yard" {
-                    if player.y > 1 or
-                        not self.noSparkles or
-                        self.inShadow(spark.x, spark.z) or
-                        self.noSparkles(spark.x, spark.z) {
-                        continue
-                    }
-                    spark.y = 0.1
-                } else {
-                    if player.y > 1 or
-                        self.inShadow(spark.x, spark.z) or
-                        Math.abs(spark.x) > 100 or
-                        spark.z < 1 or
-                        spark.z > 138 or
-                        (spark.z > 5.2 and spark.z < 11.4) or
-                        (spark.z > 44.8 and spark.z < 51.2) {
-                        continue
-                    }
-                    spark.y = 0.1
-                }
-                spark.visible = 1
-                spark.strength = Sound.randomly(0.5, 1)
-                spark.normalSize = 0.018 + distanceTo * 0.0055
-            }
-            if not spark.visible { continue }
-            let brightness = Math.sin((spark.time / spark.lifetime) * PI) * spark.strength
-            spark.sizing = spark.normalSize * (1 + brightness)
-            spark.color = [brightness, brightness, brightness * 0.95]
+        let direction = player.yaw + Sound.randomly(-0.75, 0.75)
+        let distanceTo = 1.6 + Math.pow(Math.random(), 1.6) * 17
+        let x = player.x + Math.sin(direction) * distanceTo
+        let z = player.z - Math.cos(direction) * distanceTo
+        if roof {
+            if x < 48.5 or x > 59 or z < 52.4 or z > 93.6 { return false }
+        } else if player.y > 1 or self.inShadow(x, z) {
+            return false
+        } else if Game.scene.id != "yard" {
+            if not self.noSparkles or self.noSparkles(x, z) { return false }
+        } else if Math.abs(x) > 100 or z < 1 or z > 138 or (z > 5.2 and z < 11.4) or (z > 44.8 and z < 51.2) {
+            return false
         }
+        Particles.release("snowSparkle", x, roof ? 32.83 : 0.1, z, {
+            size: (0.018 + distanceTo * 0.0055) * 1.6,
+            brightness: Sound.randomly(0.5, 1),
+        })
+        return true
     },
 }
 // At the start of a frame paints the distant view, and before the first transparent thing the shadows on the snow.

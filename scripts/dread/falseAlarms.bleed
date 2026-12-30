@@ -760,15 +760,44 @@ SCENES.englishLanguage = {
     },
 }
 /// One blow: the door shudders but doesn't open.
-generator washerBangsDoor(door, noiseBehindDoor) {
-    noiseBehindDoor("puk_drewno", 0.1, 1.5, { tempo: 0.55 })
-    noiseBehindDoor("stuk_metal", 0.2, 0.8, { tempo: 0.8 })
-    door.angle = (door.goal = 0.001)
-    Breath.fear = 1
-    for let time = 0; time <
-        0.3; time += (yield) { door.angle = 0.012 + Math.abs(Math.sin(time * 60)) * 0.035 }
-    door.angle = (door.goal = 0)
+/// Plays keyframes of a false alarm and calls `everyFrame` until they are over; leaving the scene ends them.
+generator playedWithScene(skit, name, everyFrame) {
+    let over = false
+    skit.afterScene.push(() => Sequence.stop(name))
+    Sequence.play(name, { skippable: false }).then(() => over = true)
+    while not over {
+        yield
+        everyFrame?.()
+    }
 }
+
+/// A sound from behind door five, `inward` metres into the flat.
+function washerNoise({ sound, inward, volume, options, range = 16, tempo }) {
+    let door = Humor.flatDoors.n5
+    let [x, z] = door.point(0, -inward)
+    Humor.game(sound, x, door.y + 0.5, z, volume, tempo ? { ..options, tempo: Sound.randomly(..tempo) } : options, range)
+}
+
+/// The washing machine has come down after a hop: the floor behind the door thuds under it.
+function washerLands() {
+    let inward = -Game.scene.washerHop.forward
+    washerNoise({ sound: "mebel_gora", inward, volume: 0.8, options: { tempo: 1.4, length: 0.4 } })
+    washerNoise({ sound: "stuk_tepy", inward, volume: 0.9, options: { tempo: 0.6 } })
+}
+
+/// The brush goes over the jacket: a rustle and crumbs.
+function jacketStroke() {
+    let jacket = Game.scene.blazerOnLine
+    Humor.game("ubranie", jacket.x, jacket.y, jacket.z, 1.1, { tempo: 0.7 }, 34)
+    Particles.release("crumbsBrushedOffJacket", jacket.x, jacket.y - 0.5, jacket.z)
+}
+
+afterLoad(() => {
+    Sequences.calls.washerNoise = washerNoise
+    Sequences.calls.washerLands = washerLands
+    Sequences.calls.fear = ({ value }) => Breath.fear = value
+    Sequences.calls.jacketStroke = jacketStroke
+})
 
 /// Something bangs on the door from inside: two blows, never three, because three already means something in this stairwell. It's the washing machine spinning.
 SCENES.washingMachine = {
@@ -783,29 +812,8 @@ SCENES.washingMachine = {
     generator course(skit) {
         let door = Humor.flatDoors.n5
         let floorY2 = door.y
-        let noiseBehindDoor = (title, inward, volume, options, range = 16) => {
-            let [x, z] = door.point(0, -inward)
-            Humor.game(title, x, floorY2 + 0.5, z, volume, options, range)
-        }
-        for [tempo, volume] in [[0.62, 0.6], [0.78, 0.8], [0.98, 1]] {
-            noiseBehindDoor("spinDryer2", 2.6, volume, { tempo, length: 2.7, fadeInTime: 0.4, decaying: 0.5 })
-            yield ..self.pause(2.1)
-        }
-        for inward in [2.6, 1.9, 1.2] {
-            noiseBehindDoor("mebel_gora", inward, 0.9, { tempo: 1.25, length: 0.7 })
-            noiseBehindDoor("stuk_tepy", inward, 0.8, { tempo: 0.7 })
-            Breath.fear = 0.8
-            yield ..self.pause(0.95)
-        }
-        for i in 0..2 {
-            yield ..washerBangsDoor(door, noiseBehindDoor)
-            yield ..self.pause(0.75)
-        }
-        for i in 0..4 {
-            noiseBehindDoor("doorHandle", 0, 0.7, { tempo: Sound.randomly(1, 1.3) }, 10)
-            yield ..self.pause(0.2)
-        }
-        yield ..self.pause(1.5)
+        Game.scene.washerDoor = door
+        yield ..playedWithScene(skit, "falseAlarms-washerSpins")
         // the door opens
         let washingMachine = skit.thing("hm_pralka", HumorProps.washingMachine, { ry: door.direction })
         let neighbor = Humor.onDoorstep(skit, "hm_washer", door, {
@@ -814,13 +822,12 @@ SCENES.washingMachine = {
         let hose = skit.thing("hm_waz", HumorProps.hose)
         door.what.push(washingMachine, hose)
         neighbor.look = true
-        let aheadward = -0.42
-        let jumpHeight = 0
+        let hop = (Game.scene.washerHop = { forward: -0.42, jump: 0 })
         let placeWasher = () => {
-            let [x, z] = door.point(0.02, aheadward)
-            let [neighborX, neighborZ] = door.point(0.02, aheadward - 0.06)
-            Object.assign(washingMachine, { x, z, y: floorY2 + jumpHeight, rz: jumpHeight * 0.5 })
-            Object.assign(neighbor, { x: neighborX, z: neighborZ, y: floorY2 + 0.4 + jumpHeight })
+            let [x, z] = door.point(0.02, hop.forward)
+            let [neighborX, neighborZ] = door.point(0.02, hop.forward - 0.06)
+            Object.assign(washingMachine, { x, z, y: floorY2 + hop.jump, rz: hop.jump * 0.5 })
+            Object.assign(neighbor, { x: neighborX, z: neighborZ, y: floorY2 + 0.4 + hop.jump })
             Object.assign(neighbor, { hose, animation: "person-holdsHose" })
         }
         placeWasher()
@@ -830,26 +837,10 @@ SCENES.washingMachine = {
         }
         Humor.door("n5", 1.75)
         Humor.brightOnes("washingMachine")
-        noiseBehindDoor("spinDryer2", 0.3, 0.8, { tempo: 0.6, length: 1.6, fadeInTime: 0.1, decaying: 1.2 })
+        washerNoise({ sound: "spinDryer2", inward: 0.3, volume: 0.8,
+            options: { tempo: 0.6, length: 1.6, fadeInTime: 0.1, decaying: 1.2 } })
         yield ..self.pause(0.5)
-        let bounce = generator (byHowMuch, seconds = 0.34) {
-            let forwardAtStart = aheadward
-            for let progress = 0; progress < 1; {
-                progress += (yield) / seconds
-                aheadward = forwardAtStart + byHowMuch * Math.min(1, progress)
-                jumpHeight = Math.sin(Math.min(1, progress) * PI) * 0.13
-                placeWasher()
-            }
-            jumpHeight = 0
-            placeWasher()
-            noiseBehindDoor("mebel_gora", -aheadward, 0.8, { tempo: 1.4, length: 0.4 })
-            noiseBehindDoor("stuk_tepy", -aheadward, 0.9, { tempo: 0.6 })
-        }
-        yield ..bounce(0.42)
-        yield ..self.pause(0.25)
-        yield ..bounce(0.38)
-        yield ..self.pause(0.9)
-        yield ..bounce(0.3)
+        yield ..playedWithScene(skit, "falseAlarms-washerComesOut", placeWasher)
         if not Game.lock { neighbor.looksAtPlayer = 2 }
         yield ..Humor.talkRec(
             neighbor,
@@ -865,11 +856,11 @@ SCENES.washingMachine = {
             }
         )
         yield ..self.pause(0.4)
-        for i in 0..3 { yield ..bounce(-0.4, 0.3) }
+        yield ..playedWithScene(skit, "falseAlarms-washerGoesBack", placeWasher)
         Humor.door("n5", 0)
         yield ..self.pause(1)
         washingMachine.visible = (hose.visible = (neighbor.visible = 0))
-        noiseBehindDoor("laughter_wall", 1.5, 1, { length: 3, decaying: 0.8 })
+        washerNoise({ sound: "laughter_wall", inward: 1.5, volume: 1, options: { length: 3, decaying: 0.8 } })
         yield ..self.pause(1)
     },
 }
@@ -897,11 +888,6 @@ function ladyStepsOntoBalcony(skit, balcony, balconyY, balconyPoint) {
         lady.options.ownLamp = none
     })
     return lady
-}
-
-/// One shake.
-generator ladyBrushesJacket(blazer) {
-    for let progress = 0; progress < 1; progress += ((yield)) * 2.6 { blazer.rz = Math.sin(progress * PI * 2) * 0.12 }
 }
 
 /// The camera moves in towards the balcony if Tomek is looking more or less there.
@@ -1047,11 +1033,8 @@ SCENES.blazer = {
         lady.animation = "person-holdsJacket"
         lady.animation = "person-shakesJacket"
         blazer.idle = 0
-        for i in 0..4 {
-            Humor.game("ubranie", x, y, z, 1.1, { tempo: 0.7 }, 34)
-            Particles.release("crumbsBrushedOffJacket", x, y - 0.5, z)
-            yield ..ladyBrushesJacket(blazer)
-        }
+        Game.scene.blazerOnLine = blazer
+        yield ..playedWithScene(skit, "falseAlarms-jacketBrushed")
         lady.animation = "person-holdsJacket"
         lady.yaw = (lady.home = Math.atan2(player.x - lady.x, player.z - lady.z))
         // fromHowClose: 0, because the lady is on the balcony and won't start talking herself up close

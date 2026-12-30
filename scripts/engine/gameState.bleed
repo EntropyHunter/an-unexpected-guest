@@ -692,28 +692,22 @@ function watchStairwellLight(dt, scene) {
     }
 }
 
+/// The Volga turns round and leaves the estate (data/sequences/gameState-wolgaDrives.json).
+task driveVolgaAway(scene) {
+    let episode = Game.playthroughNo
+    scene.drivingAway = 1
+    wait for Sequence.play("gameState-wolgaDrives", { skippable: false })
+    scene.drivingAway = 0
+    if episode != Game.playthroughNo { return }
+    scene.wolga.visible = false
+    State.flags.volgaHasLeft = 1
+    save()
+}
+
 /// The Volga drives away when you approach it, comes back at dusk, and with the estate dark Tomek looks for the first star in the sky.
 function watchVolgaAndStar(dt, scene, player, flags) {
     if scene.id == "yard" and not Game.menu {
         let wolga = scene.wolga
-        if scene.drivingAway {
-            scene.drivingAway += dt
-            let rideTime = scene.drivingAway
-            wolga.ry = lerp(PI * 0.75, -PI / 2 + FULL_TURN, clamp(rideTime / 2.2, 0, 1))
-            wolga.x += Math.sin(wolga.ry) * dt * clamp(rideTime * 4, 0, 15)
-            wolga.z +=
-                Math.cos(wolga.ry) *
-                dt *
-                clamp(rideTime * 4, 0, 15) *
-                (wolga.z > 47.5 and Math.cos(wolga.ry) > 0 ? 0 : 1)
-            if wolga.z < 44 { wolga.z += dt * 3 }
-            if rideTime > 7 {
-                scene.drivingAway = 0
-                wolga.visible = false
-                flags.volgaHasLeft = 1
-                save()
-            }
-        }
         if State.stage == 3 and not flags.volgaHasArrived and not Game.lock {
             scene.stage3Time = (scene.stage3Time or 0) + dt
             if player.z > 57 or player.x < -41 {
@@ -752,7 +746,7 @@ function watchVolgaAndStar(dt, scene, player, flags) {
 TriggerFunctions.volgaDrivesOff = () => {
     let scene = Game.scene
     if not scene.wolga.visible or scene.drivingAway { return false }
-    scene.drivingAway = 0.01
+    driveVolgaAway(scene).catch(console.error)
     Sound.engine(6)
 }
 

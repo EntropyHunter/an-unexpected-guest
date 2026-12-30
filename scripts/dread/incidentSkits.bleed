@@ -653,9 +653,21 @@ const SCENES = {
                     )
                 )
             }
-            skit.ride(skit.halo([0.95, 0.85, 0.6], 4, 1), trainSet[0], [6.3, 2.76, 0])
+            let [locomotive, ..wagons] = trainSet
+            skit.ride(skit.halo([0.95, 0.85, 0.6], 4, 1), locomotive, [6.3, 2.76, 0])
             let speed = isFreightTrain ? 13 : 19
-            let x = -190 * direction
+            let end = (200 + wagonCount * 12) * direction
+            Object.assign(locomotive, {
+                x: -190 * direction,
+                y: 2.24,
+                z,
+                ry: (direction * PI) / 2,
+                motion: [{ kind: "sway", field: "y", by: 0.012, speed: 9 }],
+            })
+            wagons.forEach(
+                (wagon, i) => skit.ride(wagon, locomotive, [-12.4 - i * 11.9, 0, 0]).carriedTurn = 0
+            )
+            World.carry(wagons)
             self.movingTrain = { skit: skit, z, x0: 0, x1: 0, speed }
             self.dz(
                 clamp(-60 * direction, -80, 80),
@@ -664,21 +676,13 @@ const SCENES = {
                 (moment, exit, sources) => sources.playBack("pociag_gwizd", moment + 0.3, exit, 1.2),
                 260
             )
-            while x * direction < 200 + wagonCount * 12 {
-                let dt = yield
-                x += speed * direction * dt
-                trainSet.forEach(
-                    (wagon, i) => Object.assign(wagon, {
-                        x: x - direction * (i ? 12.4 + (i - 1) * 11.9 : 0),
-                        y: 2.24 + Math.sin(Game.time * 9 + i) * 0.012,
-                        z,
-                        ry: (direction * PI) / 2,
-                    })
-                )
-                let forward = x + direction * 6
-                let back = x - direction * (12 + wagonCount * 11.9)
+            glide(locomotive, { x: end }, Math.abs(end - locomotive.x) / speed, "line")
+            while locomotive.x * direction < end * direction {
+                let forward = locomotive.x + direction * 6
+                let back = locomotive.x - direction * (12 + wagonCount * 11.9)
                 self.movingTrain.x0 = Math.min(forward, back)
                 self.movingTrain.x1 = Math.max(forward, back)
+                yield
             }
         },
     },
@@ -688,11 +692,14 @@ const SCENES = {
         /// Just little lights high above the estate: red and white, each blinks in its own way.
         generator course(skit) {
             let direction = Sound.randomly(0, FULL_TURN)
-            // the lights ride with a place in the sky that nobody draws
-            let plane = { x: 0, y: 96, z: 0, ry: PI / 2 - direction }
+            // the lights ride with a place in the sky that nobody draws, straight from one end of the sky to the other
+            let along = (path) => ({
+                x: Math.cos(direction) * path - Math.sin(direction) * 70,
+                z: 60 + Math.sin(direction) * path + Math.cos(direction) * 70,
+            })
+            let plane = { ..along(-190), y: 96, ry: PI / 2 - direction }
             skit.ride(skit.halo([0.9, 0.12, 0.08], 1.6, 1), plane, [0, 0, 0]).rhythm = "planeRed"
             skit.ride(skit.halo([0.8, 0.8, 0.9], 1.2, 1), plane, [3, 0, 0]).rhythm = "planeWhite"
-            let path = -190
             if Sound.on {
                 self.dz(
                     Game.player.x,
@@ -710,11 +717,8 @@ const SCENES = {
                     200
                 )
             }
-            while path < 190 {
-                path += (yield) * 15
-                plane.x = Math.cos(direction) * path - Math.sin(direction) * 70
-                plane.z = 60 + Math.sin(direction) * path + Math.cos(direction) * 70
-            }
+            glide(plane, along(190), 380 / 15, "line")
+            yield ..self.pause(380 / 15)
         },
     },
     /// Carollers with a star.
@@ -1306,8 +1310,9 @@ const SCENES = {
                 z,
                 rz: 1.3,
             })
-            let spark = skit.halo([0.9, 0.6, 0.2], 0.16, 1)
-            let time = 0
+            let burning = () => firecracker.visible
+            skit.emit(firecracker, "fuseSpark", 0.035, [0, 0.06, 0]).condition = burning
+            skit.emit(firecracker, "fuseSmoke", [0.05, 0.17], [0, 0.08, 0]).condition = burning
             self.dz(
                 x,
                 0.2,
@@ -1315,14 +1320,7 @@ const SCENES = {
                 (moment, exit, sources) => sources.playBack("matchstick", moment, exit, 0.8),
                 24
             )
-            while time < 1.7 {
-                let dt = yield
-                time += dt
-                Object.assign(spark, { x, y: 0.08, z, sizing: 0.1 + Math.random() * 0.16 })
-                if Math.random() < dt * 9 {
-                    Particles.release("fuseSmoke", x, 0.1, z)
-                }
-            }
+            yield ..self.pause(1.7)
             firecracker.visible = 0
             self.dz(
                 x,
@@ -1333,15 +1331,9 @@ const SCENES = {
             )
             self.jolted(0.18)
             Particles.release("snowFromFirecracker", x, 0.1, z)
-            for i in 0..5 {
-                Particles.release(
-                    "firecrackerSmoke", x, 0.25, z, {
-                        motion: [Sound.randomly(-0.5, 0.5), Sound.randomly(0.2, 0.7), Sound.randomly(-0.5, 0.5)],
-                    })
-            }
-            Object.assign(spark, { sizing: 3.4, color: [1, 0.8, 0.5] })
+            Particles.release("firecrackerSmoke", x, 0.25, z)
+            Particles.release("firecrackerFlash", x, 0.08, z)
             yield ..self.pause(0.07)
-            spark.visible = 0
             SoundSources.hit("szarik", "bark")
             yield ..self.pause(0.9)
             self.speaks(

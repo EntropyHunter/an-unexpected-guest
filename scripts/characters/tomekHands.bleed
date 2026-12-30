@@ -264,6 +264,16 @@ const Arms = {
     readyMeshes: null,
     /// Which hands (1 right, -1 left) are already drawn in this frame; each can be only once, see palm().
     drawnHands: new Set(),
+    /// How each kind of hand motion looks: data/sequences/player-*.json, edited on the timeline.
+    HAND_MOTIONS: {
+        reachFor: "player-reaches",
+        shove: "player-shoves",
+        podaje: "player-handsOver",
+        toss: "player-throwsSnowball",
+        breathesOn: "player-breathesOnHands",
+    },
+    /// Where the hands of a motion were drawn last, so that a new motion can take them over from there.
+    shownHands: null,
     /// Meshes of hands (open, clenched), gloves, sleeves and things held in the hand; made once.
     function meshes() {
         if self.readyMeshes { return self.readyMeshes }
@@ -378,7 +388,8 @@ const Arms = {
     },
     /// Starts a hand motion; details depend on the kind of motion.
     function gesture(type, lastingTime, details) {
-        self.action = { type, time: 0, lastingTime, ..details }
+        let from = self.action ? self.shownHands : null
+        self.action = { type, time: 0, lastingTime, ..details, from }
     },
     /// Which arm motion suits a spot: “push” a door, “reachFor” something, or neither. The arm moves only where Tomek
     /// touches something; the list of captions is in data/armMotion.json, and a star at the end stands for the rest of a caption.
@@ -618,9 +629,8 @@ const Arms = {
             }
         }
     },
-    /// The moment the snowball leaves the hand.
-    function releaseSnowball(motion) {
-        motion.isReleased = 1
+    /// The moment the snowball leaves the hand: an event of player-throwsSnowball.
+    function releaseSnowball() {
         let forward = Graphics.forward
         let right = Graphics.X
         let topPart = Graphics.upward
@@ -672,10 +682,12 @@ const Arms = {
         let motion = self.action
         if motion {
             motion.time += dt
-            if motion.type == "toss" and
-                not motion.isReleased and
-                motion.time > 0.62 { self.releaseSnowball(motion) }
-            if motion.time > motion.lastingTime { self.action = null }
+            // runs the events of the motion, such as the snowball leaving the hand
+            self.handPose(motion, motion.time - dt)
+            if motion.time > motion.lastingTime {
+                self.action = null
+                self.shownHands = null
+            }
         }
         // standing in the frost for long: he blows into his hands
         if isOutdoors and not Game.lock and not self.action and self.speed < 0.1 {
@@ -696,19 +708,14 @@ const Arms = {
     },
     /// Where the right hand starts from: the bottom of the screen or wherever it was just holding the sled string.
     rightHandStart: (fromBottom) => Sled.handVisibility > 0.02 ? Sled.handSpot() : fromBottom,
-    /// How far the arm is extended in the current motion: 0 at the body, 1 at the target.
-    function armExtension() {
-        let motion = self.action
-        if not motion { return 0 }
-        let pullOut = clamp(Math.sin(Math.min(motion.time / motion.lastingTime, 1) * PI) * 1.35, 0, 1)
-        return smoothStep(0, 1, pullOut)
-    },
     /// A hand that's already holding something reaches together with that thing.
     function reachWithThing(spot) {
         let motion = self.action
-        if not motion or not ["reachFor", "shove", "podaje"].includes(motion.type) { return spot }
+        if not motion or motion.x == none or not ["reachFor", "shove", "podaje"].includes(motion.type) {
+            return spot
+        }
         let goal = [motion.x, motion.y, motion.z]
-        let count = self.armExtension() * (motion.type == "podaje" ? 1 : 0.6)
+        let count = self.handPose(motion).rightHand.reach * (motion.type == "podaje" ? 1 : 0.6)
         return spot.map((v, i) => lerp(v, goal[i], count))
     },
     /// A hand laid exactly on the indicated spot in the scene.
@@ -750,22 +757,6 @@ const Arms = {
             meshes.torchInHand
         )
     },
-    /// The cap turns on an open palm before his eyes.
-    function drawCapInspection(lampsTint, indoors, meshes, light, progress, between) {
-        let raise = clamp((progress - 0.45) * 6, 0, 1) * (1 - clamp((progress - 0.86) * 7.2, 0, 1))
-        self.palm(
-            1,
-            between([0.16, -0.46, -0.3], [0.05, -0.15, -0.33], raise),
-            [-0.35, 0.1, PI],
-            "openHand",
-            indoors,
-            light,
-            lampsTint,
-            meshes.bottleCap,
-            [-0.004, -0.02, -0.045],
-            [0, Game.time * 2, PI]
-        )
-    },
     /// Hands where an animation of the body has put them.
     function drawAnimatedHands(lampsTint, indoors, light) {
         for [whichSide, hand] in [[1, Sequences.body.rightHand], [-1, Sequences.body.leftHand]] {
@@ -780,86 +771,6 @@ const Arms = {
                 light,
                 lampsTint
             )
-        }
-    },
-    /// Both hands at the mouth and a little cloud of breath.
-    function drawHandBlowing(lampsTint, indoors, light, moment, between) {
-        let tremor = Math.sin(Game.time * 16) * (moment > 1.5 ? 0.008 : 0)
-        for whichSide in [1, -1] {
-            self.palm(
-                whichSide,
-                between(
-                    whichSide > 0 ? self.rightHandStart([0.2, -0.46, -0.24]) : [-0.2, -0.46, -0.24],
-                    [whichSide * (0.034 + tremor * whichSide), -0.115 + tremor, -0.27]
-                ),
-                [0.95, 0.75, 0.75],
-                "gripHand",
-                indoors,
-                light,
-                lampsTint
-            )
-        }
-        if moment > 0.7 and moment < 1.6 and Math.random() < 0.3 {
-            Particles.release(
-                "tomekBreathFaint",
-                Graphics.eye[0] + Graphics.forward[0] * 0.3 - Graphics.upward[0] * 0.1,
-                Graphics.eye[1] + Graphics.forward[1] * 0.3 - Graphics.upward[1] * 0.1,
-                Graphics.eye[2] + Graphics.forward[2] * 0.3 - Graphics.upward[2] * 0.1,
-                { motion: [Graphics.forward[0] * 0.2, 0.12, Graphics.forward[2] * 0.2] }
-            )
-        }
-    },
-    /// First he makes a snowball with both hands, then the windup and the throw.
-    function drawSnowballThrow(lampsTint, indoors, meshes, light, moment, between) {
-        if moment < 0.4 {
-            let strength = clamp(Math.sin((moment / 0.4) * PI) * 1.6, 0, 1)
-            let twitch = Math.sin(moment * 34) * 0.008
-            self.palm(
-                1,
-                between(self.rightHandStart([0.18, -0.42, -0.24]), [0.045 + twitch, -0.15, -0.33], strength),
-                [0.35, 0.55, 0.9],
-                "gripHand",
-                indoors,
-                light,
-                lampsTint,
-                meshes.sphere,
-                [-0.035, -0.03, -0.09]
-            )
-            self.palm(
-                -1,
-                between([-0.18, -0.42, -0.24], [-0.05 + twitch, -0.155, -0.34], strength),
-                [0.35, 0.55, 0.9],
-                "gripHand",
-                indoors,
-                light,
-                lampsTint
-            )
-        } else {
-            let windup = (moment - 0.4) / 0.22
-            let fling = (moment - 0.62) / 0.33
-            if fling < 0 {
-                self.palm(
-                    1,
-                    between([0.14, -0.2, -0.26], [0.2, 0.1, -0.12], smoothly(0, 1, windup)),
-                    [lerp(0.3, 1.5, windup), 0.1, 0],
-                    "gripHand",
-                    indoors,
-                    light,
-                    lampsTint,
-                    meshes.sphere,
-                    [0, -0.03, -0.085]
-                )
-            } else {
-                self.palm(
-                    1,
-                    between([0.18, 0.12, -0.24], [0.0, -0.44, -0.42], smoothly(0, 1, fling)),
-                    [lerp(1.2, -1.1, Math.min(1, fling * 1.5)), 0.25 * fling, 0],
-                    "openHand",
-                    indoors,
-                    light,
-                    lampsTint
-                )
-            }
         }
     },
     /// Draws the legs when Tomek looks down, and the arms right in front of the camera: torch, reaching, snowballs, hand blowing.
@@ -914,66 +825,69 @@ const Arms = {
         if Ruch.runAmount > 0.02 { Ruch.drawRunningFists(self, indoors, light, lampsTint, not not motion) }
         Graphics.nofog(0)
     },
-    /// Hands in the motion that's going on right now (see playSound).
-    function drawMotion(motion, indoors, light, lampsTint) {
-        let meshes = self.meshes()
-        let moment = motion.time
-        let progress = moment / motion.lastingTime
-        let smoothExtension = self.armExtension()
-        let between = (
-            fromHere,
-            soFar,
-            count = smoothExtension
-        ) => fromHere.map((v, i) => lerp(v, soFar[i], count))
-        if motion.type == "reachFor" {
-            if motion.isCap and progress > 0.45 {
-                self.drawCapInspection(lampsTint, indoors, meshes, light, progress, between)
-            } else {
-                let raise =
-                    motion.isCap
-                        ? clamp(Math.sin(Math.min(1, progress / 0.45) * PI) * 1.35, 0, 1)
-                        : smoothExtension
-                self.palm(
-                    1,
-                    between(self.rightHandStart([0.2, -0.46, -0.2]), [motion.x, motion.y, motion.z], raise),
-                    [
-                        lerp(-0.5, motion.y * 0.7, raise),
-                        lerp(0.4, -motion.x * 0.5 + 0.12, raise),
-                        -0.12
-                    ],
-                    (motion.isCap ? progress / 0.45 : progress) > 0.5 ? "gripHand" : "openHand",
-                    indoors,
-                    light,
-                    lampsTint
-                )
-            }
-        } else if motion.type == "shove" {
-            self.palm(
-                1,
-                between(self.rightHandStart([0.2, -0.44, -0.2]), [0.12, -0.1, -0.46]),
-                [lerp(0, 1.15, smoothExtension), 0.05, 0],
-                "openHand",
-                indoors,
-                light,
-                lampsTint
-            )
-        } else if motion.type == "podaje" {
-            self.palm(
-                1,
-                between([0.2, -0.46, -0.2], [motion.x, motion.y, motion.z]),
-                [0.2, 0.3, 0.1],
-                "openHand",
-                indoors,
-                light,
-                lampsTint
-            )
-        } else if motion.type == "toss" {
-            self.drawSnowballThrow(lampsTint, indoors, meshes, light, moment, between)
-        } else if motion.type == "breathesOn" {
-            self.drawHandBlowing(lampsTint, indoors, light, moment, between)
-        } else if motion.type == "animated" {
-            self.drawAnimatedHands(lampsTint, indoors, light)
+    /// Where the hands of the motion are now, by the file of its kind; calls its events after the moment `since`.
+    function handPose(motion, since) {
+        let name = motion.isCap ? "player-looksAtCap" : self.HAND_MOTIONS[motion.type]
+        if not name { return null }
+        let points = { handFromSled: Sled.handVisibility > 0.02 ? Sled.handSpot() : null }
+        if motion.x != none {
+            points.reachedFor = [motion.x, motion.y, motion.z]
+            // the hand tips toward the thing: the higher and the further to the side, the more
+            points.reachPitch = (motion.y * 0.7 * 180) / PI
+            points.reachTurn = ((0.12 - motion.x * 0.5) * 180) / PI
         }
+        return Sequence.pose(name, motion.time, { lasting: motion.lastingTime, since, points })
+    },
+    /// Hands in the motion that's going on right now (see gesture).
+    function drawMotion(motion, indoors, light, lampsTint) {
+        if motion.type == "animated" { return self.drawAnimatedHands(lampsTint, indoors, light) }
+        let pose = self.handPose(motion)
+        if not pose { return }
+        self.shownHands = {}
+        for [whichSide, hand] in [[1, pose.rightHand], [-1, pose.leftHand]] {
+            if hand and Array.isArray(hand.at) {
+                self.drawPosedHand(whichSide, hand, motion, indoors, light, lampsTint)
+            }
+        }
+        let breathing = pose.rightHand.breath
+        if breathing and Math.random() < 0.3 {
+            Particles.release(
+                "tomekBreathFaint",
+                Graphics.eye[0] + Graphics.forward[0] * 0.3 - Graphics.upward[0] * 0.1,
+                Graphics.eye[1] + Graphics.forward[1] * 0.3 - Graphics.upward[1] * 0.1,
+                Graphics.eye[2] + Graphics.forward[2] * 0.3 - Graphics.upward[2] * 0.1,
+                { motion: [Graphics.forward[0] * 0.2, 0.12, Graphics.forward[2] * 0.2] }
+            )
+        }
+    },
+    /// One hand as the pose of a motion gives it. A motion that cut another off starts where that one had the hand.
+    function drawPosedHand(whichSide, hand, motion, indoors, light, lampsTint) {
+        let spot = hand.at.slice()
+        let rotation = [hand.pitch, hand.turn, hand.roll]
+        if hand.tremble {
+            let shiver = Math.sin(Game.time * 16) * hand.tremble * hand.reach
+            spot[0] += shiver
+            spot[1] += shiver
+        }
+        let before = motion and motion.from ? motion.from[whichSide] : null
+        if before and motion.time < 0.15 {
+            let share = smoothStep(0, 1, motion.time / 0.15)
+            spot = spot.map((v, i) => lerp(before.spot[i], v, share))
+            rotation = rotation.map((v, i) => lerp(before.rotation[i], v, share))
+        }
+        if motion { self.shownHands[whichSide] = { spot, rotation } }
+        self.palm(
+            whichSide,
+            spot,
+            rotation,
+            "${hand.fingers}Hand",
+            indoors,
+            light,
+            lampsTint,
+            hand.holds ? self.meshes()[hand.holds] : null,
+            hand.holdsAt,
+            hand.holdsSpin ? [0, Game.time * hand.holdsSpin, PI] : null
+        )
     },
     /// A frame attached to the eyes: x to the right, y up, -z ahead.
     function eyeSpace() {
@@ -1225,7 +1139,6 @@ const Arms = {
     /// Flick of a cap in the race.
     function click(scene, surroundTint, lampsTint) {
         let race = Game.race
-        let phase = race.arm
         Draw.inFront()
         Graphics.nofog(1)
         let light = scene.lightAtPoint(
@@ -1235,15 +1148,15 @@ const Arms = {
             surroundTint,
             lampsTint
         ).map((v) => v * 1.1 + 0.03)
-        self.palm(
-            1,
-            [0.075, -0.2 + (phase < 1 ? 0 : -(phase - 1) * 0.3), -0.42 - (phase < 1 ? 0 : 0.05)],
-            [0.25 - (phase < 1 ? race.strength * 0.3 : -0.3), 0.35, -0.35],
-            phase < 1 ? "gripHand" : "openHand",
-            false,
-            light,
-            lampsTint
+        let pose = Sequence.pose(
+            "player-flicksCap",
+            race.arm,
+            { points: { drawnBack: ((0.25 - race.strength * 0.3) * 180) / PI } }
         )
+        self.drawPosedHand(1, pose.rightHand, null, false, light, lampsTint)
         Graphics.nofog(0)
     },
 }
+afterLoad(() => {
+    Sequences.calls.releasesSnowball = () => Arms.releaseSnowball()
+})

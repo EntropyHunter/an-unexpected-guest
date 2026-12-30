@@ -44,6 +44,18 @@ const Turon = {
             30
         )
     },
+    /// The bell at the muzzle as the turon starts to fall.
+    function ringFalling() {
+        let situation = self.situation
+        situation.muzzle = 1
+        Director.game("dzwonek_oltarz", situation.x, 1, situation.z, 0.3, { tempo: 0.55 }, 26)
+    },
+    /// The turon hits the snow.
+    function hitSnow() {
+        let situation = self.situation
+        Director.game("stuk_tepy", situation.x, 0.2, situation.z, 0.9, { tempo: 0.7 }, 26)
+        Particles.release("snowFromTuronFall", situation.x, 0.1, situation.z)
+    },
     // ---------- solids ----------
     /// A leather sack on a bent child: the back and two sides with a ragged hem.
     function buildBody(geometry) {
@@ -463,16 +475,7 @@ const Turon = {
             flags.turonStage = 1
             situation.currentMode = "standing"
             wait for self.withLock(task () => {
-                wait 0.7
-                self.snap()
-                wait 0.45
-                self.snap()
-                wait 0.8
-                situation.muzzle = 1
-                Director.game("dzwonek_oltarz", situation.x, 1, situation.z, 0.3, { tempo: 0.55 }, 26)
-                wait for self.changeSmoothly("pad", 1, 0.55)
-                Director.game("stuk_tepy", situation.x, 0.2, situation.z, 0.9, { tempo: 0.7 }, 26)
-                Particles.release("snowFromTuronFall", situation.x, 0.1, situation.z)
+                wait for Sequence.play("turon-faints", { skippable: false })
             })
             wait for actOut(Talks.turon.carolersRehearsal.turonFainted)
             situation.currentMode = "isLying"
@@ -875,3 +878,10 @@ wrap Effects.tally() {
     }
     return listing
 }
+
+afterLoad(() => {
+    Sequences.owners.Turon = Turon
+    Sequences.calls.turonSnaps = () => Turon.snap()
+    Sequences.calls.turonBell = () => Turon.ringFalling()
+    Sequences.calls.turonThud = () => Turon.hitSnow()
+})
