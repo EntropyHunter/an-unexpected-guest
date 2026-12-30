@@ -1,0 +1,70 @@
+// Put into the page by the tools: a jump to any scene and stage of the story, with everything before the stage already
+// settled. The game doesn't save after it. (make-situations.js makes the editor's ready situations the same way.)
+window.Jump = {
+    scenes: ["house", "stairwell", "basement", "dryingRoom", "halina", "yard", "shop", "church", "waitingRoom",
+        "railStation", "tunnel", "beyondTracks", "gazebo", "cemetery", "north", "stairwellG", "stairwellH", "stairwellK",
+        "stairwellL", "stefania", "walczak", "eighthNote", "atari", "houseMove", "highRise", "hotel", "cinema", "school",
+        "kindergarten", "clinic", "radioHam", "boilerHouse", "arcadeMachines", "sixteen", "dream"],
+
+    /// Stages to choose from: those from story.json that need no extra condition.
+    function stages() {
+        return Story.stages.filter((stage) => not stage.when).sort((a, b) => self.order(a) - self.order(b))
+    },
+    /// The names of the stages, one per line.
+    function titles() {
+        return self.stages().map((stage) => "${stage.stage}  ${stage.title}").join("\n")
+    },
+    /// A stage without a chapter number is the last of its chapters (return after the telegram).
+    function chapterNumber(stage) {
+        if stage.chapter != none { return stage.chapter }
+        let chapters = Story.stages.filter((other) => other.stage == stage.stage and other.chapter != none)
+        return chapters.length ? Math.max(..chapters.map((other) => other.chapter)) + 1 : none
+    },
+    function order(stage) {
+        return stage.stage * 100 + (self.chapterNumber(stage) or 0)
+    },
+    /// Changes the game state so that the condition from story.json is met.
+    function fulfil(condition, situation) {
+        if not condition { return }
+        for thing in condition.has or [] { situation.stuff[thing] = situation.stuff[thing] or 1 }
+        for incident in condition.was or [] { situation.flags[incident] = situation.flags[incident] or 1 }
+        for [flag, pattern] in (Object.entries(condition.flags or {})) {
+            if fits(situation.flags[flag], pattern) { continue }
+            let [_whole, sign, amount] = String(pattern).match(regex(r"^(\D*)(.*)$"))
+            situation.flags[flag] = +amount + (sign == ">" ? 1 : sign == "<" ? -1 : 0)
+        }
+        if condition.any { self.fulfil(condition.any[0], situation) }
+    },
+    /// A new game in which everything before the given stage is already settled.
+    function stateForStage(stage) {
+        let situation = freshState()
+        for earlier in self.stages() {
+            if self.order(earlier) >= self.order(stage) { break }
+            for goal in earlier.goals { self.fulfil(goal.finished, situation) }
+        }
+        situation.stage = stage.stage
+        let chapter = self.chapterNumber(stage)
+        if chapter != none { situation.chapter = chapter }
+        return situation
+    },
+    /// Interrupts what is going on and starts the game in the chosen place. In the same stage what Tomek has remains.
+    function to(sceneId, stageNumber) {
+        let stage = self.stages()[stageNumber]
+        let sameStage =
+            not Game.menu and
+            State.stage == stage.stage and
+            (State.chapter or 1) == (self.chapterNumber(stage) or State.chapter or 1)
+        let situation = sameStage ? State : self.stateForStage(stage)
+        toMenu()
+        if not sameStage { rewindScenes() }
+        State = situation
+        State.scene = sceneId
+        // a dream without a dream stage number ends at once
+        if State.scene == "dream" {
+            State.stage = 5.5
+            State.flags.dreamStage = State.flags.dreamStage or 1
+        }
+        Game.withoutSaving = true
+        startGame(false)
+    },
+}

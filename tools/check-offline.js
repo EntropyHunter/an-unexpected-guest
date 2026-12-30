@@ -5,7 +5,7 @@
  *   node check-offline.js <built game> [--only game|editor]
  *
  * The game: load it, wait until everything is kept, cut the network, go through ten scenes with their sounds, reload.
- * The editor: the same, with the scenes played by "Graj" (F5) inside it. Needs playwright.
+ * The editor: the same, with the scenes played by Play (F5) inside it. Needs playwright.
  */
 'use strict';
 const fs = require('fs');
@@ -93,23 +93,23 @@ async function game(browser, host) {
     await page.goto(`${host.origin}/index.html`);
     await menuShown(page);
     await page.evaluate(() => Offline.ready);
-    console.log(`gra: wszystko pobrane po ${(Date.now() - began) / 1000} s, ${host.asked.length} żądań do serwera`);
+    console.log(`game: everything fetched after ${(Date.now() - began) / 1000} s, ${host.asked.length} requests to the server`);
     await context.setOffline(true);
     const before = host.asked.length;
     seen.failed.length = 0;
     await page.mouse.click(2, 2);
     await page.click('#newGame');
     await page.waitForTimeout(1500);
-    console.log(`bez sieci, sceny (dźwięki): ${(await tour(page, page)).join(', ')}`);
-    console.log(`bez sieci, nagrania z paczek: ${await decode(page)}`);
+    console.log(`no network, scenes (sounds): ${(await tour(page, page)).join(', ')}`);
+    console.log(`no network, recordings from the packs: ${await decode(page)}`);
     began = Date.now();
     await page.reload();
     await menuShown(page);
     await page.mouse.click(2, 2);
     await page.click('#newGame');
     await page.waitForTimeout(1500);
-    console.log(`po przeładowaniu bez sieci: menu po ${(Date.now() - began) / 1000} s, ${(await tour(page, page)).slice(0, 3).join(', ')}`);
-    report('gra', host, before, seen);
+    console.log(`after a reload without network: menu after ${(Date.now() - began) / 1000} s, ${(await tour(page, page)).slice(0, 3).join(', ')}`);
+    report('game', host, before, seen);
     await context.close();
 }
 
@@ -120,13 +120,13 @@ async function editor(browser, host) {
     await page.goto(`${host.origin}/editor.html?scene=yard`);
     await ready();
     await page.evaluate(() => Offline.ready);
-    console.log(`edytor: wszystko pobrane po ${(Date.now() - began) / 1000} s, ${host.asked.length} żądań łącznie`);
+    console.log(`editor: everything fetched after ${(Date.now() - began) / 1000} s, ${host.asked.length} requests in all`);
     await context.setOffline(true);
     const before = host.asked.length;
     seen.failed.length = 0;
     await page.reload();
     await ready();
-    /* the scene opens a few seconds after the window; "Graj" needs it */
+    /* the scene opens a few seconds after the window; Play needs it */
     await page.waitForTimeout(8000);
     await page.mouse.click(550, 400);
     await page.keyboard.press('F5');
@@ -139,28 +139,28 @@ async function editor(browser, host) {
     });
     await page.waitForTimeout(6000);
     const frame = await (await page.$('#game')).contentFrame();
-    console.log(`Graj bez sieci, sceny (dźwięki): ${(await tour(page, frame)).join(', ')}`);
-    console.log(`nagrania z paczek w grze edytora: ${await decode(frame)}`);
+    console.log(`Play without network, scenes (sounds): ${(await tour(page, frame)).join(', ')}`);
+    console.log(`recordings from the packs in the editor's game: ${await decode(frame)}`);
     await page.screenshot({ path: path.join(require('os').tmpdir(), 'check-offline-editor.png') });
-    report('edytor', host, before, seen);
+    report('editor', host, before, seen);
     await context.close();
 }
 
 function report(what, host, before, seen) {
     const reached = host.asked.slice(before);
-    console.log(`${what}: żądań do serwera po odcięciu ${reached.length}${reached.length ? ` (${[...new Set(reached)].slice(0, 5).join(' ')})` : ''}, ` +
-        `poza adres gry ${seen.outside.length}${seen.outside.length ? ` (${[...new Set(seen.outside)].slice(0, 5).join(' ')})` : ''}, ` +
-        `nieudanych po odcięciu ${seen.failed.length}${seen.failed.length ? ` (${[...new Set(seen.failed)].slice(0, 5).join(' ')})` : ''}, ` +
-        `błędów ${seen.errors.length}${seen.errors.length ? ` (${[...new Set(seen.errors)].slice(0, 5).join(' // ')})` : ''}`);
+    console.log(`${what}: requests to the server after the cut ${reached.length}${reached.length ? ` (${[...new Set(reached)].slice(0, 5).join(' ')})` : ''}, ` +
+        `outside the game ${seen.outside.length}${seen.outside.length ? ` (${[...new Set(seen.outside)].slice(0, 5).join(' ')})` : ''}, ` +
+        `failed after the cut ${seen.failed.length}${seen.failed.length ? ` (${[...new Set(seen.failed)].slice(0, 5).join(' ')})` : ''}, ` +
+        `errors ${seen.errors.length}${seen.errors.length ? ` (${[...new Set(seen.errors)].slice(0, 5).join(' // ')})` : ''}`);
 }
 
 async function main() {
     const args = process.argv.slice(2);
     const at = args.indexOf('--only');
     const only = at >= 0 ? args.splice(at, 2)[1] : null;
-    if (!args[0]) throw new Error('Użycie: node check-offline.js <gotowa gra> [--only game|editor]');
+    if (!args[0]) throw new Error('Usage: node check-offline.js <built game> [--only game|editor]');
     const host = await serve(path.resolve(args[0]));
-    const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
+    const browser = await playwright.chromium.launch({ args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
     try {
         if (only !== 'editor') await game(browser, host);
         if (only !== 'game') await editor(browser, host);

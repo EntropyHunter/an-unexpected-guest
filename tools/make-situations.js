@@ -1,7 +1,7 @@
 // Makes the editor's ready situations from the story: for every chapter a new game in which everything before it is
 // already settled, the same as the jumps of the tools (jump.bleed) make.
 //
-//   node make-situations.js <translated data/story.json> <situations.json>
+//   node make-situations.js <data/story.json> <situations.json>
 'use strict';
 const fs = require('fs');
 
@@ -48,10 +48,10 @@ function situations(story) {
 
 const [story, out] = process.argv.slice(2);
 if (!story || !out) {
-  console.error('Użycie: make-situations.js <story.json> <situations.json>');
+  console.error('Usage: make-situations.js <story.json> <situations.json>');
   process.exit(2);
 }
 const list = situations(JSON.parse(fs.readFileSync(story, 'utf8')));
 fs.mkdirSync(require('path').dirname(out), { recursive: true });
 fs.writeFileSync(out, `${JSON.stringify(list, null, 1)}\n`);
-console.log(`sytuacji: ${list.length}`);
+console.log(`Ready situations: ${list.length}`);
