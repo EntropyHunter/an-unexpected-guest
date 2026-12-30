@@ -4,52 +4,23 @@
 // ---------- Conditions („kiedy”) ----------
 
 /// Compares a value with the JSON spec: 2 (equal), ">=3", "<1", "!=2".
-function fits(value, pattern) {
-    if typeof(pattern) != "string" or not "<>!".includes(pattern[0]) { return value == pattern }
-    let parts = pattern.match(regex(r"^(<=|>=|!=|<|>)(.*)$"))
-    if not parts { return value == pattern }
-    let prg = parts[2] != "" and not isNaN(parts[2]) ? +parts[2] : parts[2]
-    match parts[1] {
-        "<" => return value < prg
-        ">" => return value > prg
-        "<=" => return value <= prg
-        ">=" => return value >= prg
-        else => return value != prg
-    }
-}
+const fits = Conditions.fits
 
-/// A value given by code: ready or computed only when the talk asks for it.
-const valueFromCode = (values, title) => typeof(values[title]) == "function" ? values[title]() : values[title]
-
-/// Meaning of each condition field. All fields must match at once.
-const CHECKING = {
-    stage: (pattern) => fits(State.stage, pattern),
-    scene: (title) => Boolean(Game.scene) and Game.scene.id == title,
-    money: (pattern) => fits(State.zlotys, pattern),
-    has: (stuff) => stuff.every((thing) => State.stuff[thing]),
-    lacks: (stuff) => stuff.every((thing) => not State.stuff[thing]),
-    was: (incidents) => incidents.every((incident) => State.flags[incident]),
-    wasNot: (incidents) => incidents.every((incident) => not State.flags[incident]),
-    flags: (patterns) => Object.entries(
-        patterns
-    ).every(([flag, pattern]) => fits(State.flags[flag], pattern)),
-    any: (conditions, values) => conditions.some((condition) => fulfilled(condition, values)),
-    all: (conditions, values) => conditions.every((condition) => fulfilled(condition, values)),
-    not: (condition, values) => not fulfilled(condition, values),
-    check: (title, values) => valueFromCode(values, title),
-    checkNot: (title, values) => not valueFromCode(values, title),
-}
+/// What each condition field asks about; the names are those of `State`. All fields of a condition must hold at once.
+/// `any`, `all`, `not`, `check` and `checkNot` are known to the engine.
+Conditions.describe({
+    stage: { compare: "stage" },
+    scene: { ask: () => Game.scene?.id },
+    money: { compare: "zlotys" },
+    has: { every: "stuff" },
+    lacks: { none: "stuff" },
+    was: { every: "flags" },
+    wasNot: { none: "flags" },
+    flags: { each: "flags" },
+})
 
 /// Whether the JSON condition is met now? No condition means "always". "values" is given by the code that plays the talk.
-function fulfilled(condition, values = {}) {
-    if not condition { return true }
-    return Object.entries(condition).every(([cellArea, pattern]) => {
-        if not CHECKING[cellArea] {
-            throw new Error("Nieznane pole warunku: ${cellArea}")
-        }
-        return CHECKING[cellArea](pattern, values)
-    })
-}
+const fulfilled = (condition, values) => Conditions.holds(condition, State, values)
 
 /// The first variant whose condition is met (or null).
 const chooseVariant = (variants, values) => (
