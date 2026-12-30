@@ -407,14 +407,7 @@
                     lady.x,
                     0.1,
                     lady.z,
-                    (moment, exit, recordings) => {
-                        recordings.playBack("step_carpet", moment, exit, 0.95 *
-                            volume, { tempo: Sound.randomly(0.62, 0.7) })
-                        recordings.playBack("paper", moment + 0.03, exit, 0.2 * volume, {
-                            tempo: Sound.randomly(0.5, 0.6),
-                            length: 0.22,
-                        })
-                    },
+                    (moment, output) => Sequence.cue("ladyStepOnRug", { moment, output, volume }),
                     13
                 )
             },
@@ -694,10 +687,7 @@
                         person.x,
                         0.5,
                         person.z,
-                        (moment, exit, recordings) => {
-                            recordings.playBack("stuk_tepy", moment, exit, 0.4)
-                            recordings.playBack("torch", moment + 0.5, exit, 0.6)
-                        },
+                        (moment, output) => Sequence.cue("ladyStandsUp", { moment, output }),
                         15
                     )
                     if not State.flags.ladyFirstRound {
@@ -789,10 +779,7 @@
                     DESKTOP[0],
                     0.5,
                     DESKTOP[1],
-                    (moment, exit, recordings) => {
-                        recordings.playBack("torch", moment, exit, 0.5)
-                        recordings.playBack("skrzyp_drewno", moment + 0.4, exit, 0.3)
-                    },
+                    (moment, output) => Sequence.cue("ladySitsDown", { moment, output }),
                     14
                 )
             },
@@ -876,30 +863,12 @@
             },
             /// Sound of a bumped toy.
             function playToy(toy) {
+                let cue = toy.type == "kaczka" ? "toyDuck" : toy.type == "grzech" ? "toyRattle" : "toyClatter"
                 Incidents.dz(
                     toy.x,
                     0.1,
                     toy.z,
-                    (moment, exit, recordings) => {
-                        if toy.type == "kaczka" {
-                            recordings.playBack("guma_uszczelka", moment, exit, 0.9, {
-                                tempo: 1.9,
-                                length: 0.25,
-                            })
-                            recordings.playBack("guma_uszczelka", moment +
-                                0.2, exit, 0.8, { tempo: 2.3, length: 0.25 })
-                        } else if toy.type == "grzech" {
-                            for i in 0..5 {
-                                recordings.playBack("bottleCap", moment +
-                                    i * 0.07, exit, 0.6 - i * 0.08, { tempo: 1.5 + i * 0.1 })
-                            }
-                        } else {
-                            for i in 0..3 {
-                                recordings.playBack("puk_drewno", moment +
-                                    i * 0.09, exit, 0.6, { tempo: 1.7 + i * 0.3 })
-                            }
-                        }
-                    },
+                    (moment, output) => Sequence.cue(cue, { moment, output }),
                     17
                 )
             },
@@ -1112,19 +1081,7 @@
                 self.hasBunny = 1
                 save()
                 refreshSheet()
-                for i in 0..3 {
-                    Incidents.dz(
-                        1.7,
-                        0.5,
-                        0.9,
-                        (moment, exit, recordings) => recordings.playBack("dzwonek_oltarz", moment +
-                            i * 0.13, exit, 0.5 - i * 0.1, {
-                            tempo: 2.3 + i * 0.12,
-                            length: 0.5,
-                        }),
-                        20
-                    )
-                }
+                Incidents.dz(1.7, 0.5, 0.9, (moment, output) => Sequence.cue("bunnyBell", { moment, output }), 20)
                 self.tomekNoise = 1
                 wait for actOut(Talks.kindergarten.sneaking.bunnyJingles)
                 self.situation = "liczyLezaki"
@@ -1251,10 +1208,7 @@
                     10.5,
                     0.2,
                     -0.9,
-                    (moment, exit, recordings) => {
-                        recordings.playBack("step_snow", moment, exit, 0.7, { tempo: 0.8 })
-                        recordings.playBack("step_concrete", moment + 0.02, exit, 1, { tempo: 0.66 })
-                    },
+                    (moment, output) => Sequence.cue("stepOnStair", { moment, output }),
                     22
                 )
                 (
@@ -1311,11 +1265,8 @@
                     wait 0.7
                     Sequence.cue("keyAndDoor")
                     wait 0.7
-                    let startPoint = Game.time
-                    while Game.time - startPoint < 1.3 and episode == Game.playthroughNo {
-                        scene.door.ry = -1.75 * clamp((Game.time - startPoint) / 1.2, 0, 1)
-                        wait 0.03
-                    }
+                    glide(scene.door, { ry: -1.75 }, 1.2, "line")
+                    wait 1.3
                     wait for actOut(Talks.kindergarten.sneaking.ladyOpensDoor)
                     // close and low: shoes in the middle of the picture, above the talk box
                     aimCamera(10.22, 0.66, 1.62, 10.43, -0.06, 0.72, 0.9)
@@ -1438,6 +1389,8 @@
                 if not self.dominikBeforeScene { return }
                 let { boy, mum, ..howItWas } = self.dominikBeforeScene
                 self.dominikBeforeScene = null
+                Glides.stop(boy)
+                Glides.stop(mum)
                 mum.exists = 0
                 Object.assign(boy, howItWas)
             },
@@ -1466,39 +1419,30 @@
                     look: boy.look,
                 }
                 Object.assign(mum, { x: -82.5, z: 52.6, exists: 1, pose: "isWalking" })
-                let lasts = 1
-                let phase = 0
-                let episode = Game.playthroughNo
-                (
-                    task () => {
-                        while lasts and episode == Game.playthroughNo {
-                            let dt = 0.033
-                            if not phase {
-                                if stride(mum, boy.x + 0.75, boy.z - 0.35, 1.25, dt) {
-                                    mum.pose = "standing"
-                                }
-                            } else {
-                                boy.look = false
-                                boy.pose = (mum.pose = "isWalking")
-                                stride(mum, -72, 49.5, 1.0, dt)
-                                stride(boy, -72.4, 50.3, 1.0, dt)
-                            }
-                            wait dt
-                        }
-                    }
-                )()
+                self.walkTo(mum, boy.x + 0.75, boy.z - 0.35, 1.25).then((hasArrived) => {
+                    if hasArrived { mum.pose = "standing" }
+                })
                 wait for Sequences.shot("kindergarten-condition", {
                     points: {
                         boy: () => [boy.x, 0, boy.z],
                     },
                     calls: {
                         step1: () => {
-                            phase = 1
+                            boy.look = false
+                            boy.pose = "isWalking"
+                            self.walkTo(mum, -72, 49.5, 1.0)
+                            self.walkTo(boy, -72.4, 50.3, 1.0)
                         },
                     },
                 })
-                lasts = 0
                 self.cleanUpVignette()
+            },
+            /// Turns a person the way they go and leads them straight there at an even pace (metres a second).
+            function walkTo(person, x, z, speed) {
+                person.pose = "isWalking"
+                let heading = Math.atan2(x - person.x, z - person.z)
+                glide(person, { yaw: heading, home: person.yaw + shortWay(person.yaw, heading) }, 0.3)
+                return glide(person, { x, z }, distance(x - person.x, z - person.z) / speed, "line")
             },
             /// Door from the kitchen outside; with the bunny it is on the hasp.
             function exitThroughKitchen() {
@@ -1842,16 +1786,14 @@
     /// Breathing humps under blankets (seen only from under the eyelids) and the blanket the lady covers Tomek with; beside it a ficus and a shelf.
     function placeBlanketsAndFicus(scene) {
         COTS.forEach(([x, z], i) => {
-            let phaseShift = i * 1.7
             scene.propItem(model("placeBlanketsAndFicus"), {
                 x,
                 y: 0.26,
                 z,
                 sx: 1,
                 sy: 1,
-                refresh: (hill, t) => {
-                    hill.sy = 1 + Math.sin(t * (1.1 + (i % 5) * 0.13) + phaseShift) * 0.22
-                },
+                // every sleeper breathes at a pace of their own
+                motion: [{ kind: "sway", field: "height", by: 0.22, speed: 1.1 + (i % 5) * 0.13, phase: i * 1.7 }],
                 condition: () => scene.humps,
             })
         })
@@ -1936,7 +1878,9 @@
     /// Kitchen: stove with pots, table with mugs and the door outside.
     function placeKindergartenKitchen(scene) {
         scene.spot("toOutside", () => Sneaking.exitThroughKitchen(), { range: 1.6, priority: 1 })
-        scene.halo(23.2, 0.9, 7.9, 0.5, [0.08, 0.16, 0.34], () => 0.7 + Math.random() * 0.3)
+        scene.halo(23.2, 0.9, 7.9, 0.5, [0.08, 0.16, 0.34])
+        // the gas flame under the pots flickers
+        Object.assign(scene.halos[scene.halos.length - 1], { rhythm: "flame", by: 0.15 })
     }
 
     /// The lady's torch: beam, spots and the torch itself in the hand.

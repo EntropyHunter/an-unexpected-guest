@@ -230,6 +230,32 @@ const HideAndSeek = {
     scene: null,
     characters: null,
     boxObstacle: null,
+    /// The lid of the TV box, a thing of the yard.
+    boxLid: null,
+    /// How hard the box is being knocked on: 1 just after a knock, dies out by itself.
+    knockingOnBox: 0,
+    /// Someone knocks on the TV box.
+    function knockOnBox() {
+        self.knockingOnBox = 1
+        glide(self, { knockingOnBox: 0 }, 1 / 2.4, "line")
+    },
+    /// Turns the lid at once and leaves it there.
+    function setBoxLid(angle) {
+        if not self.boxLid { return }
+        Glides.stop(self.boxLid)
+        self.boxLid.rx = angle
+    },
+    function closeBox() { self.setBoxLid(0) },
+    function holdBoxOpen() { self.setBoxLid(-1.15) },
+    /// The lid flies open, stays for a moment and falls shut.
+    function openBox() {
+        self.holdBoxOpen()
+        let lid = self.boxLid
+        if not lid { return }
+        glide(lid, { rx: -1.15 }, 0.97).then((isStillOpen) => {
+            if isStillOpen { glide(lid, { rx: 0 }, 1.03, "line") }
+        })
+    },
     /// Name of the hideout where Tomek last crouched.
     lastHideout: null,
     CARPET_FRAME: [-14, -19],
@@ -1416,7 +1442,7 @@ const HideAndSeek = {
             danka.animation = "person-knocksOnBox"
             for i in 0..2 {
                 play("puk_drewno", 0.35, { tempo: 0.7 })
-                self.knockingOnBox = 1
+                self.knockOnBox()
                 yield ..self.hold(0.35)
             }
             danka.animation = none
@@ -1459,7 +1485,7 @@ const HideAndSeek = {
         if child.isFound { return }
         child.isFound = 1
         if placeKind == "carton" {
-            self.boxOpening = 1.4
+            self.openBox()
             child.inBox = 0
             child.visible = 1
             child.small = 0
@@ -1526,7 +1552,7 @@ const HideAndSeek = {
                         child.animation = "person-coversEyes"
                     }
                     if spot.kind == "carton" {
-                        self.boxOpening = 0
+                        self.closeBox()
                         child.visible = 0
                         child.inBox = 1
                         child.small = 1
@@ -1591,11 +1617,7 @@ const HideAndSeek = {
                     child.x,
                     0.8,
                     child.z,
-                    (moment, exit, sounds) => {
-                        for i in 0..5 {
-                            sounds.playBack("ki_klap", moment + i * 0.07, exit, 0.16, { tempo: 2.2 })
-                        }
-                    },
+                    (moment, output) => Sequence.cue("handClaps", { moment, output }),
                     9
                 )
             }
@@ -1754,10 +1776,14 @@ const HideAndSeek = {
     // ---------- Tomek: hideouts and jump ----------
 
     hidingPlace: null,
+    /// How much lower than standing the eye is in a hideout, in metres (negative).
+    eyeLowering: 0,
     branchReserve: 0,
     /// Tomek crouches in a hideout; remembers where he came from, to get up there.
     function crouch(spot) {
         self.hidingPlace = spot
+        // the eye goes down to the height of the hideout
+        glide(self, { eyeLowering: (spot.y or 0.82) - 1.22 }, 0.3, "out")
         self.crouchMoment = Game.time
         self.crouchedFrom = [Game.player.x, Game.player.z]
         Object.assign(Game.player, { x: spot.x, z: spot.z, yaw: spot.yaw, pitch: 0 })
@@ -1771,10 +1797,15 @@ const HideAndSeek = {
     function standUp() {
         let spot = self.hidingPlace
         if not spot { return }
-        self.hidingPlace = null
+        self.leaveHideout()
         Game.player.x = self.crouchedFrom[0]
         Game.player.z = self.crouchedFrom[1]
         play("ubranie", 0.25)
+    },
+    /// Out of the hideout: the eye rises back.
+    function leaveHideout() {
+        self.hidingPlace = null
+        glide(self, { eyeLowering: 0 }, 0.3, "out")
     },
     /// Jump from the bench: looks for a free spot 3.3 m ahead of Tomek, thanks to which the trail breaks off.
     function jumpFromBench() {
@@ -1811,43 +1842,48 @@ const HideAndSeek = {
             subtitle(Texts.hideAndSeek.jumpFromBench.unsureLanding, 3)
             return
         }
-        gameRun.jump = { whereFrom: [player.x, player.z], whereTo: landingSpot, time: 0 }
+        self.flyFromBench(gameRun, [player.x, player.z], landingSpot)
         Sequence.cue("benchJump")
     },
-    /// Flight in the jump from the bench, getting up from a hideout with a movement key, and the crouching one's breath.
+    /// Flight from the bench to the chosen spot.
+    function flyFromBench(gameRun, whereFrom, whereTo) {
+        gameRun.jump = { whereFrom, whereTo }
+        passage(0.62, (progress) => {
+            if self.gameRun != gameRun or not gameRun.jump { return }
+            let player = Game.player
+            player.x = lerp(whereFrom[0], whereTo[0], progress)
+            player.z = lerp(whereFrom[1], whereTo[1], progress)
+            self.jumpHeight = 0.46 * (1 - progress) * (progress > 0 ? 1 : 0) + Math.sin(progress * PI) * 0.62
+            if progress >= 1 { self.landFromBench(gameRun) }
+        }, "line")
+    },
+    /// Thud into the snow: flakes fly and two footprints stay.
+    function landFromBench(gameRun) {
+        let player = Game.player
+        self.jumpHeight = 0
+        gameRun.jump = null
+        play("upadek_snieg", 0.5)
+        Particles.release("snowFromJumpLanding", player.x, 0.2, player.z)
+        let tomekFoot = {}
+        let angle = player.yaw
+        for sideways in [-0.09, 0.09] {
+            self.recordTomekStep(
+                self.scene,
+                tomekFoot,
+                player.x + Math.cos(angle) * sideways,
+                player.z + Math.sin(angle) * sideways,
+                angle,
+                0,
+                "small",
+                1,
+                0
+            )
+        }
+    },
+    /// Getting up from a hideout with a movement key, and the crouching one's breath.
     function moveTomek(dt) {
         let gameRun = self.gameRun
         let player = Game.player
-        if gameRun and gameRun.jump {
-            let jump = gameRun.jump
-            jump.time += dt / 0.62
-            let progress = Math.min(1, jump.time)
-            player.x = lerp(jump.whereFrom[0], jump.whereTo[0], progress)
-            player.z = lerp(jump.whereFrom[1], jump.whereTo[1], progress)
-            self.jumpHeight = 0.46 * (1 - progress) * (progress > 0 ? 1 : 0) + Math.sin(progress * PI) * 0.62
-            if progress >= 1 {
-                self.jumpHeight = 0
-                gameRun.jump = null
-                play("upadek_snieg", 0.5)
-                Particles.release("snowFromJumpLanding", player.x, 0.2, player.z)
-                let scene = self.scene
-                let tomekFoot = {}
-                let angle = player.yaw
-                for sideways in [-0.09, 0.09] {
-                    self.recordTomekStep(
-                        scene,
-                        tomekFoot,
-                        player.x + Math.cos(angle) * sideways,
-                        player.z + Math.sin(angle) * sideways,
-                        angle,
-                        0,
-                        "small",
-                        1,
-                        0
-                    )
-                }
-            }
-        }
         let hidingPlace = self.hidingPlace
         if not hidingPlace { return }
         player.x = hidingPlace.x
@@ -1893,8 +1929,10 @@ const HideAndSeek = {
         self.hidingPlace = null
         self.branchReserve = 0
         self.jumpHeight = 0
-        self.boxOpening = 0
+        Glides.stop(self)
+        self.eyeLowering = 0
         self.knockingOnBox = 0
+        self.closeBox()
         if self.characters {
             for whose in Object.keys(self.characters ?? {}) {
                 let person = self.characters[whose]
@@ -1985,7 +2023,7 @@ const HideAndSeek = {
                     ..self.plotPath(bootsX, bootsZ - 0.15, x, z)
                 ]
             }
-            if spot.kind == "carton" { self.boxOpening = 99 }
+            if spot.kind == "carton" { self.holdBoxOpen() }
         }
         let danka = characters.D
         let [x, z, angle] = self.PLACES_AT_CARPET_FRAME.D
@@ -2018,16 +2056,12 @@ const HideAndSeek = {
             [18, Texts.hideAndSeek.COUNTDOWN.thirdEnd]
         ]
     ],
-    /// The characters stand on snowdrifts, and the box slowly closes.
-    function setCharacterHeight(dt) {
+    /// The characters stand on snowdrifts.
+    function setCharacterHeight() {
         for whose in Object.keys(self.characters ?? {}) {
             let person = self.characters[whose]
             person.options.dy = Math.max(0, Snowdrifts.depth(person.x, person.z) * 0.62)
         }
-        if self.boxOpening > 0 and self.boxOpening < 50 {
-            self.boxOpening = Math.max(0, self.boxOpening - dt * 0.7)
-        }
-        self.knockingOnBox = Math.max(0, (self.knockingOnBox or 0) - dt * 2.4)
     },
     /// During play there are no other shots or scaring; the postponed lines are also said here.
     function muteAmbience(dt, gameRun) {
@@ -2095,7 +2129,7 @@ const HideAndSeek = {
         }
         let gameRun = self.gameRun
         let player = Game.player
-        self.setCharacterHeight(dt)
+        self.setCharacterHeight()
         self.drawBar()
         if Game.paused { return }
         if not Game.lock { self.moveKids(dt) }
@@ -2189,7 +2223,7 @@ const HideAndSeek = {
             if not self.characters[whose].isFound {
                 let child = self.characters[whose]
                 if child.inBox {
-                    self.boxOpening = 1.4
+                    self.openBox()
                     child.inBox = 0
                     child.visible = 1
                     child.small = 0
@@ -2377,7 +2411,7 @@ const HideAndSeek = {
         let lastHideout = self.lastHideout
         self.gameRun = null
         self.dankaBehavior = (self.cutscene = null)
-        self.hidingPlace = null
+        self.leaveHideout()
         self.toggleBar(0)
         self.talkInProgress = episode
         let isNewSession = () => episode != Game.playthroughNo

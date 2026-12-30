@@ -446,6 +446,13 @@ const Caps = {
         })
         bottleCap.flicks += 1
     },
+    /// A cap that has flown off the route falls as a body and turns over until it lies still.
+    function tumble(bottleCap, dt) {
+        bottleCap.matter = MatterData.bottleCap
+        Bodies.step(bottleCap, SceneList.yard, dt, { ground: 0.03 })
+        bottleCap.spinInFlight = (bottleCap.spinInFlight or 0) + dt * 14
+        if bottleCap.y <= 0.034 { bottleCap.spinInFlight *= 1 - dt * 12 }
+    },
     /// All four at once: collisions and returns to the route. Reports every event through report, returns whether anything is still
     /// moving.
     function stepAll(route, bottleCaps, dt, report) {
@@ -453,18 +460,7 @@ const Caps = {
         for bottleCap in bottleCaps {
             if bottleCap.finishLine or bottleCap.waits { continue }
             if bottleCap.hasFallenOff {
-                bottleCap.vy -= self.GRAVITY * dt
-                bottleCap.x += bottleCap.vx * dt
-                bottleCap.z += bottleCap.vz * dt
-                bottleCap.y += bottleCap.vy * dt
-                bottleCap.spinInFlight = (bottleCap.spinInFlight or 0) + dt * 14
-                if bottleCap.y < 0.03 {
-                    bottleCap.y = 0.03
-                    bottleCap.vy *= -0.3
-                    bottleCap.vx *= 1 - dt * 9
-                    bottleCap.vz *= 1 - dt * 9
-                    bottleCap.spinInFlight *= 1 - dt * 12
-                }
+                self.tumble(bottleCap, dt)
                 bottleCap.fallOffTime = (bottleCap.fallOffTime or 0) + dt
                 if bottleCap.fallOffTime > 0.75 {
                     self.returnToRoute(route, bottleCap, bottleCaps)

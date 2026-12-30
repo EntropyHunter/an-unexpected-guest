@@ -103,12 +103,7 @@ wrap Ruch.setTomekEyes(camera, character, swaying) {
     next(camera, character, swaying)
     let hideAndSeek = HideAndSeek
     if Game.scene != hideAndSeek.scene { return }
-    let hidingPlace = hideAndSeek.hidingPlace
-    hideAndSeek.eyeLowering =
-        (hideAndSeek.eyeLowering == none ? 0 : hideAndSeek.eyeLowering) +
-        ((hidingPlace ? (hidingPlace.y or 0.82) - 1.22 : 0) - (hideAndSeek.eyeLowering or 0)) *
-            Math.min(1, (Game.dt or 0.016) * 9)
-    if Math.abs(hideAndSeek.eyeLowering) > 0.004 { camera.position[1] += hideAndSeek.eyeLowering }
+    if hideAndSeek.eyeLowering { camera.position[1] += hideAndSeek.eyeLowering }
     if hideAndSeek.jumpHeight { camera.position[1] += hideAndSeek.jumpHeight }
 }
 // values for the goal card
@@ -232,28 +227,31 @@ function showDraggedBranch(scene, hideAndSeek, areOpen) {
 /// The TV box stands in the same spot in all rounds.
 function placeTadziosBox(scene, geometry, hideAndSeek, areOpen, characters, placeOnSnow) {
     let [cartonX, cartonZ] = hideAndSeek.BOX
-    let moveBox = (carton) => {
-        placeOnSnow(carton, 0.2)
-        let ajar = hideAndSeek.boxOpening >= 50 ? 1.15 : Math.min(1.15, (hideAndSeek.boxOpening or 0) * 1.6)
-        carton.rx = -ajar + Math.sin(Game.time * 60) * 0.03 * (hideAndSeek.knockingOnBox or 0)
-        let tadzio = characters.T
-        if tadzio.inBox and
+    /// 1 while the hidden child may stir in the box and Tomek is near enough to notice.
+    let isStirring = () => (
+        characters.T.inBox and
             hideAndSeek.gameRun and
-            distance(Game.player.x - cartonX, Game.player.z - cartonZ) < 14 and
-            Math.sin(Game.time * 0.7) > 0.985 {
-            carton.rx += Math.sin(Game.time * 34) * 0.02
-        }
-    }
+            distance(Game.player.x - cartonX, Game.player.z - cartonZ) < 14
+                ? 1
+                : 0
+    )
     geometry.solid(cartonX - 0.34, cartonZ - 0.31, cartonX + 0.34, cartonZ + 0.31, 0, 0.7)
     hideAndSeek.boxObstacle = geometry.obstacles[geometry.obstacles.length - 1]
-    scene.propItem(model("placeTadziosBox"), {
+    hideAndSeek.boxLid = scene.propItem(model("placeTadziosBox"), {
         x: cartonX,
         y: 0,
         z: cartonZ - 0.33,
         ry: 0.22,
         condition: areOpen,
-        refresh: moveBox,
+        refresh: (carton) => placeOnSnow(carton, 0.2),
         highlight: 0.4,
+        // the lid rattles when knocked on, and now and then stirs by itself
+        rattle: () => hideAndSeek.knockingOnBox,
+        stirs: isStirring,
+        motion: [
+            { kind: "sway", field: "turnX", by: 0.03, speed: 60, strength: "rattle" },
+            { kind: "twitch", field: "turnX", by: 0.02, speed: 34, calmSpeed: 0.7, above: 0.985, strength: "stirs" }
+        ],
     })
     scene.addInteraction(
         cartonX,

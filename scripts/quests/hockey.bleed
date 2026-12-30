@@ -106,8 +106,14 @@ const Hockey = {
     catchingPause: 0,
     /// Swing of Tomek's stick: from 1 at the start to 0.
     windup: 0,
+    /// How far the stick is turned and lifted now (moved by the timeline) and how strong this blow is.
+    stickTurn: 0,
+    stickLift: 0,
+    swingStrength: 1,
     /// How much the camera looks at the can (0–1).
     lookingDownward: 0,
+    /// Where `lookingDownward` is heading.
+    viewGoal: 0,
     /// What has already been said in this match; onlyOnce and nextSentence mind it.
     alreadyHappened: {},
     whenICalled: 0,
@@ -141,6 +147,10 @@ const Hockey = {
         if Sound.on {
             Incidents.dz(x, 0.15, z, (t, w, N) => N.playBack(title, t, w, volume, options or {}), range)
         }
+    },
+    /// A set of sounds (data/cues) coming from a place on the ice.
+    function cueAt(name, x, z) {
+        if Sound.on { Incidents.dz(x, 0.15, z, (moment, output) => Sequence.cue(name, { moment, output }), 22) }
     },
     /// True only the first time in a match.
     function onlyOnce(key) {
@@ -364,6 +374,8 @@ const Hockey = {
         tin.whoHolds = null
         tin.vx = (tin.vz = 0)
         tin.isReturning = 1
+        let [x, z] = self.iceCenter
+        glide(tin, { x, z }, 1.5, "out")
         for child in self.kids.playing { child.windup = 0 }
     },
     /// Cleans up after the match, without words.
@@ -446,11 +458,18 @@ const Hockey = {
             player.z - cosine * aheadward + sine * sideways
         ]
     },
+    /// The player's stick strikes or knocks (data/sequences/hockey-*.json); a new blow waits until this one is over.
+    function swingStick(name, strength = 1) {
+        self.windup = 1
+        self.swingStrength = strength
+        Object.assign(self, { stickTurn: 0, stickLift: 0 })
+        Sequence.stop(name)
+        Sequence.play(name, { skippable: false })
+    },
     /// Tomek shoots at goal; whoever aims more or less at it gets help from the game to hit.
     function shootAtGoal() {
         let tin = self.tin
-        self.windup = 1
-        self.swingDirection = 1
+        self.swingStick("hockey-strikes")
         let angle = Game.player.yaw
         let karolinaDeviation = self.kids.karolina.person.z - 84.2
         if Math.abs(karolinaDeviation) < 0.12 { self.shotSide = -(self.shotSide or 1) }
@@ -490,8 +509,7 @@ const Hockey = {
             return self.knockNow()
         }
         if tin.whoHolds == "me" { return self.shootAtGoal() }
-        self.windup = 1
-        self.swingDirection = 0.7
+        self.swingStick("hockey-strikes", 0.7)
         let [x, z] = self.forward(1.25)
         let distanceToCan = distance(tin.x - x, tin.z - z)
         if distanceToCan < 1.05 and self.situation == "game" and not self.room(tin.x, tin.z) {
@@ -527,8 +545,7 @@ const Hockey = {
             let z = marek.person.z + marek.vz * flightTime * 0.8 + Math.cos(marek.person.yaw) * 0.5
             let distanceToGoal = distance(x - tin.x, z - tin.z) or 1
             let speed = clamp(4.6 + distanceToMarek * 0.45, 5, 8.5)
-            self.windup = 1
-            self.swingDirection = 0.55
+            self.swingStick("hockey-strikes", 0.55)
             self.launch(((x - tin.x) / distanceToGoal) * speed, ((z - tin.z) / distanceToGoal) * speed, "me")
             self.catchingPause = 0.7
             marek.timeToPass = 1.4
@@ -569,16 +586,9 @@ const Hockey = {
     /// Knocking with the stick on the ice before the „pokój”, as on a door.
     function knockNow() {
         self.hasKnocked = 1
-        self.windup = 1
-        self.swingDirection = -1
+        self.swingStick("hockey-knocks")
         let [x, z] = self.forward(1.25)
-        self.dz("puk_drewno", x, z, 0.8, { tempo: 0.9 })
-        setTimeout(
-            () => {
-                if self.on { self.dz("puk_drewno", x, z, 0.75, { tempo: 0.93 }) }
-            },
-            330
-        )
+        self.cueAt("stickKnocks", x, z)
         if self.onlyOnce("pukT") { subtitle(Texts.hockey.knockNow.firstKnocking, 3.4) }
         self.quietUntil = Game.time + 2
     },
@@ -867,22 +877,13 @@ const Hockey = {
                     "wchodzi " + entering.id
                 ) { self.speak(self.entrySentences[entering.id], 2.6) }
             }
-        } else if ((self.phaseTime * 4) | 0) != (((self.phaseTime - dt) * 4) | 0) {
-            self.dz("step_wood", person.x, person.z, 0.16, { tempo: 1.5 })
         }
     },
     /// Two knocks in the air, where the door once was.
     function knockOnRoom(dt, entering, person, newPhase) {
         self.turnAround(person, PI, dt, 9)
         entering.knockSound = self.phaseTime < 1 ? Math.max(0, Math.sin(self.phaseTime * PI * 2.6)) : 0
-        for [whichKnock, when] in [[1, 0.32], [2, 0.74]] {
-            if self.phaseTime > when and (entering.knockNumber or 0) < whichKnock {
-                entering.knockNumber = whichKnock
-                self.dz("puk_drewno", person.x, 82.9, 0.8, { tempo: 0.9 + whichKnock * 0.02 })
-            }
-        }
         if self.phaseTime > 1.15 {
-            entering.knockNumber = 0
             entering.knockSound = 0
             newPhase("shoes")
         }
@@ -929,7 +930,7 @@ const Hockey = {
                 self.phaseTime = 0
                 // a child who already knocked or went in for the can returns to the ice
                 if entering {
-                    Object.assign(entering, { inRoom: 0, knockSound: 0, knockNumber: 0, wiping: none })
+                    Object.assign(entering, { inRoom: 0, knockSound: 0, wiping: none })
                 }
                 self.dz("hok_groch", tin.x, tin.z, 0.5)
                 if not State.flags.canWasWarm {
@@ -961,6 +962,8 @@ const Hockey = {
         let newPhase = (phaseName) => {
             self.phase = phaseName
             self.phaseTime = 0
+            if phaseName == "knocks" { self.cueAt("roomKnocks", person.x, 82.9) }
+            if phaseName == "shoes" { self.cueAt("doormatSteps", person.x, person.z) }
         }
         self.letTomekInForCan(tin, entering, player, isCanStill, phase)
         if self.phase == "tomek" {
@@ -1855,14 +1858,11 @@ const Hockey = {
             }
         }
         for goalkeeper in [kids.przemek, kids.karolina] { self.goalkeeper(goalkeeper, dt) }
+        // the can is gliding to the middle; how fast it still slides tells how loud
         let center = self.iceCenter
-        let ratio = Math.min(1, dt * 2.6)
-        tin.x += (center[0] - tin.x) * ratio
-        tin.z += (center[1] - tin.z) * ratio
         tin.vx = (tin.vz = 0)
         tin.rate = distance(center[0] - tin.x, center[1] - tin.z) * 2.6
         if tin.rate < 0.05 { tin.rate = 0 }
-        if self.room(tin.x, tin.z) { tin.z += dt * 4 }
         if ((isEveryoneInPlace and self.stateTime > 1.8) or self.stateTime > 4.5) and tin.rate < 0.1 {
             self.situation = "game"
             tin.isReturning = 0
@@ -2017,8 +2017,11 @@ const Hockey = {
     },
     /// During the game the eye goes lower, onto the can, and sees a bit wider.
     function view(dt) {
-        self.lookingDownward += ((self.game() ? 1 : 0) - self.lookingDownward) * Math.min(1, dt * 4)
-        if self.lookingDownward < 0.003 { self.lookingDownward = 0 }
+        let goal = self.game() ? 1 : 0
+        if goal != self.viewGoal {
+            self.viewGoal = goal
+            glide(self, { lookingDownward: goal }, 0.75, "out")
+        }
     },
     stickMesh: null,
     /// How long Tomek has been at home at night with the can in the kitchen (Hockey.night).
@@ -2030,21 +2033,7 @@ const Hockey = {
         if not self.stickMesh {
             self.stickMesh = meshFrom((builder) => self.buildStick(builder, [1.5, 1.2, 0.8])).geometry
         }
-        let windup = self.windup
-        let progress = 1 - windup
-        let swingAngle =
-            self.swingDirection > 0
-                ? (
-                    progress < 0.25
-                        ? (progress / 0.25) * 0.75
-                        : lerp(0.75, -0.65, clamp((progress - 0.25) / 0.3, 0, 1)) *
-                            (1 - clamp((progress - 0.6) / 0.4, 0, 1))
-                ) *
-                    self.swingDirection *
-                    (windup > 0 ? 1 : 0)
-                : 0
-        let liftWhenKnocking =
-            self.swingDirection < 0 and windup > 0 ? Math.abs(Math.sin(progress * PI * 2.4)) * 0.12 : 0
+        let swingAngle = self.stickTurn * self.swingStrength
         let stickSway =
             Math.sin(Game.swaying * 0.5) * 0.07 * (self.tin.whoHolds == "me" ? 1 : 0.5) * Arms.amplitude
         let sine = Math.sin(player.yaw)
@@ -2054,12 +2043,12 @@ const Hockey = {
             player.y + y,
             player.z - cosine * aheadward + sine * toRight
         ]
-        let shaft = relativeToTomek(0.3, 0.3, 0.87 + liftWhenKnocking)
+        let shaft = relativeToTomek(0.3, 0.3, 0.87 + self.stickLift)
         let stickDirection = [Math.sin(swingAngle + stickSway), Math.cos(swingAngle + stickSway)]
         let tip = relativeToTomek(
             0.3 + 0.74 * stickDirection[1] + 0.1 * stickDirection[0],
             0.3 - 0.1 * stickDirection[1] - 0.16 * stickDirection[1] - 0.74 * stickDirection[0],
-            0.055 + liftWhenKnocking
+            0.055 + self.stickLift
         )
         let dx = tip[0] - shaft[0]
         let dz = tip[2] - shaft[2]
@@ -2153,3 +2142,5 @@ const Hockey = {
         )
     },
 }
+
+afterLoad(() => { Sequences.owners.Hockey = Hockey })

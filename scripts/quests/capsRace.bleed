@@ -213,8 +213,8 @@ Object.assign(Caps, {
         for obstacle in route.obstacles {
             obstacle.isStruck = 0
             if obstacle.thing {
+                Glides.stop(obstacle.thing)
                 obstacle.thing.rx = 0
-                obstacle.thing.turnSpeed = 0
             }
         }
         for figurine in self.capFigures { figurine.visible = 0 }
@@ -488,13 +488,18 @@ Object.assign(Caps, {
             figurine.z = figurine.z0
         })
         document.body.classList.add("capChoosing")
+        self.liftChosenCap()
         Game.race = { arm: 0, strength: 0, myCap: { x: x0, z: z0 } }
         Game.camera = { x: x0, y: 1, z: z0 + 0.5, yaw: 0, pitch: -1.1, fov: 0.85 }
         self.describeSelected()
     },
     function endChoice() {
         if not self.choice { return }
-        for flag in self.choice.flagsToChoose { self.capFigures[flag].visible = 0 }
+        for flag in self.choice.flagsToChoose {
+            let figurine = self.capFigures[flag]
+            Glides.stop(figurine)
+            figurine.visible = (figurine.swaying = 0)
+        }
         self.choice = null
         document.body.classList.remove("capChoosing")
     },
@@ -518,6 +523,7 @@ Object.assign(Caps, {
         let number = dz ? choice.whichFlag + dz * 5 : (choice.whichFlag + dx + capCount) % capCount
         if number < 0 or number >= capCount { return }
         choice.whichFlag = number
+        self.liftChosenCap()
         self.describeSelected()
         play("bottleCap", 0.18)
     },
@@ -808,18 +814,21 @@ Object.assign(Caps, {
             }
         }
     },
-    /// The chosen cap rises over the carton and slowly sways, the camera follows it.
+    /// The chosen cap rises over the carton and starts to sway, the others settle back.
+    function liftChosenCap() {
+        let choice = self.choice
+        choice.flagsToChoose.forEach((flag, i) => {
+            let figurine = self.capFigures[flag]
+            let isSelected = i == choice.whichFlag
+            figurine.swaying = isSelected ? 1 : 0
+            glide(figurine, { y: isSelected ? 0.1 : 0.032, rx: isSelected ? 0.35 : 0 }, 0.3, "out")
+        })
+    },
+    /// The camera follows the chosen cap.
     function showCapChoice(dt) {
         let choice = self.choice
         let selectedFlag = choice.flagsToChoose[choice.whichFlag]
         choice.time += dt
-        for flag in choice.flagsToChoose {
-            let figurine = self.capFigures[flag]
-            let isSelected = flag == selectedFlag
-            figurine.y += ((isSelected ? 0.1 : 0.032) - figurine.y) * Math.min(1, dt * 12)
-            figurine.rx += ((isSelected ? 0.35 : 0) - figurine.rx) * Math.min(1, dt * 10)
-            if isSelected { figurine.ry = Math.sin(choice.time * 1.3) * 0.3 }
-        }
         let selectedFigure = self.capFigures[selectedFlag]
         self.zoomCamera(
             {

@@ -37,10 +37,7 @@ function placeGlowingSign(scene) {
         large: 1,
         x: 0,
         z: 0,
-        glowing: () => {
-            let brightness = arcadeOpen() ? Game.electricity * (0.98 + 0.05 * Math.sin(Game.time * 9)) : 0.16
-            return [brightness, brightness * 0.97, brightness * 0.92]
-        },
+        glowing: { tint: [1, 0.97, 0.92], rhythm: "hum", power: () => arcadeOpen() ? Game.electricity * 1.02 : 0.16 },
     })
 }
 
@@ -57,9 +54,6 @@ appendToScene("yard", (scene, geometry) => {
     let bulbColors = [[1.7, 0.5, 0.34], [1.65, 1.2, 0.5], [0.5, 1.35, 0.6]]
     layOutSignBulbs(wagonX, wagonZ, halfWidth, bulbs, signFront, signCenter)
     placeGlowingSign(scene, signCenter, signDepth)
-    let circuitBrightness = (circuit) => (
-        arcadeOpen() ? ((Game.time * 2.2 + circuit) % 3 < 1.5 ? 1 : 0.16) * Game.electricity : 0
-    )
     for circuit in 0..3 {
         scene.propItem(
             (geometry) => {
@@ -89,9 +83,13 @@ appendToScene("yard", (scene, geometry) => {
                 large: 1,
                 x: 0,
                 z: 0,
-                glowing: () => {
-                    let brightness = Math.max(0.1, circuitBrightness(circuit))
-                    return [brightness, brightness, brightness]
+                // a faint glow of the glass stays when the circuit is off
+                glowing: {
+                    base: 0.1,
+                    tint: [0.9, 0.9, 0.9],
+                    rhythm: "bulbChase",
+                    number: circuit,
+                    power: () => arcadeOpen() ? Game.electricity : 0,
                 },
             }
         )
@@ -105,8 +103,9 @@ appendToScene("yard", (scene, geometry) => {
             z - 0.02,
             0.42,
             bulbColors[circuit].map((component) => component * 0.34),
-            () => circuitBrightness(circuit) > 0.5
+            () => arcadeOpen() and Game.electricity > 0.5
         )
+        Object.assign(scene.halos[scene.halos.length - 1], { rhythm: "bulbGlow", number: circuit })
     })
     scene.halo(wagonX - 1.38, 1.68, wagonZ - halfWidth - 0.1, 1.3, [0.34, 0.1, 0.06], arcadeOpen)
     scene.spawnPoints.arcadeMachines = [wagonX + 1.8, 0, wagonZ - halfWidth - 1.5, 0.5]

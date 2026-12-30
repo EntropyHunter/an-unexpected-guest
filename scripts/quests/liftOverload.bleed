@@ -292,20 +292,15 @@ const Lift = {
         }
         person.pose = "standing"
         let [x, z] = points[points.length - 1]
-        let x0 = person.x
-        let z0 = person.z
-        let y0 = person.yaw
-        let steer =
-            endRotation == none
-                ? 0
-                : shortWay(y0, endRotation)
-        for let progress = 0; progress < 1; {
-            progress = Math.min(1, progress + (yield) * 2.2)
-            let smoothed = smoothStep(0, 1, progress)
-            person.x = lerp(x0, x, smoothed)
-            person.z = lerp(z0, z, smoothed)
-            person.yaw = (person.home = y0 + steer * smoothed)
-        }
+        let turned = endRotation == none ? person.yaw : person.yaw + shortWay(person.yaw, endRotation)
+        person.home = person.yaw
+        yield ..self.gliding(person, { x, z, yaw: turned, home: turned }, 1 / 2.2)
+    },
+    /// Task: a glide that a task waits for.
+    generator gliding(thing, goal, seconds) {
+        let isDone = false
+        glide(thing, goal, seconds).then(() => isDone = true)
+        while not isDone { yield }
     },
     /// Task: Tomek steps aside by himself, with small steps; forWhat = what to look at, or nothing.
     generator repositionTomek(points, forWhat) {
@@ -361,24 +356,9 @@ const Lift = {
     /// Task: Tomek turns his head to the given place.
     generator rotation(goalX, targetY, goalZ, howLongItLasts = 0.8) {
         let player = Game.player
-        let turnBefore = player.yaw
-        let leanBefore = player.pitch
-        let steer =
-            (
-                (
-                    ((Math.atan2(goalX - player.x, -(goalZ - player.z)) - turnBefore + PI * 5) % FULL_TURN) +
-                        FULL_TURN
-                ) %
-                    FULL_TURN
-            ) -
-            PI
-        let newSwing = Math.atan2(targetY - 1.22, distance(goalX - player.x, goalZ - player.z))
-        for let progress = 0; progress < 1; {
-            progress = Math.min(1, progress + (yield) / howLongItLasts)
-            let smoothed = smoothStep(0, 1, progress)
-            player.yaw = turnBefore + steer * smoothed
-            player.pitch = lerp(leanBefore, newSwing, smoothed)
-        }
+        let yaw = Math.atan2(goalX - player.x, -(goalZ - player.z))
+        let pitch = Math.atan2(targetY - 1.22, distance(goalX - player.x, goalZ - player.z))
+        yield ..self.gliding(player, { yaw, pitch }, howLongItLasts)
     },
     /// The player doesn't block the way: in the car stands by the buttons, in the corridor steps aside.
     function getOutOfTheWay() {
@@ -747,16 +727,14 @@ const Lift = {
         let which = ORDER[(adventure.whoBows = ((adventure.whoBows or 0) + 1) % 3)]
         let neighbor = adventure.neighbors[which].character
         if neighbor.talk > 0 { return }
-        self.performQuest(
-            generator () {
-                if which == "drip" { neighbor.animation = "person-bowsWithHand" }
-                for let progress = 0; progress < 1; {
-                    progress = Math.min(1, progress + (yield) * 0.6)
-                    if which != "drip" { neighbor.tiltIt = 0.26 * Math.sin(progress * PI) }
-                }
-                neighbor.tiltIt = none
-            }()
-        )
+        if which == "drip" {
+            neighbor.animation = "person-bowsWithHand"
+        } else {
+            neighbor.tiltIt = 0
+            glide(neighbor, { tiltIt: 0.26 }, 0.83, "out").then((isDown) => {
+                if isDown { glide(neighbor, { tiltIt: 0 }, 0.83, "in").then(() => neighbor.tiltIt = none) }
+            })
+        }
         if distance(Game.player.x - neighbor.x, Game.player.z - neighbor.z) < 6 {
             neighbor.talk = 1
             Incidents.dz(
@@ -926,11 +904,8 @@ const Lift = {
                 step2: task () => {
                     if not Shots.cameraMoves.skipped {
                     manInHat.home = (manInHat.yaw = turnBefore)
-                    for let i = 1; i <= 14; i += 1 {
-                                        let progress = i / 14
-                                        manInHat.home = (manInHat.yaw = turnBefore + 0.95 * progress)
-                                        wait for Shots.cameraMoves.stand(0.035)
-                                    }
+                    glide(manInHat, { yaw: turnBefore + 0.95, home: turnBefore + 0.95 }, 0.49, "line")
+                    wait for Shots.cameraMoves.stand(0.49)
                     manInHat.animation = "person-nodsForward"
                     wait for Shots.cameraMoves.stand(0.84)
                     }

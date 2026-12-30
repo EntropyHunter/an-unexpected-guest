@@ -278,12 +278,21 @@ const Parcel = {
         let flightBottom = isLeftFlight ? [0.6, y, 1.38] : [2.0, y, 5.05]
         self.isCarrying = 0
         let whereFrom = clamp(player.z + (isLeftFlight ? -0.55 : 0.55), 1.5, 4.9)
+        let x = isLeftFlight ? 0.6 : 2.0
+        let length = 0.5 + Math.abs(flightBottom[2] - whereFrom) * 0.55
+        let height = self.treadHeight(Game.scene, x, whereFrom, player.y + 0.2)
         self.slidesDown = {
             time: 0,
-            startPoint: [isLeftFlight ? 0.6 : 2.0, 0, whereFrom],
+            startPoint: [x, height, whereFrom],
             end: flightBottom,
-            stair: 0,
-            length: 0.5 + Math.abs(flightBottom[2] - whereFrom) * 0.55,
+            length,
+            x,
+            y: height,
+            z: whereFrom,
+            vx: 0,
+            vy: 0,
+            vz: (flightBottom[2] - whereFrom) / length,
+            matter: MatterData.parcel,
         }
         play("klucz_sznurek", 0.6, { tempo: 0.6 })
     },
@@ -460,23 +469,24 @@ const Parcel = {
             lump.y1 = 991
         }
     },
+    /// Height of what the carton falls onto: the flat treads of a flight (0.28 m deep), not the ramp people walk up.
+    function treadHeight(scene, x, z, fromHeight) {
+        let heightAt = (where) => (scene.floorY(x, where, fromHeight) or { y: fromHeight }).y
+        if z <= 1.8 or z >= 4.6 { return heightAt(z) }
+        let edge = 1.8 + Math.floor((z - 1.8) / 0.28) * 0.28
+        return Math.max(heightAt(edge + 0.001), heightAt(edge + 0.279))
+    },
     /// The carton knocks step after step until it stops on the flat.
     function slideDownStairs(dt, scene, flags, player) {
         if not self.slidesDown { return }
         let descent = self.slidesDown
         descent.time += dt
         let progress = Math.min(1, descent.time / descent.length)
-        let floorPanel = scene.floorY(
-            descent.startPoint[0],
-            lerp(descent.startPoint[2], descent.end[2], progress),
-            descent.end[1] + 1.5
-        )
-        descent.x = descent.startPoint[0]
-        descent.z = lerp(descent.startPoint[2], descent.end[2], progress)
-        descent.y = floorPanel ? floorPanel.y : descent.end[1]
-        let stair = Math.floor(Math.abs(descent.z - descent.startPoint[2]) / 0.28)
-        if stair > descent.stair {
-            descent.stair = stair
+        Bodies.step(descent, scene, dt, {
+            ground: (x, z) => self.treadHeight(scene, x, z, descent.y),
+            boxes: [],
+        })
+        if descent.landed > 0.6 {
             Incidents.dz(
                 descent.x,
                 descent.y,
@@ -515,12 +525,7 @@ const Parcel = {
                         x,
                         3.9,
                         z,
-                        (moment, options, recordings) => {
-                            recordings.playBack("doorHandle", moment + i * 0.4, options, 0.5)
-                            recordings.playBack("breath", moment +
-                                1.2 +
-                                i * 0.35, options, 0.8, { tempo: 1.2 })
-                        },
+                        (moment, output) => Sequence.cue("neighbourListens", { moment: moment + i * 0.4, output }),
                         8
                     )
                 })

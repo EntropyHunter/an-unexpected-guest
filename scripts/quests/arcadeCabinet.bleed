@@ -443,8 +443,9 @@ Object.assign(Machines, {
         whereFrom.yaw =
             whereTo.yaw +
             shortWay(whereTo.yaw, whereFrom.yaw)
-        self.cameraTransition = { whereFrom, progress: 0, direction: 1 }
+        let passage = (self.cameraTransition = { whereFrom, isLeaving: false, isArrived: false })
         Game.camera = { ..whereFrom }
+        glide(Game.camera, whereTo, 0.75).then((isArrived) => passage.isArrived = isArrived)
         document.body.classList.add("machine")
         element(
             "arcadePrompt"
@@ -463,16 +464,21 @@ Object.assign(Machines, {
     /// The camera starts backing off; an unfinished signature stays as the machine's signature.
     function startLeaving() {
         let wardrobe = self.playerCabinet
-        if not wardrobe or self.cameraTransition.direction < 0 { return }
+        if not wardrobe or self.cameraTransition.isLeaving { return }
         let isBeforeSigning =
             wardrobe.stage == "end" and self.tableRank(wardrobe.number, wardrobe.gameRun.points) >= 0
         if wardrobe.stage == "caption" or isBeforeSigning {
             if wardrobe.caption { wardrobe.caption.letters = null }
             self.signScore(wardrobe)
         }
-        self.cameraTransition.direction = -1
-        self.cameraTransition.progress = Math.min(1, self.cameraTransition.progress)
+        let passage = self.cameraTransition
+        passage.isLeaving = true
+        passage.isArrived = false
         document.body.classList.remove("machine")
+        // taken over from wherever the camera has got to
+        glide(Game.camera, passage.whereFrom, 0.75).then((isBack) => {
+            if isBack and self.cameraTransition == passage { self.finishLeaving() }
+        })
     },
     /// After the camera backs off, returns control to the game.
     function finishLeaving() {
@@ -532,17 +538,9 @@ Object.assign(Machines, {
         let wardrobe = self.playerCabinet
         if wardrobe {
             let passage = self.cameraTransition
-            passage.progress += (dt / 0.75) * passage.direction
-            if passage.direction < 0 and passage.progress <= 0 {
-                self.finishLeaving()
-                return
-            }
-            let progress = clamp(passage.progress, 0, 1)
-            let smoothly = smoothStep(0, 1, progress)
-            let atCabinet = self.cameraSetup(wardrobe.number)
-            let camera = Game.camera
-            for cellArea in ["x", "y", "z", "yaw", "pitch", "fov"] {
-                camera[cellArea] = lerp(passage.whereFrom[cellArea], atCabinet[cellArea], smoothly)
+            // once there, it follows the screen when the window changes shape
+            if passage.isArrived and not passage.isLeaving {
+                Object.assign(Game.camera, self.cameraSetup(wardrobe.number))
             }
             let pressed = self.pressed
             let entrance = { ..pressed, aN: self.pressedButton }
@@ -557,7 +555,7 @@ Object.assign(Machines, {
                         : 0
             }
             self.pressedButton = 0
-            if passage.direction > 0 {
+            if not passage.isLeaving {
                 self.isSoundOn = 1
                 self.playerGameStep(wardrobe, dt, entrance)
                 self.isSoundOn = 0
