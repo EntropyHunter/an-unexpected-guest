@@ -2,6 +2,8 @@
 
 *Niespodziewany gość*. A first-person story for the browser, in Polish.
 
+**[▶ Play the game](https://entropyhunter.github.io/an-unexpected-guest/)** · [open it in the editor](https://entropyhunter.github.io/an-unexpected-guest/editor.html)
+
 ![A housing estate on Christmas Eve](docs/pictures/menu.png)
 
 Christmas Eve 1990, on a Polish housing estate of concrete blocks. Tomek is ten and afraid of the dark. He is sent out
@@ -26,10 +28,8 @@ The game speaks **Polish only**. The whole story is retold in English in [STORY.
 
 ## Play it
 
-**[Play in the browser](https://entropyhunter.github.io/an-unexpected-guest/)**, or look behind the curtain
-[in the editor](https://entropyhunter.github.io/an-unexpected-guest/editor.html).
-
-To build your own copy you need [node](https://nodejs.org) and any web server.
+The game runs [in the browser](https://entropyhunter.github.io/an-unexpected-guest/), with nothing to
+install. To build your own copy you need [node](https://nodejs.org) and any web server.
 
 ```sh
 git clone --recurse-submodules https://github.com/EntropyHunter/an-unexpected-guest.git
