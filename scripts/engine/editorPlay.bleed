@@ -508,9 +508,142 @@ drawCharacters = partOfFrame("people", drawCharacters)
 drawShadowsUnderCharacters = partOfFrame("shadows", drawShadowsUnderCharacters)
 Sound.life = partOfFrame("sound", Sound.life)
 
-/// Plays one cut scene of the timeline where the game stands now, the way a script would.
-function sequence(name) {
-    Sequences.shot(name)
+// ---------- trying one file of the timeline ----------
+
+/// Tries a sequence or a cue alone, as the editor has it now: a cut scene with its camera, a movement on somebody who is
+/// here, things that move where they stand. Gives back null, or a sentence that says why it cannot be tried.
+function sequence(name, data, isCue) {
+    if not data { data = {} }
+    if isCue {
+        Sequence.loadCue(name, data)
+        Sequence.cue(name)
+        return null
+    }
+    Sequences.load(name, data)
+    let tracks = (data.tracks or []).filter((track) => not track.mute)
+    let of = (kinds) => tracks.filter((track) => kinds.includes(track.kind))
+    if of(["camera"]).length > 0 {
+        let asked = placeOnlyScriptGives(tracks)
+        if asked { return "“${name}” can't be tried alone: only the script that plays it says where “${asked}” is." }
+        Sequences.shot(name)
+        return null
+    }
+    if of(["body"]).length > 0 { return tryOnSomebody(name, data) }
+    let moving = of(["actor", "person", "lamp", "property", "fade"])
+    if moving.some((track) => Sequences.body[track.target]) {
+        Sequences.animate(name)
+        return null
+    }
+    if moving.length > 0 { return tryOnThings(name, moving) }
+    if tracks.some((track) => (track.clips or []).length > 0) {
+        Sequence.play(name)
+        return null
+    }
+    return "“${name}” only calls steps of a script, so it plays only where that script runs."
+}
+
+/// The name of a place a camera move asks for that only the script playing it can give; null when there is none.
+function placeOnlyScriptGives(tracks) {
+    let always = ["now", "held", "player", "eyes", "camera", "ahead", "fov"]
+    for track in tracks {
+        for channel in Object.keys(track.channels or {}) {
+            for key in track.channels[channel] {
+                let of = key.value?.of
+                if of and not always.includes(of) and not Sequences.startsFrom[of] and not Sequences.thing(of) { return of }
+            }
+        }
+    }
+    return null
+}
+
+/// What a moving track moves, as it is in the scene now; null when it is not here.
+function movedThing(track) {
+    if track.kind == "fade" { return {} }
+    if track.kind == "property" { return Sequences.property(track.target)[0] or null }
+    if track.kind == "lamp" {
+        let near = track.channels?.near?.[0]?.value
+        let blinking = (Game.scene.flickeringLamps or []).find((lamp) => lamp.name == track.target)
+        if blinking { return blinking }
+        if not near { return null }
+        return Game.scene.lights.find((lamp) => distance(lamp.x - near[0], lamp.y - near[1], lamp.z - near[2]) < 0.05) or null
+    }
+    return Sequences.personNamed(track.target) or Game.scene.movables?.[track.target] or Game.scene[track.target] or null
+}
+
+function tryOnThings(name, tracks) {
+    let here = tracks.map(movedThing).filter((thing) => thing)
+    if here.length == 0 {
+        let missing = tracks.map((track) => track.target).join(", ")
+        return "There is nothing to move here: “${missing}” is not in this scene at this point of the story."
+    }
+    standBefore(here.find((thing) => thing.x != none and thing.z != none))
+    Sequence.play(name, { skippable: false })
+    return null
+}
+
+/// A movement of a body needs a body: the person who does it already, else the nearest one.
+function tryOnSomebody(name, data) {
+    let player = Game.player
+    let farness = (person) => distance(person.x - player.x, person.z - player.z)
+    let people = Game.scene.characters.filter((person) => not person.ghost and person.visible != 0 and
+        (not person.condition or person.condition()))
+    if people.length == 0 {
+        return "Nobody is here to make this movement. Open a scene with people and try it there."
+    }
+    let who = people.find((person) => person.animation == name or person.work == name)
+    if not who { who = people.reduce((nearest, person) => farness(person) < farness(nearest) ? person : nearest) }
+    standBefore(who)
+    let usualUpdate = who.update
+    let usual = who.animation
+    who.animationFrom = 0
+    who.update = (dt, player) => {
+        usualUpdate.call(who, dt, player)
+        who.animation = name
+    }
+    pause(Math.max(data.length or 1, 6)).then(() => {
+        who.update = usualUpdate
+        who.animation = usual
+    })
+    return null
+}
+
+/// Whether nothing solid stands between the two points. What the point itself is in or on does not count.
+function clearView(from, to) {
+    let builder = Game.scene.builder
+    if isOccluded(from[0], from[1], from[2], to[0], to[1], to[2], builder.occluders) { return false }
+    let holds = (box, x, z) => x > box.x0 - 0.1 and x < box.x1 + 0.1 and z > box.z0 - 0.1 and z < box.z1 + 0.1
+    let solid = builder.obstacles.filter((box) => not holds(box, to[0], to[2]))
+    for i in 0..12 {
+        let [x, y, z] = [0, 1, 2].map((axis) => lerp(from[axis], to[axis], i / 12))
+        if solid.some((box) => holds(box, x, z) and y > (box.y0 ?? -99) and y < (box.y1 ?? 99)) { return false }
+    }
+    return true
+}
+
+/// Stands the player a few steps from the thing, where it can be seen, and turns their eyes to it.
+function standBefore(thing) {
+    if not thing { return }
+    let player = Game.player
+    // What hangs high is given by its own height, what stands on the floor by its foot.
+    let y = thing.y or 0
+    let goal = [thing.x, y > player.y + 1.5 ? y : y + 0.9, thing.z]
+    // Nearer places follow the farther ones: in a small room only they see the thing.
+    let around = [2.2, 1.5, 1].flatMap((far) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [
+        thing.x + Math.sin(i * PI / 4) * far,
+        player.y + 1.22,
+        thing.z + Math.cos(i * PI / 4) * far,
+    ])).filter((spot) => Game.scene.floorY(spot[0], spot[2], player.y))
+    if around.length == 0 { return }
+    // The side of the thing the player came from is most likely inside the same room.
+    let farness = (from) => distance(from[0] - player.x, from[2] - player.z)
+    around.sort((one, other) => farness(one) - farness(other))
+    let spot = around.find((from) => clearView(from, goal)) or around[0]
+    player.x = spot[0]
+    player.z = spot[2]
+    player.y = Game.scene.floorY(spot[0], spot[2], player.y).y
+    let across = distance(goal[0] - player.x, goal[2] - player.z)
+    player.yaw = Math.atan2(goal[0] - player.x, player.z - goal[2])
+    player.pitch = Math.atan2(goal[1] - player.y - 1.22, across)
 }
 
 // Handed over in a call: an object a script sets on a thing of the page stays on the scripts' side.

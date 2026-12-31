@@ -1,0 +1,130 @@
+// Movements of things that a scene file starts by itself: its list `movements`, which the editor writes where it asks
+// "When does it start?" (docs/SCENES.md). What a thing is, how it is drawn and what a press is are the business of the
+// game, so they are callbacks:
+//
+//   const moving = Movements.of(description, {
+//       sequence: (name) => ...,     // the data of game/sequences/<name>.json
+//       thing: (name) => ...,        // what moves: its x, y, z, rx, ry, rz are written; none leaves the movement out
+//       spot: (one) => ...,          // one that starts with a press: offer `one.label` at `one.thing`, call `one.press()`
+//       sound: (name, volume) => ..., // optional: a sound of the movement is due
+//   })
+//   moving.step(dt, player)          // every frame, after Glides.step(dt); `player` has x and z
+//
+// A script starts one that waits for it with `moving.start("cellar-lid-opens")` and plays it back with `moving.back(..)`.
+// The keys of the file say the way. The thing keeps the place it has in the scene and moves from there as the keys do
+// from their first one.
+
+const Movements = {
+    function of(description, how) {
+        let all = []
+        for entry in description.movements or [] {
+            let thing = how.thing(entry.thing)
+            let data = how.sequence(entry.sequence)
+            if not thing or not data { continue }
+            Sequence.load(entry.sequence, data)
+            let one = new ThingMovement(entry, data, thing, how)
+            all.push(one)
+            if entry.starts == "press" and how.spot { how.spot(one) }
+        }
+        return new Movements.Set(all)
+    },
+
+    Set: class {
+        function new(all) { self.all = all }
+
+        function step(dt, player) {
+            for one in self.all { one.step(dt, player) }
+        }
+
+        /// The first movement of this sequence, or none.
+        function named(sequence) { return self.all.find((one) => one.sequence == sequence) }
+
+        function start(sequence) { return self.named(sequence)?.go(true) }
+
+        function back(sequence) { return self.named(sequence)?.go(false) }
+    },
+}
+
+class ThingMovement {
+    function new(entry, data, thing, how) {
+        self.thing = thing
+        self.name = entry.thing
+        self.sequence = entry.sequence
+        self.starts = entry.starts or "press"
+        self.label = entry.label or ""
+        self.within = entry.within or 1.5
+        self.comesBack = not not entry.back
+        self.length = data.length or 0
+        self.sounds = (data.tracks or []).filter((track) => track.kind == "sound").flatMap((track) => track.clips or [])
+        self.how = how
+        /// Where on the way it is, in seconds, and where it is going.
+        self.time = 0
+        self.goal = 0
+        self.shown = 0
+        let { x, y, z, rx = 0, ry = 0, rz = 0 } = thing
+        self.home = { x, y, z, rx, ry, rz }
+        self.first = Sequence.pose(self.sequence, 0)[self.name] or {}
+    }
+
+    /// The player's press: one way, and with `back` the other way the next time, also halfway.
+    function press() {
+        if self.comesBack { return self.go(self.goal == 0) }
+        if self.time >= self.length {
+            self.time = 0
+            self.shown = 0
+        }
+        return self.go(true)
+    }
+
+    /// Sets off towards the end (`forward`) or the beginning, from wherever it is.
+    function go(forward) {
+        self.goal = forward ? self.length : 0
+        let seconds = Math.abs(self.goal - self.time)
+        if seconds == 0 { return Promise.resolve(true) }
+        return Glides.glide(self, { time: self.goal }, seconds, "line")
+    }
+
+    function step(dt, player) {
+        if self.starts == "always" {
+            // Round and round: the sounds still due before the end are heard, then it begins again.
+            self.time += dt
+            if self.length > 0 and self.time > self.length {
+                self.hear(self.shown, self.length + dt)
+                self.shown = 0
+                self.time %= self.length
+            }
+        } else if self.starts == "near" and player {
+            let near = Math.hypot(player.x - self.home.x, player.z - self.home.z) < self.within
+            if near and self.goal == 0 { self.go(true) }
+            else if not near and self.goal > 0 and self.comesBack { self.go(false) }
+        }
+        if self.time == self.shown { return }
+        self.hear(self.shown, self.time)
+        self.shown = self.time
+        self.place()
+    }
+
+    /// The sounds whose moment was passed going forward.
+    function hear(from, to) {
+        if not self.how.sound or to < from { return }
+        for clip in self.sounds {
+            let start = clip.start or 0
+            if start >= from and start < to { self.how.sound(Array.isArray(clip.sound) ? clip.sound[0] : clip.sound, clip.volume) }
+        }
+    }
+
+    /// Puts the thing where its keys have it at this time.
+    function place() {
+        let pose = Sequence.pose(self.sequence, self.time)[self.name]
+        if not pose { return }
+        let { thing, home, first } = self
+        if pose.at {
+            thing.x = home.x + pose.at[0] - first.at[0]
+            thing.y = home.y + pose.at[1] - first.at[1]
+            thing.z = home.z + pose.at[2] - first.at[2]
+        }
+        if pose.turn != none { thing.ry = home.ry + pose.turn - first.turn }
+        if pose.pitch != none { thing.rx = home.rx + pose.pitch - first.pitch }
+        if pose.roll != none { thing.rz = home.rz + pose.roll - first.roll }
+    }
+}

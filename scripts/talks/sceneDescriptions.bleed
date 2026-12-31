@@ -72,6 +72,20 @@ function shaftStrength(strength) {
     return () => strength.find((row) => State.stage >= row[0])[1]
 }
 
+/// Plain looks for a person added in the editor as new, whose character data/looks.json doesn't have.
+const PLAIN_LOOKS = { face: "gPan", coat: "sweater2", legs: "trousers", sleeve: "#2f5a5a", stature: 1 }
+
+/// What using a record that comes by itself does: its `talk` ("file.place.key" of the talks) or its `script` (a function
+/// of `TriggerFunctions`); nothing without either.
+function deedFromRecord(record) {
+    if record.talk {
+        let talk = record.talk.split(".").reduce((found, part) => found?.[part], Talks)
+        if not talk { return console.warn("Nie ma rozmowy: ${record.talk}") }
+        return talk.nextTalks ? inTurn(talk) : () => actOut(talk)
+    }
+    if record.script and TriggerFunctions[record.script] { return () => TriggerFunctions[record.script](record) }
+}
+
 Object.assign(Scene.prototype, {
     /// A place something can be done with. Name from the scene file or the description itself; without a deed, what is in the description works.
     function spot(title, activity, options = {}) {
@@ -94,6 +108,23 @@ Object.assign(Scene.prototype, {
         self.named = self.named or {}
         self.named[title] = added
         return added
+    },
+    /// The people and spots the file marks `"appears": "by itself"` (the editor's new ones): no script has to ask for them.
+    function loadPlaced() {
+        let { persons = {}, places = {} } = sceneDescription(self)
+        for [title, record] in Object.entries(persons) {
+            // one a script has already brought in under this name stays as the script made them
+            if record.appears != "by itself" or self.named?.[title] { continue }
+            if not PEOPLE[record.character] { PEOPLE[record.character] = PLAIN_LOOKS }
+            let action = deedFromRecord(record)
+            self.person(title, action ? { action, name: record.firstName or "Ktoś" } : {})
+        }
+        for record in Object.values(places) {
+            // without a talk, a script or descriptions of its own, using it says its name
+            if record.appears == "by itself" {
+                self.spot({ descriptions: [record.label], ..record }, deedFromRecord(record))
+            }
+        }
     },
     /// Everything that needs no code: mood, entrances, passages and items to look at.
     function loadDescription() {

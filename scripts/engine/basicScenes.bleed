@@ -5,6 +5,10 @@
 /// go the shadows of people and things and here the disc is drawn. On 24 XII 1990 it stood so over Warsaw around seven in the evening.
 const MOON_DIRECTION = [-0.33, 0.63, 0.7]
 
+/// Lamps are as bright as their `lux`, measured a meter away (a 60 W bulb gives about 56). This much shines one that
+/// says nothing, and it is the 1 in sums of light.
+const USUAL_LUX = 40
+
 /// How a lamp shines: a description from BLINK_PERIOD, or a function of a script.
 const lampLife = (life) => life.rhythm ? life : { power: life }
 
@@ -50,6 +54,14 @@ class Scene {
             )
         }
     }
+    /// The movements the scene file starts itself: when pressed, when Tomek comes near or all the time.
+    function startMovements() {
+        self.movements = Movements.of(sceneDescription(self), {
+            sequence: (name) => SceneMovementFiles[name],
+            thing: (id) => self.movables[id],
+            spot: (one) => self.addInteraction(one.thing.x, one.thing.y + 0.5, one.thing.z, one.label, () => one.press()),
+        })
+    }
     function addFileLamp(lamp) {
         let options = {}
         if lamp.electric { options.mainsPowered = 1 }
@@ -62,7 +74,7 @@ class Scene {
             if lamp[key] != none { options[key] = lamp[key] }
         }
         Object.assign(options, conditionFrom(lamp.when))
-        self.addLamp(lamp.at[0], lamp.at[1], lamp.at[2], lamp.tint, lamp.range, lamp.power == none ? 1 : lamp.power, options)
+        self.addLamp(lamp.at[0], lamp.at[1], lamp.at[2], lamp.tint, lamp.range, lamp.lux, options)
     }
     /// Puts up the scene and bakes the light in it; the freeOnes build data are thrown away afterwards.
     function build() {
@@ -74,6 +86,8 @@ class Scene {
         self.loadDescription()
         self.buildFile(builder)
         self.buildIt(self, builder)
+        self.loadPlaced()
+        self.startMovements()
         let later = Geo.scene(builder, self.id, "scripts")
         if later { for problem in later.problems { console.warn("${self.id}: ${problem}") } }
         self.finishLight(builder)
@@ -169,14 +183,14 @@ class Scene {
         return (self.flickeringLamps or []).find((one) => one.name == name) or
             self.lights.find((one) => one.name == name)
     }
-    /// Adds an ordinary lamp: color, range and power; returns the scene, so the next one can be appended.
-    function addLamp(x, y, z, color, range, power = 1, options = {}) {
-        self.lights.push({ x, y, z, color: color, range: range, intensity: power, ..options })
+    /// Adds an ordinary lamp: color, range and brightness in lux; returns the scene, so the next one can be appended.
+    function addLamp(x, y, z, color, range, lux = USUAL_LUX, options = {}) {
+        self.lights.push({ x, y, z, color: color, range: range, lux, ..options })
         return self
     }
     /// A lamp with a life of its own: powerOverTime is one of BLINK_PERIOD, or a function that returns 0–1 for a given moment. It lights the surroundings as precisely as
     /// an ordinary one, but goes out and returns by itself. Returns a number (this lamp's bulb has glowing = 10 + number).
-    function addFlickeringLamp(x, y, z, color, range, strength, powerOverTime, options = {}) {
+    function addFlickeringLamp(x, y, z, color, range, lux, powerOverTime, options = {}) {
         let listing = self.flickeringLamps or (self.flickeringLamps = [])
         let number = listing.length + 1
         listing.push({
@@ -196,7 +210,7 @@ class Scene {
             z,
             color: color,
             range: range,
-            intensity: strength,
+            lux,
             mainsPowered: 1,
             withoutBeam: 1,
             ..options,
