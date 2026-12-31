@@ -525,13 +525,16 @@ const Director = {
     /// The torch flickers, and right after it someone breathes behind.
     function _torch() {
         Game.blink = 2.2
-        let player = Game.player
-        pause(1.9).then(() => {
-            if Game.scene == self.lastScene and not Game.menu {
-                let [x, z] = Dread.pointBehind(1.8)
-                self.game("breath_stranger", x, player.y + 1.4, z, 0.8, {}, 11)
-                self.scare(1)
-            }
+        let scene = Game.scene
+        Sequences.playWhile("director-torch", () => Game.scene == scene, {
+            calls: {
+                breathBehind: () => {
+                    if Game.scene != self.lastScene or Game.menu { return }
+                    let [x, z] = Dread.pointBehind(1.8)
+                    self.game("breath_stranger", x, Game.player.y + 1.4, z, 0.8, {}, 11)
+                    self.scare(1)
+                },
+            },
         })
     },
     /// A shadow stands at the corner of the eye. It vanishes when you look at it, turn away or come closer.
@@ -969,21 +972,16 @@ const THREADS = {
             let [x, z] = pointAroundTomek(lerp(3.6, 2.2, progress), PI + Sound.randomly(-1, 1))
             let y = Game.player.y
             if Math.random() < 0.6 - progress * 0.3 {
-                for i in 0..3 {
-                    pause(i * 0.7).then(() => {
-                        if Director.thread == "door" and not Game.menu {
-                            Director.game(
-                                "step_carpet",
-                                x,
-                                y + 0.1,
-                                z,
-                                0.5,
-                                { tempo: Sound.randomly(0.8, 0.9) },
-                                9
-                            )
-                        }
-                    })
-                }
+                let scene = Game.scene
+                Sequences.playWhile("director-carpetSteps", () => Game.scene == scene, {
+                    calls: {
+                        step: () => {
+                            if Director.thread != "door" or Game.menu { return }
+                            let options = { tempo: Sound.randomly(0.8, 0.9) }
+                            Director.game("step_carpet", x, y + 0.1, z, 0.5, options, 9)
+                        },
+                    },
+                })
             } else {
                 Director.game(
                     "key",

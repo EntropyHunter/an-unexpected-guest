@@ -83,7 +83,6 @@ function placeVotiveStand() {
 /// Sister Bernadeta and the hundredth little sheep from the nativity scene, lost under a pew.
 function placeSisterAndLamb(scene, day, pewZ, cribX, cribZ) {
     scene.person("siostraBernadeta", {
-        condition: day,
         action: task () => {
             wait for actOut(Talks.church.inChurch.sisterSeeksLamb, {
                 sisterTells: () => sisterTells(),
@@ -104,7 +103,6 @@ function placeSisterAndLamb(scene, day, pewZ, cribX, cribZ) {
 /// The altar boy: now and then he rings the bell for practice.
 function placeAltarBoy(scene, day) {
     let altarBoy = scene.person("altarBoy", {
-        condition: day,
         action: inTurn(Talks.church.inChurch.altarBoySpeaks),
     })
     altarBoy.handBells = scene.movables.handBells
@@ -119,7 +117,6 @@ function placeAltarBoy(scene, day) {
 function seatLadyWithRosary(scene) {
     let ladyWithRosary = scene.person("ladyWithRosary", {
         look: false,
-        condition: () => State.stage != 5.5,
         action: successiveLines(
             Texts.church.inChurch.ladyWithRosary,
             Texts.church.inChurch.hailMarys.map((line) => Array.isArray(line) ? [line] : line)
@@ -138,7 +135,6 @@ function seatLadyWithRosary(scene) {
 /// gets in his way.
 function placeSacristan(scene, day) {
     let sacristan = scene.person("sacristan", {
-        condition: day,
         action: task () => {
             wait for actOut(Talks.church.inChurch.sacristanAsksAboutBell, {
                 sacristanTells: () => sacristanTells(),
@@ -192,10 +188,7 @@ function placeSacristan(scene, day) {
 
 /// A little angel with a money box: nods its head when someone drops in a coin.
 function placeAngelMoneybox(scene) {
-    let angelX = 17.2
-    let angelZ = 21.45
     scene.angelHead = scene.movables.angelHead
-    return { angelX, angelZ }
 }
 
 /// The organist and the bellows: six pushes of the lever and the organ plays at full voice.
@@ -240,7 +233,7 @@ function placeOrganistAndBellows(scene, choirY, bellowsX) {
 }
 
 /// A candle for grandpa, the angel for offerings, the bell rope and a shout in the empty nave.
-function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angelX, angelZ) {
+function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive) {
     scene.addInteraction(
         grandpasVotive[0],
         1.0,
@@ -263,10 +256,6 @@ function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angel
             wait for actOut(Talks.church.inChurch.offeringAngel, {
                 hasUnderHundred: () => Machines.spareMoney() < 100,
                 hasAnything: () => State.zlotys,
-                angelNodsHead: () => {
-                    Sequence.play("church-angelNods", { skippable: false })
-                    Incidents.dz(angelX, 1, angelZ, (moment, exit) => Sequence.cue("angelThanks", { moment, output: exit }))
-                },
             })
         },
         { range: 1.8 }
@@ -279,9 +268,6 @@ function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angel
                     // the hand pulls the rope down through its hole and lets it up; how it dances then is its own weight
                     bellRope.ropes[0].kick = RopeData.bellRope.yank
                     Sequence.play("church-bellYanked", { skippable: false })
-                },
-                strikeBell: () => {
-                    SoundSources.hit("dzwonK", 2)
                 },
             })
         },
@@ -332,8 +318,8 @@ function buildCribAndSideAltar(scene, geometry) {
     let cribZ = 23.2
     // the ring of figurines stops when there's no power
     scene.movables.cribCarousel.isPowered = () => scene.lampBrightness > 0.5 ? 1 : 0
-    let { angelX, angelZ } = placeAngelMoneybox(scene, geometry)
-    return { cribX, cribZ, angelX, angelZ }
+    placeAngelMoneybox(scene, geometry)
+    return { cribX, cribZ }
 }
 
 // =================== THE WHOLE INTERIOR ===================
@@ -359,12 +345,7 @@ scene("church", (scene, geometry) => {
         candleStand,
         grandpasVotive
     } = furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY, place, stoneTint)
-    let {
-        cribX,
-        cribZ,
-        angelX,
-        angelZ
-    } = buildCribAndSideAltar(scene, geometry, stoneTint)
+    let { cribX, cribZ } = buildCribAndSideAltar(scene, geometry, stoneTint)
 
     // ---------- who is here ----------
     let foldHands = (person) => (person.animation = "person-foldsHandsInPrayer")
@@ -378,7 +359,7 @@ scene("church", (scene, geometry) => {
     emitBreathSteam(scene)
 
     // ---------- what you can do ----------
-    addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angelX, angelZ)
+    addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive)
 
     scene.lampBrightness = 1
     shadowUnderThing(scene)

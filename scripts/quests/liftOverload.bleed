@@ -25,8 +25,11 @@ const Lift = {
     floorNo: 0,
     /// The floor needle motion in progress or null.
     motion: null,
-    /// What the sequence of the ride writes: how hard the camera shakes and whether the car has jerked.
-    ride: { shake: 0, jolt: 0, jolted: 0 },
+    /// What the sequence of the ride writes: how hard the camera shakes, whether the car has jerked and whether its
+    /// lamp blinks.
+    ride: { shake: 0, jolt: 0, jolted: 0, blink: 0 },
+    /// Walks played so far: each is known by its own name.
+    walks: 0,
     /// Tomek chose to ride by himself.
     ridesAlone: 0,
     /// How many seconds Tomek has stood in the car without choosing a floor.
@@ -36,9 +39,6 @@ const Lift = {
     signal: 0,
     /// Lit lamp: 0 = none, 1 = overload, 2 = occupied.
     shines: 0,
-    /// The invisible one's wet tracks on the tenth floor and how many seconds they have been drying.
-    hasTracks: 0,
-    tracksTime: 0,
     /// Who weighs how much, in kilograms.
     WEIGHTS: { tomek: 32, lady: 65, carp: 3, rug: 90, carpet: 16, drip: 73 },
     /// That's what the one nobody talks about weighs.
@@ -172,7 +172,7 @@ const Lift = {
         let z = self.z
         self.quests = self.quests.filter((quest) => quest.z != z)
         self.z = null
-        self.ride = { shake: 0, jolt: 0, jolted: 0 }
+        self.ride = { shake: 0, jolt: 0, jolted: 0, blink: 0 }
         if highRise.built {
             for neighbor in Object.values(highRise.neighborsAtLift) {
                 neighbor.visible = 0
@@ -245,39 +245,31 @@ const Lift = {
         }
     },
     // ---------- walking ----------
-    /// Task: the neighbour walks along points, and at the end stands exactly in place and turns.
-    generator walk(neighbor, points, speed = 1.15, endRotation) {
+    /// Task: the neighbour walks along points and at the end turns (data/sequences/liftOverload-walk.json and
+    /// -walkTurn*.json, which differ in how long they wait before setting off or after arriving).
+    task walk(neighbor, points, speed = 1.15, endRotation, file) {
+        let z = self.z
+        let episode = Game.playthroughNo
         let person = neighbor.character
-        for [x, z] in points {
-            let travelTime = 0
-            while travelTime < 8 {
-                let dt = yield
-                travelTime += dt
-                let hasArrived = stride(person, x, z, speed, dt, 8)
-                let isInCar = person.z > 5.98 and (person.x < 5 or (person.x > 40 and person.x < 45))
-                if isInCar != (not not neighbor.inCar) and person.visible {
-                    neighbor.inCar = isInCar ? 1 : 0
-                    self.change()
-                }
-                if Math.random() < dt * 2.2 {
-                    self.dz("step_tiles", person.x, 0.1, person.z, 0.35, { tempo: Sound.randomly(0.8, 1) }, 9)
-                }
-                if hasArrived { break }
-            }
-        }
+        let name = file or (endRotation == none ? "liftOverload-walk" : "liftOverload-walkTurn")
+        let way = [[person.x + 0.001, person.z], ..points]
+        z.walking = (z.walking or 0) + 1
+        self.walks += 1
+        let arrived = wait for Sequences.playWhile(
+            Sequences.paced(name, speed),
+            () => episode == Game.playthroughNo and self.z == z,
+            {
+                cast: { walker: person },
+                points: { way, facing: [(endRotation or 0) * 180 / PI] },
+            },
+            { as: "liftWalk ${self.walks}" }
+        )
+        // the adventure is over: what was to follow never does
+        if not arrived { wait for new Promise((never) => {}) }
+        z.walking -= 1
         person.pose = "standing"
-        let [x, z] = points[points.length - 1]
-        let turned = endRotation == none ? person.yaw : person.yaw + shortWay(person.yaw, endRotation)
-        person.home = person.yaw
-        yield ..self.gliding(person, { x, z, yaw: turned, home: turned }, 1 / 2.2)
     },
-    /// Task: a glide that a task waits for.
-    generator gliding(thing, goal, seconds) {
-        let isDone = false
-        glide(thing, goal, seconds).then(() => isDone = true)
-        while not isDone { yield }
-    },
-    /// Tomek steps aside by himself along the points; `sight` = what to look at meanwhile, or nothing
+    /// Tomek steps aside by himself along the points;    /// Tomek steps aside by himself along the points; `sight` = what to look at meanwhile, or nothing
     /// (data/sequences/liftOverload-stepAside.json and -stepAsideLooking.json).
     function stepAside(points, sight) {
         let player = Game.player
@@ -289,12 +281,11 @@ const Lift = {
             { points: { way: [[player.x, player.z], ..points], sight } }
         )
     },
-    /// Task: Tomek turns his head to the given place.
-    generator rotation(goalX, targetY, goalZ, howLongItLasts = 0.8) {
-        let player = Game.player
-        let yaw = Math.atan2(goalX - player.x, -(goalZ - player.z))
-        let pitch = Math.atan2(targetY - 1.22, distance(goalX - player.x, goalZ - player.z))
-        yield ..self.gliding(player, { yaw, pitch }, howLongItLasts)
+    /// Tomek turns his head to the given place (data/sequences/liftOverload-glance05.json, -glance09.json).
+    function glance(name, sight) {
+        let z = self.z
+        let episode = Game.playthroughNo
+        return Sequences.playWhile(name, () => episode == Game.playthroughNo and self.z == z, { points: { sight } })
     },
     /// The player doesn't block the way: in the car stands by the buttons, in the corridor steps aside.
     function getOutOfTheWay() {
@@ -315,14 +306,14 @@ const Lift = {
         return sideStep ? self.stepAside(sideStep) : null
     },
     /// The neighbour leaves the car to their place in the corridor.
-    function goOut(neighbor) {
+    function goOut(neighbor, file) {
         let [x, z, rotation] = self.PLACES_IN_CORRIDOR[neighbor.who]
-        return self.performQuest(self.walk(neighbor, [[1.9, 6.35], [1.9, 5.45], [x, z]], 1.15, rotation))
+        return self.walk(neighbor, [[1.9, 6.35], [1.9, 5.45], [x, z]], 1.15, rotation, file)
     },
     /// The neighbour enters from the corridor to their place in the car.
-    function comeIn(neighbor) {
+    function comeIn(neighbor, file) {
         let [x, z, rotation] = self.PLACES_IN_CAR[neighbor.who]
-        return self.performQuest(self.walk(neighbor, [[1.9, 5.45], [1.92, 6.3], [x, z]], 1.05, rotation))
+        return self.walk(neighbor, [[1.9, 5.45], [1.92, 6.3], [x, z]], 1.05, rotation, file)
     },
     // ---------- weight ----------
     /// Someone came in or went out: the car creaks, and the relay clicks when the load capacity is exceeded.
@@ -361,7 +352,8 @@ const Lift = {
         if not z or
             z.phase != "standing" or
             not self.allWeightsKnown() or
-            self.quests.some((q) => q.z == z) { return }
+            self.quests.some((q) => q.z == z) or
+            z.walking { return }
         let together = self.visibleSum()
         if not together or (not self.neighborList().some((o) => o.inCar) and not z.invisible) { return }
         let tooHeavy = self.weightInCar() > self.LOAD_CAPACITY
@@ -565,6 +557,16 @@ const Lift = {
         adventure.time += dt
         adventure.timeSinceChange = (adventure.timeSinceChange or 0) + dt
         self.keepHold(dt)
+        // whoever walks over the threshold of the car comes into it or leaves it
+        for neighbor in self.neighborList() {
+            let person = neighbor.character
+            if person.pose != "isWalking" or not person.visible { continue }
+            let isInCar = person.z > 5.98 and (person.x < 5 or (person.x > 40 and person.x < 45))
+            if isInCar != (not not neighbor.inCar) {
+                neighbor.inCar = isInCar ? 1 : 0
+                self.change()
+            }
+        }
         if tomekInside != adventure.tomekInside {
             adventure.tomekInside = tomekInside
             if adventure.phase != "hall" { self.change() }
@@ -607,6 +609,8 @@ const Lift = {
         let tomekInside = self.inCar()
         self.advanceQuest(dt)
         if self.ride.shake { Camera.shaking("liftRide", self.ride.shake) }
+        // drawn anew each frame for as long as the ride's sequence says the lamp blinks
+        if self.ride.blink { self.highRise().lampBrightness = Math.random() < 0.5 ? 0.25 : 0.8 }
         if self.ride.jolt and not self.ride.jolted {
             self.ride.jolted = 1
             Camera.shake("liftJerk")
@@ -766,26 +770,26 @@ const Lift = {
                     ],
                 [2.3, 0, 4.6]
             )
-            wait for self.performQuest(self.rotation(2.25, 1.2, 5, 0.5))
+            wait for self.glance("liftOverload-glance05", [2.25, 1.2, 5])
             wait for self.comeIn(adventure.neighbors.lady)
-            // the man in the hat first lets others go, though only the rug stands behind him
+            // the man in the hat first lets others go, though only the rug stands behind him, straightens the hat and
+            // gets in (data/sequences/liftOverload-manInHatBoards.json)
             let manInHat = adventure.neighbors.drip
-            wait for self.performQuest(self.walk(manInHat, [[1.55, 5.35]], 1.1, 0.9))
-            self.adjustHat(manInHat)
-            adventure.invisible = 1
-            self.change()
-            wait for self.choc(1.9)
-            manInHat.character.animation = null
-            manInHat.character.armPair = none
-            self.performQuest(
-                self.waitingQuest(0.7)
-            ).then(() => isOngoing() and self.performQuest(self.rotation(1.95, 1.2, 7.05, 1.3)))
-            wait for self.performQuest(self.walk(manInHat, [[1.9, 5.7], [1.92, 6.35], [1.62, 6.84]], 1.05))
-            wait for self.choc(0.45)
-            let manSpot = self.PLACES_IN_CAR.drip
-            wait for self.performQuest(self.walk(manInHat, [[manSpot[0], manSpot[1]]], 0.8, manSpot[2]))
-            wait for self.comeIn(adventure.neighbors.rug)
-            wait for self.choc(1.2)
+            let person = manInHat.character
+            let boarded = wait for Sequences.playWhile("liftOverload-manInHatBoards", isOngoing, {
+                cast: { walker: person },
+                points: { way1: [[person.x + 0.001, person.z], [1.55, 5.35]], sight: [1.95, 1.2, 7.05] },
+                calls: {
+                    manSlips: () => {
+                        self.adjustHat(manInHat)
+                        adventure.invisible = 1
+                        self.change()
+                    },
+                },
+            })
+            if not boarded { return }
+            person.pose = "standing"
+            wait for self.comeIn(adventure.neighbors.rug, "liftOverload-walkTurnThenPause")
             if not isOngoing() { return }
             wait for self.shot()
             if not isOngoing() { return }
@@ -883,21 +887,14 @@ const Lift = {
             let person = neighbor.character
             wait for self.getOutOfTheWay()
             if neighbor.inCar {
-                wait for self.performQuest(
-                    self.walk(
-                        neighbor,
-                        [
-                            [1.92, 6.35],
-                            [which == "lady" ? 2.2 : 1.7, 5.85]
-                        ],
-                        1.1,
-                        which == "lady" ? 0.9 : -0.9
-                    )
+                wait for self.walk(
+                    neighbor,
+                    [[1.92, 6.35], [which == "lady" ? 2.2 : 1.7, 5.85]],
+                    1.1,
+                    which == "lady" ? 0.9 : -0.9
                 )
             } else {
-                wait for self.performQuest(
-                    self.walk(neighbor, [[which == "lady" ? 2.45 : 1.55, 5.2]], 1.1, 0)
-                )
+                wait for self.walk(neighbor, [[which == "lady" ? 2.45 : 1.55, 5.2]], 1.1, 0)
             }
             person.tiltIt = 0.5
             wait for self.choc(0.45)
@@ -918,18 +915,16 @@ const Lift = {
             person.tiltIt = none
             let destination =
                 (neighbor.inCar or person.z > 5.7 ? self.PLACES_IN_CAR : self.PLACES_IN_CORRIDOR)[which]
-            wait for self.performQuest(
-                self.walk(
-                    neighbor,
-                    person.z > 5.7
-                        ? [
-                            [1.92, 6.3],
-                            [destination[0], destination[1]]
-                        ]
-                        : [[destination[0], destination[1]]],
-                    1.1,
-                    destination[2]
-                )
+            wait for self.walk(
+                neighbor,
+                person.z > 5.7
+                    ? [
+                        [1.92, 6.3],
+                        [destination[0], destination[1]]
+                    ]
+                    : [[destination[0], destination[1]]],
+                1.1,
+                destination[2]
             )
         })
     },
@@ -1060,12 +1055,11 @@ const Lift = {
                 "drip",
                 "rug"
             ].map((which) => z.neighbors[which]).filter((neighbor) => neighbor.inCar)
-            for neighbor in exiting {
-                let leaving = self.goOut(neighbor)
-                wait for self.choc(1.25)
-                if neighbor == exiting[exiting.length - 1] { wait for leaving }
-            }
-            wait for self.performQuest(self.rotation(1.9, 1.15, 6.8, 0.9))
+            // each sets off a moment after the one before
+            let files = ["liftOverload-walkTurn", "liftOverload-walkTurnAfter125", "liftOverload-walkTurnAfter250"]
+            let leaving = exiting.map((neighbor, i) => self.goOut(neighbor, files[i]))
+            if leaving.length { wait for leaving[leaving.length - 1] }
+            wait for self.glance("liftOverload-glance09", [1.9, 1.15, 6.8])
         })
         return self.afterMove()
     },
@@ -1081,7 +1075,7 @@ const Lift = {
     function theyLookAtEmptyCar(adventure, dt) {
         let isItEmpty = not self.inCar() and not self.neighborList().some((o) => o.inCar)
         adventure.emptyCarTime =
-            isItEmpty and not self.quests.some((quest) => quest.z == adventure)
+            isItEmpty and not adventure.walking and not self.quests.some((quest) => quest.z == adventure)
                 ? (adventure.emptyCarTime or 0) + dt
                 : 0
         for neighbor in self.neighborList() {
@@ -1217,7 +1211,20 @@ const Lift = {
     task goOutside(z, neighbor) {
         if z.carp == "k" and neighbor.who == "lady" { z.carp = "r" }
         if z.carpet == "k" and neighbor.who == "rug" { z.carpet = "r" }
-        wait for self.performQuest(self.walk(neighbor, [[2.5, 2.4], [2.5, 0.5]], 1.2, PI))
+        let episode = Game.playthroughNo
+        let person = neighbor.character
+        // out through the front door (data/sequences/liftOverload-goOutside.json)
+        self.walks += 1
+        let gone = wait for Sequences.playWhile(
+            "liftOverload-goOutside",
+            () => episode == Game.playthroughNo and self.z == z,
+            {
+                cast: { walker: person },
+                points: { way: [[person.x + 0.001, person.z], [2.5, 2.4], [2.5, 0.5]], facing: [180] },
+            },
+            { as: "liftWalk ${self.walks}" }
+        )
+        if not gone { wait for new Promise((never) => {}) }
     },
     /// Neighbours get off upstairs one by one and vanish behind flat doors; returns the promises of their returns.
     function disperseToFlats(rider) {
@@ -1227,25 +1234,27 @@ const Lift = {
             drip: [[39.6, 5.3], [39.6, 5.75]],
         }
         let ORDER = ["lady", "drip", "rug"]
-        let returns = rider.sort(
+        let z = self.z
+        let episode = Game.playthroughNo
+        // data/sequences/liftOverload-toFlat1.json … -toFlat3.json: one after another
+        return rider.sort(
             (first, second) => ORDER.indexOf(first.who) - ORDER.indexOf(second.who)
-        ).map(task (neighbor, i) => {
-            wait for self.performQuest(self.waitingQuest(i * 1.3 + 0.1))
-            neighbor.character.look = true
-            wait for self.performQuest(
-                self.walk(
-                    neighbor,
-                    [[41.92, 6.3], [41.9, 5.3], FLAT_DOORS[neighbor.who][0]],
-                    1.2,
-                    neighbor.who == "lady" ? PI : 0
-                )
+        ).map((neighbor, i) => {
+            let person = neighbor.character
+            self.walks += 1
+            return Sequences.playWhile(
+                "liftOverload-toFlat${i + 1}",
+                () => episode == Game.playthroughNo and self.z == z,
+                {
+                    cast: { walker: person },
+                    points: {
+                        way: [[person.x + 0.001, person.z], [41.92, 6.3], [41.9, 5.3], FLAT_DOORS[neighbor.who][0]],
+                        facing: [neighbor.who == "lady" ? 180 : 0],
+                    },
+                },
+                { as: "liftWalk ${self.walks}" }
             )
-            self.dz("doorHandle", neighbor.character.x, 1.1, neighbor.character.z, 0.5)
-            wait for self.performQuest(self.waitingQuest(0.35))
-            self.dz("drzwi_zam", neighbor.character.x, 1.1, neighbor.character.z, 0.6)
-            neighbor.character.visible = 0
         })
-        return returns
     },
     /// Neighbours go off to their flats, the lift works again, and at the end the invisible one gets off.
     function gettingOffUpstairs(z, lift, rider, isOngoing) {
@@ -1277,7 +1286,7 @@ const Lift = {
             if tomekRides { wait for self.getOutOfTheWay() }
             // data/sequences/liftOverload-ride.json (Tomek rides) and -rideEmpty.json: the door, the drives, the
             // shaking, the jerk with its lamp and swaying, the arrival
-            self.ride = { shake: 0, jolt: 0, jolted: 0 }
+            self.ride = { shake: 0, jolt: 0, jolted: 0, blink: 0 }
             let cast = { lift, ride: self.ride }
             for neighbor in rider { cast[neighbor.who] = neighbor.character }
             let speech = null
@@ -1323,6 +1332,25 @@ const Lift = {
         // upstairs each goes their own way, without goodbyes longer than a bow
         self.gettingOffUpstairs(z, lift, rider, isOngoing)
     },
+    /// When the one nobody sees left the lift and in which playthrough, or null.
+    printsMade: null,
+    /// Their wet prints appear one by one on the tenth floor and dry, adventure or not
+    /// (data/sequences/overloadedLiftCar-wetPrints.json). `from`: how many seconds ago they were made.
+    function leaveWetPrints(scene, from = 0) {
+        let episode = Game.playthroughNo
+        if not from { self.printsMade = { at: Game.time, episode } }
+        let cast = {}
+        for i in 0..5 { cast["print${i + 1}"] = (scene or self.highRise()).movables["liftWetStep${i + 1}"] }
+        Sequence.stop("overloadedLiftCar-wetPrints")
+        Sequences.playWhile("overloadedLiftCar-wetPrints", () => episode == Game.playthroughNo, { cast }, { from })
+    },
+    /// A rebuilt high rise shows the prints as far dried as they are by now.
+    function restoreWetPrints(scene) {
+        let made = self.printsMade
+        if made and made.episode == Game.playthroughNo and Game.time - made.at < 75 {
+            self.leaveWetPrints(scene, Game.time - made.at)
+        }
+    },
     /// Task: until the player and the neighbours have left the car; who goes back down first loses the invisible one.
     generator untilLeft(adventure) {
         while self.inCar() or self.neighborList().some((o) => o.inCar and o.character.visible) {
@@ -1340,15 +1368,16 @@ const Lift = {
         let episode = Game.playthroughNo
         wait for self.performQuest(self.untilLeft(adventure))
         if not adventure.invisible { return }
-        wait for Sequences.playWhile(
+        let hasWaited = wait for Sequences.playWhile(
             "liftOverload-getsOut",
-            () => (
-                episode == Game.playthroughNo and
-                    self.z == adventure and
-                    (not adventure.invisible or Game.player.x >= 20)
-            ),
-            { cast: { adventure, lift: self, lump: self.highRise().invisibleSolid } }
+            () => episode == Game.playthroughNo and self.z == adventure and Game.player.x >= 20,
+            { cast: { lump: self.highRise().invisibleSolid } }
         )
+        if not hasWaited { return }
+        self.leaveWetPrints()
+        wait for Sequences.playWhile("liftOverload-gone", () => episode == Game.playthroughNo and self.z == adventure, {
+            cast: { adventure },
+        })
     },
     /// In the morning the man in the hat already knows how to ride this lift.
     task inMorning() {
@@ -1420,6 +1449,6 @@ afterLoad(() => {
     }
     Sequences.calls.liftIsFilling = () => {
         Lift.z.invisible = 0
-        Lift.hasTracks = 1
+        Lift.leaveWetPrints()
     }
 })

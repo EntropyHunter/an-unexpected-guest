@@ -109,23 +109,20 @@ Dream.setMan = (stage, withoutRearranging) => {
     person.mixes = stage >= 4 and stage <= 7
     Dream.goalBrightness = Dream.stageLights(stage)
 }
-/// Scrape of the shovel at every swing, unless someone happens to be talking.
+/// The man mixes concrete: arms, shovel and the scrape of each stroke, unless someone happens to be talking
+/// (data/sequences/dream-mixing.json).
 function hearConcreteMixing(pan) {
-    if pan.mixes {
-        let strokeNo = Math.floor((pan.time * 1.9) / FULL_TURN)
-        if strokeNo != pan.strokeNo {
-            pan.strokeNo = strokeNo
-            if not (Sound.speaks > (Sound.context ? Sound.context.currentTime : 0)) {
-                Dream.playFromSpot(
-                    "skrobanie",
-                    [pan.x, 0.3, pan.z],
-                    0.34,
-                    12,
-                    { tempo: Sound.randomly(0.6, 0.75) }
-                )
-            }
-        }
-    }
+    if not pan.mixes or pan.mixingPlays { return }
+    pan.mixingPlays = true
+    let scene = Game.scene
+    Sequences.playWhile("dream-mixing", () => pan.mixes and Game.scene == scene, {
+        calls: {
+            mixScrapes: () => {
+                if Sound.speaks > (Sound.context ? Sound.context.currentTime : 0) { return }
+                Dream.playFromSpot("skrobanie", [pan.x, 0.3, pan.z], 0.34, 12, { tempo: Sound.randomly(0.6, 0.75) })
+            },
+        },
+    }).then(() => pan.mixingPlays = false)
 }
 
 /// The dream has an edge: whoever walks straight ahead too far comes back out by the site.
@@ -409,11 +406,8 @@ Dream.knockingLesson = () => Dream.skit(task () => {
         Dream.setCamera(-1.55, 1.5, 12.9, -3, 1.25, 10, 0.95)
     })
     wait for Dream.talkWithMan([MAN_IN_FLAT_CAP, Texts.dream.knockingLesson.knocksAndSilence])
-    pan.knocks = 1
-    Sequence.cue("slabKnocksNear", { at: [-3, 1.3, 10], range: 12 })
-    wait 2.66
-    Sequence.cue("slabKnocksWall", { at: [-3, 1.3, 6], range: 14, masonry: 700 })
-    wait 1.65
+    // three knocks and the answer of the wall (data/sequences/dream-knocking.json)
+    wait for Sequences.playWhile("dream-knocking", () => true, { cast: { pan } })
     wait for Dream.talkWithMan(
         Texts.dream.knockingLesson.wallKnockedBack,
         Texts.dream.knockingLesson.someoneIsThere,
@@ -437,19 +431,14 @@ Dream.tapSlab = (i) => Dream.skit(task () => {
     let x = Dream.slabsX[i]
     let isDull = State.flags.whichSlabDull == i + 1
     let tapped = (Dream.tappedSlabs = Dream.tappedSlabs or {})
-    for knocking in 0..3 {
-        Arms.gesture("reachFor", 0.5, { x: 0.05, y: -0.03, z: -0.46 })
-        wait 0.2
-        Dream.playFromSpot("stuk_tepy", [x, 1.3, 15.5], isDull ? 0.7 : 1, 8, { tempo: isDull ? 1.35 : 0.74 })
-        wait 0.34
-    }
-    wait 0.9
-    if not isDull {
-        Sequence.cue("slabAnswer", { at: [x, 1.3, 11], range: 16, masonry: 760 })
-        wait 1.5
-    } else {
-        wait 1.3
-    }
+    // the taps and the answer (data/sequences/dream-tapGood.json, dream-tapDull.json)
+    wait for Sequences.playWhile(isDull ? "dream-tapDull" : "dream-tapGood", () => true, {
+        calls: {
+            reaches: () => Arms.gesture("reachFor", 0.5, { x: 0.05, y: -0.03, z: -0.46 }),
+            knocks: ({ volume, tempo }) => Dream.playFromSpot("stuk_tepy", [x, 1.3, 15.5], volume, 8, { tempo }),
+            answers: () => Sequence.cue("slabAnswer", { at: [x, 1.3, 11], range: 16, masonry: 760 }),
+        },
+    })
     let goodTappedCount = Object.keys(tapped).filter((key) => +key != State.flags.whichSlabDull - 1).length
     tapped[i] = 1
     let reply = wait for inquire(

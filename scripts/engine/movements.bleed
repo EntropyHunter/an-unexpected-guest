@@ -18,6 +18,8 @@
 //       line: (person, who, text, seconds) => ..., // optional: a line of such a movement is due; a sound of its
 //                                    // tracks goes to `sound` with the person as the third thing
 //       holds: (person) => [...],    // optional: what they have in their hands now; put away while they move
+//       others: (thing) => [...],    // optional: points [x, y, z] of who can stand in the way of a thing; one that
+//                                    // goes "always" and whose track `yields` waits while one does
 //   })
 //   moving.step(dt, player)          // every frame, after Glides.step(dt); `player` has x and z
 //
@@ -61,11 +63,14 @@ const Movements = {
         return { name, length: Sequence.load(name, data, entry.dials) }
     },
 
-    /// Which thing plays each row of things the sequence moves, the entry's own thing first.
+    /// Which thing plays each row of things the sequence moves, the entry's own thing first. In an animation made to
+    /// be used elsewhere its first row is played by that thing when no row is named "self" or after it.
     function rows(entry, data) {
-        let rows = (data.tracks or []).filter((track) => track.kind == "actor")
-            .map((track) => ({ row: track.target, name: entry.asks?.[track.target] ??
-                (track.target == "self" ? entry.thing : track.target) }))
+        let tracks = (data.tracks or []).filter((track) => track.kind == "actor")
+        let named = tracks.some((track) => track.target == "self" or track.target == entry.thing)
+        let first = data.mine and not named ? tracks[0]?.target : none
+        let rows = tracks.map((track) => ({ row: track.target, name: entry.asks?.[track.target] ??
+            (track.target == "self" or (first and track.target == first) ? entry.thing : track.target) }))
         let main = rows.find((one) => one.name == entry.thing)
         let others = rows.filter((one) => one != main and one.name)
         return [main or { row: entry.thing, name: entry.thing }, ..others]
@@ -126,6 +131,9 @@ class ThingMovement {
         self.closeSound = entry.closeSound
         self.playing = loaded.name
         self.length = loaded.length or 0
+        /// The data's pause between two rounds, [low, high] seconds, and the one going on now.
+        self.rest = data.rest
+        self.resting = 0
         self.sounds = (data.tracks or []).filter((track) => track.kind == "sound").flatMap((track) => track.clips or [])
         self.how = how
         /// Where on the way it is, in seconds, and where it is going.
@@ -209,11 +217,12 @@ class ThingMovement {
         if self.remembers { self.recall() }
         if self.starts == "always" {
             // Round and round: the sounds still due before the end are heard, then it begins again.
-            self.time += dt
-            if self.length > 0 and self.time > self.length {
+            if not self.blocked() { self.time += dt }
+            if self.length > 0 and self.time > self.length + self.resting {
                 self.hear(self.shown, self.length + dt)
                 self.shown = 0
-                self.time %= self.length
+                self.time = (self.time - self.resting) % self.length
+                self.resting = self.rest ? self.rest[0] + Math.random() * (self.rest[1] - self.rest[0]) : 0
             }
         } else if self.starts == "near" and player {
             let near = Math.hypot(player.x - self.home.x, player.z - self.home.z) < self.within
@@ -224,6 +233,20 @@ class ThingMovement {
         self.hear(self.shown, self.time)
         self.shown = self.time
         self.place()
+    }
+
+    /// Whether somebody stands in the way of one of its things, told in the frame the keys are written in.
+    function blocked() {
+        if not self.how.others { return false }
+        for { row, thing, home, first, turn } in self.parts {
+            if not first.at { continue }
+            let points = (self.how.others(thing) or []).map((point) => {
+                let [dx, dz] = Movements.across(point[0] - home.x, point[2] - home.z, -turn)
+                return [first.at[0] + dx, point[1], first.at[2] + dz]
+            })
+            if Sequence.blocked(self.playing, self.time, points, row) { return true }
+        }
+        return false
     }
 
     /// The sounds whose moment was passed going forward.

@@ -87,18 +87,17 @@ const upStairsPoints = (fromFloor, toFloor) => {
     return points
 }
 /// Leads a person up the stairs, with the sound of steps. Stops when Tomek is talking nearby.
-generator walksStairs(skit, person, points, speed) {
+function walksStairs(skit, person, points, speed) {
     let player = Game.player
-    yield ..walking(person, points, {
-        speed,
-        turnSpeed: 8,
+    return Incidents.lead(skit, person, points, speed, {
+        file: "incidents-walkStairs",
         floor: skit.scene,
-        hold: (person) => (
+        waits: (person) => (
             Game.lock and
                 distance(player.x - person.x, player.z - person.z) < 4 and
                 Math.abs(player.y - person.y) < 1.6
         ),
-        stepLength: speed * 0.4,
+        stride: speed * 0.4,
         stepped: (person) => {
             Humor.game(
                 "step_concrete",
@@ -114,13 +113,11 @@ generator walksStairs(skit, person, points, speed) {
 }
 
 /// Reaches for the rug and rolls it up onto the carpet frame.
-generator takesDownRug(carpet, person) {
+generator takesDownRug(skit, carpet, person) {
     person.pose = "standing"
     person.animation = "person-reachesWithBeater"
     carpet.sx = 1
-    for let progress = 0; progress < 1; progress += ((yield)) * 0.9 {
-        carpet.sy = 1 - 0.9 * progress
-    }
+    yield ..playedWithScene(skit, "falseAlarms-rugDown", none, { cast: { carpet } })
 }
 
 /// Returns a function that hits the rug once: a bang, dust and a rug that swings less and less.
@@ -159,16 +156,25 @@ generator comesFromBehindRug(skit, player, carpetFrameX, carpetFrameZ) {
         y: 0,
         title: Texts.mood.ladyWithBeater.title,
         small: 1,
+        visible: 0,
     })
-    let carpetBeater = skit.thing("hm_trzep", model("rugBeater"))
-    person.yaw = (person.home = Math.atan2(player.x - person.x, player.z - person.z))
-    Object.assign(person, { beater: carpetBeater, animation: "person-holdsBeater" })
-    Humor.brightOnes("beating")
-    carpetBeater.rx = -0.35
-    for let progress = 0; progress < 0.9; progress += ((yield)) * 1.1 {
-        person.x = carpetFrameX + sideways * progress * 0.95
-        person.tiltIt = 0.22 * Math.sin(Math.min(1, progress) * PI)
-    }
+    let carpetBeater = skit.thing("hm_trzep", model("rugBeater"), { visible: 0 })
+    person.lean = 0
+    let leans = () => person.x = carpetFrameX + sideways * person.lean
+    yield ..playedWithScene(skit, "falseAlarms-ladyLeansOut", leans, {
+        cast: { lady: person },
+        calls: {
+            appears: () => {
+                person.visible = 1
+                carpetBeater.visible = 1
+                person.yaw = (person.home = Math.atan2(player.x - person.x, player.z - person.z))
+                Object.assign(person, { beater: carpetBeater, animation: "person-holdsBeater" })
+                Humor.brightOnes("beating")
+                carpetBeater.rx = -0.35
+            },
+        },
+    })
+    leans()
     return { sideways, person, carpetBeater }
 }
 
@@ -198,12 +204,7 @@ SCENES.beating = {
         let carpetFrameZ = 22.097
         Humor.hide = 1
         let strike = prepareRugHits(skit, player, carpet, carpetFrameX, carpetFrameZ)
-        yield ..self.pause(1)
-        for i in 0..3 {
-            strike()
-            yield ..self.pause(0.62)
-        }
-        yield ..self.pause(2.4)
+        yield ..playedWithScene(skit, "falseAlarms-threeBlows", none, { calls: { strike: () => strike() } })
         // evenly. When I stop, they stop one too late
         let time = 0
         let untilHit = 0
@@ -237,7 +238,6 @@ SCENES.beating = {
         }
         strike(1.3)
         Breath.fear = 0.9
-        yield ..self.pause(1.7)
         // from behind the rug
         let {
             sideways,
@@ -273,7 +273,7 @@ SCENES.beating = {
             )
         }
         // rolls it up and carries it to the stairwell
-        yield ..takesDownRug(carpet, person)
+        yield ..takesDownRug(skit, carpet, person)
         State.flags.rugGoneFromFrame = 1
         save()
         carpetBeater.visible = 0
@@ -292,13 +292,13 @@ SCENES.beating = {
             ],
             1.35,
             {
+                slam: true,
                 what: (carryingWoman) => Object.assign(
                     carryingWoman,
                     { rug: spool, animation: "person-carriesRolledRug" }
                 ),
             }
         )
-        self.hatchLid(person.x, person.z)
     },
 }
 /// A story in a whisper, quieter and quieter. Whoever comes closer doesn't wait for the next sentence.
@@ -316,33 +316,39 @@ generator tellingOfBlackBlock(whisper, listen) {
 }
 
 /// Both get up, no match any more.
-generator getUpFromStairs(fatOne, aneta) {
+generator getUpFromStairs(skit, fatOne, aneta) {
     for person in [fatOne, aneta] {
         person.legsPair = none
         person.pose = "standing"
         person.animation = none
         person.chatter = null
     }
-    for let progress = 0; progress < 1; progress += ((yield)) * 2 {
-        for person in [fatOne, aneta] { person.options.dy = -0.28 * (1 - progress) }
-    }
-    fatOne.options.dy = (aneta.options.dy = 0)
+    yield ..playedWithScene(skit, "falseAlarms-kidsRise", none, { cast: { fatOne, aneta } })
 }
 
 /// Aneta and right after her Gruby run up the stairs home.
 generator returnToSecondFloor(skit, fatOne, aneta) {
     let anetaSteps = walksStairs(skit, aneta, upStairsPoints(-1, 2), 1.7)
     let fattySteps = walksStairs(skit, fatOne, upStairsPoints(-1, 2), 1.5)
-    fattySteps.next()
-    anetaSteps.next()
+    let isFattyGoing = false
     let hasFattyArrived = 0
     let hasAnetaArrived = 0
     let time = 0
+    anetaSteps.next()
+    skit.afterScene.push(() => Sequence.stop("falseAlarms-fattyFollows"))
+    Sequences.playWhile("falseAlarms-fattyFollows", () => true, {
+        calls: {
+            fattyGoes: () => {
+                fattySteps.next()
+                isFattyGoing = true
+            },
+        },
+    })
     while (not hasFattyArrived or not hasAnetaArrived) and time < 40 {
         let dt = yield
         time += dt
         if not hasAnetaArrived { hasAnetaArrived = anetaSteps.next(dt).done }
-        if not hasFattyArrived and time > 0.7 { hasFattyArrived = fattySteps.next(dt).done }
+        if not hasFattyArrived and isFattyGoing { hasFattyArrived = fattySteps.next(dt).done }
         if hasAnetaArrived and aneta.visible {
             aneta.visible = 0
             Humor.game("drzwi_otw", 1.3, 6.7, 0.3, 0.5, {}, 12)
@@ -494,7 +500,7 @@ SCENES.blackBlock = {
         flame.visible = (afterglow.visible = 0)
         if Sound.on { play("stair_switch", 0.5) }
         scene.time = 45
-        yield ..getUpFromStairs(fatOne, aneta)
+        yield ..getUpFromStairs(skit, fatOne, aneta)
         yield ..returnToSecondFloor(skit, fatOne, aneta)
     },
 }

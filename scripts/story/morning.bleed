@@ -201,7 +201,7 @@ const Morning = {
         let result = 0
         try {
             if covering(texture) < 1 {
-                let pixels = textureCanvases[texture].getContext("2d").getImageData(0, 0, 128, 128).data
+                let pixels = texturePicture(texture).getContext("2d").getImageData(0, 0, 128, 128).data
                 result = new Uint8Array(16384)
                 for i in 0..16384 { result[i] = pixels[i * 4 + 3] > 90 ? 1 : 0 }
             }
@@ -413,21 +413,25 @@ const Morning = {
     function bake(district = "yard") {
         if self.use(district) { return }
         let scene = SceneList[district].build()
-        let raw = self.raw[district]
-        let vertices = new Float32Array(raw)
+        let vertices = Geo.unfold(self.raw[district])
         switchWindowsToDay(vertices)
         let { earth, rest } = splitGround(vertices)
         let lightCells = scene.lightCells
         let cellsWithoutRoad = Object.create(lightCells, { path: { value: () => 1 } })
         let options = { isOutdoors: 1, ambientStrength: 0.8, core: scene.core, range: 1.7 }
-        let groundPieces = Graphics.pieces(
-            bakeLight(earth, [], self.ambientLight, [], { ..options, lightCells: cellsWithoutRoad })
+        // packed while they wait, because together they take three times as much as the estate itself
+        let whole = Geo.fold(vertices, true)
+        let ground = Geo.fold(earth, true)
+        let others = Geo.fold(rest, true)
+        let groundPieces = Graphics.bakedPieces(
+            ground, [], self.ambientLight, [], { ..options, lightCells: cellsWithoutRoad }
         )
-        let restPieces = Graphics.pieces(
-            bakeLight(rest, [], self.ambientLight, scene.builder.occluders, { ..options, lightCells })
+        let restPieces = Graphics.bakedPieces(
+            others, [], self.ambientLight, scene.builder.occluders, { ..options, lightCells }
         )
         self.meshPieces = groundPieces.concat(restPieces)
         let maps = self.MAPS[district]()
+        vertices = Geo.unfold(whole)
         for townMap in maps { self.toss(vertices, townMap) }
         self.shadowOnGround = maps[0]
         self.shadowMap = self.wallTiles(maps)
@@ -866,7 +870,7 @@ const Morning = {
         let description = self.interiorSpecs[sceneId]
         if self.bakedInteriors[sceneId] { return self.bakedInteriors[sceneId] }
         let forDay = (raw) => {
-            let vertices = new Float32Array(raw)
+            let vertices = Geo.unfold(raw)
             for let i = 0; i < vertices.length; i += FLOATS_PER_VERTEX {
                 if vertices[i + 5] == TEXTURE_INDEX.hatch {
                     vertices[i + 5] = TEXTURE_INDEX.morn_window
@@ -886,15 +890,13 @@ const Morning = {
         let lamps = description.lamps(scene)
         let lightCells = new LightCells(vertices, 0.11, 0)
         let options = { ambientStrength: scene.ambientStrength, core: scene.core, range: 0.95, lightCells }
-        let mesh = Graphics.mesh(bakeLight(vertices, lamps, light, scene.builder.occluders, options))
-        let rawGloss = self.raw[sceneId + "b"]
+        let mesh = Graphics.bakedMesh(vertices, lamps, light, scene.builder.occluders, options)
+        let rawGloss = self.raw[sceneId + "B"]
         let glossMesh =
             rawGloss and rawGloss.length
-                ? Graphics.mesh(
-                    bakeLight(forDay(rawGloss), lamps, light, scene.builder.occluders, {
-                        ambientStrength: scene.ambientStrength,
-                    })
-                )
+                ? Graphics.bakedMesh(forDay(rawGloss), lamps, light, scene.builder.occluders, {
+                    ambientStrength: scene.ambientStrength,
+                })
                 : null
         return (
             self.bakedInteriors[sceneId] = {

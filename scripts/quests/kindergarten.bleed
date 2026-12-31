@@ -580,9 +580,15 @@
             /// Searches for five seconds, once looks behind her and returns to what she was doing
             /// (data/sequences/kindergarten-ladySearches.json). A new noise, a catch or a knock breaks it off.
             function looksAround(person) {
-                if self.searching { return }
+                if self.searching {
+                    // the head comes from wherever it was into the sweep of the sequence
+                    self.headTurn = self.searchTurn + self.carriedTurn * Math.exp(-4 * self.time)
+                    return
+                }
                 let search = {}
                 self.searching = search
+                self.searchTurn = 0
+                self.carriedTurn = self.headTurn
                 let scene = self.scene
                 let episode = Game.playthroughNo
                 Sequences.playWhile(
@@ -646,9 +652,8 @@
             },
             /// The scissors are heard while she cuts.
             function soundScissors() {
-                if Sequences.watched.some((one) => one.name == "kindergarten-ladyCuts") { return }
                 let scene = self.scene
-                Sequences.playWhile(
+                Sequences.rounds(
                     "kindergarten-ladyCuts",
                     () => self.situation == "sits" and self.cutsPaper and not self.lasts and not Game.lock and
                         Game.scene == scene,
@@ -1091,7 +1096,7 @@
                     let countingInProgress = 1
                     let counting = () => countingInProgress and episode == Game.playthroughNo and Game.scene == scene
                     // data/sequences/kindergarten-breathsNearby.json, slippersNearby.json say how often
-                    Sequences.playWhile("kindergarten-breathsNearby", counting, {
+                    Sequences.rounds("kindergarten-breathsNearby", counting, {
                         calls: {
                             breathe: () => Incidents.dz(
                                 Sound.randomly(1, 8),
@@ -1104,7 +1109,7 @@
                             ),
                         },
                     })
-                    Sequences.playWhile("kindergarten-slippersNearby", counting, {
+                    Sequences.rounds("kindergarten-slippersNearby", counting, {
                         calls: { shuffle: () => self.slipper(0.7) },
                     })
                     try {
@@ -1668,7 +1673,6 @@
             }),
             { range: 1.6, condition: () => not Sneaking.hasBunny }
         )
-        place("basketU", 14.5, 0, 4.4, 0)
     }
 
     /// Corridor: toadstool lamp, linen basket, pictures and a closed door.

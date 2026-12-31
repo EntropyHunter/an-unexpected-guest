@@ -117,15 +117,22 @@ SCENES.slippers = {
         State.flags.slippersOnStairwell = State.stage
         Humor.slippersPutOut = 1
         neighborWoman.look = false
-        let time = 0
-        let whichPair = 0
+        // the pairs she sets out one after another: data/sequences/jokesAndReturns-slippersSet.json
+        let isSetting = false
+        let stopSetting = () => {
+            if isSetting { Sequence.stop("jokesAndReturns-slippersSet") }
+            isSetting = false
+        }
+        let distanceNow = 0
         skit.afterScene.push(() => {
+            stopSetting()
             Humor.slippersPutOut = 0
             Humor.raisedSlipper = -1
         })
         let didTalk = yield ..Humor.talkRec(
             neighborWoman,
             () => {
+                stopSetting()
                 neighborWoman.look = true
                 neighborWoman.pose = "standing"
                 neighborWoman.tiltIt = none
@@ -138,44 +145,35 @@ SCENES.slippers = {
                 from: 3.5,
                 count: 60,
                 what: (distanceTo, dy, dt) => {
-                    time += dt
-                    let progress = (time % 1.5) / 1.5
-                    if progress < dt / 1.5 {
-                        whichPair = (whichPair + 1) % 7
-                        if distanceTo < 6 {
-                            Humor.game(
-                                "stuk_tepy",
-                                neighborWoman.x,
-                                door.y + 0.1,
-                                neighborWoman.z,
-                                0.3,
-                                { tempo: 1.7 },
-                                7
-                            )
-                            Humor.game("syl_k", neighborWoman.x, door.y + 0.9, neighborWoman.z, 0.3, {}, 6)
-                        }
+                    distanceNow = distanceTo
+                    if not isSetting {
+                        isSetting = true
+                        neighborWoman.animation = "person-setsOutSlippers"
+                        Sequences.playWhile("jokesAndReturns-slippersSet", () => true, {
+                            cast: { neighbour: neighborWoman },
+                            calls: {
+                                slipperSet: () => {
+                                    if distanceNow < 6 {
+                                        Humor.game(
+                                            "stuk_tepy",
+                                            neighborWoman.x,
+                                            door.y + 0.1,
+                                            neighborWoman.z,
+                                            0.3,
+                                            { tempo: 1.7 },
+                                            7
+                                        )
+                                        Humor.game("syl_k", neighborWoman.x, door.y + 0.9, neighborWoman.z, 0.3, {}, 6)
+                                    }
+                                },
+                            },
+                        })
                     }
-                    let slipperX = 1.3 + (whichPair - 3) * 0.33
-                    neighborWoman.yaw +=
-                        (
-                            (
-                                (
-                                    Math.atan2(slipperX - neighborWoman.x, 0.82 - neighborWoman.z) -
-                                        neighborWoman.yaw +
-                                        PI * 5
-                                ) %
-                                    FULL_TURN
-                            ) -
-                                PI
-                        ) *
-                        Math.min(1, dt * 5)
-                    neighborWoman.home = neighborWoman.yaw
-                    neighborWoman.animation = "person-setsOutSlippers"
-                    Humor.raisedSlipper = progress < 0.5 ? whichPair : -1
                     return dy > 6
                 },
             }
         )
+        stopSetting()
         Humor.raisedSlipper = -1
         if didTalk {
             yield ..playedWithScene(skit, "jokesAndReturns-slippersGather", none, {
@@ -251,6 +249,7 @@ SCENES.lift = {
                 player.z = Math.approach(player.z, 6.98, 2.45, dt)
             }
         }, given)
+        yield ..playedWithScene(skit, "jokesAndReturns-liftTurns", none, given)
         yield ..playedWithScene(skit, "jokesAndReturns-liftRide", () => {
             if ride.shake { Camera.shaking("liftRide", ride.shake) }
         }, given)
@@ -261,42 +260,18 @@ SCENES.lift = {
     },
 }
 /// Where the child goes now: Gruby and Aneta round the carpet frame, Krzyś and Ewka to the stairwell.
-function nextPointAfterGame(aroundCarpetFrame, routeStage, x, z, i) {
-    let points = i < 2 ? [aroundCarpetFrame[i], [x, z]] : [[x, z], [0, 2.5], [0, 0.5]]
-    return points[routeStage[i]]
-}
-
 /// Someone taps Tomek on the back.
 /// Gruby froze on one leg and wobbles.
-generator fattyCannotStandStill(fatOne) {
-    let time = 0
-    fatOne.animation = "person-wobbles"
-    while time < 2.9 { time += yield }
-    fatOne.animation = none
+generator fattyCannotStandStill(skit, fatOne) {
+    yield ..playedWithScene(skit, "jokesAndReturns-wobble", none, { cast: { fatOne } })
 }
 
 /// The third time the steps are heavier and slower than children's steps.
-generator strangeStepsBehind(player) {
-    let time = 0
-    let toStep = 0
-    while time < 2.6 {
-        let dt = yield
-        time += dt
-        toStep -= dt
-        player.yaw = PI + clamp(shortWay(PI, player.yaw), -0.5, 0.5)
-        if toStep <= 0 {
-            toStep = 0.62
-            Humor.game(
-                "step_snow",
-                player.x + 0.3,
-                0.1,
-                player.z - 2.2 + time * 0.6,
-                0.9,
-                { tempo: 0.72 },
-                12
-            )
-        }
-    }
+generator strangeStepsBehind(skit, player) {
+    let holdsGaze = () => player.yaw = PI + clamp(shortWay(PI, player.yaw), -0.5, 0.5)
+    yield ..playedWithScene(skit, "jokesAndReturns-strangeSteps", holdsGaze, {
+        points: { behind: () => [player.x + 0.3, 0.1, player.z - 2.2] },
+    })
 }
 
 /// Returns two functions: one holds Tomek at the counter's spot, the other slowly turns his head.
@@ -306,42 +281,40 @@ function prepareTomekTurning(player, counterX, counterZ) {
         player.x += (counterX - player.x) * smoothing
         player.z += (counterZ - player.z) * smoothing
     }
-    let turnTomek = generator (targetAngle, seconds) {
-        let initialAngle = player.yaw
-        let byHowMuch = shortWay(initialAngle, targetAngle)
-        let startPitch = player.pitch
-        for let progress = 0; progress < 1; {
-            let dt = yield
-            progress = Math.min(1, progress + dt / seconds)
-            player.yaw = initialAngle + byHowMuch * smoothStep(0, 1, progress)
-            player.pitch = startPitch * (1 - progress)
-            holdTomek(dt)
-        }
+    // the sequences "turnAway…" turn his back to the children, "turnToKids…" turn him round to them
+    let turnTomek = generator (skit, name, seconds) {
+        let sequence = Sequences.dialled("jokesAndReturns-${name}", { length: seconds })
+        yield ..playedWithScene(skit, sequence, holdTomek, {
+            points: {
+                south: () => [player.x, player.y, player.z + 1000],
+                north: () => [player.x, player.y, player.z - 1000],
+            },
+        })
     }
     return { holdTomek, turnTomek }
 }
 
 /// Returns the counting scene: Tomek stands with his back turned, snow creaks, the children come up and freeze in poses.
 function prepareCounting(player, kids, holdTomek, straighten) {
-    let countToThree = generator (seconds, whereTo, poses) {
+    let countToThree = generator (skit, seconds, whereTo, poses) {
         player.yaw = PI
         player.pitch = 0
         Incidents.speaks(0, Texts.mood.croneLooks.counting, player.x, 1.2, player.z, 300, 10)
         let time = 0
         let toStep = 0
-        let since = kids.map((person) => person.z)
         kids.forEach(straighten)
-        while time < seconds {
-            let dt = yield
+        let cast = {}
+        let points = {}
+        kids.forEach((person, i) => {
+            cast["kid${i}"] = person
+            points["to${i}"] = [person.x, person.y, whereTo + (i % 2) * 0.35]
+        })
+        // snow creaks by chance while they creep, and Tomek's gaze stays on the carpet frame
+        let creaks = (dt) => {
             time += dt
             toStep -= dt
-            let progress = Math.min(1, time / (seconds - 0.2))
-            kids.forEach((person, i) => {
-                person.z = lerp(since[i], whereTo + (i % 2) * 0.35, progress)
-                person.pose = progress < 1 ? "isWalking" : "standing"
-            })
             player.yaw = PI + clamp(shortWay(PI, player.yaw), -0.5, 0.5)
-            if toStep <= 0 and progress < 1 {
+            if toStep <= 0 and time < seconds - 0.2 {
                 toStep = Sound.randomly(0.16, 0.34)
                 let person = kids[(Math.random() * 4) | 0]
                 Humor.game(
@@ -356,6 +329,8 @@ function prepareCounting(player, kids, holdTomek, straighten) {
             }
             holdTomek(dt)
         }
+        let length = seconds == 3 ? "30" : seconds == 3.2 ? "32" : "34"
+        yield ..playedWithScene(skit, "jokesAndReturns-count${length}", creaks, { cast, points })
         kids.forEach((person, i) => {
             person.pose = "standing"
             if poses { poses[i](person) }
@@ -432,19 +407,19 @@ SCENES.oldWoman = {
         let { firstPoses, secondPoses, straighten } = prepareCronePoses()
         // back to them, facing the carpet frame. Snow creaks
         let countToThree = prepareCounting(player, kids, holdTomek, straighten)
-        yield ..turnTomek(PI, 0.5)
+        yield ..turnTomek(skit, "turnAway", 0.5)
         if not (yield ..waitForTalk(Talks.mood.croneLooks.countingRhyme)) { return }
-        yield ..countToThree(3.4, 17.0, firstPoses)
-        yield ..turnTomek(FULL_TURN, 0.42)
-        yield ..fattyCannotStandStill(fatOne)
-        yield ..turnTomek(PI, 0.45)
-        yield ..countToThree(3, 18.5, secondPoses)
-        yield ..turnTomek(FULL_TURN, 0.4)
+        yield ..countToThree(skit, 3.4, 17.0, firstPoses)
+        yield ..turnTomek(skit, "turnToKids", 0.42)
+        yield ..fattyCannotStandStill(skit, fatOne)
+        yield ..turnTomek(skit, "turnAway", 0.45)
+        yield ..countToThree(skit, 3, 18.5, secondPoses)
+        yield ..turnTomek(skit, "turnToKids", 0.4)
         yield ..self.pause(2.7)
-        yield ..turnTomek(PI, 0.5)
+        yield ..turnTomek(skit, "turnAway", 0.5)
         // the third time it creaks a bit too long
-        yield ..countToThree(3.2, 19.1, null)
-        yield ..strangeStepsBehind(player)
+        yield ..countToThree(skit, 3.2, 19.1, null)
+        yield ..strangeStepsBehind(skit, player)
         kids.forEach(straighten)
         let since = 0
         let heldWhileTurning = (dt) => {
@@ -459,38 +434,45 @@ SCENES.oldWoman = {
         slowDown()
         self.speaks("Mama Krzysia", Texts.mood.croneLooks.callFromWindow, -3, 7.5, 1, 230, 9, "wola_mama")
         // they disperse
-        let whereTheyGo = [
-            [fatOne, 6.6, 22.6, 2.4],
-            [aneta, 7.35, 23.4, 3.0],
-            [krzys, 1.2, 12, 0],
-            [ewka, 0.4, 11, 0]
-        ]
         let aroundCarpetFrame = [[4.9, 21.2], [9.9, 21.6]]
-        let time = 0
-        let routeStage = [0, 0, 0, 0]
         for person in kids { person.small = 0 }
+        let walks = [
+            [fatOne, [aroundCarpetFrame[0], [6.6, 22.6]], 1.3, () => fatOne.yaw = (fatOne.home = 2.4)],
+            [aneta, [aroundCarpetFrame[1], [7.35, 23.4]], 1.3, () => aneta.yaw = (aneta.home = 3.0)],
+            [
+                krzys,
+                [[1.2, 12], [0, 2.5], [0, 0.5]],
+                1.9,
+                () => {
+                    krzys.visible = 0
+                    self.hatchLid(0, 0.5)
+                }
+            ],
+            [ewka, [[0.4, 11], [0, 2.5], [0, 0.5]], 1.9, () => ewka.visible = 0]
+        ].map(([person, points, speed, arrives]) => ({
+            course: self.lead(skit, person, points, speed, {
+                file: "incidents-walkDisperse",
+                waits: () => false,
+                stepped: () => {},
+                what: (walker, dt) => {
+                    if Math.random() < dt * 1.6 { self.crunch(walker, 0.7) }
+                },
+            }),
+            arrives,
+            over: false,
+        }))
+        walks.forEach((one) => one.course.next())
+        let time = 0
         while time < 16 {
             let dt = yield
             time += dt
-            whereTheyGo.forEach(([person, x, z, direction], i) => {
-                if routeStage[i] == 9 { return }
-                let point = nextPointAfterGame(aroundCarpetFrame, routeStage, x, z, i)
-                if not point {
-                    routeStage[i] = 9
-                    person.pose = "standing"
-                    if i < 2 {
-                        person.yaw = (person.home = direction)
-                    } else {
-                        person.visible = 0
-                        if i == 2 { self.hatchLid(0, 0.5) }
-                    }
-                    return
+            for one in walks {
+                if not one.over and one.course.next(dt).done {
+                    one.over = true
+                    one.arrives()
                 }
-                if stride(person, point[0], point[1], i < 2 ? 1.3 : 1.9, dt, 6) {
-                    routeStage[i] += 1
-                } else if Math.random() < dt * 1.6 { self.crunch(person, 0.7) }
-            })
-            if routeStage.every((stage) => stage == 9) { break }
+            }
+            if walks.every((one) => one.over) { break }
         }
     },
 }
@@ -607,25 +589,27 @@ SCENES.p_blazer = {
             motion: HANGING_JACKET,
             idle: 0,
             haunted: 1,
-            glowing: () => [visibility * 0.1, visibility * 0.1, visibility * 0.13],
+            shine: 0,
+            glowing: () => [blazer.shine * 0.1, blazer.shine * 0.1, blazer.shine * 0.13],
         })
-        let visibility = 0
         let time = 0
         let lookingDuration = 0
-        Humor.game("skrzyp_metal", spot[0], spot[1], spot[2], 0.8, { tempo: 0.6 }, 40)
         Humor.coatRackMotion = 1
         skit.afterScene.push(() => {
             Humor.coatRackMotion = 0
+            Sequence.stop("jokesAndReturns-blazer")
+        })
+        Sequences.playWhile("jokesAndReturns-blazer", () => true, {
+            cast: { blazer },
+            points: { hanger: [spot[0], spot[1], spot[2]] },
         })
         while time < 40 and lookingDuration < 5 {
             let dt = yield
             time += dt
-            visibility = Math.min(1, visibility + dt * 0.4)
             if angleTo(spot[0], spot[2]) < 0.4 { lookingDuration += dt }
             if distance(Game.player.x - spot[0], Game.player.z - spot[2]) < 8 { break }
-            if time % 3.7 <
-                dt { Humor.game("skrzyp_metal", spot[0], spot[1], spot[2], 0.5, { tempo: 0.6 }, 34) }
         }
+        Sequence.stop("jokesAndReturns-blazer")
         while angleTo(spot[0], spot[2]) < 0.9 and time < 60 { time += yield }
     },
 }
@@ -656,7 +640,8 @@ SCENES.p_bags = {
             sx: 1,
             sy: 1,
             motion: BREATHING,
-            breathing: () => Game.time % 7 > 5 ? 0.07 : 0.025,
+            swell: 0.025,
+            breathing: () => bag.swell,
         })
         skit.thing("hm_hak", model("bagHook"), { x: hookSpot[0], y: 1.6, z: hookSpot[1], ry: hookSpot[2] })
         let cat = Humor.borrowCat(skit, scene)
@@ -672,13 +657,10 @@ SCENES.p_bags = {
             cat.headTilt = -0.6
         }
         cat.yaw = Math.atan2(x - cat.x, z - cat.z)
-        let time = 0
-        while time < 120 {
-            let dt = yield
-            time += dt
-            if time % 5.2 <
-                dt { Humor.game("foil_wind", x, 1.3, z, 1, { length: 0.4, tempo: 1.5, decaying: 0.1 }, 12) }
-        }
+        skit.afterScene.push(() => Sequence.stop("jokesAndReturns-bagBreathes"))
+        Sequences.playWhile("jokesAndReturns-bagBreathes", () => true, { cast: { bag } })
+        yield ..playedWithScene(skit, "jokesAndReturns-bagRustles", none, { points: { bag: [x, 1.3, z] } })
+        Sequence.stop("jokesAndReturns-bagBreathes")
     },
 }
 /// The lift stops at the fourth again and settles by a centimetre, as if someone had got in.

@@ -15,6 +15,8 @@ Object.assign(Sled, {
     passenger: null,
     stepSlowdown: 1,
     heavyFor: 0,
+    /// Up to when of the heaviness the calls of its sequence have been made.
+    heavyFollowed: 0,
     /// How hard the last jerk at setting off was.
     yank: 0,
     lastHeelBump: 0,
@@ -204,16 +206,15 @@ Object.assign(Sled, {
         self.awayDuration = 0
         let whichTime = (State.flags.sledAtDoorCount = (State.flags.sledAtDoorCount or 0) + 1)
         if whichTime < 3 {
-            pause(1.3).then(task () => {
-                wait for actOut(Talks.sledOnString.leaveAtDoor, {
-                    waitForCalm: task () => {
-                        for let i = 0; i < 12 and Game.lock; i += 1 { wait 0.4 }
-                    },
-                    hasGoneInside: () => Game.scene != scene,
-                    isTalkOngoing: () => Game.lock,
-                    isMenuOpen: () => Game.menu,
-                    isFirstTime: () => whichTime == 1,
-                })
+            // the talk begins with its own pause of 1.3 s
+            actOut(Talks.sledOnString.leaveAtDoor, {
+                waitForCalm: task () => {
+                    for let i = 0; i < 12 and Game.lock; i += 1 { wait 0.4 }
+                },
+                hasGoneInside: () => Game.scene != scene,
+                isTalkOngoing: () => Game.lock,
+                isMenuOpen: () => Game.menu,
+                isFirstTime: () => whichTime == 1,
             })
         }
     },
@@ -743,23 +744,21 @@ Object.assign(Sled, {
             flags.sledGotHeavier = 1
             self.timeBehindBack = 0
             self.heavyFor = 0.01
+            self.heavyFollowed = 0
             self.playBeside(position.x, player.y +
                 0.2, position.z, 0.8, { tempo: 0.55, length: 0.5, decaying: 0.2 })
             Incidents.jolted(0.1)
             Thoughts.show(Texts.sledOnString.scareWithWeight.gettingHeavier)
             return
         }
+        // the course (data/sequences/sledOnString-heavy.json) by its own clock, which stands while the sled is not dragged
         self.heavyFor += dt
-        if self.heavyFor > 6 and not self.isSecondThought {
-            self.isSecondThought = 1
-            Breath.fear = Math.max(Breath.fear, 0.6)
-            Thoughts.show(Texts.sledOnString.scareWithWeight.doesNotLookBack)
-        }
-        if self.heavyFor > 11 { Breath.fear = Math.max(Breath.fear, 0.75) }
+        let posed = Sequence.pose("sledOnString-heavy", self.heavyFor, { since: self.heavyFollowed })
+        self.heavyFollowed = self.heavyFor
+        Breath.fear = Math.max(Breath.fear, posed["Sled.fearFloor"].value)
         let lookedBack = angleTo(position.x, position.z) < 0.55
-        if not lookedBack and onString and self.heavyFor < 38 { return }
+        if not lookedBack and onString and not posed["Sled.isLightAgain"].value { return }
         self.heavyFor = 0
-        self.isSecondThought = 0
         save()
         if lookedBack {
             flags.lookedBackAtSled = 1
@@ -899,6 +898,10 @@ for sceneId in ["yard", "beyondTracks", "tunnel"] {
     })
 }
 afterLoad(() => {
+    Sequences.calls.sledStaysHeavy = () => {
+        Breath.fear = Math.max(Breath.fear, 0.6)
+        Thoughts.show(Texts.sledOnString.scareWithWeight.doesNotLookBack)
+    }
     // when pushing off the head goes forward and a bit towards the leg, when braking backward
     wrap Graphics.begin(camera, ..rest) {
         let dolly = Sled.dolly

@@ -238,18 +238,16 @@ const Torch = {
             Thoughts.show(takeText(Texts.torch.blackout.thoughtsAfterBlackout, "laG"))
         }
     },
+    /// A tap on the dead torch: the click, the shaking hand and the glimmer (data/sequences/torch-tap*.json).
+    function tap(name, isStillOut) {
+        Sequence.stop(name)
+        Sequences.playWhile(name, isStillOut)
+    },
     /// The F key: lights, switches off or tries to wake a torch that went out by itself.
     function click() {
         if self.isDrained and not Game.flash {
             if self.handMotion > 0.12 { return }
-            Sequence.cue("click")
-            self.handMotion = 0.42
-            setTimeout(
-                () => {
-                    if not Game.flash { self.flashAfterTap = 0.07 }
-                },
-                190
-            )
+            self.tap("torch-tapDrained", () => not Game.flash)
             subtitle(takeText(Texts.torch.discharge.mustRest, "laO"), 2.5)
             return
         }
@@ -262,19 +260,13 @@ const Torch = {
             return
         }
         if self.handMotion > 0.12 { return }
-        Sequence.cue("click")
-        self.handMotion = 0.42
         if --self.clickCount > 0 {
-            if Sound.on { play("puk_drewno", 0.22, { tempo: 1.7, moment: Sound.timeNow + 0.13 }) }
-            setTimeout(
-                () => {
-                    if self.hasGoneOutByItself { self.flashAfterTap = 0.09 }
-                },
-                190
-            )
+            self.tap("torch-tap", () => self.hasGoneOutByItself)
             subtitle(takeText(Texts.torch.clicking.unlit, "laP"), 2)
             return
         }
+        Sequence.cue("click")
+        self.handMotion = 0.42
         self.hasGoneOutByItself = 0
         Game.flash = true
         self.brightness = 0.2
@@ -286,6 +278,7 @@ const Torch = {
     },
 }
 afterLoad(() => {
+    Sequences.owners.Torch = Torch
     wrap story(dt) {
         next(dt)
         Torch.step(dt)

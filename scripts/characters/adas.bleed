@@ -44,6 +44,8 @@ const AdasAndMum = {
     /// The generator of the ongoing calling, or null.
     callingInProgress: null,
     goesToNeighbours: 0,
+    /// Whose building the timelines of the snowman play.
+    builds: null,
     prop stage {
         return State.flags.adasCallingStage or 0
     },
@@ -196,7 +198,7 @@ const AdasAndMum = {
             self.toCall = Math.max(self.toCall, 9)
             return
         }
-        if not self.callingInProgress and self.isInYard() { self.buildSnowman(adas, dt) }
+        if not self.callingInProgress and self.isInYard() { self.buildSnowman(adas) }
         if adas.topPart { adas.headTilt += (-0.55 - adas.headTilt) * Math.min(1, dt * 9) }
         if self.callingInProgress {
             let result
@@ -250,16 +252,22 @@ const AdasAndMum = {
             })
         }
     },
-    /// Adaś's hands at the snowman and the crunching of snow.
-    function buildSnowman(adas, dt) {
-        adas.buildTime = (adas.buildTime or 0) + dt
-        let isBuilding = Math.sin(adas.buildTime * 0.37) > -0.2 ? 1 : 0
-        adas.animation = isBuilding ? "person-buildsSnowman" : "person-kneelsAtSnow"
-        adas.untilCreak = (adas.untilCreak or 3) - dt
-        if adas.untilCreak < 0 {
-            adas.untilCreak = Sound.randomly(1.6, 5)
-            if isBuilding { Incidents.crunch(adas, 0.7) }
-        }
+    /// Adaś's hands at the snowman and the crunching of snow (data/sequences/adas-builds.json, adas-creaks.json),
+    /// while he is in the yard and nobody is calling him.
+    function buildSnowman(adas) {
+        if self.builds == adas { return }
+        self.builds = adas
+        let holds = () => (
+            self.character == adas and not self.callingInProgress and self.isInYard() and Game.scene?.id == "yard"
+        )
+        Sequences.playWhile("adas-creaks", holds, {
+            calls: {
+                adasCreaks: () => {
+                    if adas.animation == "person-buildsSnowman" { Incidents.crunch(adas, 0.7) }
+                },
+            },
+        })
+        Sequences.playWhile("adas-builds", holds, { cast: { adas } }).then(() => self.builds = null)
     },
 }
 /// Adaś in the yard; says something different at each stage of the calling.

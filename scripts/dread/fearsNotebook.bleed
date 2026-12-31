@@ -136,19 +136,11 @@ appendToScene("yard", (scene) => {
 })
 // Chute flap on the tenth floor, with a note from the janitor.
 appendToScene("highRise", (scene, geometry) => {
-    let chuteX = 38.1
-    let chuteZ = 5.93
     scene.spot("noteOnChute", null, { condition: () => not Fears.isUnchecked("bebok") })
     scene.spot(
         "zsyp",
         task () => {
             wait for actOut(Talks.fearsNotebook.bogeymanInChute, {
-                flapCreaks: () => {
-                    Incidents.dzCue("chuteFlap", chuteX, 1, chuteZ)
-                },
-                somethingBreathesInChute: () => {
-                    Incidents.dzCue("chuteBreathes", chuteX, -0.4, chuteZ, 14)
-                },
                 noteBogeyman: () => Fears.enterInNotebook("bebok"),
             })
         },
@@ -193,9 +185,6 @@ appendToScene("beyondTracks", (scene) => {
         Texts.fearsNotebook.atZatorze.earToWall,
         task () => {
             wait for actOut(Talks.fearsNotebook.bricklayerInConcrete.listensToWall, {
-                ringsInConcrete: () => {
-                    Incidents.dzCue("concreteRings", 41.3, 1.4, 21.4, 14)
-                },
                 noteBricklayer: () => Fears.enterInNotebook("bricklayer"),
             })
         },
@@ -285,16 +274,6 @@ for stairwell in [
 APPARITION_SPOTS.north = (APPARITION_SPOTS.railStation = ["whistle"])
 APPARITION_SPOTS.boilerHouse = ["cough"]
 APPARITION_SPOTS.beyondTracks = ["eighthOne", "sanie", "lodp", "strachM", "droznik", "whistle"]
-/// The first four notes of a waltz, whistled.
-const whistleFourNotes = (moment, exit) => {
-    let offset = 0
-    for [note, length] in SoundSources.WALTZ.slice(0, 4) {
-        let frequencyHz = Sound.hz(79 + note)
-        Sound.tone(moment + offset, length * 0.34, frequencyHz, 0.1, "sine", exit, frequencyHz * 1.004, 0.05)
-        Sound.noise(moment + offset, length * 0.3, frequencyHz, 26, 0.1, "bandpass", exit)
-        offset += length * 0.4
-    }
-}
 {
     /// Spots halfway, at the edge of vision, where the eighth child can stand.
     function eighthChildSpots(player) {
@@ -393,13 +372,10 @@ const whistleFourNotes = (moment, exit) => {
 
     /// Four puffs of smoke, as if someone were smoking around the corner.
     function bubbleAroundCorner(title) {
-        glimpse = {
-            id: title,
-            time: 0,
-            timesCount: 0,
-            isEnd: (time) => {
-                if time > glimpse.timesCount * 1.5 {
-                    glimpse.timesCount += 1
+        let scene = Game.scene
+        Sequences.playWhile("fearsNotebook-puffs", () => Game.scene == scene, {
+            calls: {
+                puff: () => {
                     for i in 0..3 {
                         Particles.release(
                             "smokeAroundCorner",
@@ -407,10 +383,10 @@ const whistleFourNotes = (moment, exit) => {
                             { motion: [0.04, 0.22 + i * 0.05, 0.14] }
                         )
                     }
-                }
-                return glimpse.timesCount > 3
+                },
             },
-        }
+        })
+        glimpse = { id: title, time: 0, isEnd: (time) => time > 4.5 }
     }
 
     /// New phantoms. Each checks whether Tomek is in the right place and isn't looking straight there; if it doesn't fit,
@@ -463,7 +439,8 @@ const whistleFourNotes = (moment, exit) => {
                 x,
                 scene.isOutdoors ? 1.5 : player.y + 3.4,
                 z,
-                whistleFourNotes,
+                // the first four notes of a waltz, whistled
+                (moment, exit) => Sequence.cue("whistleFourNotes", { moment, output: exit }),
                 scene.isOutdoors ? 32 : 14
             )
             glimpse = { id: title, time: 0, isEnd: (time) => time > 4 }

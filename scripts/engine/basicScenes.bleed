@@ -42,6 +42,9 @@ class Scene {
         if not made { return }
         for problem in made.problems { console.warn("${self.id}: ${problem}") }
         for lamp in made.lights { self.addFileLamp(lamp) }
+        // street lamps that shine: a pole in the scene file says which way its arm points and what light it gives
+        self.lamps = []
+        for lamp in builder.streetLamps or [] { streetLamp(self, builder, lamp.at[0], lamp.at[2], lamp.side, lamp.kind) }
         Lamps.ownRhythms(self)
         for thing in made.moving {
             let { when, ..own } = thing.settings
@@ -122,15 +125,6 @@ class Scene {
         if later { for problem in later.problems { console.warn("${self.id}: ${problem}") } }
         self.finishLight(builder)
         if self.isOutdoors { Snowdrifts.strew(self, builder) }
-        // The day picture is made from the same as the evening one: only now does everything stand, also what
-        // later files added, snowdrifts and writing on walls.
-        let morningData = typeof(Morning) == "undefined" ? {} : Morning.raw
-        if morningData[self.id] {
-            morningData[self.id] = builder.vertices
-            if morningData[self.id + "b"] {
-                morningData[self.id + "b"] = builder.transparentOnes
-            }
-        }
         let settings = {
             isOutdoors: self.isOutdoors,
             ambientStrength: self.ambientStrength,
@@ -141,40 +135,48 @@ class Scene {
                 return floorPanel ? floorPanel.y : 0
             },
         }
+        let vertices = builder.vertices
+        if self.isOutdoors {
+            self.smallItems = LampShadows.pickSmall(self, builder)
+            // From here on the walls are only read in order: packed they take a sixth, and the light needs the room.
+            vertices = Geo.fold(builder.vertices, true)
+        }
         settings.lightCells = (
             self.lightCells = new LightCells(
-                builder.vertices,
+                vertices,
                 self.cellSide or (self.isOutdoors ? 0.22 : 0.11),
                 self.isOutdoors and (self.cellRange or 1)
             )
         )
-        let bakedOne = bakeLight(
-            builder.vertices,
-            self.lights,
-            self.ambientLight,
-            builder.occluders,
-            settings
-        )
         if self.isOutdoors {
-            self.meshPieces = Graphics.pieces(bakedOne)
+            self.meshPieces = Graphics.bakedPieces(
+                vertices, self.lights, self.ambientLight, builder.occluders, settings
+            )
         } else {
-            self.mesh = Graphics.mesh(bakedOne)
+            self.mesh = Graphics.bakedMesh(
+                vertices, self.lights, self.ambientLight, builder.occluders, settings
+            )
         }
         self.glossMesh =
             builder.transparentOnes.length
-                ? Graphics.mesh(
-                    bakeLight(
-                        builder.transparentOnes,
-                        self.lights,
-                        self.ambientLight,
-                        builder.occluders,
-                        {
-                            ambientStrength: self.ambientStrength,
-                        }
-                    )
+                ? Graphics.bakedMesh(
+                    builder.transparentOnes,
+                    self.lights,
+                    self.ambientLight,
+                    builder.occluders,
+                    { ambientStrength: self.ambientStrength }
                 )
                 : null
-        self.smallItems = LampShadows.pickSmall(self, builder)
+        if not self.isOutdoors { self.smallItems = LampShadows.pickSmall(self, builder) }
+        // The day picture is made from the same as the evening one: only now does everything stand, also what
+        // later files added, snowdrifts and writing on walls. It waits packed for the last chapter.
+        let morningData = typeof(Morning) == "undefined" ? {} : Morning.raw
+        if morningData[self.id] {
+            morningData[self.id] = self.isOutdoors ? vertices : Geo.fold(vertices)
+            if morningData[self.id + "B"] {
+                morningData[self.id + "B"] = Geo.fold(builder.transparentOnes)
+            }
+        }
         builder.vertices = (builder.transparentOnes = (builder.stuff = null))
         self.lightCells.compress()
         // Visible light beams under tall lamps.

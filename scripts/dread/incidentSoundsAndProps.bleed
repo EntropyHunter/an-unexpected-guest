@@ -16,25 +16,8 @@
                         Sound.randomly(3, 8)
                     )
                 }
-                let tempo = variant ? 0.4 : 0.3
-                let length = sources.playMelody(
-                    moment,
-                    source.exit,
-                    [sources.WALTZ, sources.NIGHT_SILENCE, sources.SILENT_NIGHT][variant].slice(0, 12),
-                    tempo,
-                    variant ? 64 : 62,
-                    0.5,
-                    "harm"
-                )
-                SoundPlayer.playSound("radio_szum", {
-                    moment,
-                    exit: source.exit,
-                    volume: 0.12,
-                    length: length + 0.5,
-                    fadeInTime: 0.2,
-                    decaying: 0.4,
-                })
-                return length + Sound.randomly(5, 14)
+                let tune = ["bazaarWaltz", "bazaarSilentNight", "bazaarCarol"][variant]
+                return Sequence.cue(tune, { moment, output: source.exit }) + Sound.randomly(5, 14)
             },
         }),
         // Skates and puck
@@ -42,23 +25,8 @@
             condition: beforeReturn,
             function what(moment, source, sources) {
                 let variant = Sound.rng("ice2", 4)
-                if variant == 0 {
-                    SoundPlayer.playSound("stuk_tepy", { moment, exit: source.exit, volume: 0.5, tempo: 1.8 })
-                    SoundPlayer.playSound("stuk_tepy", {
-                        moment: moment + Sound.randomly(0.5, 0.9),
-                        exit: source.exit,
-                        volume: 0.8,
-                        tempo: 0.7,
-                    })
-                } else if variant == 3 {
-                    SoundPlayer.playSound("dzieci_krzyk", { moment, exit: source.exit, volume: 0.5 })
-                } else {
-                    sources.burst(moment, source.exit, [
-                        "skrobanie",
-                        0.4,
-                        { timesCount: [2, 4], from: [0.45, 0.65], tempo: [1.5, 1.9], length: [0.3, 0.45] }
-                    ])
-                }
+                let sound = variant == 0 ? "icePuck" : variant == 3 ? "iceShout" : "iceSkates"
+                Sequence.cue(sound, { moment, output: source.exit })
                 return Sound.randomly(4, 11)
             },
         }),
@@ -66,28 +34,11 @@
         placed("yard", "puk_drewno", {
             condition: beforeReturn,
             function what(moment, source) {
-                let offset = 0
                 let reboundCount = (4 + Sound.randomly(0, 9)) | 0
-                for i in 0..reboundCount {
-                    SoundPlayer.playSound("puk_drewno", {
-                        moment: moment + offset,
-                        exit: source.exit,
-                        volume: 0.45,
-                        tempo: i % 2 ? 2.2 : 1.85,
-                        length: 0.09,
-                    })
-                    offset += Sound.randomly(0.36, 0.5)
-                }
-                for i in 0..4 {
-                    SoundPlayer.playSound("puk_drewno", {
-                        moment: moment + offset + 0.1 + 0.3 * (1 - 0.7 ** i),
-                        exit: source.exit,
-                        volume: 0.25 / (i + 1),
-                        tempo: 2.4,
-                        length: 0.06,
-                    })
-                }
-                return offset + Sound.randomly(5, 14)
+                let rally = reboundCount % 2 ? "pingPongOdd" : "pingPong"
+                let lasted = Sequence.cue(rally, { moment, output: source.exit, times: Math.floor(reboundCount / 2) })
+                // the cue ends with the last of the quick hits, 0.357 s after the rallies are over
+                return lasted - 0.357 + Sound.randomly(5, 14)
             },
         }),
         {
@@ -111,20 +62,7 @@
                 if kind == "door" {
                     SoundPlayer.playSound("winda_drzwi", { moment, exit: source.exit, volume: 0.85 })
                 } else {
-                    SoundPlayer.playSound("winda_rusza", { moment, exit: source.exit, volume: 0.85 })
-                    SoundPlayer.playSound("winda_jazda", {
-                        moment: moment + 0.7,
-                        exit: source.exit,
-                        volume: 0.7,
-                        length: rideTime - 1.1,
-                        fadeInTime: 0.5,
-                        decaying: 0.4,
-                    })
-                    SoundPlayer.playSound("winda_staje", {
-                        moment: moment + rideTime - 0.55,
-                        exit: source.exit,
-                        volume: 0.9,
-                    })
+                    Sequence.cue("shaftRide", { moment, output: source.exit, length: rideTime - 1.1 })
                 }
             },
         }),

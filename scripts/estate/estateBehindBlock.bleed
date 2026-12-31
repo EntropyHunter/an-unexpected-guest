@@ -2,42 +2,11 @@
 // bus stop, school, church square, hill, tracks, dovecote and allotments. Each part is a separate function, and in the „podworko” scene
 // appendToScene() at the end of the file places them one after another.
 
-/// Streetlamps (the same as everywhere plus a few wooden ones) and trees.
-function placeStreetlampsAndTrees(scene, geometry) {
-    let streetlamps = [
-        [-14.5, 71.2, 1],
-        [14, 71.2, -1, "r"],
-        [3.4, 82, -1],
-        [-3.2, 92.6, 1, "x"],
-        [40.6, 60, 1, "r"],
-        [40.8, 84, 1, "m"],
-        [-46.6, 58, -1, "r"],
-        [-46.4, 88, -1],
-        [9, 97, 1],
-        [-22, 97, 1, "r"],
-        [31, 97, -1],
-        [-34.6, 108.4, 1, "r"],
-        [18.8, 108.6, -1],
-        [43, 107.6, 1, "m"]
-    ]
-    setStreetlamp(scene, geometry, streetlamps)
-}
-
-/// A shelter, a lady waiting for the bus and parked cars.
+/// A shelter and a lady waiting for the bus.
 function furnishStopByBazaar(scene, geometry, day) {
     scene.person("ladyAtStop", {
-        condition: day,
         action: inTurn(Talks.estate.inYard.ladyAtStop),
     })
-    for [carMake, x, angle, paintwork] in [
-        ["maluch", -12, PI / 2, [0.5, 0.68, 0.45]],
-        ["syrena", -40, -PI / 2, [0.75, 0.7, 0.55]],
-        ["wolga", 35, PI / 2, [0.72, 0.72, 0.68]]
-    ] {
-        geometry.at(x, 0.02, 100.4, angle, (geometry) => {
-            car(geometry, carMake, { paintwork: paintwork, snow: 1 })
-        })
-    }
 }
 
 /// The heating main across the whole estate, with thawed snow and a cat on the pipe.
@@ -56,15 +25,9 @@ function placeHeatingMain(scene) {
     )
 }
 
-/// A bench, drifts and a heap of coke under the snow.
-function placeThingsBehindBlock(geometry) {
-    geometry.at(9.5, 0, 70.6, 0, (geometry) => Props.bench(geometry))
-}
-
 /// Kaśka spins pirouettes: four seconds of dancing, five of rest.
 function placeKaskaOnIce(scene, day) {
     let kaska = scene.person("kaska", {
-        condition: day,
         action: inTurn(Talks.estate.inYard.kaskaAboutPirouette),
     })
     let previousKaskaUpdate = kaska.update.bind(kaska)
@@ -91,29 +54,17 @@ function placeKaskaOnIce(scene, day) {
 /// Bricks for repairs, a cement mixer, a ladder, the nativity scene and the parish priest.
 function furnishChurchSquare(scene, geometry, place, day) {
     scene.person("parishPriest", {
-        condition: day,
         action: inTurn(Talks.estate.inYard.parishPriest, { once: 0 }),
     })
 }
 
 /// The back of the shop and the side lane by the high-rise.
 function furnishLaneByHighRise(scene, geometry, place) {
-    place("basketU", 46.6, 0, 78, 0)
-    geometry.at(41.4, 0, 72, PI / 2, (geometry) => Props.bench(geometry))
-    for [carMake, x, z, angle, paintwork] in [
-        ["trabant", 36.4, 80, 0, [0.7, 0.75, 0.85]],
-        ["polonez", 36.6, 86.4, PI, [0.85, 0.82, 0.7]]
-    ] {
-        geometry.at(x, 0, z, angle, (geometry) => {
-            car(geometry, carMake, { paintwork: paintwork, snow: 1 })
-        })
-    }
 }
 
 /// The passage under the block: walls with writing, a lamp, the „Relaks” club and the pram room.
 function furnishPassage(scene, geometry, place) {
     scene.spot("clubRelaks", inTurn(Talks.estate.inYard.clubRelaks), { range: 1.8 })
-    place("basketU", -2.5, 0, 59.2, 0)
 }
 
 /// The hill itself: the slope from the estate side, a flat top and steep sides that can't be climbed.
@@ -128,17 +79,12 @@ function heapHill() {
 /// The dovecote, eight pigeons and Mr Stefan.
 function furnishDovecote(scene, geometry, place, day) {
     // five pigeons sit on the dovecote, three walk on the ground (data/scenes/yard.json)
-    scene.person("panStefan", { condition: day, action: inTurn(Talks.estate.inYard.mrStefanAboutPigeons) })
+    scene.person("panStefan", { action: inTurn(Talks.estate.inYard.mrStefanAboutPigeons) })
 }
 
 /// A video rental in a ground-floor flat: an entrance instead of a balcony and a window with cassette covers.
 function furnishVideoRental(scene) {
     scene.spot("videoRental", inTurn(Talks.estate.inYard.videoRental), { range: 2 })
-}
-
-/// The ice, boards of planks, goals of cardboard and crates, and streetlamps.
-function makeIceRink(scene, geometry) {
-    geometry.at(-13.8, 0, 88.2, -PI / 2, (geometry) => Props.bench(geometry))
 }
 
 /// A sled standing on the hill behind the block, as a body for `Bodies.step`, looking down towards the estate.
@@ -175,17 +121,11 @@ function placeSledForTomek(scene, fromFoot, fromSummit, height, slopeHeight) {
             wait 0.7
             Sequence.cue("sledDown")
             Camera.shake("sledDown")
+            // how far down the hill at each moment: the sequence (recorded from the physics the children's sleds go by)
             let start = Game.time
-            let previous = start
-            let progress = 0
-            // a push at the top, then the hill does the rest
-            let ride = sledOnSlope(46.2, height, 123)
-            ride.vz = -3
-            while ride.z > 106.4 and progress < 3 {
-                progress = (Game.time - start) / 3.3
-                slideDownHill(ride, slopeHeight, clamp(Game.time - previous, 0, 0.05))
-                previous = Game.time
-                let z = Math.max(106.4, ride.z)
+            let z = 123
+            while z > 106.4 {
+                z = Sequence.pose("yard-sledRide", Game.time - start)["sled.z"].value
                 let path = (123 - z) / 16.6
                 Game.camera.z = z
                 Game.camera.x = 46.2 + Math.sin(path * 5) * 0.5
@@ -255,16 +195,11 @@ function giveMarekStickAndPuck(scene, day, marek) {
 /// The bazaar: two jaws stalls, camp beds, a washtub with carp. At dusk the jaws are closed.
 function furnishBazaar(scene, geometry, place, day) {
     scene.person("cassetteMan", {
-        condition: day,
         brightness: 0.62,
         action: inTurn(Talks.estate.inYard.cassetteMan),
     })
     scene.person("bazaarLady", {
-        condition: day,
         action: inTurn(Talks.estate.inYard.bazaarLady),
-    })
-    geometry.at(28.6, 0, 88.6, 1.9 + PI, (geometry) => {
-        car(geometry, "fiat", { paintwork: [0.82, 0.7, 0.3], snow: 0 })
     })
     EstateProps.bazaar(scene, geometry)
 }
@@ -351,7 +286,7 @@ function placeJacekOnSled(scene, day, fromFoot, fromSummit, height, slopeHeight)
 
 /// Marek skates figures of eight with a stick; he stops when Tomek comes up.
 function placeMarekWithStick(scene, day) {
-    let marek = scene.person("marek", { condition: day, action: inTurn(Talks.estate.inYard.marekAboutRink) })
+    let marek = scene.person("marek", { action: inTurn(Talks.estate.inYard.marekAboutRink) })
     letFollow(scene.items.find((thing) => thing.character == marek), marek, 1.05)
     let angle = 0
     let stopping = 0
@@ -393,7 +328,6 @@ function furnishSchoolOutside(scene, geometry, place, day) {
     {
         // the janitor clears the snow and stops when Tomek comes up
         let janitor = scene.person("panWozny", {
-            condition: day,
             action: inTurn(Talks.estate.inYard.janitor),
         })
         let shovel = Object.assign(scene.movables.furnishSchoolOutside, { condition: day })
@@ -409,7 +343,6 @@ function furnishSchoolOutside(scene, geometry, place, day) {
 
 /// An ice rink with boards, streetlamps and two children.
 function furnishIceRink(scene, geometry, day) {
-    makeIceRink(scene, geometry)
     placeMarekWithStick(scene, day)
     placeKaskaOnIce(scene, day)
 }
@@ -432,8 +365,6 @@ appendToScene("yard", (scene, geometry) => {
     furnishPassage(scene, geometry, place)
     // the entrance to the rental stands where the block has a balcony left out (withoutBalcony in placeOppositeBlock)
     furnishVideoRental(scene, geometry)
-    placeThingsBehindBlock(geometry, place)
-    placeStreetlampsAndTrees(scene, geometry, treeRandom)
     furnishIceRink(scene, geometry, day)
     furnishBazaar(scene, geometry, place, day, lay)
     hangGarlandOverBazaar(scene, geometry)

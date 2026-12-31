@@ -230,20 +230,6 @@ generator walksUntilTomekSees(person, path) {
     }
 }
 
-/// After getting up off the ice they brush the snow off.
-generator dustsSelfOff(person, sine, cosine) {
-    let time = 0
-    person.animation = "person-dustsSelfOff"
-    while time < 1.6 {
-        let dt = yield
-        time += dt
-        if Math.random() < dt * 7 {
-            Particles.release("snowDustedOffClothes", person.x - sine * 0.15, 0.8, person.z - cosine * 0.15)
-        }
-    }
-    person.animation = none
-}
-
 /// Headlights, tail lights, exhaust smoke and, on the patrol car, the blue lamp.
 function lightCar(skit, car, halfLength, isPatrol) {
     let headlights = [-1, 1].map(() => skit.halo([0.62, 0.52, 0.3], 1.5, 1))
@@ -432,35 +418,23 @@ function letOrangesBePickedUp(skit, scene, oranges, countOne) {
 
 /// A long smoke at the balcony rail; the end of the cigarette is flicked down into the snow.
 generator smokeOnBalcony(skit, person, ember, sine, cosine) {
-    let time = 0
-    let untilNoise = 0
-    person.animation = "person-smokesDeeply"
-    while time < 16 {
-        let dt = yield
-        time += dt
-        let drag = Math.max(0, Math.sin(time * 0.85))
-        let y = person.y + 1.1 + drag * 0.36
-        let x = person.x + sine * 0.3 + cosine * 0.14
-        let z = person.z + cosine * 0.3 - sine * 0.14
-        Object.assign(ember, {
-            x,
-            y,
-            z,
-            sizing: 0.09 + drag * 0.05,
-            color: [0.55 + drag * 0.45, 0.18 + drag * 0.1, 0.04],
-        })
-        untilNoise -= dt
-        if untilNoise < 0 and drag < 0.1 {
-            untilNoise = 1.2
-            for i in 0..2 {
-                Particles.release(
-                    "smokerPuff",
-                    person.x + sine * 0.3, person.y + 1.5, person.z + cosine * 0.3,
-                    { motion: [sine * 0.3, 0.35, cosine * 0.3] }
-                )
-            }
-        }
-    }
+    let x = person.x + sine * 0.3 + cosine * 0.14
+    let z = person.z + cosine * 0.3 - sine * 0.14
+    yield ..playedWithScene(skit, "incidentSkits-smoke", none, {
+        cast: { smoker: person, ember },
+        points: { rail: [x, person.y + 1.1, z] },
+        calls: {
+            puff: () => {
+                for i in 0..2 {
+                    Particles.release(
+                        "smokerPuff",
+                        person.x + sine * 0.3, person.y + 1.5, person.z + cosine * 0.3,
+                        { motion: [sine * 0.3, 0.35, cosine * 0.3] }
+                    )
+                }
+            },
+        },
+    })
     person.animation = "person-flicksButt"
     Object.assign(ember, {
         x: ember.x + sine * 0.3,
@@ -523,43 +497,17 @@ function shoutForHelp(person, isLady, firstName) {
     )
 }
 
-/// Three icicles break off the edge of the roof and fall to just above the ground.
-generator dropIcicles(skit, x, z) {
-    let icicles = [0, 1, 2].map(
+/// Three icicles at the edge of the roof, about to break off (data/sequences/incidentSkits-icicle.json drops them).
+function iciclesAtRoof(skit, x, z) {
+    return [0, 1, 2].map(
         (i) => skit.thing("icicle", model("fallingIcicle"), {
             x: x + (i - 1) * 0.22,
-            y: 15.4,
+            y: 15.4 + (i - 1) * 0.3,
             z,
             scaling: i == 1 ? 1.5 : 0.8,
             ry: i,
         })
     )
-    Incidents.dz(
-        x,
-        8,
-        z,
-        (moment, exit, sources) => sources.playBack("step_ice", moment, exit, 1.1, { tempo: 1.5 }),
-        40
-    )
-    icicles.forEach(
-        (icicle, i) => Object.assign(icicle, {
-            y: 15.4 + (i - 1) * 0.3,
-            matter: MatterData.icicle,
-            vx: 0,
-            vy: 0,
-            vz: 0,
-        })
-    )
-    yield ..Incidents.pause(0.42)
-    while icicles[1].y > 0.75 {
-        let dt = yield
-        icicles.forEach((icicle, i) => {
-            // past the edge of the roof and the balconies, straight down
-            Bodies.step(icicle, skit.scene, dt, { ground: 0.45, boxes: [] })
-            icicle.rz = Math.sin(icicle.y + i) * 0.06
-        })
-    }
-    return icicles
 }
 
 /// For a moment the snow slides over the edge of the roof in a wide band.
@@ -760,18 +708,43 @@ generator singCarol(kings) {
     }
 }
 
-/// One step of the three towards their places. Gives back how many are still walking.
-function stepCarolers(kings, goals, hasArrived, dt) {
-    let walkerCount = 0
-    kings.forEach((person, j) => {
-        if not hasArrived[j] { hasArrived[j] = stride(person, ..goals[j], 1.15, dt) ? 1 : 0 }
-        if not hasArrived[j] {
-            walkerCount += 1
-        } else {
-            person.pose = "standing"
+/// One leg of the carolers' way, side by side (data/sequences/incidentSkits-carolersStep.json): it lasts until all
+/// three are at their places. `halts` says each frame whether they stand ("wait") or stop to sing ("sing").
+generator walkCarolers(skit, kings, goals, creaks, halts) {
+    let over = false
+    let stands = false
+    Incidents.walks += 1
+    let key = "walk ${Incidents.walks}"
+    let points = {}
+    let names = ["kingOne", "kingTwo", "kingThree"]
+    for j in 0..3 {
+        let king = kings[j]
+        points[names[j]] = [[king.x, king.y, king.z], [goals[j][0] + 0.001, king.y, goals[j][1]]]
+    }
+    let cast = { kingOne: kings[0], kingTwo: kings[1], kingThree: kings[2] }
+    let last = kings.map((king) => [king.x, king.z])
+    skit.afterScene.push(() => Sequence.stop(key))
+    Sequence.play("incidentSkits-carolersStep", {
+        skippable: false,
+        as: key,
+        given: { cast, points, holds: { kingsStand: () => stands } },
+    }).then(() => over = true)
+    while not over {
+        yield
+        let halt = halts()
+        stands = not not halt
+        if halt == "sing" { yield ..singCarol(kings) }
+        let farthest = 0
+        kings.forEach((king, j) => {
+            farthest = Math.max(farthest, distance(king.x - last[j][0], king.z - last[j][1]))
+            last[j] = [king.x, king.z]
+        })
+        creaks.walked += farthest
+        if creaks.walked > creaks.next {
+            creaks.next += 0.6325
+            Incidents.crunch(kings[Sound.rng("kk", 3)])
         }
-    })
-    return walkerCount
+    }
 }
 
 /// Arms windmilling and down on the backside; the cap flies off. Gives back the cap.
@@ -970,48 +943,35 @@ const SCENES = {
             skit.emit(bus, "busExhaust", [0.1, 0.57], [-4.4, 0.4, 0.9])
             let x = 132
             let z = 102.6
-            let speed = 8
-            // 0 – pulling up, 1 – standing, 2 – leaving
-            let haltStage = 0
-            let hasGotOut = 0
-            let time = 0
-            self.car = { skit: skit, x, z, speed: speed, engineTone: 30 }
-            while x > -132 {
+            self.car = { skit: skit, x, z, speed: 8, engineTone: 30 }
+            Object.assign(bus, { x, y: 0, z, ry: -PI / 2 })
+            let isAway = false
+            skit.afterScene.push(() => Sequence.stop("incidentSkits-bus"))
+            // the way, the stop and the passenger: data/sequences/incidentSkits-bus.json
+            Sequence.play("incidentSkits-bus", {
+                skippable: false,
+                given: {
+                    cast: { bus },
+                    holds: {
+                        busBlocked: () => (
+                            Math.abs(Game.player.z - bus.z) < 1.7 and
+                                bus.x - Game.player.x > 0 and
+                                bus.x - Game.player.x < 12
+                        ),
+                    },
+                    calls: {
+                        busStops: () => busPullsUp(bus.x, bus.z),
+                        passengerGetsOff: () => self.start("getsOut"),
+                        busGoes: () => busLeaves(bus.x, bus.z),
+                    },
+                },
+            }).then(() => isAway = true)
+            while not isAway {
                 let dt = yield
-                time += dt
-                let isBlocking =
-                    Math.abs(Game.player.z - z) < 1.7 and x - Game.player.x > 0 and x - Game.player.x < 12
-                let targetSpeed = isBlocking ? 0 : 8
-                if haltStage == 0 {
-                    let toStop = x - 16.5
-                    targetSpeed = Math.min(targetSpeed, Math.max(0.35, Math.sqrt(Math.max(0, toStop) * 2.6)))
-                    if toStop < 0.15 {
-                        haltStage = 1
-                        time = 0
-                        speed = 0
-                        busPullsUp(x, z)
-                    }
-                }
-                if haltStage == 1 {
-                    targetSpeed = 0
-                    if time > 1.4 and not hasGotOut {
-                        hasGotOut = 1
-                        self.start("getsOut")
-                    }
-                    if time > 7 {
-                        haltStage = 2
-                        busLeaves(x, z)
-                    }
-                }
-                speed += clamp(targetSpeed - speed, -dt * 3.2, dt * 1.3)
-                x -= speed * dt
-                z += clamp(
-                    (haltStage < 2 and x < 40 ? 100.9 : 102.6) - z,
-                    -dt * speed * 0.2,
-                    dt * speed * 0.2
-                )
-                Object.assign(self.car, { x, z, speed: speed })
-                Object.assign(bus, { x, y: 0, z, ry: -PI / 2 })
+                let speed = dt > 0 ? (x - bus.x) / dt : 0
+                x = bus.x
+                z = bus.z
+                Object.assign(self.car, { x, z, speed })
                 Object.assign(obstacle, { x0: x - 4.7, x1: x + 4.7, z0: z - 1.3, z1: z + 1.3, y1: 3 })
             }
         },
@@ -1029,9 +989,9 @@ const SCENES = {
                 home: PI,
             })
             let path = self.route("coach", takeText(["dE2", "dB1", "dE1"], "wysd"))
-            yield ..self.pause(0.5)
-            yield ..self.lead(skit, passenger, path.slice(1).map((knot) => self.knots[knot]), 1.25)
-            self.hatchLid(passenger.x, passenger.z)
+            yield ..self.lead(skit, passenger, path.slice(1).map((knot) => self.knots[knot]), 1.25, {
+                file: "incidentSkits-getsOut",
+            })
         },
     },
     /// Train on the embankment.
@@ -1138,23 +1098,17 @@ const SCENES = {
             kings[0].chatter = (kings[1].chatter = talkWithCarolers(kings, () => {
                 shouldSing = 1
             }))
-            let time = 0
             Object.assign(kings[0], { star, animation: "person-carriesStar" })
             let spotsBeside = (point) => kings.map(
                 (king, j) => [point[0] + (j - 1) * 0.55, point[1] + (j == 1 ? 0.3 : -0.15)]
             )
+            // how far they have walked, and at what distance the snow creaks next
+            let creaks = { walked: 0, next: 0.6325 }
             for let i = 1; i < path.length; i += 1 {
                 let goals = i < path.length - 1 ? spotsBeside(path[i]) : kings.map(() => path[i])
-                let walkerCount = 3
-                let hasArrived = [0, 0, 0]
-                while walkerCount {
-                    let dt = yield
-                    time += dt
+                yield ..walkCarolers(skit, kings, goals, creaks, () => {
                     let distanceTo = distance(kings[0].x - Game.player.x, kings[0].z - Game.player.z)
-                    if Game.lock and distanceTo < 6 {
-                        kings.forEach((person) => (person.pose = "standing"))
-                        continue
-                    }
+                    if Game.lock and distanceTo < 6 { return "wait" }
                     if shouldSing or
                         (
                             i > 1 and
@@ -1164,12 +1118,9 @@ const SCENES = {
                         ) {
                         State.flags.carolersSang = 1
                         shouldSing = 0
-                        yield ..singCarol(kings)
-                        continue
+                        return "sing"
                     }
-                    walkerCount = stepCarolers(kings, goals, hasArrived, dt)
-                    if time % 0.55 < dt { self.crunch(kings[Sound.rng("kk", 3)]) }
-                }
+                })
             }
             self.hatchLid(kings[0].x, kings[0].z)
         },
@@ -1190,11 +1141,11 @@ const SCENES = {
             let christmasTree = skit.thing("choinkaN", model("carriedChristmasTree"))
             pan.chatter = inTurn(Talks.incidents.manWithTree.addressedMan)
             yield ..self.lead(skit, pan, path.slice(1), 1.15, {
+                slam: true,
                 what: (person) => {
                     Object.assign(person, { bundle: christmasTree, animation: "person-carriesUnderArm" })
                 },
             })
-            self.hatchLid(pan.x, pan.z)
         },
     },
     carpLady: {
@@ -1215,6 +1166,7 @@ const SCENES = {
             let untilTug = 3
             lady.chatter = inTurn(Talks.incidents.ladyWithCarp.addressedWoman)
             yield ..self.lead(skit, lady, path.slice(1), 1.2, {
+                slam: true,
                 what: (person, dt) => {
                     untilTug -= dt
                     if untilTug < 0 {
@@ -1230,7 +1182,6 @@ const SCENES = {
                     })
                 },
             })
-            self.hatchLid(lady.x, lady.z)
         },
     },
     santa: {
@@ -1253,12 +1204,12 @@ const SCENES = {
                 })
             }
             yield ..self.lead(skit, santa, path.slice(1), 1.1, {
+                slam: true,
                 what: (person) => {
                     Object.assign(person, { sack, animation: "person-carriesSack" })
                     sack.scaling = 1.15
                 },
             })
-            self.hatchLid(santa.x, santa.z)
         },
     },
     sled: {
@@ -1284,6 +1235,7 @@ const SCENES = {
             mum.chatter = inTurn(Talks.incidents.mumWithSled.addressedWoman)
             let untilScrape = 0
             yield ..self.lead(skit, mum, path.slice(1), 1.05, {
+                slam: true,
                 what: (person, dt) => {
                     let dx = person.x - sled.x
                     let dz = person.z - sled.z
@@ -1302,7 +1254,6 @@ const SCENES = {
                     pullChildOnSled(person, child, sled, leftString, rightString)
                 },
             })
-            self.hatchLid(mum.x, mum.z)
         },
     },
     litter: {
@@ -1321,34 +1272,19 @@ const SCENES = {
             })
             let bucket = skit.thing("bucket", model("ashBucket"))
             let path = self.route("dA2", "smi").slice(1).map((knot) => self.knots[knot])
-            let isFull = 1
-            self.hatchLid(18, 0.5)
             pan.chatter = inTurn(Talks.incidents.manInSlippers.addressedMan)
-            let carriesBucket = (person) => {
-                Object.assign(person, { bucket, animation: "person-carriesBucketAtSide" })
-            }
-            yield ..self.lead(skit, pan, path, 1.7, { what: carriesBucket })
-            pan.animation = "person-emptiesBucket"
-            yield ..self.pause(0.6)
-            if isFull {
-                isFull = 0
-                self.dz(pan.x, 1, pan.z, (moment, exit) => Sequence.cue("bucketEmptied", { moment, output: exit }))
-                Particles.release(
-                    "crumbsFromPan",
-                    pan.x + Math.sin(pan.yaw) * 0.6,
-                    0.9,
-                    pan.z + Math.cos(pan.yaw) * 0.6
-                )
-            }
-            yield ..self.pause(1.6)
-            yield ..self.lead(
-                skit,
-                pan,
-                path.slice(0, -1).reverse().concat([[18, 0.35]]),
-                2.1,
-                { what: carriesBucket }
-            )
-            self.hatchLid(18, 0.5)
+            pan.bucket = bucket
+            let spill = () => [pan.x + Math.sin(pan.yaw) * 0.6, 0.9, pan.z + Math.cos(pan.yaw) * 0.6]
+            yield ..self.lead(skit, pan, path, none, {
+                file: "incidentSkits-litter",
+                points: {
+                    back: path.slice().reverse().concat([[18, 0.35]]).map((point) => [point[0], 0, point[1]]),
+                    door: [18, 1.2, 0.5],
+                    spill,
+                    bin: () => [pan.x, 1, pan.z],
+                },
+                walks: (person) => person.animation != "person-emptiesBucket",
+            })
         },
     },
     /// A torn net bag of oranges: you can help pick them up.
@@ -1404,8 +1340,7 @@ const SCENES = {
             }
             lady.chatter = null
             bag.visible = 0
-            yield ..self.lead(skit, lady, path.slice(i), 1.25)
-            self.hatchLid(lady.x, lady.z)
+            yield ..self.lead(skit, lady, path.slice(i), 1.25, { slam: true })
         },
     },
     crows: {
@@ -1511,28 +1446,29 @@ const SCENES = {
                 return
             }
             let throwHeight = 1.35 * (PEOPLE[person.id].stature or 1)
-            yield ..self.pause(0.4)
-            let windup = 0
-            person.looksAtPlayer = 3
-            person.animation = "person-throwsSnowball"
-            while windup < 0.55 { windup += yield }
-            let distanceTo = distance(player.x - person.x, player.z - person.z)
-            let flightTime = distanceTo / 12
-            let scatter = attacker ? 0.12 : 0.8
-            let dx = player.x + Sound.randomly(-scatter, scatter) - person.x
-            let dz = player.z + Sound.randomly(-scatter, scatter) - person.z
-            Arms.throwIt(
-                [person.x + (dx / distanceTo) * 0.4, throwHeight, person.z + (dz / distanceTo) * 0.4],
-                [
-                    dx / flightTime,
-                    (player.y + 1 - throwHeight) / flightTime + 4.6 * flightTime,
-                    dz / flightTime
-                ],
-                person.id
-            )
-            Arms.gotHit = 0
-            yield ..self.pause(0.35)
-            person.animation = none
+            let flightTime = 0
+            yield ..playedWithScene(skit, "incidentSkits-taunt", none, {
+                cast: { thrower: person },
+                calls: {
+                    throws: () => {
+                        let distanceTo = distance(player.x - person.x, player.z - person.z)
+                        flightTime = distanceTo / 12
+                        let scatter = attacker ? 0.12 : 0.8
+                        let dx = player.x + Sound.randomly(-scatter, scatter) - person.x
+                        let dz = player.z + Sound.randomly(-scatter, scatter) - person.z
+                        Arms.throwIt(
+                            [person.x + (dx / distanceTo) * 0.4, throwHeight, person.z + (dz / distanceTo) * 0.4],
+                            [
+                                dx / flightTime,
+                                (player.y + 1 - throwHeight) / flightTime + 4.6 * flightTime,
+                                dz / flightTime
+                            ],
+                            person.id
+                        )
+                        Arms.gotHit = 0
+                    },
+                },
+            })
             yield ..self.pause(flightTime)
             self.dz(
                 person.x,
@@ -1725,26 +1661,22 @@ const SCENES = {
             skit.afterScene.push(() => {
                 cat.visible = (dog.visible = 0)
             })
-            let bark = () => self.dz(
-                dog.x,
-                0.4,
-                dog.z,
-                (moment, exit, sources) => sources.playBack("dog_m", moment, exit, 0.8),
-                40
-            )
             let time = 0
-            let untilBark = 0
+            let barks = false
+            skit.afterScene.push(() => Sequence.stop("incidentSkits-dogBarks"))
             // the cat doesn't vanish before your eyes: the skit waits until Tomek looks away from the tree
             while time < 24 or (time < 50 and angleTo(tree[0], tree[1]) < 1) {
                 let dt = yield
                 time += dt
-                untilBark -= dt
-                if untilBark < 0 {
-                    untilBark = Sound.randomly(0.8, 2)
-                    bark()
-                }
                 chaseToTree(cat, dog, tree, direction, time, time - dt)
-                if time > 13 { untilBark = 9 }
+                if not barks and time <= 13 {
+                    barks = true
+                    Sequence.play("incidentSkits-dogBarks", {
+                        skippable: false,
+                        given: { points: { muzzle: () => [dog.x, 0.4, dog.z] } },
+                    })
+                }
+                if time > 13 { Sequence.stop("incidentSkits-dogBarks") }
             }
         },
     },
@@ -1759,18 +1691,19 @@ const SCENES = {
                 Sequence.stop("incidents-voltageSags")
                 if not isPowerBack { Game.forcedPower = none }
             })
-            Sequence.play("incidents-voltageSags", { skippable: false })
-            yield ..self.pause(0.45)
-            // over before the last word on the light, so that its last key cannot come after it
-            Sequence.stop("incidents-voltageSags")
-            Game.forcedPower = none
-            isPowerBack = 1
-            play("prad_siada", 0.35, { tempo: 1.2, length: 0.7, decaying: 0.35 })
-            yield ..self.pause(1.4)
-            if State.stage >= 1 and State.stage < 2 and not Game.lock {
-                subtitle(takeText(Texts.incidents.voltageDrop.thoughts, "prz"), 4)
-            }
-            yield ..self.pause(1)
+            yield ..playedWithScene(skit, "incidents-voltageSags", none, {
+                calls: {
+                    powerBack: () => {
+                        Game.forcedPower = none
+                        isPowerBack = 1
+                    },
+                    voltageThought: () => {
+                        if State.stage >= 1 and State.stage < 2 and not Game.lock {
+                            subtitle(takeText(Texts.incidents.voltageDrop.thoughts, "prz"), 4)
+                        }
+                    },
+                },
+            })
         },
     },
 
@@ -1825,16 +1758,19 @@ const SCENES = {
                 }
             }
             person.chatter = null
-            person.animation = "person-pushesUpFromIce"
-            yield ..self.pause(1.3)
-            person.look = true
-            yield ..dustsSelfOff(person, sine, cosine)
-            hat.visible = 0
+            let since = 0
+            // snow comes off the clothes by chance while they dust it off
+            let snowFalls = (dt) => {
+                since += dt
+                if since > 1.3 and since < 2.9 and Math.random() < dt * 7 {
+                    Particles.release("snowDustedOffClothes", person.x - sine * 0.15, 0.8, person.z - cosine * 0.15)
+                }
+            }
+            yield ..playedWithScene(skit, "incidentSkits-getsUp", snowFalls, { cast: { faller: person, hat } })
             if isTomekHelping {
                 yield ..thanksForLifting(isLady, person, firstName)
             }
-            yield ..self.lead(skit, person, path.slice(nextPoint), 0.95)
-            self.hatchLid(person.x, person.z)
+            yield ..self.lead(skit, person, path.slice(nextPoint), 0.95, { slam: true })
         },
     },
     /// Icicle: it cracks somewhere above, and then it is already below.
@@ -1859,10 +1795,10 @@ const SCENES = {
             let whichSide = Math.abs(gaze[0]) > 0.3 ? Math.sign(gaze[0]) : Math.random() < 0.5 ? -1 : 1
             let x = clamp(playerX + whichSide * distanceTo, isByOurBlock ? -36 : -38, isByOurBlock ? 36 : 38)
             let z = wall + (isByOurBlock ? Sound.randomly(0.25, 0.8) : -Sound.randomly(0.25, 0.8))
-            let icicles = yield ..dropIcicles(skit, x, z)
-            icicles.forEach((icicle) => (icicle.visible = 0))
+            let [icicle0, icicle1, icicle2] = iciclesAtRoof(skit, x, z)
             yield ..playedWithScene(skit, "incidentSkits-icicle", none, {
-                points: { hit: [x, 0.2, z], under: [x, 0.1, z] },
+                cast: { icicle0, icicle1, icicle2 },
+                points: { crack: [x, 8, z], hit: [x, 0.2, z], under: [x, 0.1, z] },
                 calls: {
                     startle: () => {
                         if distance(player.x - x, player.z - z) < 6 {
@@ -2033,11 +1969,9 @@ const SCENES = {
                 (moment, exit, sources) => sources.playBack("drzwi_otw", moment, exit, 0.7)
             )
             let points = wayDownStairs(startFloorNo)
-            yield ..walking(person, points, {
-                speed: 1.05,
-                turnSpeed: 7,
+            yield ..self.lead(skit, person, points, 1.05, {
                 floor: scene,
-                hold: (person) => (
+                waits: (person) => (
                     person.talk > 0 or
                         person.looksAtPlayer > 0 or
                         (
@@ -2046,7 +1980,7 @@ const SCENES = {
                                 Math.abs(player.y - person.y) < 1.6
                         )
                 ),
-                stepLength: 0.55,
+                stride: 0.55,
                 stepped: (person) => {
                     self.dz(
                         person.x,
@@ -2311,15 +2245,17 @@ const SCENES = {
             if not steam or distance(Game.player.x - 4.4, Game.player.z - 11.7) > 7 { return }
             steam.hissStrength = 1.6
             SoundSources.hit("steam")
-            for i in 0..9 {
-                Particles.release(
-                    "valveSteam", 4.4, 1.7, 11.6, {
-                        motion: [Sound.randomly(-0.5, 0.5), 0.1, -Sound.randomly(0.8, 1.9)],
-                    })
-                yield ..self.pause(0.12)
-            }
-            if distance(Game.player.x - 4.4, Game.player.z - 11.7) < 3 { self.jolted(0.25) }
-            yield ..self.pause(1)
+            yield ..playedWithScene(skit, "incidentSkits-thud", none, {
+                calls: {
+                    puff: () => Particles.release(
+                        "valveSteam", 4.4, 1.7, 11.6, {
+                            motion: [Sound.randomly(-0.5, 0.5), 0.1, -Sound.randomly(0.8, 1.9)],
+                        }),
+                    startle: () => {
+                        if distance(Game.player.x - 4.4, Game.player.z - 11.7) < 3 { self.jolted(0.25) }
+                    },
+                },
+            })
         },
     },
     stepsG: {
@@ -2409,22 +2345,27 @@ const SCENES = {
             let x = 9.8
             let z = 9.6
             State.flags.shelfFell = 1
-            self.dz(x, 1.5, z, (moment, exit) => Sequence.cue("shelfTears", { moment, output: exit }), 16)
             let hasFinished = 0
+            let jars = none
             // cut off by leaving the basement: the shelf is found as it has fallen
             skit.afterScene.push(() => {
-                Sequence.stop("incidents-shelfTears")
                 if not hasFinished { shelf.arrange() }
             })
-            Sequence.play("incidents-shelfTears", { skippable: false })
-            yield ..self.pause(0.8)
-            yield ..self.jarsFall(shelf)
-            hasFinished = 1
-            shelf.blot.visible = 1
-            self.jolted(0.75)
-            yield ..self.pause(1.1)
-            if not Game.lock { subtitle(Texts.incidents.pickleShelf.thought, 6) }
-            save()
+            yield ..playedWithScene(skit, "incidentSkits-shelf", (dt) => {
+                if jars and jars.next(dt).done { jars = none }
+            }, {
+                cast: { blot: shelf.blot },
+                points: { tear: [x, 1.5, z], floor: [shelf.plank.x, 0.2, 9.6] },
+                texts: { thought: () => Texts.incidents.pickleShelf.thought },
+                calls: {
+                    dropJars: () => {
+                        jars = self.jarsFall(shelf)
+                        jars.next()
+                    },
+                    shelfDown: () => hasFinished = 1,
+                    savesState: () => save(),
+                },
+            })
         },
     },
 }
@@ -2435,21 +2376,9 @@ Incidents.jarsFall = generator (shelf) {
         Object.assign(drop.jar, { matter: MatterData.pickleJar, vx: 0.5, vy: 0, vz: 0.6 + drop.startTime })
     }
     let time = 0
-    let hasStruck = 0
     while time < 2.6 {
         let dt = yield
         time += dt
-        // the plank hits the floor
-        if time > 0.8 and not hasStruck {
-            hasStruck = 1
-            self.dz(
-                shelf.plank.x,
-                0.2,
-                9.6,
-                (moment, exit, sources) => sources.playBack("stuk_tepy", moment, exit, 1.1, { tempo: 0.65 }),
-                18
-            )
-        }
         for drop in jars {
             let jar = drop.jar
             if time < drop.startTime or not jar.visible { continue }

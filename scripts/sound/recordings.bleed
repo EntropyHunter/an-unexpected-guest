@@ -4,8 +4,7 @@
 // pool SoundPlayer.computedOnes. Broadcasts (an_…) are arranged by sound/tvAndRadio.bleed, mumbling (mamrot_…) by
 // sound/mumbling.bleed, and scene music (k_…, g_…) by sound/sceneMusic.bleed.
 const Recordings = {
-    loaded: new Map(), // loaded recordings: "name#variant" → mp3 bytes
-    switchedOn: {}, // sounds whose recordings are loaded
+    switchedOn: {}, // sounds whose recordings are here; the packs give their bytes when one is decoded
     unreadable: new Set(), // names the browser couldn't decode
     /// For each sound a list of variants: [samples at 24 kHz, gain, samples to skip].
     INDEX: {},
@@ -105,18 +104,6 @@ const Recordings = {
     function doesHave(title, variant) {
         return not not self.switchedOn[title] and not not self.INDEX[title][variant]
     },
-    /// Takes the recordings of a loaded group out of the packs and switches on its sounds.
-    task cutUp(contents) {
-        for [title, files] in Object.entries(contents) {
-            let bytes = wait for Promise.all(files.map((name) => packBytes(name)))
-            bytes.forEach((clip, variant) => self.loaded.set(title + "#" + variant, clip))
-            self.turnOn(title)
-        }
-    },
-    /// Switches a sound on once all its variants are there.
-    function turnOn(title) {
-        if self.INDEX[title].every((_, variant) => self.loaded.has(title + "#" + variant)) { self.switchedOn[title] = true }
-    },
     // The recording can't be decoded: this sound stays silent.
     function outOfOrder(title, variant) {
         self.unreadable.add(title)
@@ -126,8 +113,16 @@ const Recordings = {
     },
     /// Decodes one variant, cuts off the encoder's silence at the start and hands it to the player.
     task decode(title, variant) {
+        let mp3 = null
         try {
-            let mp3 = self.loaded.get(title + "#" + variant).slice() // a copy, because decoding takes the buffer away
+            mp3 = wait for packBytes(self.CONTENTS[self.soundFile[title]][title][variant])
+        } catch failure {
+            // it could not be read now: whoever wants it next asks again
+            console.warn(failure)
+            SoundPlayer.waits.delete(title + "#" + variant)
+            return
+        }
+        try {
             let OfflineContext = window.OfflineAudioContext or window.webkitOfflineAudioContext
             let context = new OfflineContext(1, 1, PSR)
             let decoded = wait for new Promise((ok, no) => {
@@ -171,7 +166,9 @@ const Recordings = {
     function loadFile(file) {
         if not self.fileState[file] {
             self.fileState[file] = loadPack(file)
-                .then(() => self.cutUp(self.CONTENTS[file]))
+                .then(() => {
+                    for title in Object.keys(self.CONTENTS[file]) { self.switchedOn[title] = true }
+                })
                 .catch(() => {})
         }
         return self.fileState[file]
@@ -191,7 +188,7 @@ const Recordings = {
     },
 }
 Recordings.registry()
-afterLoad(() => setTimeout(() => Recordings.loadGame(), 1500))
+afterLoad(() => LateTextures.everyOne.then(() => setTimeout(() => Recordings.loadGame(), 1500)))
 
 // ---------- MUSIC ----------
 // Our own motif (synthesis) and recorded tracks in turn, with a long silence between them. In

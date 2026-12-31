@@ -33,6 +33,64 @@ function shotOptions({ angle: fieldOfView, tiltSideways }) {
     return options
 }
 
+/// A sound step: played as it is, or heard from where `at` says.
+function soundStep(step) {
+    let options = {}
+    if step.tempo != none { options.tempo = step.tempo }
+    if step.lasts != none { options.length = step.lasts }
+    if step.fadeInTime != none { options.fadeInTime = step.fadeInTime }
+    if step.fadeOutTime != none { options.decaying = step.fadeOutTime }
+    if step.from != none { options.from = step.from }
+    if step.at != none { return soundFromPlace(step, options) }
+    if step.sound.startsWith("cue:") {
+        Sequence.cue(step.sound.slice(4), { volume: step.volume or 1, tempo: step.tempo or 1 })
+    } else {
+        play(step.sound, step.volume, options)
+    }
+}
+
+/// `at` naming a sound source of the scene: the sound comes out of that source (no `sound`: its own signal, as
+/// SoundSources.hit). Any other place is heard as Incidents.dz hears it.
+function soundFromPlace(step, options) {
+    let source = typeof(step.at) == "string" ? SoundSources.sources.find((one) => one.key == step.at) : none
+    if source {
+        if not step.sound { return SoundSources.hit(step.at) }
+        if Sound.on and source.currentVolume > 0.003 {
+            soundInto(step, options, Sound.context.currentTime + 0.012, source.exit)
+        }
+        return
+    }
+    let [x, y, z] = Sequences.spot(step.at)
+    Incidents.dz(x, y, z, (moment, exit) => soundInto(step, options, moment, exit), step.range or 26)
+}
+
+/// A sound or a cue ("cue:<name>") into an output, loud as the scene's sources are.
+function soundInto(step, options, moment, exit) {
+    if step.sound.startsWith("cue:") {
+        let volume = (step.volume or 1) / (SoundSources.power[Game.scene.id] or 2)
+        Sequence.cue(step.sound.slice(4), { moment, output: exit, volume, tempo: step.tempo or 1 })
+    } else {
+        SoundSources.playBack(step.sound, moment, exit, step.volume or 1, options)
+    }
+}
+
+/// A sequence step: a file with shot options is a shot (bars, skipping), the others just play. `cast` may name things
+/// of the scene.
+function sequenceStep(step, values) {
+    let given = { ..(step.given or {}), talkValues: values }
+    if given.cast {
+        let cast = {}
+        for [role, name] in Object.entries(given.cast) { cast[role] = Sequences.thing(name) }
+        given.cast = cast
+    }
+    let plain = Sequences.loaded[step.sequence] and not Sequences.options[step.sequence]
+    let playing =
+        plain
+            ? Sequences.playWhile(step.sequence, () => true, given)
+            : Sequences.shot(step.sequence, given)
+    return step.wait == false ? none : playing
+}
+
 const { actOut, ask, inTurn, runSteps, fulfilled, chooseVariant } = talkPlayer({
     facts: () => State,
     kinds: TalkSteps,
@@ -44,15 +102,8 @@ const { actOut, ask, inTurn, runSteps, fulfilled, chooseVariant } = talkPlayer({
         subtitle: (step, values) => subtitle(insert(step.subtitle, values), step.seconds),
         badge: (step, values) => badge(insert(step.badge, values)),
         card: (step) => card(step.card),
-        sound: (step) => {
-            let options = {}
-            if step.tempo != none { options.tempo = step.tempo }
-            if step.lasts != none { options.length = step.lasts }
-            if step.fadeInTime != none { options.fadeInTime = step.fadeInTime }
-            if step.fadeOutTime != none { options.decaying = step.fadeOutTime }
-            if step.from != none { options.from = step.from }
-            play(step.sound, step.volume, options)
-        },
+        sound: (step) => soundStep(step),
+        sequence: (step, values) => sequenceStep(step, values),
         backdrop: (step) => {
             Sound.backdrop(step.backdrop, {
                 volume: step.volume,

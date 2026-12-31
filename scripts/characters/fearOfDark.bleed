@@ -334,21 +334,13 @@ const Darkness = {
 /// interrupt the attack and the picture slowly returns. If nothing of the sort happens after the last darkness, Tomek wakes up
 /// in his own bed. Quests and things remain, only the way is lost.
 const FearAttack = {
-    /// The parts of the attack in turn: how many seconds it lasts and whether the eyes are closed then.
-    PARTS: [
-        { seconds: 3, darkAround: 1 },
-        { seconds: 3.4, darkAround: 0 },
-        { seconds: 6, darkAround: 1 },
-        { seconds: 3.8, darkAround: 0 },
-        { seconds: 5.5, darkAround: 1 }
-    ],
     /// The shortest break between attacks, in seconds of game.
     PAUSE: 90,
     /// This many seconds of light, torch or people is enough for the attack to pass.
     UNTIL_RESCUE: 0.6,
     /// This many times in the whole game the hint on what to do appears.
     HINT_COUNT: 2,
-    /// The ongoing attack: { fraction, time, rescue, soundCount } or null.
+    /// The ongoing attack: { time, followed, rescue, over, whichTime } or null.
     lasts: null,
     /// How closed the eyes are, 0–1; the game loop takes away that much of the picture.
     occluder: 0,
@@ -378,59 +370,44 @@ const FearAttack = {
         Darkness.waltz = null
         Darkness.untilHint = 0
         Thoughts.pending = null
-        self.lasts = { fraction: 0, time: 0, rescue: 0, soundCount: 0, whichTime }
+        self.lasts = { time: 0, followed: 0, rescue: 0, over: false, whichTime }
         let { iAmClosing } = Texts.fearOfDark.closedEyes
         if iAmClosing[whichTime] { Thoughts.show(iAmClosing[whichTime]) }
     },
-    /// Every frame: closes and opens the eyes, watches for rescue and moves to the next part.
+    /// Every frame: watches for rescue and follows the attack (data/sequences/fearOfDark-attack.json) by its own clock.
     function step(dt) {
         let fit = self.lasts
         // a talk, looking or passing through a door: the attack waits, and the picture returns
         if not fit or Game.lock or Game.camera or Game.ongoingAction { return self.reveal(dt) }
-        let fraction = self.PARTS[fit.fraction]
-        let goal = fraction.darkAround
-        self.occluder += clamp(goal - self.occluder, -dt / 0.9, dt / 0.5)
         Breath.fear = 1
         fit.time += dt
         fit.rescue = Darkness.isInDark() ? 0 : fit.rescue + dt
         if fit.rescue > self.UNTIL_RESCUE { return self.abort() }
-        self.sounds(fit)
+        let posed = Sequence.pose("fearOfDark-attack", fit.time, { since: fit.followed })
+        fit.followed = fit.time
+        // after a break the eyes come to where the attack has them no faster than they close and open there
+        self.occluder += clamp(posed["FearAttack.eyes"].value - self.occluder, -dt / 0.9, dt / 0.5)
         // whoever has just stepped into the light doesn't get cut off half a second before rescue
-        if fit.time < fraction.seconds or (fit.rescue and fit.fraction == self.PARTS.length - 1) { return }
-        if ++fit.fraction >= self.PARTS.length {
-            self.wakeInBed().catch(console.error)
-            return
-        }
-        fit.time = (fit.soundCount = 0)
-        if fit.fraction == 1 and fit.whichTime < self.HINT_COUNT { subtitle(self.hint(), 6) }
+        if fit.over and not fit.rescue { self.wakeInBed().catch(console.error) }
     },
     function hint() {
         let { fit } = Texts.fearOfDark.hints
         if not State.stuff.torch or not State.stuff.battery or Torch.isDrained { return fit.withoutTorch }
         return forTouch ? fit.torchByTouch : fit.torchByKey
     },
-    /// In the second darkness someone comes closer, in the last one stands right beside.
-    function sounds(fit) {
-        let PLAN =
-            {
-                "2": [[1.2, "step", 4.2], [2.3, "step", 3.1], [3.3, "step", 2.2], [4.8, "paper", 1.5]],
-                "4": [[0.9, "step", 1.4], [2.2, "breath_stranger", 0.9]],
-            }[fit.fraction]
-        let following = PLAN and PLAN[fit.soundCount]
-        if not following or fit.time < following[0] { return }
-        fit.soundCount += 1
-        let [_pomin, title, distanceTo] = following
+    /// A step or another sound of somebody behind Tomek, `distance` metres away.
+    function closer(sound, distance) {
         let scene = Game.scene
         let stepNoise =
             scene.isOutdoors ? "step_snow" : (Director.WHERE[scene.id] or {}).stepNoise or "step_concrete"
-        let [x, z] = Dread.pointBehind(distanceTo)
+        let [x, z] = Dread.pointBehind(distance)
         Director.game(
-            title == "step" ? stepNoise : title,
+            sound == "step" ? stepNoise : sound,
             x,
-            Game.player.y + (title == "step" ? 0.1 : 1.3),
+            Game.player.y + (sound == "step" ? 0.1 : 1.3),
             z,
             0.75,
-            { tempo: title == "step" ? 0.8 : 0.85 },
+            { tempo: sound == "step" ? 0.8 : 0.85 },
             12
         )
     },
@@ -473,23 +450,33 @@ const FearAttack = {
         self.last = State.time or 0
         Game.lock += 1
         try {
-            wait 0.8
-            Game.brightness = 0
-            self.occluder = 0
-            Darkness.fright = (Darkness.timeInDark = (Darkness.thoughtCount = (Darkness.fearPeak = 0)))
-            Breath.fear = 0
-            Game.flash = false
-            Game.forcedPower = none
-            self.putSledAway()
-            let whichTime = flags.fearWakeCount or 0
-            flags.fearWakeCount = whichTime + 1
-            wait 1.4
+            let whichTime
+            // the dark (data/sequences/fearOfDark-passesOut.json)
+            wait for Sequences.playWhile("fearOfDark-passesOut", () => self.isWaking, {
+                calls: {
+                    forgetsFear: () => {
+                        Darkness.fright = (Darkness.timeInDark = (Darkness.thoughtCount = (Darkness.fearPeak = 0)))
+                        Breath.fear = 0
+                        Game.flash = false
+                        Game.forcedPower = none
+                        self.putSledAway()
+                        whichTime = flags.fearWakeCount or 0
+                        flags.fearWakeCount = whichTime + 1
+                    },
+                },
+            })
             Game.camera = { x: 7.05, y: 0.74, z: 5.45, yaw: -2.74, pitch: 0.3, roll: 0.16, fov: 0.95 }
             wait for goToScene("house", "night")
-            let { awakening } = Texts.fearOfDark
-            Thoughts.show(awakening[whichTime % awakening.length])
-            wait 1.6
-            wait for glide(Game.camera, { ..Shots.atEyes(Game.player), pitch: 0, roll: 0 }, 2.25)
+            // the thought and the eyes coming down to where he stands (data/sequences/fearOfDark-getsUp.json)
+            wait for Sequences.playWhile("fearOfDark-getsUp", () => self.isWaking, {
+                points: { tomeksTurn: [Game.player.yaw * 180 / PI] },
+                calls: {
+                    awakes: () => {
+                        let { awakening } = Texts.fearOfDark
+                        Thoughts.show(awakening[whichTime % awakening.length])
+                    },
+                },
+            })
         } finally {
             Game.camera = null
             self.isWaking = 0
@@ -506,6 +493,12 @@ wrap Breath.changePicture(camera, surroundings) {
     Darkness.narrowView(camera, surroundings)
 }
 afterLoad(() => {
+    Sequences.owners.FearAttack = FearAttack
+    Sequences.calls.fearHint = () => {
+        if FearAttack.lasts.whichTime < FearAttack.HINT_COUNT { subtitle(FearAttack.hint(), 6) }
+    }
+    Sequences.calls.fearCloser = ({ sound, distance }) => FearAttack.closer(sound, distance)
+    Sequences.calls.fearOver = () => FearAttack.lasts.over = true
     wrap story(dt) {
         next(dt)
         Darkness.step(dt)

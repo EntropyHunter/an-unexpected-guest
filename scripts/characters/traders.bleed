@@ -91,11 +91,11 @@ const Traders = {
         let swapSeconds = [0.78, 0.44, 0.3][roundNo]
         self.arrangeCups()
         let cupWithPea = (stall.cupWithPea = stall.mugs[Math.floor(Math.random() * 3)])
-        wait for self.liftCup(cupWithPea, 1)
-        wait roundNo ? 0.6 : 1
-        wait for self.liftCup(cupWithPea, 0)
+        // up, held, down (data/sequences/traders-showPea*.json)
+        wait for Sequences.playWhile(roundNo ? "traders-showPeaQuick" : "traders-showPea", () => true, {
+            cast: { cup: cupWithPea },
+        })
         if roundNo == 2 { stall.cupWithPea = null }
-        wait 0.25
         for let i = 0, previousUntouched = -1; i < swapCount; i += 1 {
             let untouched
             repeat {
@@ -108,13 +108,12 @@ const Traders = {
         }
         let choice = wait for ask(Talks.traders.cupRound.whereIsPea)
         let pointedAt = stall.mugs.find((mug) => mug.spot == choice)
-        wait for self.liftCup(pointedAt, 1)
-        wait roundNo < 2 ? 0.5 : 0.7
+        // the cup goes up; in the third round the other two follow (data/sequences/traders-pick*.json)
         if roundNo == 2 {
-            for mug in stall.mugs.filter((another) => another != pointedAt).sort((a, b) => a.spot - b.spot) {
-                wait for self.liftCup(mug, 1)
-                wait 0.75
-            }
+            let [second, third] = stall.mugs.filter((another) => another != pointedAt).sort((a, b) => a.spot - b.spot)
+            wait for Sequences.playWhile("traders-pickLast", () => true, { cast: { cup: pointedAt, second, third } })
+        } else {
+            wait for Sequences.playWhile("traders-pick", () => true, { cast: { cup: pointedAt } })
         }
         return { isHit: pointedAt == stall.cupWithPea, mug: pointedAt }
     },
@@ -157,7 +156,6 @@ const Traders = {
                     wait for actOut(Talks.traders.cupGame.lastRound)
                     wait for self.gameRound(2)
                     wait for actOut(Talks.traders.cupGame.checkPocket)
-                    if Sound.on { play("ubranie", 0.4) }
                     wait for actOut(Talks.traders.cupGame.peaInPocket)
                     flags.sawThroughCupGame = 1
                     save()
@@ -453,7 +451,6 @@ appendToScene("yard", (scene, geometry) => {
 
     let manInLeather = (
         stall.manInLeather = scene.person("manInLeather", {
-            condition: areMenThere,
             action: () => Traders.showWatches(),
         })
     )

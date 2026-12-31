@@ -467,9 +467,6 @@ Object.assign(Actions, {
     task toWanda() {
         wait for actOut(Talks.chainLetter.knockOnWandaDoor, {
             doesntKnowAddress: () => link() < 4,
-            knocksThreeTimes: () => {
-                Incidents.dzCue("threeKnocksWanda", 15.5, 1.2, 117.5)
-            },
         })
     },
     task fromWanda() {
@@ -490,14 +487,6 @@ Object.assign(Actions, {
             },
             putOnGlasses: () => {
                 Actions.glasses(1)
-            },
-            stoveFire: () => {
-                play("fire", 0.6, {
-                    length: 1.8,
-                    fadeInTime: 0.3,
-                    decaying: 0.8,
-                    moment: Sound.timeNow + 0.2,
-                })
             },
             tapsOwnThreeDots: () => {
                 Incidents.key47("...")
@@ -568,11 +557,7 @@ Object.assign(Actions, {
             returnBottles: task () => {
                 State.flags.returnedBottles = State.bottles.length
                 State.ownZlotys = (State.ownZlotys or 0) + toReturn * BOTTLE_PRICE
-                for let i = 0; i <
-                    Math.min(
-                        toReturn,
-                        3
-                    ); i += 1 { play("bottle", 0.6, { moment: Sound.timeNow + i * 0.28 }) }
+                Sequence.cue("chainLetter-bottles", { times: Math.min(toReturn, 3) })
                 wait for dialog(
                     [
                         "",
@@ -643,10 +628,10 @@ Object.assign(StoryValues, {
     figurineCost: FIGURINE_PRICE,
 })
 
-/// The neighbors walk their route to church; they pause when Tomek comes up, and vanish at its end.
+/// Those of the procession walk their route to church; they pause when Tomek comes up, and vanish at its end.
 function faithfulGoToChurch(dt, scene, player) {
     for worshipper in scene.worshippers {
-        if worshipper.person.visible == 0 { continue }
+        if worshipper.onTimeline or worshipper.person.visible == 0 { continue }
         let whereTo = worshipper.route[worshipper.pointNo]
         if not whereTo {
             worshipper.person.visible = 0
@@ -699,47 +684,33 @@ const Pasterka = {
         }
         faithfulGoToChurch(dt, scene, player)
     },
-    /// Places the parents by the house and the neighbors on the road; after pasterka the neighbors are no longer seen.
+    /// Places the parents by the house and sends the neighbors on their way; after pasterka the neighbors are no longer seen.
     function start() {
         let yard = SceneList.yard.build()
         self.tracks = [[0.1, 0.9]]
         Object.assign(yard.dadP, { x: -0.5, z: 0.9, yaw: 0, home: 0 })
         Object.assign(yard.mumP, { x: 0.8, z: 0.8, yaw: 0, home: 0 })
-        let spawnPoints = [[0, 34], [-0.6, 47], [0.7, 57], [-14, 47], [-0.4, 84], [8, 98]]
-        yard.worshippers.forEach((worshipper, i) => {
-            let [x, z] = spawnPoints[i % spawnPoints.length]
-            let route = [
-                [0, 47],
-                [0.2, 56],
-                [0.2, 70],
-                [0, 84],
-                [1, 97],
-                [11, 100.5],
-                [15.4, 107],
-                [15.9, 113]
-            ].filter((point) => point[1] > z + 0.5)
-            worshipper.pointNo = 0
-            worshipper.route =
-                State.flags.afterPasterka
-                    ? []
-                    : route.map(([routeX, routeZ]) => [routeX + ((i % 3) - 1) * 0.45, routeZ])
-            worshipper.rate = 0.95 + (i % 3) * 0.1
+        // the neighbours' way (data/sequences/chainLetter-toChurch*.json): where each starts and how fast they go
+        let neighbours = yard.worshippers.filter((worshipper) => worshipper.onTimeline)
+        for worshipper in neighbours {
             Object.assign(worshipper.person, {
-                x,
-                z,
                 y: State.flags.afterPasterka ? -60 : 0,
                 visible: State.flags.afterPasterka ? 0 : 1,
                 yaw: 0,
                 home: 0,
             })
-        })
+        }
+        let cast = Object.fromEntries(neighbours.map((worshipper) => [worshipper.id, worshipper.person]))
+        for name in ["chainLetter-toChurch1", "chainLetter-toChurch2"] {
+            Sequence.stop(name)
+            if not State.flags.afterPasterka { Sequences.playWhile(name, () => State.stage == 5.5, { cast }) }
+        }
     },
 }
 appendToScene("yard", (scene) => {
     let isPasterka = () => State.stage == 5.5
-    scene.dadP = scene.person("dad", { condition: isPasterka, action: () => Actions.dadD() })
+    scene.dadP = scene.person("dad", { action: () => Actions.dadD() })
     scene.mumP = scene.person("mum", {
-        condition: isPasterka,
         action: inTurn(Talks.chainLetter.wayToPasterka.mumOnWay),
     })
     for parentPerson in [scene.dadP, scene.mumP] {
@@ -755,7 +726,7 @@ appendToScene("yard", (scene) => {
         })
         person.small = 1
         letFollow(scene.items.find((q) => q.character == person), person, 1.25)
-        return { person, route: [], pointNo: 0, rate: 1 }
+        return { id: whoIsIt, person, onTimeline: true }
     })
 })
 Object.assign(Actions, {
@@ -773,7 +744,6 @@ Object.assign(Actions, {
     /// The whole pasterka: the pew between the parents, the organ, someone by the pillar and going out in front of the church.
     task holyMass() {
         let church = SceneList.church
-        let grandpaShadow = church.shadow
         wait for actOut(Talks.chainLetter.pasterkaMass, {
             sitInPew: () => {
                 element("crosshair").textContent = ""
@@ -782,20 +752,9 @@ Object.assign(Actions, {
             massGoesOn: () => {
                 church.holyMass = 1
             },
-            organPlays: () => {
-                SoundSources.hit("pipeOrgan")
-            },
-            lookAtWanda: () => Actions.turnCamera(0.16, 0.02, 3.2),
-            shadowByPillar: () => Sequences.playWhile("chainLetter-shadowByPillar", () => true, {
-                cast: { shadow: grandpaShadow },
-            }),
             peopleStandUp: () => {
                 church.standUp = 1
             },
-            shadowVanishes: () => Sequences.playWhile("chainLetter-shadowVanishes", () => true, {
-                cast: { shadow: grandpaShadow },
-            }),
-            lookAtAltar: () => Actions.turnCamera(PI, 0.1, 1.4),
             massEnd: () => {
                 church.holyMass = 0
                 church.standUp = 0
@@ -826,10 +785,6 @@ Object.assign(Actions, {
                 Object.assign(player, { x: 6.3, y: 0, z: 5.4, yaw: 0, pitch: 0 })
                 State.stage = 6
                 entrance(apartment)
-            },
-            clockStrikes: task () => {
-                Sequence.cue("midnightStrikes")
-                wait 3.3
             },
         })
     },
@@ -875,10 +830,9 @@ appendToScene("church", (scene) => {
     })
     scene.person("mrsWanda", {
         look: false,
-        condition: () => isPasterka() and State.flags.invitedWanda,
         action: inTurn(Talks.chainLetter.peopleAtPasterka.mrsWanda),
     })
-    let priest = scene.person("priest", { condition: isPasterka, look: false })
+    let priest = scene.person("priest", { look: false })
     priest.animation = "person-raisesHands"
     scene.spot(
         "usiascZRodzicami",
@@ -929,6 +883,12 @@ wrap story(dt) {
 }
 // Fatty and Aneta go home after the story about mrs Wanda, once Tomek goes down the hill to another spot.
 afterLoad(() => {
+    // a neighbour on the way to church stands while Tomek is close and looked at, and while the yard is not there
+    Sequences.conditions.stopsForTomek = (person) => (
+        not person or
+        Game.scene.id != "yard" or
+        (distance(person.x - Game.player.x, person.z - Game.player.z) < 1.3 and person.looksAtPlayer > 0)
+    )
     wrap entrance(..args) {
         if State.flags.toldAboutWanda == 1 { State.flags.toldAboutWanda = 2 }
         return next(..args)

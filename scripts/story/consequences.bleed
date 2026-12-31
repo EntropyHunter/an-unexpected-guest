@@ -322,77 +322,59 @@ SCENES.threeBolts = {
     stages: [3, 4],
     /// The maluch drives up, stops by Tomek, and after a moment drives on.
     generator course(scene) {
+        // it shivers as it goes
         let maluch = scene.thing(
             "malZ",
-            (geometry) => car(geometry, "maluch", { paintwork: [0.86, 0.72, 0.3], snow: 0 })
+            (geometry) => car(geometry, "maluch", { paintwork: [0.86, 0.72, 0.3], snow: 0 }),
+            {
+                motion: [
+                    { kind: "nod", field: "y", by: 0.012, speed: 23 },
+                    { kind: "nod", field: "y", by: 0.012, speed: 23, phase: PI },
+                    { kind: "sway", field: "turnZ", by: 0.008, speed: 19 },
+                ],
+            }
         )
         let headlights = [0, 1].map(
             (i) => scene.ride(scene.halo([0.95, 0.85, 0.55], 1.1, 1), maluch, [1.55, 0.58, i ? -0.42 : 0.42])
         )
-        let player = Game.player
-        let busStop = clamp(player.x + 1, -8, 14)
-        let x = -44
-        let hold = 0
-        let untilKnock = 0
-        let said = 0
-        maluch.ry = PI / 2
-        let placeMaluch = () => {
-            let moment = Game.time
-            Object.assign(maluch, {
-                x,
-                y: Math.abs(Math.sin(moment * 23)) * 0.012,
-                z: 9.8,
-                rz: Math.sin(moment * 19) * 0.008,
-            })
-            for floodlight in headlights { floodlight.sizing = 1 + Math.sin(moment * 31) * 0.06 }
-        }
-        Sound.engine(7)
-        while x < busStop {
-            let dt = yield
-            x += dt * clamp((busStop - x) * 0.9, 0.9, 8.5)
-            untilKnock -= dt
-            if untilKnock < 0 {
-                untilKnock = Sound.randomly(1.2, 3)
-                self.dz(
-                    x - 1.5,
-                    0.4,
-                    9.8,
-                    (time, exit, instruments) => {
-                        instruments.playBack("stuk_tepy", time, exit, 0.8, { tempo: 1.6 })
-                        instruments.playBack("sheetMetal", time + 0.03, exit, 0.25, { tempo: 1.4 })
-                    },
-                    40
-                )
-                Particles.release("knockingExhaust", x - 1.6, 0.3, 9.8)
-            }
-            placeMaluch()
-        }
-        self.speaks(
-            "Pan spod malucha",
-            State.stage >= 4
-                ? Texts.consequences.maluchOnThreeBolts.lightingForYou
-                : Texts.consequences.maluchOnThreeBolts.drives,
-            x,
-            1.1,
-            9.8,
-            96,
-            16
-        )
-        while hold < 11 {
-            let dt = yield
-            hold += dt
-            placeMaluch()
-            if hold > 5 and not said {
-                said = 1
-                subtitle(Texts.consequences.maluchOnThreeBolts.manInFull, 5)
-            }
-        }
-        Sound.engine(5)
-        while x < 62 {
-            let dt = yield
-            x += dt * Math.min(9, 1.5 + (x - busStop) * 0.8)
-            placeMaluch()
-        }
+        let busStop = clamp(Game.player.x + 1, -8, 14)
+        Object.assign(maluch, { x: -44, y: 0, z: 9.8, ry: PI / 2 })
+        let arrived = false
+        let [right, left] = headlights
+        Sequences.playWhile("consequences-maluchGlows", () => true, { cast: { right, left } })
+        scene.afterScene.push(() => Sequence.stop("consequences-maluchGlows"))
+        Sequences.playWhile("consequences-maluchKnocks", () => not arrived, {
+            points: { exhaust: () => [maluch.x - 1.5, 0.4, 9.8] },
+            calls: { maluchPuffs: () => Particles.release("knockingExhaust", maluch.x - 1.6, 0.3, 9.8) },
+        })
+        scene.afterScene.push(() => Sequence.stop("consequences-maluchKnocks"))
+        // the drive up, the stop and the drive away (data/sequences/consequences-maluch.json)
+        yield ..playedWithScene(scene, "consequences-maluch", none, {
+            cast: { maluch },
+            points: {
+                stop: [busStop, 0, 9.8],
+                cruise: [[-44, 0, 9.8], [busStop - 8.5 / 0.9, 0, 9.8]],
+                away: [[busStop + 9.375, 0, 9.8], [62, 0, 9.8]],
+            },
+            calls: {
+                maluchEngine: ({ seconds }) => Sound.engine(seconds),
+                maluchArrives: () => {
+                    arrived = true
+                    self.speaks(
+                        "Pan spod malucha",
+                        State.stage >= 4
+                            ? Texts.consequences.maluchOnThreeBolts.lightingForYou
+                            : Texts.consequences.maluchOnThreeBolts.drives,
+                        maluch.x,
+                        1.1,
+                        9.8,
+                        96,
+                        16
+                    )
+                },
+            },
+        })
+        Sequence.stop("consequences-maluchGlows")
         Effects.remember("smallFiat")
     },
 }

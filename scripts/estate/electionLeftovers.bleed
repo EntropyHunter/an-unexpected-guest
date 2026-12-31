@@ -147,75 +147,6 @@ BehindDoor.TOPICS.talkScene.push("choices")
 BehindDoor.TOPICS_OF_EIGHT.quarrel.push("elections8")
 Object.assign(BehindDoor.AFTER_TALK, Texts.electionLeftovers.inscriptions.afterEavesdrop)
 
-// ---------- Block plinths, bus stops, walls ----------
-
-Object.assign(Elections, {
-    POSTER_THOUGHTS: Texts.electionLeftovers.posterThoughts.byPoster,
-    /// Pastes posters on block plinths: at hand height, often in pairs, one under the nose of the other.
-    function pasteOverPlinths(scene, sceneMesh) {
-        let pickRandom = randomDraw(({ "gazebo": "altana", "arcadeMachines": "automaty", "cemetery": "cmentarz", "house": "dom", "cinema": "kino", "stairwell": "klatka", "stairwellG": "klatkaG", "stairwellH": "klatkaH", "stairwellK": "klatkaK", "stairwellL": "klatkaL", "church": "kosciol", "boilerHouse": "kotlownia", "eighthNote": "osemka", "basement": "piwnica", "waitingRoom": "poczekalnia", "yard": "podworko", "north": "polnoc", "kindergarten": "przedszkole", "houseMove": "przeprowadzka", "clinic": "przychodnia", "radioHam": "radiowiec", "dream": "sen", "shop": "sklep", "railStation": "stacja", "dryingRoom": "suszarnia", "sixteen": "szesnastka", "school": "szkola", "tunnel": "tunel", "highRise": "wiezowiec", "shared": "wspolne", "beyondTracks": "zatorze" }[scene.id] or scene.id).length * 41 + 9)
-        let posterNames = ["wy_lw", "wy_st", "wy_tm", "wy_lw2", "wy_st2", "pl_prezydent"]
-        let hung = []
-        let whichPoster = Math.floor(pickRandom() * 6)
-        for wall in Walls.blockWalls(sceneMesh) {
-            if wall.kind != 0 or pickRandom() > 0.2 { continue }
-            let [_pomin, nx, nz, wallAxis] = Walls.DIRECTIONS[wall.whichSide]
-            let [x, y0, z] = wall.position
-            if (
-                sceneMesh.writingSpots or []
-            ).some((subtitle) => distance(subtitle[0] - x, subtitle[1] - z) < 4) or
-                hung.some((posterBeside) => distance(posterBeside[0] - x, posterBeside[2] - z) < 9) {
-                continue
-            }
-            let snow = Snowdrifts.depth(x + nx * 0.8, z + nz * 0.8, scene)
-            if snow > 0.3 { continue }
-            let isPair = pickRandom() < 0.55
-            let y = y0 + 1.0
-            if not Walls.isBareWall(sceneMesh, x, y, z, wall.whichSide, isPair ? 1.2 : 0.6, 0.74) { continue }
-            for sideways in isPair ? [-0.29, 0.29] : [0] {
-                let posterName = posterNames[whichPoster++ % posterNames.length]
-                sceneMesh.at(
-                    x + nx * 0.03,
-                    y + (pickRandom() - 0.5) * 0.08,
-                    z + nz * 0.03,
-                    Walls.DIRECTIONS[wall.whichSide][0],
-                    (geometry) => wallPicture(geometry, sideways, 0, 0, 0.53, 0.74, "pz", posterName)
-                )
-                hung.push([
-                    x + (wallAxis ? sideways * nz : 0),
-                    y,
-                    z + (wallAxis ? 0 : -sideways * nx),
-                    posterName
-                ])
-                scene.look(
-                    x + nx * 0.1 + (wallAxis ? sideways * nz : 0),
-                    y + 0.15,
-                    z + nz * 0.1 + (wallAxis ? 0 : -sideways * nx),
-                    Texts.electionLeftovers.pasteOverPlinths.electionPoster,
-                    self.POSTER_THOUGHTS[posterName],
-                    { range: 1.7 }
-                )
-            }
-        }
-    },
-    /// Inside the building: hangs a poster in the first free spot from the list.
-    function hangOnFreeWall(scene, geometry, places, textureName, width, height, caption, thoughts) {
-        for [x, y, z, direction] in places {
-            if Walls.isBareWall(geometry, x, y, z, direction, width, height) {
-                let [_pomin2, nx, nz] = Walls.DIRECTIONS[direction]
-                wallPicture(geometry, x + nx * 0.012, y, z + nz * 0.012, width, height, direction, textureName)
-                scene.look(x + nx * 0.08, y, z + nz * 0.08, caption, thoughts, { range: 1.7 })
-                return
-            }
-        }
-    },
-})
-for id in ["yard", "north", "railStation", "beyondTracks"] {
-    (
-        Walls.afterPlacing[id] = Walls.afterPlacing[id] or []
-    ).push((scene, geometry) => Elections.pasteOverPlinths(scene, geometry))
-}
-
 // ---------- Pillar: the poster man and five layers ----------
 
 Object.assign(Elections, {
@@ -516,21 +447,6 @@ appendToScene("stairwell", (scene) => {
 // ---------- School: the commission table under the eagle ----------
 
 appendToScene("school", (scene, sceneMesh) => {
-    Elections.hangOnFreeWall(
-        scene,
-        sceneMesh,
-        [0.02, 0.04, 0.05, 0.06, 0.07, 0.08, 0.1, 0.12].flatMap(
-            (metresFromWall) => [
-                [15 + metresFromWall, 1.62, -0.5, "px"],
-                [21 - metresFromWall, 1.62, -5.75, "nx"]
-            ]
-        ),
-        "wy_strzB",
-        0.42,
-        0.42,
-        Texts.electionLeftovers.commissionTable.arrow,
-        Texts.electionLeftovers.commissionTable.arrowByNewsboard
-    )
     scene.spot(
         "ballotBox",
         task () => {
@@ -548,40 +464,5 @@ appendToScene("school", (scene, sceneMesh) => {
             wait for actOut(Talks.electionLeftovers.commissionNotebook)
         },
         { range: 1.6 }
-    )
-})
-// The tunnel and the waiting room: there the posters are torn off last.
-appendToScene("tunnel", (scene, sceneMesh) => {
-    Elections.hangOnFreeWall(
-        scene,
-        sceneMesh,
-        [[1.05, 1.42, 8.11, "nx"], [1.05, 1.42, 11.61, "nx"]],
-        "wy_tm",
-        0.53,
-        0.74,
-        Texts.electionLeftovers.posterInTunnel.electionPoster,
-        Texts.electionLeftovers.posterInTunnel.powerOfCalm
-    )
-})
-appendToScene("waitingRoom", (scene, sceneMesh) => {
-    Elections.hangOnFreeWall(
-        scene,
-        sceneMesh,
-        [[5.21, 1.46, 6.54, "nz"], [11.94, 1.46, 1.11, "nx"]],
-        "wy_st",
-        0.53,
-        0.74,
-        Texts.electionLeftovers.postersInWaitingRoom.electionPoster,
-        Texts.electionLeftovers.postersInWaitingRoom.manFromCanada
-    )
-    Elections.hangOnFreeWall(
-        scene,
-        sceneMesh,
-        [[5.91, 1.46, 6.54, "nz"], [11.94, 1.46, 0.41, "nx"]],
-        "wy_lw2",
-        0.53,
-        0.74,
-        Texts.electionLeftovers.postersInWaitingRoom.electionPoster,
-        Texts.electionLeftovers.postersInWaitingRoom.halfMoustachedMan
     )
 })

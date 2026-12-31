@@ -98,8 +98,9 @@ const Sequences = {
     function load(name, data, values) {
         Sequences.loaded[name] = true
         Sequences.options[name] = data.shot
+        if data.rest { Sequences.rests[name] = data.rest }
         Sequences.endWhen[name] = data.endWhen
-        if data.dials and not values { Sequences.files[name] = data }
+        if (data.dials and not values) or data.paced { Sequences.files[name] = data }
         Sequences.lengths[name] = Sequence.load(name, data, values)
         Sequences.spoken[name] = (data.tracks or []).filter(
             (track) => (track.kind == "voice" or track.kind == "subtitle") and not track.mute
@@ -113,6 +114,20 @@ const Sequences = {
         let known = "${name} ${JSON.stringify(values)}"
         if not Sequences.loaded[known] and Sequences.files[name] {
             Sequences.load(known, Sequences.files[name], values)
+        }
+        return Sequences.loaded[known] ? known : name
+    },
+    /// A walk file ("paced" in it) with its walks at this speed: the same sequence, said again with it.
+    function paced(name, speed) {
+        let known = "${name} at ${speed}"
+        if not Sequences.loaded[known] and Sequences.files[name] {
+            let data = JSON.parse(JSON.stringify(Sequences.files[name]))
+            for track in data.tracks {
+                for key in track.channels?.at or [] {
+                    if key.value.along { key.value.speed = speed }
+                }
+            }
+            Sequences.load(known, data)
         }
         return Sequences.loaded[known] ? known : name
     },
@@ -141,10 +156,18 @@ const Sequences = {
 
     // ---------- time ----------
     function now() {
-        // a shot counts the game's own time, slowed and stopped with it
-        if Shots.z { return Shots.z.time }
-        return Sound.on and Sound.context ? Sound.context.currentTime : performance.now() / 1000
+        // a shot counts the game's own time, slowed and stopped with it; otherwise the time of the sound
+        let shot = Shots.z
+        let read = shot ? shot.time
+            : (Sound.on and Sound.context ? Sound.context.currentTime : performance.now() / 1000)
+        // what plays beside a shot must not jump when the shot begins or ends: between the two nothing passes
+        let ticked = Sequences.ticked
+        if ticked.shot == shot { ticked.time += Math.max(0, read - ticked.read) }
+        ticked.shot = shot
+        ticked.read = read
+        return ticked.time
     },
+    ticked: { shot: null, read: 0, time: 0 },
     function paused() {
         return not not (Game.paused or Game.menu)
     },
@@ -551,8 +574,9 @@ const Sequences = {
         if values.at and not values.pose { Sequences.stepping(person, values.at) }
         if values.at {
             person.x = values.at[0]
-            person.y = values.at[1]
             person.z = values.at[2]
+            // one who walks stairs stands on their steps, not on the straight line between the points of the way
+            if person.floorOf { Walks.onFloor(person, person.floorOf, Game.dt or 0.016) } else { person.y = values.at[1] }
         }
         // a key without a number leaves the way they face to the game
         if typeof(values.turn) == "number" { person.yaw = person.home = values.turn }
@@ -738,7 +762,8 @@ const Sequences = {
     function talk(handle, id) {
         let talk = Talks
         for part in id.split(".") { talk = talk[part] }
-        Sequences.waitFor(handle, actOut(talk, (Sequences.given().talks or {})[id]))
+        let given = Sequences.given()
+        Sequences.waitFor(handle, actOut(talk, (given.talks or {})[id] or given.talkValues))
     },
     function waitFor(handle, done) {
         // who waits: what that playing was given, so that an ended shot forgets only its own
@@ -790,15 +815,32 @@ const Sequences = {
         }, { ..Sequences.options[name], ..given.options })
     },
     /// Plays a sequence without a shot, stopped as soon as `holds` says no more. Resolves with true when it ran to the end.
-    function playWhile(name, holds, given = {}) {
+    function playWhile(name, holds, given = {}, options = {}) {
         // what a shot beside it wrote to the camera stays its own
         if not Sequences.inShot {
             Sequences.still = null
             Sequences.wrote = null
         }
-        Sequences.watched.push({ name, holds })
-        return Sequence.play(name, { skippable: false, given })
+        Sequences.watched.push({ name: options.as or name, holds })
+        return Sequence.play(name, { skippable: false, given, ..options })
     },
+    /// A file with `loop` and `rest`, round after round while `holds`: a playing sequence does not go round by itself,
+    /// so the pause before the next round is waited here.
+    task rounds(name, holds, given = {}) {
+        if Sequences.going[name] { return }
+        Sequences.going[name] = true
+        try {
+            while holds() {
+                if not wait for Sequences.playWhile(name, holds, given) { return }
+                wait Sound.randomly(..Sequences.rests[name])
+            }
+        } finally {
+            delete Sequences.going[name]
+        }
+    },
+    going: {},
+    /// The pause between rounds of the files that have one.
+    rests: {},
     /// Those played with `playWhile`, and what has to hold for each.
     watched: [],
     /// The sequence a shot is running, and that shot.

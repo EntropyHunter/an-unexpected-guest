@@ -107,42 +107,34 @@ const Dread = {
         let nx = Math.sin(player.yaw)
         let nz = -Math.cos(player.yaw)
         let y = player.y
-        let distanceTo = 58
+        let scene = Game.scene
         let fading = (self.fading = [nx, nz, 0, 3])
         let positionAlong = () => player.x * nx + player.z * nz
-        fading[2] = positionAlong() + distanceTo
+        fading[2] = positionAlong() + 58
         Breath.fear = 0.4
-        while distanceTo > 7 {
-            lampGoesOut(player, nx, nz, distanceTo)
-            distanceTo -= 9.5
-            fading[2] = Math.min(fading[2], positionAlong() + distanceTo)
-            Breath.fear = Math.max(Breath.fear, 0.9 - distanceTo / 90)
-            let time = 0
-            let intermission = 0.55 + distanceTo / 90
-            while time < intermission { time += yield }
-        }
-        let time = 0
-        let hasWhispered = 0
-        Breath.fear = 0.95
-        while time < 5 {
-            time += yield
-            if time > 2.8 and not hasWhispered {
-                hasWhispered = 1
-                let [x, z] = self.pointBehind(1.6)
-                Incidents.dz(
-                    x,
-                    y + 1.3,
-                    z,
-                    (moment, exit, sources) => sources.playBack("szept_imie", moment, exit, 0.5),
-                    9
-                )
-            }
-        }
-        lampReturns(player, nx, nz)
-        self.fading = null
-        time = 0
-        while time < 1.2 { time += yield }
-        if not Game.lock { subtitle(Texts.dread.lamps.thought, 5) }
+        let over = false
+        Sequences.playWhile("dread-lamps", () => Game.scene == scene, {
+            points: {
+                behind: () => {
+                    let [x, z] = self.pointBehind(1.6)
+                    return [x, y + 1.3, z]
+                },
+            },
+            texts: { lamps: () => Texts.dread.lamps.thought },
+            calls: {
+                lampOut: ({ distance }) => {
+                    lampGoesOut(player, nx, nz, distance)
+                    let next = distance - 9.5
+                    fading[2] = Math.min(fading[2], positionAlong() + next)
+                    Breath.fear = Math.max(Breath.fear, 0.9 - next / 90)
+                },
+                lampsBack: () => {
+                    lampReturns(player, nx, nz)
+                    self.fading = null
+                },
+            },
+        }).then(() => over = true)
+        while not over { yield }
     },
     // ---------- extra tracks ----------
     /// Next to Tomek's tracks a second set appears. The thought comes when he looks at them.
@@ -230,24 +222,11 @@ const Dread = {
         let booth = scene.items.find((i) => i.action and i.boothThatRings)
         if not booth { return 0 }
         let time = 0
-        let untilRing = 0
         self.ringingBooth = booth
+        let holds = () => Game.scene == scene and self.ringingBooth == booth
+        Sequences.playWhile("dread-booth", holds, { points: { booth: [booth.x, 1.6, booth.z] } })
         while time < 40 and self.ringingBooth {
-            let elapsed = yield
-            time += elapsed
-            untilRing -= elapsed
-            if untilRing <= 0 {
-                untilRing = 3.6
-                Incidents.dz(
-                    booth.x,
-                    1.6,
-                    booth.z,
-                    (moment, exit, sources) => {
-                        sources.playBack("telefon_dzwon", moment, exit, 0.8, { tempo: 0.93 })
-                    },
-                    46
-                )
-            }
+            time += yield
             let distanceTo = distance(player.x - booth.x, player.z - booth.z)
             if distanceTo < 7 { Breath.fear = Math.max(Breath.fear, 0.4) }
             if distanceTo > 42 { break }
@@ -259,15 +238,6 @@ const Dread = {
         wait for actOut(Talks.dread.silentCall, {
             stopsRinging: () => {
                 self.ringingBooth = null
-            },
-            breathingHeard: task () => {
-                try {
-                    Sequence.cue("click")
-                    if Sound.on { play("breath_stranger", 0.35) }
-                    wait 2.2
-                } finally {
-                    Game.lock -= 1
-                }
             },
         })
     },

@@ -183,7 +183,7 @@ function facePortrait(who) {
     let appearance = FACES[who]
     let canvasSurface = element("facePortrait").getContext("2d")
     let texture = null
-    if appearance { texture = textureCanvases[TEXTURE_INDEX[PEOPLE[appearance].face]] }
+    if appearance { texture = texturePicture(TEXTURE_INDEX[PEOPLE[appearance].face]) }
     element("facePortrait").style.display = texture or who == "Karp" ? "" : "none"
     canvasSurface.imageSmoothingEnabled = false
     if texture {
@@ -191,8 +191,8 @@ function facePortrait(who) {
     } else if who == "Karp" {
         canvasSurface.fillStyle = "#4f7278"
         canvasSurface.fillRect(0, 0, 48, 58)
-        canvasSurface.drawImage(textureCanvases[TEXTURE_INDEX.carp], 0, 10, 48, 38)
-        canvasSurface.drawImage(textureCanvases[TEXTURE_INDEX.eye], 26, 18, 14, 14)
+        canvasSurface.drawImage(texturePicture(TEXTURE_INDEX.carp), 0, 10, 48, 38)
+        canvasSurface.drawImage(texturePicture(TEXTURE_INDEX.eye), 26, 18, 14, 14)
     }
 }
 /// Voice of the line. When a scene character speaks, moves the lips and looks at Tomek.
@@ -556,6 +556,7 @@ task goToScene(sceneId, whereFrom, doorSound) {
         }
         if Game.brightness > 0 { wait for fadeOut(1, 0.4) }
         let scene = SceneList[sceneId]
+        if State.stage == 7 { wait for LateTextures.needAll() }
         scene.build()
         if sceneId == "yard" or sceneId == "stairwell" { SceneList.stairwell.build() }
         Game.scene = scene
@@ -568,6 +569,7 @@ task goToScene(sceneId, whereFrom, doorSound) {
             pitch: 0,
         })
         entrance(scene)
+        wait for LateTextures.needWorn()
         if doorSound == "bigGate" { Sequence.cue("bang") }
         scene.characters.forEach((person) => {
             person.headTurn = (person.headTilt = 0)
@@ -1283,7 +1285,7 @@ function paintTvProgram(canvasSurface, moment) {
         canvasSurface.save()
         canvasSurface.translate(64, 70)
         canvasSurface.scale(1.35, 1.35)
-        canvasSurface.drawImage(textureCanvases[TEXTURE_INDEX.gradientV], 26, 20, 76, 104, -38, -58, 76, 104)
+        canvasSurface.drawImage(texturePicture(TEXTURE_INDEX.gradientV), 26, 20, 76, 104, -38, -58, 76, 104)
         canvasSurface.restore()
         rectangle(canvasSurface, "rgba(20,50,90,.45)")
     } else if Antenna.screenView(canvasSurface, moment) {
@@ -1363,6 +1365,11 @@ function frame(timeNow) {
     let dt = (Game.dt = Math.min(0.05, (timeNow - previousFrameTime) / 1000 or 0.016))
     previousFrameTime = timeNow
     if not Game.scene { return }
+    // a scene is only drawn when all of it is there; the screen is dark, or shows the loading picture
+    if LateTextures.waiting {
+        if not LateTextures.glance { return }
+        LateTextures.glance = false
+    }
     if not Game.paused {
         Game.time += dt
         Glides.step(dt * Game.tempo)
@@ -1800,10 +1807,11 @@ task launchGame() {
     wait for paintAll((progress) => {
         progressBar.style.width = progress * 85 + "%"
     })
-    Graphics.textures(textureCanvases, TEXTURE_SIDE)
     wait 0.02
     SceneList.yard.build()
     progressBar.style.width = "100%"
+    LateTextures.fetchThem()
+    wait for LateTextures.needMade()
     wait 0.05
     element("loading").style.display = "none"
     toMenu()

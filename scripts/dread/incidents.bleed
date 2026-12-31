@@ -385,45 +385,86 @@ const Incidents = {
             12
         )
     },
-    /// Leads a person along points. The person stops when Tomek is talking to them or stands in their way (at most 2,6
-    /// seconds, then they squeeze past).
+    /// How many walks have been started: each is known by its own name.
+    walks: 0,
+    /// Leads a person along points as the walk of data/sequences (incidents-walk, or `options.file`) says. They stand when
+    /// Tomek is talking to them or stands in their way (at most 2,6 seconds, then they squeeze past), or while
+    /// `options.waits` says so; `options.slam` shuts the front door behind them. `options.what` is called every frame,
+    /// `options.walks` says whether they are on the way, `options.floor` is the scene whose stairs they stand on.
     generator lead(skit, person, points, speed, options = {}) {
-        let waitTime = 0
-        let isBlocking = false
-        yield ..walking(person, points, {
-            speed,
-            stepLength: 0.62,
-            /// Stands when talked to or looked at, and for a moment when Tomek is in the way.
-            hold: (person, dt) => {
-                let player = Game.player
-                let dx = player.x - person.x
-                let dz = player.z - person.z
-                let distanceTo = distance(dx, dz)
-                isBlocking = distanceTo < 1.15 and Math.abs(shortWay(person.yaw, Math.atan2(dx, dz))) < 1.1
-                if options.what { options.what(person, dt) }
-                if person.looksAtPlayer > 0 or
-                    person.talk > 0 or
-                    (Game.lock and distanceTo < 4.5) or
-                    (isBlocking and waitTime < 2.6) {
-                    if isBlocking { waitTime += dt }
-                    return true
-                }
-                person.small = isBlocking ? 1 : 0
-                if not isBlocking { waitTime = Math.max(0, waitTime - dt) }
-            },
-            stepped: (person) => {
-                self.crunch(person)
-                if Math.random() < 0.25 {
-                    Particles.release(
-                        "walkerBreath",
-                        person.x + Math.sin(person.yaw) * 0.2,
-                        person.y + 1.5 * (PEOPLE[person.id].stature or 1),
-                        person.z + Math.cos(person.yaw) * 0.2,
-                        { motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4] }
-                    )
-                }
-            },
+        if not points.length { points = [[person.x + 0.001, person.z]] }
+        let stands = false
+        let walked = 0
+        let nextStep = 0
+        let over = false
+        let [x, z] = [person.x, person.z]
+        let waits = options.waits or self.waitsForTomek()
+        self.walks += 1
+        let key = "walk ${self.walks}"
+        let name = options.file or (options.slam ? "incidents-walkHome" : "incidents-walk")
+        let way = [[person.x, person.y, person.z]].concat(points.map((point) => [point[0], person.y, point[1]]))
+        person.floorOf = options.floor
+        skit.afterScene.push(() => {
+            Sequence.stop(key)
+            person.floorOf = none
         })
+        Sequence.play(speed ? Sequences.paced(name, speed) : name, {
+            skippable: false,
+            as: key,
+            given: {
+                cast: { walker: person, ..(options.cast or {}) },
+                points: { way, door: () => [person.x, 1.2, person.z], ..(options.points or {}) },
+                holds: { walkerStands: () => stands },
+            },
+        }).then(() => over = true)
+        while not over {
+            let dt = yield
+            if options.what { options.what(person, dt) }
+            stands = (not options.walks or options.walks(person)) and waits(person, dt)
+            walked += distance(person.x - x, person.z - z)
+            x = person.x
+            z = person.z
+            if walked > nextStep {
+                nextStep += options.stride or 0.62
+                if options.stepped { options.stepped(person) } else { self.passerStepped(person) }
+            }
+        }
+        person.pose = "standing"
+        person.floorOf = none
+    },
+    /// Whether a passer-by stands this frame: talked to, looked at, or Tomek in the way, though not for ever.
+    function waitsForTomek() {
+        let waitTime = 0
+        return (person, dt) => {
+            let player = Game.player
+            let dx = player.x - person.x
+            let dz = player.z - person.z
+            let distanceTo = distance(dx, dz)
+            let isBlocking = distanceTo < 1.15 and Math.abs(shortWay(person.yaw, Math.atan2(dx, dz))) < 1.1
+            if person.looksAtPlayer > 0 or
+                person.talk > 0 or
+                (Game.lock and distanceTo < 4.5) or
+                (isBlocking and waitTime < 2.6) {
+                if isBlocking { waitTime += dt }
+                return true
+            }
+            person.small = isBlocking ? 1 : 0
+            if not isBlocking { waitTime = Math.max(0, waitTime - dt) }
+            return false
+        }
+    },
+    /// A passer-by's step in the snow, sometimes with a breath.
+    function passerStepped(person) {
+        self.crunch(person)
+        if Math.random() < 0.25 {
+            Particles.release(
+                "walkerBreath",
+                person.x + Math.sin(person.yaw) * 0.2,
+                person.y + 1.5 * (PEOPLE[person.id].stature or 1),
+                person.z + Math.cos(person.yaw) * 0.2,
+                { motion: [Math.sin(person.yaw) * 0.4, 0.12, Math.cos(person.yaw) * 0.4] }
+            )
+        }
     },
     /// The skit waits this many seconds.
     generator pause(seconds) {

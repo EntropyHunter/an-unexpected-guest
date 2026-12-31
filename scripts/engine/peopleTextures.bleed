@@ -1,12 +1,109 @@
 // People textures: clothes (overcoat) and faces (personFace). The texture names are used by character descriptions in PEOPLE.
-// At the end paintAll, which at game startup paints all the announced textures.
+// At the end paintAll, which at game startup brings the textures that the menu and the first scenes need, and LateTextures,
+// which brings the others behind the menu.
 
-/// Finished pictures in the same order as textureList.
-const textureCanvases = []
-/// Takes every texture from the packs, in the order of `textureList`; nothing is painted.
-task paintAll(afterEachStep) {
-    let pictures = wait for loadTextures(textureList.map((entry) => entry.name), afterEachStep)
-    pictures.forEach((image, i) => {
-        textureCanvases[i] = image
-    })
+/// Pictures of textures that were asked for lately: number → canvas. All the others are only on the graphics card.
+const texturePictures = new Map()
+const PICTURES_KEPT = 16
+/// The picture of a texture, for painting with it or for reading its points.
+function texturePicture(number) {
+    if number == none { return null }
+    let image = texturePictures.get(number)
+    if image { texturePictures.delete(number) }
+    else {
+        image = document.createElement("canvas")
+        image.width = TEXTURE_SIDE
+        image.height = TEXTURE_SIDE
+        image.getContext("2d", { willReadFrequently: true })
+        Draw.readTexture(number, image)
+    }
+    texturePictures.set(number, image)
+    if texturePictures.size > PICTURES_KEPT { texturePictures.delete(texturePictures.keys().next().value) }
+    return image
 }
+
+/// Brings the textures from the packs, in the order of `textureList`. Those that first.json does not name stay empty
+/// until LateTextures brings them.
+task paintAll(afterEachStep) {
+    Graphics.textures(textureList.length, TEXTURE_SIDE)
+    LateTextures.expect(wait for bringTextures(
+        textureList.map((entry) => entry.name),
+        (number, picture) => {
+            Draw.putTexture(number, picture)
+            LateTextures.arrived(number)
+        },
+        afterEachStep
+    ))
+}
+
+/// Textures that come after the menu shows. A scene waits, with the loading picture, only for those that it wears.
+const LateTextures = {
+    /// Numbers of those that are not here yet.
+    missing: new Set(),
+    finish: null,
+    /// Which ones somebody waits for; empty when nobody does.
+    awaited: () => [],
+    /// Whether somebody waits. The game stands still then, except for a single frame that `glance` lets through.
+    waiting: false,
+    glance: false,
+    markArrival: null,
+    /// Settles when every texture is in its place.
+    everyOne: null,
+
+    function expect(pictures) {
+        self.finish = pictures.finish
+        self.missing = new Set(pictures.late)
+    },
+    function arrived(number) {
+        texturePictures.delete(number)
+        self.missing.delete(number)
+    },
+    /// Fetches the late textures. A lost network only makes it longer.
+    task fetchThem() {
+        while self.missing.size {
+            try {
+                wait for self.finish(() => self.awaited())
+            } catch failure {
+                console.warn(failure)
+                wait for new Promise((further) => setTimeout(further, 2000))
+            }
+        }
+        self.markArrival()
+    },
+    /// Waits for the textures on all meshes made so far. Some meshes are only made when they are first drawn, so one
+    /// frame is drawn under the loading picture before it goes away.
+    task needWorn() {
+        wait for self.needMade()
+        if not self.missing.size { return }
+        self.waiting = true
+        self.glance = true
+        while self.glance and self.missing.size { wait for new Promise((further) => requestAnimationFrame(further)) }
+        self.glance = false
+        self.waiting = false
+        wait for self.needMade()
+    },
+    /// The same without that frame.
+    task needMade() {
+        if not self.missing.size { return }
+        wait for self.need(() => Draw.wornTextures().filter((number) => self.missing.has(number)))
+    },
+    /// Waits for all textures: the light of the day looks through the holes in them.
+    task needAll() { wait for self.need(() => [..self.missing]) },
+    task need(numbers) {
+        let count = numbers().length
+        if not count { return }
+        self.awaited = numbers
+        self.waiting = true
+        element("loading").style.display = ""
+        let left = count
+        while left {
+            element("loadingBar").style.width = (1 - left / count) * 100 + "%"
+            wait for new Promise((further) => requestAnimationFrame(further))
+            left = numbers().length
+        }
+        self.awaited = () => []
+        self.waiting = false
+        element("loading").style.display = "none"
+    },
+}
+LateTextures.everyOne = new Promise((arrived) => LateTextures.markArrival = arrived)
