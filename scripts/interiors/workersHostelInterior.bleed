@@ -13,30 +13,12 @@ function seatMrsIrena(scene) {
     let irena = scene.person("paniZPortierni", { action: () => Hotel.talkToIrena() })
     irena.look = true
     irena.animation = "person-sitsWithReceiver"
-    scene.propItem(model("buildReceiver"), {
-        x: 6.4,
-        y: -50,
-        z: 16.5,
-        ry: 0,
-        refresh: (thing) => Hotel.atEar(thing, irena, 0.142),
-    })
-}
-
-/// A tube light in the hall and a bulb in the lobby.
-function lightHostelHall(scene) {
-    let x = 2.6
-    let z = 15.2
-    scene.halo(x, 2.45, z, 1.3, [0.16, 0.2, 0.16], () => 1)
+    scene.movables.irenaReceiver.refresh = (thing) => Hotel.atEar(thing, irena, 0.142)
 }
 
 /// The real corridor: from the hall to the end, with the doors of rooms 101–111 and nameplates.
 function placeRealCorridor(scene, geometry) {
     for z in [18.36, 23.58, 29.58, 35.58] { Hotel.lightButton(scene, geometry, 4.94, z) }
-}
-
-/// A pot of soup on the burner; (x, z) is the centre of the cooker.
-function setPotOnGas(scene, geometry, x, z) {
-    scene.halo(x - 0.1, 0.9, z - 0.04, 0.5, [0.06, 0.14, 0.4], () => 1)
 }
 
 /// Grandpa's plumb line in Tomek's hand: drawn right before the eyes while it wavers.
@@ -56,6 +38,8 @@ function hangRiserInHand(scene) {
     })
 }
 
+TriggerChecks.areIgnacyBootsOut = () => Hotel.stage() == 5 and not not Hotel.ignacyBootsAtDoor
+
 /// Beds stood on end at the end of the corridor, boots by the door and slippers for a guest.
 function placeBootsAndBedsInCorridor(scene, geometry) {
     // The boots are separate things, as in the endless corridor: otherwise they would change colour at the transition.
@@ -73,23 +57,6 @@ function placeBootsAndBedsInCorridor(scene, geometry) {
             { x, y: 0.018, z, ry: -rotation }
         )
     }
-    scene.propItem(model(
-        "placeBootsAndBedsInCorridor"
-    ), {
-        x: 3.68,
-        y: 0.012,
-        z: 36.72,
-        ry: -PI / 2,
-        condition: () => Hotel.stage() == 5 and Hotel.ignacyBootsAtDoor,
-    })
-    scene.propItem(model("placeBootsAndBedsInCorridor-2"), {
-        x: 3.7,
-        y: 0.006,
-        z: 36.72,
-        transparentOnes: 1,
-        transparency: 0.5,
-        condition: () => Hotel.stage() == 5 and Hotel.ignacyBootsAtDoor,
-    })
 }
 
 /// A notebook with a pen on a string and a black phone; the receiver lies on the cradle, beside it or at Mr Ignacy's ear.
@@ -122,22 +89,15 @@ function layPhoneOnCounter(scene) {
     })
 }
 
-/// A cabinet with a panel and four cords; the lamp is lit when someone is waiting on the line.
-function placeSwitchboard(scene, geometry, centerX, centerZ) {
-    scene.halo(
-        centerX + 0.28,
-        1.52,
-        centerZ - 0.14,
-        0.22,
-        [0.6, 0.28, 0.06],
-        () => Hotel.stage() == 1 or (Hotel.isRinging and Game.time % 1 < 0.5)
-    )
-}
+// the lamp of the switchboard (glow in the scene file) is lit while someone is waiting on the line
+TriggerChecks.isSwitchboardLit = () => Hotel.stage() == 1 or (Hotel.isRinging and Game.time % 1 < 0.5)
+
+// the light from room 108 falls into the corridor once the door is ajar
+TriggerChecks.isLightUnderDoor108 = () => Hotel.door108Angle < -0.26
 
 /// The wing of door 108 on its hinge, its obstacle and the light from under the threshold.
 function hangRoom108Door(scene, geometry) {
     let ajar = () => clamp(-Hotel.door108Angle / 1.3, 0, 1)
-    scene.halo(3.3, 1.0, 37.4, 1.7, [0.3, 0.19, 0.08], () => ajar() > 0.2)
     {
         // A solid without walls: just an obstacle, which Hostel.step removes when the door is open.
         let obstacleCount = geometry.obstacles.length
@@ -246,9 +206,7 @@ scene("hotel", (scene, geometry) => {
     let offset = Hotel.COPY_OFFSET
     hangHostelTubeLights(scene, geometry, [0.82, 1, 0.84], offset)
 
-    lightHostelHall(scene, geometry, height)
 
-    placeSwitchboard(scene, geometry, 6.75, 17.62)
     layPhoneOnCounter(scene, geometry)
     seatMrsIrena(scene)
 
@@ -256,7 +214,6 @@ scene("hotel", (scene, geometry) => {
     placeRealCorridor(scene, geometry, height)
     placeBootsAndBedsInCorridor(scene, geometry)
 
-    setPotOnGas(scene, geometry, 0.92, 23.62)
 
 
     // Common room.

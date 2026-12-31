@@ -69,37 +69,6 @@ const CinemaFixtures = {
             { pieceSide: 9, meters: 1, color: [0.66, 0.22, 0.2] }
         )
     },
-    /// A reel with film, visible from both sides.
-    function reel(geometry, radius = 0.26, halfThickness = 0.05) {
-        faceSide(geometry, -radius, -radius, radius, radius, halfThickness, "ki_szpula", { pieceSide: 9 })
-        geometry.at(
-            0,
-            0,
-            0,
-            PI,
-            (geometry) => faceSide(
-                geometry,
-                -radius,
-                -radius,
-                radius,
-                radius,
-                halfThickness,
-                "ki_szpula",
-                { pieceSide: 9 }
-            )
-        )
-        cylinder(
-            geometry,
-            [0, 0, -halfThickness + 0.01],
-            [0, 0, halfThickness - 0.01],
-            radius * 0.8,
-            "whiteness",
-            {
-                color: [0.1, 0.075, 0.06],
-                sides: 12,
-            }
-        )
-    },
     /// A flat can for a film reel.
     function tin(geometry, radius = 0.19, height = 0.045, tint = [0.8, 0.8, 0.82]) {
         geometry.lathe(
@@ -111,18 +80,10 @@ const CinemaFixtures = {
     },
 }
 
-/// Sconces on the walls and three lamps under the ceiling; they dim together with the hall light.
-function lightAuditoriumLamps(scene, geometry, hallHeight, cinemaWidth, projection) {
-    let hangSconce = (x, z) => {
-        let whichSide = z < 5 ? 1 : -1
-        scene.halo(x, 2.6, z + whichSide * 0.16, 0.8, [0.42, 0.28, 0.12], () => projection.light > 0.15)
-    }
-    for i in 0..5 {
-        for z in [0.1, cinemaWidth - 0.1] {
-            if not (z > 5 and i == 4) { hangSconce(12.4 + i * 3.6, z) }
-        }
-    }
-}
+// for the glows of the scene file: the sconces dim with the hall light, the beam and the booth follow the film
+TriggerChecks.isHouseLit = () => Projection.light > 0.15
+TriggerChecks.isBeamOn = () => Projection.brightness > 0.03
+TriggerChecks.isFilmRunning = () => not not Projection.film
 
 /// Glow from the screen and a beam from the booth window. Their strength follows the frame brightness.
 function lightFilmGlow(scene, projection) {
@@ -133,7 +94,6 @@ function lightFilmGlow(scene, projection) {
         condition: () => projection.brightness > 0.03,
         glowing: { rhythm: "projectorBeam", tint: [0.013, 0.01326, 0.0143], power: () => projection.brightness },
     })
-    scene.halo(10.24, 4.36, 6.0, 2.2, [0.6, 0.6, 0.56], () => projection.brightness > 0.03)
 }
 
 /// The door to the yard, three steps up, because the yard is higher than the first row, and next to it an old piano.
@@ -147,8 +107,8 @@ function buildEmergencyExit(scene, geometry, cinemaWidth, place, projection) {
 
 /// Booth lamps and two projectors; the reels of one spin when the film is running.
 function placeCinemaProjectors(scene, geometry, projection) {
-    let hangSpinningReel = (x, y, z, speed, radius) => scene.propItem(
-        (geometry) => CinemaFixtures.reel(geometry, radius),
+    let hangSpinningReel = (x, y, z, speed, reel) => scene.propItem(
+        model(reel),
         {
             x,
             y,
@@ -157,9 +117,8 @@ function placeCinemaProjectors(scene, geometry, projection) {
             motion: [{ kind: "spin", field: "turnZ", speed: -speed, strength: "isRunning" }],
         }
     )
-    hangSpinningReel(9.23, 5.02 - 0.02, 6.16, 2.1, 0.24)
-    hangSpinningReel(9.23, 3.6, 6.2, 2.9, 0.22)
-    scene.halo(8.75, 4.33, 6.3, 0.5, [0.5, 0.3, 0.1], () => not not projection.film)
+    hangSpinningReel(9.23, 5.02 - 0.02, 6.16, 2.1, "filmReelLarge")
+    hangSpinningReel(9.23, 3.6, 6.2, 2.9, "filmReelSmall")
 }
 
 /// Seats: 14 rows of 16. By the aisle and around the fifth row the seats are movable, the rest stand folded for good.
@@ -209,7 +168,6 @@ function placeCinemaSeats(scene, geometry, projection) {
 
 /// The editing table: rewinder, splicer with a press, film, glue and scissors.
 function placeEditingTable(scene, geometry, place, pickRandom, projection) {
-    scene.filmStrip = scene.propItem(model("placeEditingTable"), { x: 6.3, y: 3.797, z: 5.69 })
     let pushIn // splicer press: 0 tilted back, 1 lies on the film
     scene.propItem(model("placeEditingTable-2"), {
         x: 6.3,
@@ -240,7 +198,6 @@ scene("cinema", (scene, geometry) => {
     scene.spawnPoints.cabin = [8.3, 3, 8.3, 0]
     scene.shimmer = () => [projection.light, projection.light, projection.light]
 
-    lightAuditoriumLamps(scene, geometry, hallHeight, cinemaWidth, projection)
     placeCinemaSeats(scene, geometry, projection)
     lightFilmGlow(scene, projection)
     buildEmergencyExit(scene, geometry, cinemaWidth, place, projection)

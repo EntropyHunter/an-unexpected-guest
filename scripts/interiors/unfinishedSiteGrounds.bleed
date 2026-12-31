@@ -1,6 +1,12 @@
 // The block 17 building site: the gate, piles of slabs, a brazier, a scale model, the stage III field and flat 27 on the third floor.
 // All of it is put up by `Construction.buildSite`; the frame itself and the crane are in interiors/unfinishedSite.bleed.
 
+// for the things of the scene file
+TriggerChecks.areSikorasThere = () => Construction.areResidents()
+TriggerChecks.isSikoraBulbBright = () => Construction.bulb > 0.5
+TriggerChecks.isSiteCompleted = () => not not State.flags.siteCompleted
+TriggerChecks.isSiteShopShut = () => not Construction.isShopOpen()
+
 /// Two lamps (one watches the gate, the other the slabs) and pale lamps pretending to be the glow from the snow.
 function lightSite(scene, geometry) {
     streetLamp(scene, geometry, 252.9, 36.4, 1, "r")
@@ -57,10 +63,6 @@ function placeJarWithCandle(scene, structure) {
     })
 }
 
-/// A table of three pallets and three seats of hollow blocks with a board.
-function setPalletTable(scene, geometry, onMap, tableX, tableZ) {
-    scene.propItem(model("setPalletTable"), { x: tableX, y: 9, z: tableZ, ry: 0.05 })
-}
 
 /// A bulb on a cable, which the watchman hangs at the end.
 function hangBulbAtSikoras(scene, structure, tableX, tableZ) {
@@ -76,63 +78,6 @@ function hangBulbAtSikoras(scene, structure, tableX, tableZ) {
             0.7 * structure.bulb + 0.05
         ],
     })
-    scene.halos.push({
-        x: tableX + 0.3,
-        y: 11.07,
-        z: tableZ,
-        sizing: 1.5,
-        w: 1,
-        color: [0.62, 0.45, 0.22],
-        condition: () => structure.bulb > 0.5,
-    })
-}
-
-/// Two sheets of foil on the facade, each of three strips that the wind bends more and more.
-function hangSiteFoil(scene) {
-    for [x, y, z, width, height, phaseShift] in [
-        [300, 5.9, 24.7, 2.6, 2.7, 0],
-        [258.6, 5.8, 24.75, 3.2, 2.5, 2]
-    ] {
-        for stripNumber in [0, 1, 2] {
-            scene.propItem(
-                (geometry) => {
-                    for fromBack in [0, 1] {
-                        let stripCorners = [
-                            [0, (-height * (stripNumber + 1)) / 3, 0],
-                            [width, (-height * (stripNumber + 1)) / 3, 0],
-                            [width, (-height * stripNumber) / 3, 0],
-                            [0, (-height * stripNumber) / 3, 0]
-                        ]
-                        if fromBack {
-                            geometry.quad(
-                                stripCorners[1],
-                                stripCorners[0],
-                                stripCorners[3],
-                                stripCorners[2],
-                                "szybak",
-                                {
-                                    color: [0.7, 0.74, 0.8],
-                                }
-                            )
-                        } else {
-                            geometry.quad(..stripCorners, "szybak", { color: [0.8, 0.84, 0.9] })
-                        }
-                    }
-                },
-                {
-                    x,
-                    y,
-                    z,
-                    large: 1,
-                    rx: 0.12 * stripNumber,
-                    motion: [
-                        { kind: "sway", field: "turnX", by: 0.5 * (0.1 + stripNumber * 0.1), speed: 2.1, phase: phaseShift },
-                        { kind: "sway", field: "turnX", by: 0.28 * (0.1 + stripNumber * 0.1), speed: 5.3, phase: phaseShift * 2 },
-                    ],
-                }
-            )
-        }
-    }
 }
 
 /// The fire and light of the brazier and the glow of the neighbouring estate.
@@ -148,14 +93,6 @@ function lightSiteBrazier(scene) {
             let k = 0.16 * clamp((Game.night - 0.3) * 1.8, 0.2, 1) * clamp((Game.player.z - 30) / 8, 0, 1)
             return [k * 0.95, k * 0.72, k * 0.6]
         },
-    })
-    scene.propItem(model("placeBrazierUnderHill"), {
-        x: 266,
-        y: 0.74,
-        z: 31,
-        sx: 0.85,
-        sy: 0.8,
-        motion: FLAME_MOTION,
     })
 }
 
@@ -364,9 +301,6 @@ Object.assign(Construction, {
                 }
             )
         }
-        scene.propItem(model(
-            "erectSiteGate"
-        ), { x: 256.1, y: 1.08, z: 37.44, condition: () => not structure.isShopOpen() })
         self.setGate = () => {
             let isShopOpen = structure.isShopOpen()
             for obstacle in gateObstacles {
@@ -384,7 +318,6 @@ Object.assign(Construction, {
         let structure = Construction
         self.coloniaScene = scene
 
-        hangSiteFoil(scene)
 
         self.erectSiteGate(scene, geometry, structure)
         lightSite(scene, geometry, onMap)
@@ -502,12 +435,12 @@ Object.assign(Construction, {
         )
     },
     /// Mum sits, dad walks with the jar, Ola stands by the wall; plus the watchman, who comes in only at the end.
-    function seatSikorasAtTable(scene, structure, onMap, areThereResidents) {
+    function seatSikorasAtTable(scene, structure, onMap) {
         let addTenant = (character, firstName, x, z, rotation, talkScene, options = {}) => {
             let point = onMap(x, z)
             let tenant = scene.addCharacter(character, point[0], 9, point[1], rotation, {
                 name: firstName,
-                condition: areThereResidents,
+                condition: TriggerChecks.areSikorasThere,
                 brightness: 0.5,
                 action: task () => {
                     if not State.flags.buildStage {
@@ -715,28 +648,12 @@ Object.assign(Construction, {
             condition: () => not not structure.flame,
         })
     },
-    /// A tablecloth, three mugs of borscht and four plates drawn in chalk. The fifth, for the watchman, appears after the visit.
-    function laySikoraTable(scene, structure, tableX, tableZ, areThereResidents) {
-        scene.propItem(model(
-            "laySikoraTable"
-        ), { x: tableX, y: 9, z: tableZ, ry: 0.05, condition: areThereResidents })
-        scene.propItem(model("laySikoraTable-2"), { x: tableX, y: 9.434, z: tableZ, ry: 0.05 })
-        scene.propItem(model("laySikoraTable-3"), {
-            x: tableX + 0.44,
-            y: 9.438,
-            z: tableZ + 0.34,
-            condition: () => State.flags.siteCompleted,
-        })
-    },
     /// Flat 27: M-4, third floor, window on the street side, chalk walls.
     function furnishFlat27(scene, geometry) {
         let structure = Construction
         let onMap = self.onMap
         let [tableX, tableZ] = onMap(16.2, 12.4)
-        let areThereResidents = () => structure.areResidents()
         self.onTable = [tableX, 9.46, tableZ]
-        setPalletTable(scene, geometry, onMap, tableX, tableZ)
-        self.laySikoraTable(scene, structure, tableX, tableZ, areThereResidents)
         let { plankX, plankZ } = self.hangDrawingPlank(scene, geometry, structure)
         // The candle is the only light in this home; the bulb will come up the stairs.
         let shimmer = BLINK_PERIOD.flame(3, 0.16)
@@ -764,7 +681,7 @@ Object.assign(Construction, {
         hangBulbAtSikoras(scene, structure, tableX, tableZ)
         self.putCandleInHands(scene, structure, buildJar, CANDLE_TINT)
 
-        self.seatSikorasAtTable(scene, structure, onMap, areThereResidents)
+        self.seatSikorasAtTable(scene, structure, onMap)
         self.giveWatchmanHelmetAndBulb(scene, structure)
         placeWatchmanByBrazier(scene, structure)
         let atDoor = onMap(12.2, 13.25)

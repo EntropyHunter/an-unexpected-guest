@@ -325,13 +325,9 @@ const Clinic = {
 
 /// A backlit chart in two versions (for both eyes and for the right one) and peeling plaster above it.
 function hangEyeChart(scene, geometry) {
-    for [textureName, whichEye] in [["pr_t1", 0], ["pr_t2", 1]] {
+    for [chart, whichEye] in [["eyeChartFirst", 0], ["eyeChartSecond", 1]] {
         scene.propItem(
-            (geometry) => wallPicture(geometry, 0, 0, 0, 0.9, 0.9, "nx", textureName, {
-                pieceSide: 9,
-                glowing: 1,
-                color: [0.95, 0.95, 0.88],
-            }),
+            model(chart),
             {
                 x: 10.872,
                 y: 1.5,
@@ -346,22 +342,14 @@ function hangEyeChart(scene, geometry) {
 
 /// Two flickering fluorescent tubes in the waiting room and lamps in reception and the office.
 function hangClinicLights(scene, ceilingHeight) {
-    let hangTubeLight = (name, x, z) => {
+    for [name, thing] in [["clinicTube1", "tubeLight1"], ["clinicTube2", "tubeLight2"]] {
         let tube = scene.lamp(name)
         tube.power = () => Clinic.tubeBrightness
-        scene.propItem(model("hangTubeLight"), {
-            x,
-            y: ceilingHeight - 0.02,
-            z,
-            large: 1,
-            glowing: () => {
-                let brightness = 0.25 + 0.75 * World.brightness(tube, Game.time)
-                return [brightness, brightness, brightness]
-            },
-        })
+        scene.movables[thing].glowing = () => {
+            let brightness = 0.25 + 0.75 * World.brightness(tube, Game.time)
+            return [brightness, brightness, brightness]
+        }
     }
-    hangTubeLight("clinicTube1", 2, 2.1)
-    hangTubeLight("clinicTube2", 5.2, 2.1)
 }
 
 /// The office door on a hinge; while closed, a separate obstacle blocks it.
@@ -390,8 +378,7 @@ function seatClinicPeople(scene) {
     scene.person("receptionist", { action: () => Clinic.talkAtCounter() })
     let baubleMan = scene.person("baubleMan", { action: () => Clinic.talkWithBaubleMan() })
     baubleMan.animation = "person-holdsBauble"
-    let bauble = scene.propItem(model("seatClinicPeople"), { x: 3.62, y: 0.9, z: 3.27 })
-    baubleMan.grip = { thing: bauble, hands: [null, [0, -0.06, 0]] }
+    baubleMan.grip = { thing: scene.movables.bauble, hands: [null, [0, -0.06, 0]] }
     scene.person("doctor", {
         action: () => Clinic.talkWithDoctor(),
         condition: () => (State.flags.clinicStage | 0) >= 2 or Clinic.officeOpen > 0,
@@ -406,29 +393,8 @@ function seatClinicPeople(scene) {
     })
 }
 
-/// Chairs joined by one batten, a newspaper or a ticket on the taken seat, a bin, a clock and a little table with a Christmas tree.
-function buildClinicWaitingRoom(scene) {
-    // a newspaper on the taken seat, and then a ticket
-    scene.propItem(model("buildClinicWaitingRoom"), {
-        x: 4.8,
-        y: 0.475,
-        z: 3.7,
-        ry: 0.2 + PI,
-        condition: () => (State.flags.clinicStage | 0) < 2 and not Clinic.newspaperVanished,
-    })
-    scene.propItem(model("buildClinicWaitingRoom-2"), {
-        x: 4.8,
-        y: 0.49,
-        z: 3.7,
-        ry: 2.9,
-        condition: () => not not Clinic.newspaperVanished and (State.flags.clinicStage | 0) < 2,
-    })
-}
-
-/// The door outside, a window with glass, a counter with a bell, notes and shelves with envelopes behind the glass.
-function buildClinicReception(scene) {
-    scene.propItem(model("buildClinicReception"), { transparentOnes: 1, transparency: 0.1, large: 1 })
-}
+// the newspaper on the taken seat of the waiting room, and then a ticket (scene file)
+TriggerChecks.isNewspaperGone = () => not not Clinic.newspaperVanished
 
 /// Building the interior: waiting room, reception window, office and eye chart.
 scene("clinic", (scene, geometry) => {
@@ -438,8 +404,6 @@ scene("clinic", (scene, geometry) => {
     geometry.fineness = 0.9
 
     hangClinicLights(scene, ceilingHeight)
-    buildClinicReception(scene, geometry, place)
-    buildClinicWaitingRoom(scene, geometry, place)
     buildOfficeDoor(scene, geometry)
     hangEyeChart(scene, geometry, enamelOptions)
     seatClinicPeople(scene)

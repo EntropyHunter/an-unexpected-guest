@@ -4,11 +4,33 @@
 //
 //   const moving = Movements.of(description, {
 //       sequence: (name) => ...,     // the data of game/sequences/<name>.json
-//       thing: (name) => ...,        // what moves: its x, y, z, rx, ry, rz are written; none leaves the movement out
-//       spot: (one) => ...,          // one that starts with a press: offer `one.label` at `one.thing`, call `one.press()`
-//       sound: (name, volume) => ..., // optional: a sound of the movement is due
+//       thing: (name) => ...,        // what moves: its x, y, z, rx, ry, rz are written; none leaves it where it is
+//       spot: (one) => ...,          // one that starts with a press: offer `one.caption()` at `one.at` (or at
+//                                    // `one.thing`), reach `one.reach`, call `one.press()`; the spot of a person
+//                                    // who does not stand here yet has no `one.thing`: give the spot back and its
+//                                    // x, y, z are written as they come and go
+//       sound: (name, volume) => ..., // optional: a sound of the movement's own tracks is due
+//       cue: (name) => ...,          // optional: the sound `openSound` or `closeSound` of the entry is due
+//       flags: () => ...,            // optional: the record in which entries `remember` whether they are open
+//       turned: (one, open) => ...,  // optional: it was just sent towards its end (`open`) or back; what this gives
+//                                    // back, unless nothing, is what `press()` gives back
+//       person: (name) => ...,       // for entries with `who`: the person, with x and z; their `animation` is written
+//       holds: (person) => [...],    // optional: what they have in their hands now; put away while they move
 //   })
 //   moving.step(dt, player)          // every frame, after Glides.step(dt); `player` has x and z
+//
+// Every track of the sequence whose target `thing` knows moves: a pair of doors is one movement with two tracks.
+//
+// An animation made to be used elsewhere names its rows "self" (whatever the entry's `thing` is) or after the things
+// it was made with; `asks: { row: thing }` says which thing plays a row, "" leaves it out. A thing that plays a row
+// it was not made with takes the way as it is turned.
+//
+// `who` instead of `thing` gives a person the movement. `held: "keep"` leaves their hands as they are; otherwise what
+// `holds` gives is not to be seen while the movement lasts. `dials: {..}` are this place's values of what the sequence
+// lets be set. `once: true`: it starts by itself or by a press only the first time (kept in `flags`).
+//
+// An entry with `remembers` keeps whether it is open in that flag. It is where the flag says at once when the flags are
+// first seen or are other ones (a saved game was loaded), and goes there when the flag changes.
 //
 // A script starts one that waits for it with `moving.start("cellar-lid-opens")` and plays it back with `moving.back(..)`.
 // The keys of the file say the way. The thing keeps the place it has in the scene and moves from there as the keys do
@@ -18,15 +40,55 @@ const Movements = {
     function of(description, how) {
         let all = []
         for entry in description.movements or [] {
-            let thing = how.thing(entry.thing)
             let data = how.sequence(entry.sequence)
-            if not thing or not data { continue }
-            Sequence.load(entry.sequence, data)
-            let one = new ThingMovement(entry, data, thing, how)
+            // A person may come into the scene later: they are looked for when the movement is due.
+            let there = entry.who ? how.person : how.thing(entry.thing)
+            if not data or not there { continue }
+            let loaded = Movements.load(entry, data)
+            let one = entry.who ? new PersonMovement(entry, data, how, loaded) : new ThingMovement(entry, data, how, loaded)
             all.push(one)
-            if entry.starts == "press" and how.spot { how.spot(one) }
+            if entry.starts == "press" and how.spot { one.spot = how.spot(one) }
         }
         return new Movements.Set(all)
+    },
+
+    /// Keeps the sequence for one place of use, under a name of its own when the place sets some of its dials.
+    function load(entry, data) {
+        let name = entry.sequence
+        if entry.dials { name = entry.sequence + " " + JSON.stringify(entry.dials) }
+        return { name, length: Sequence.load(name, data, entry.dials) }
+    },
+
+    /// Which thing plays each row of things the sequence moves, the entry's own thing first.
+    function rows(entry, data) {
+        let rows = (data.tracks or []).filter((track) => track.kind == "actor")
+            .map((track) => ({ row: track.target, name: entry.asks?.[track.target] ??
+                (track.target == "self" ? entry.thing : track.target) }))
+        let main = rows.find((one) => one.name == entry.thing)
+        let others = rows.filter((one) => one != main and one.name)
+        return [main or { row: entry.thing, name: entry.thing }, ..others]
+    },
+
+    /// How far the way of a row goes to the side and forward for a thing that stands turned otherwise than the row's
+    /// own thing was.
+    function across(dx, dz, turn) {
+        let c = Math.cos(turn)
+        let s = Math.sin(turn)
+        return [c * dx + s * dz, c * dz - s * dx]
+    },
+
+    /// A movement with `once` has had its one time.
+    function done(one) {
+        if not one.once { return false }
+        let flags = one.how.flags?.()
+        return flags ? not not flags[one.onceFlag] : one.started
+    },
+
+    /// Marks that it has started.
+    function began(one) {
+        one.started = true
+        let flags = one.once and one.how.flags?.()
+        if flags { flags[one.onceFlag] = 1 }
     },
 
     Set: class {
@@ -46,45 +108,103 @@ const Movements = {
 }
 
 class ThingMovement {
-    function new(entry, data, thing, how) {
-        self.thing = thing
+    function new(entry, data, how, loaded) {
+        self.thing = how.thing(entry.thing)
         self.name = entry.thing
         self.sequence = entry.sequence
         self.starts = entry.starts or "press"
         self.label = entry.label or ""
+        self.closeLabel = entry.closeLabel or self.label
+        self.at = entry.at
+        self.reach = entry.within
         self.within = entry.within or 1.5
         self.comesBack = not not entry.back
-        self.length = data.length or 0
+        self.remembers = entry.remembers
+        self.openSound = entry.openSound
+        self.closeSound = entry.closeSound
+        self.playing = loaded.name
+        self.length = loaded.length or 0
         self.sounds = (data.tracks or []).filter((track) => track.kind == "sound").flatMap((track) => track.clips or [])
         self.how = how
         /// Where on the way it is, in seconds, and where it is going.
         self.time = 0
         self.goal = 0
         self.shown = 0
-        let { x, y, z, rx = 0, ry = 0, rz = 0 } = thing
-        self.home = { x, y, z, rx, ry, rz }
-        self.first = Sequence.pose(self.sequence, 0)[self.name] or {}
+        self.flags = null
+        let start = Sequence.pose(self.playing, 0)
+        self.parts = []
+        for { row, name } in Movements.rows(entry, data) {
+            let thing = how.thing(name)
+            if not thing { continue }
+            let { x, y, z, rx = 0, ry = 0, rz = 0 } = thing
+            let first = start[row] or {}
+            let turn = row == name ? 0 : ry - (first.turn or 0)
+            self.parts.push({ row, thing, home: { x, y, z, rx, ry, rz }, first, turn })
+        }
+        self.home = self.parts[0].home
     }
+
+    function isOpen() {
+        let flags = self.remembers and self.how.flags?.()
+        if flags { return not not flags[self.remembers] }
+        return self.goal > 0
+    }
+
+    /// What a press would do, in words.
+    function caption() { return self.comesBack and self.isOpen() ? self.closeLabel : self.label }
 
     /// The player's press: one way, and with `back` the other way the next time, also halfway.
     function press() {
-        if self.comesBack { return self.go(self.goal == 0) }
-        if self.time >= self.length {
+        if Movements.done(self) { return Promise.resolve(false) }
+        let forward = self.comesBack ? not self.isOpen() : true
+        if not self.comesBack and self.time >= self.length {
             self.time = 0
             self.shown = 0
         }
-        return self.go(true)
+        return self.go(forward)
     }
 
-    /// Sets off towards the end (`forward`) or the beginning, from wherever it is.
+    /// Sets off towards the end (`forward`) or the beginning, from wherever it is, and remembers it.
     function go(forward) {
+        if forward { Movements.began(self) }
+        let flags = self.remembers and self.how.flags?.()
+        if flags {
+            self.flags = flags
+            flags[self.remembers] = forward ? 1 : 0
+        }
+        let going = self.head(forward)
+        let sound = forward ? self.openSound : self.closeSound
+        if sound and self.how.cue { self.how.cue(sound) }
+        let told = self.how.turned?.(self, forward)
+        return told != none ? told : going
+    }
+
+    function head(forward) {
         self.goal = forward ? self.length : 0
         let seconds = Math.abs(self.goal - self.time)
         if seconds == 0 { return Promise.resolve(true) }
         return Glides.glide(self, { time: self.goal }, seconds, "line")
     }
 
+    /// Follows the flag, which others may set too.
+    function recall() {
+        let flags = self.how.flags?.()
+        if not flags { return }
+        let open = not not flags[self.remembers]
+        if flags != self.flags {
+            // Seen for the first time, or a saved game: there at once and without a sound.
+            self.flags = flags
+            self.goal = open ? self.length : 0
+            self.time = self.goal
+            self.shown = self.goal
+            self.place()
+        } else if open != (self.goal > 0) {
+            self.head(open)
+        }
+    }
+
     function step(dt, player) {
+        if self.remembers { self.recall() }
         if self.starts == "always" {
             // Round and round: the sounds still due before the end are heard, then it begins again.
             self.time += dt
@@ -95,7 +215,7 @@ class ThingMovement {
             }
         } else if self.starts == "near" and player {
             let near = Math.hypot(player.x - self.home.x, player.z - self.home.z) < self.within
-            if near and self.goal == 0 { self.go(true) }
+            if near and self.goal == 0 and not Movements.done(self) { self.go(true) }
             else if not near and self.goal > 0 and self.comesBack { self.go(false) }
         }
         if self.time == self.shown { return }
@@ -113,18 +233,138 @@ class ThingMovement {
         }
     }
 
-    /// Puts the thing where its keys have it at this time.
+    /// Puts the things where their keys have them at this time.
     function place() {
-        let pose = Sequence.pose(self.sequence, self.time)[self.name]
-        if not pose { return }
-        let { thing, home, first } = self
-        if pose.at {
-            thing.x = home.x + pose.at[0] - first.at[0]
-            thing.y = home.y + pose.at[1] - first.at[1]
-            thing.z = home.z + pose.at[2] - first.at[2]
+        let poses = Sequence.pose(self.playing, self.time)
+        for { row, thing, home, first, turn } in self.parts {
+            let pose = poses[row]
+            if not pose { continue }
+            if pose.at {
+                let [dx, dz] = Movements.across(pose.at[0] - first.at[0], pose.at[2] - first.at[2], turn)
+                thing.x = home.x + dx
+                thing.y = home.y + pose.at[1] - first.at[1]
+                thing.z = home.z + dz
+            }
+            if pose.turn != none { thing.ry = home.ry + pose.turn - first.turn }
+            if pose.pitch != none { thing.rx = home.rx + pose.pitch - first.pitch }
+            if pose.roll != none { thing.rz = home.rz + pose.roll - first.roll }
         }
-        if pose.turn != none { thing.ry = home.ry + pose.turn - first.turn }
-        if pose.pitch != none { thing.rx = home.rx + pose.pitch - first.pitch }
-        if pose.roll != none { thing.rz = home.rz + pose.roll - first.roll }
+    }
+}
+
+/// A person of the scene who does a movement: the game plays it as their `animation`.
+class PersonMovement {
+    function new(entry, data, how, loaded) {
+        self.thing = none
+        self.name = entry.who
+        self.sequence = entry.sequence
+        self.playing = loaded.name
+        self.length = loaded.length or 0
+        self.loops = not not data.loop or data.repeat?.times == 0
+        self.starts = entry.starts or "press"
+        self.label = entry.label or ""
+        self.at = entry.at
+        self.reach = entry.within
+        self.within = entry.within or 1.5
+        self.comesBack = not not entry.back
+        self.keeps = entry.held == "keep"
+        self.once = not not entry.once
+        self.onceFlag = "once:" + entry.who + ":" + entry.sequence
+        self.started = false
+        self.how = how
+        self.on = false
+        self.near = false
+        self.left = 0
+        self.away = []
+        // The way they walk in it, when it takes them somewhere: the row of the kind "person" with "at".
+        let walk = (data.tracks or []).find((track) => track.kind == "person" and track.channels?.at)
+        self.walker = walk?.target
+        self.walked = 0
+        self.from = none
+    }
+
+    function caption() { return self.label }
+
+    function press() { return self.go(true) }
+
+    /// Starts it, or with `forward` false stops it.
+    function go(forward) {
+        if not forward { return self.stop() }
+        self.thing = self.how.person(self.name)
+        if not self.thing or Movements.done(self) { return false }
+        Movements.began(self)
+        self.on = true
+        self.left = self.length
+        if self.walker and not self.from { self.from = { x: self.thing.x, z: self.thing.z, yaw: self.thing.yaw } }
+        self.thing.animation = self.playing
+        self.thing.animationFrom = 0
+        if not self.keeps { self.putAway() }
+        return true
+    }
+
+    function stop() {
+        if not self.on { return false }
+        self.on = false
+        if self.thing.animation == self.playing { self.thing.animation = none }
+        self.giveBack()
+        return true
+    }
+
+    function putAway() {
+        for thing in self.how.holds?.(self.thing) or [] {
+            if self.away.some((one) => one.thing == thing) { continue }
+            self.away.push({ thing, was: thing.visible })
+            thing.visible = 0
+        }
+    }
+
+    function giveBack() {
+        for { thing, was } in self.away { thing.visible = was }
+        self.away = []
+    }
+
+    function step(dt, player) {
+        if not self.on { self.thing = self.how.person(self.name) }
+        if not self.thing {
+            self.near = false
+            return
+        }
+        if self.spot and not self.at {
+            self.spot.x = self.thing.x
+            self.spot.y = self.thing.y + 1.2
+            self.spot.z = self.thing.z
+        }
+        if self.starts == "near" and player {
+            let near = Math.hypot(player.x - self.thing.x, player.z - self.thing.z) < self.within
+            if near and not self.near { self.go(true) }
+            else if not near and self.near and self.comesBack { self.stop() }
+            self.near = near
+        } else if self.starts == "always" and not self.on and not self.thing.animation {
+            self.go(true)
+        }
+        if not self.on { return }
+        self.left -= dt
+        self.walk(self.length - self.left)
+        // Over, or the game gave them something else to do.
+        let other = self.thing.animation and self.thing.animation != self.playing
+        if other or (not self.loops and self.left <= 0) { self.stop() }
+    }
+
+    /// Takes them along their way, counted from where they stood when it first began and turned as they stood; where
+    /// they have come to they stay, and they do not walk it again from there.
+    function walk(time) {
+        if not self.walker or time <= self.walked { return }
+        let pose = Sequence.pose(self.playing, Math.min(time, self.length))[self.walker]
+        let first = Sequence.pose(self.playing, 0)[self.walker]
+        if not pose?.at { return }
+        self.walked = time
+        let turn = self.from.yaw - (first.turn ?? self.from.yaw)
+        let [dx, dz] = Movements.across(pose.at[0] - first.at[0], pose.at[2] - first.at[2], turn)
+        self.thing.x = self.from.x + dx
+        self.thing.z = self.from.z + dz
+        if pose.turn != none {
+            self.thing.yaw = pose.turn + turn
+            if self.thing.home != none { self.thing.home = self.thing.yaw }
+        }
     }
 }

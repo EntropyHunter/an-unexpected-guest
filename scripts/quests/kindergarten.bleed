@@ -1457,9 +1457,6 @@
     /// The bunny on the first cot, until Tomek takes it.
     function layBunnyOnCot(scene) {
         let [x, z] = COTS[0]
-        scene.propItem(model(
-            "layBunnyOnCot"
-        ), { x, y: 0.26, z: z - 0.34, condition: () => State.flags.kindergartenStage == 1, highlight: 0.22 })
         scene.addInteraction(
             x,
             0.42,
@@ -1555,19 +1552,7 @@
     }
 
     /// The shoes stand in the kitchen, and at the end they turn up by the main door on their own.
-    function placeTomekShoes(scene) {
-        scene.propItem(model("placeTomekShoes"), {
-            x: 21.4,
-            y: 0.002,
-            z: 8.6,
-            ry: PI,
-            refresh: (shoes) => {
-                let isAtDoor = Sneaking.areShoesAtDoor
-                shoes.x = isAtDoor ? 10.42 : 21.4
-                shoes.z = isAtDoor ? 0.72 : 8.6
-            },
-        })
-    }
+    TriggerChecks.areShoesAtDoor = () => Sneaking.areShoesAtDoor
 
     /// Lockers with badges, a forgotten scarf and a bench under the sleds.
     function placeLockersAndSleds(scene) {
@@ -1736,26 +1721,11 @@
 
     /// Breathing humps under blankets (seen only from under the eyelids) and the blanket the lady covers Tomek with; beside it a ficus and a shelf.
     function placeBlanketsAndFicus(scene) {
-        COTS.forEach(([x, z], i) => {
-            scene.propItem(model("placeBlanketsAndFicus"), {
-                x,
-                y: 0.26,
-                z,
-                sx: 1,
-                sy: 1,
-                // every sleeper breathes at a pace of their own
-                motion: [{ kind: "sway", field: "height", by: 0.22, speed: 1.1 + (i % 5) * 0.13, phase: i * 1.7 }],
-                condition: () => scene.humps,
-            })
-        })
-        scene.blanket = scene.propItem(model(
-            "placeBlanketsAndFicus-2"
-        ), {
-            condition: () => (
-                scene.blanket.exists and
-                not (Sneaking.hidingPlace and Sneaking.hidingPlace.type == "deckChair")
-            ),
-        })
+        scene.blanket = scene.movables.blanket
+        TriggerChecks.areSleepersShown = () => scene.humps
+        TriggerChecks.isBlanketSpread = () => (
+            scene.blanket.exists and not (Sneaking.hidingPlace and Sneaking.hidingPlace.type == "deckChair")
+        )
     }
 
     /// Spots of torchlight: on the floor and on the wall.
@@ -1829,9 +1799,6 @@
     /// Kitchen: stove with pots, table with mugs and the door outside.
     function placeKindergartenKitchen(scene) {
         scene.spot("toOutside", () => Sneaking.exitThroughKitchen(), { range: 1.6, priority: 1 })
-        scene.halo(23.2, 0.9, 7.9, 0.5, [0.08, 0.16, 0.34])
-        // the gas flame under the pots flickers
-        Object.assign(scene.halos[scene.halos.length - 1], { rhythm: "flame", by: 0.15 })
     }
 
     /// The lady's torch: beam, spots and the torch itself in the hand.
@@ -1918,7 +1885,6 @@
         placeKindergartenCloset(scene, geometry, place)
         // ================= KITCHEN =================
         placeKindergartenKitchen(scene, geometry, place)
-        placeTomekShoes(scene)
         // ---- toys, throwing blocks ----
         placeKindergartenToys(scene)
         placeKindergartenBlocks(scene)
@@ -1961,18 +1927,6 @@
     SoundSources.power.kindergarten = 1.4
     FilmCamera.WHERE.kindergarten = Texts.kindergarten.spotInPhoto.title
 
-    /// Tracks of big shoes on the step, when someone has picked Tomek up.
-    function printShoesOnStair(scene) {
-        scene.propItem(model("printShoesOnStair"), {
-            x: -91.5,
-            y: 0.315,
-            z: 73.2,
-            transparentOnes: 1,
-            transparency: 0.85,
-            condition: () => State.flags.pickedUpFromKindergarten,
-        })
-    }
-
     // ---------- outdoors ----------
     /// The kindergarten from outside: kitchen entrance, main door, tracks on the step and Dominik.
     appendToScene("yard", (scene, geometry) => {
@@ -1986,8 +1940,6 @@
             },
             { range: 1.8 }
         )
-        // shoe prints on the step
-        printShoesOnStair(scene)
         let dominik = scene.characters.find((person) => person.id == "dominik")
         let talkWithDominik = scene.items.find((thing) => thing.character == dominik)
         let usualTalk = talkWithDominik.action

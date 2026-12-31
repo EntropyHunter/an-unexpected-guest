@@ -54,6 +54,10 @@ function removeChimneyByTower(geometry) {
     }
 }
 
+TriggerChecks.isMorningDrawn = () => Morning.on
+
+TriggerChecks.isDadBrushing = () => Morning.on and not Morning.dadStage
+
 /// Fatty pulls Aneta on the sled.
 function placeSledWithFatty(scene, isMorning, LINES, place, trackPerson) {
     let fatOne = trackPerson(place("fatOne", 8, 14, 0, "Gruby", LINES.fatOne, { small: 1 }))
@@ -80,28 +84,10 @@ function placeSledWithFatty(scene, isMorning, LINES, place, trackPerson) {
     Morning.fattySled = [fatOne, aneta, sled, strings]
 }
 
-/// A started snowman: two balls of snow.
-function placeSnowman(scene, isMorning) {
-    scene.propItem(model("placeSnowman"), {
-        x: 4.75,
-        y: 0,
-        z: 25.25,
-        condition: isMorning,
-        castsShadow: 1,
-    })
-}
-
 /// The caretaker sweeps in front of the stairwell.
 function placeCaretaker(scene, isMorning, LINES, place, trackPerson) {
     let person = place("caretaker", 5.7, 3.3, -0.5, "Dozorczyni", LINES.caretaker)
-    let broom = scene.propItem(model("placeCaretaker"), {
-        x: 5.7,
-        y: 0.02,
-        z: 3.6,
-        ry: 0,
-        condition: isMorning,
-        castsShadow: 1,
-    })
+    let broom = scene.movables.caretakerBroom
     let previousChange = person.update.bind(person)
     Ruch.holdTool(person, broom, [0, 1.27, -0.106], [0, 1.005, -0.077], 0.005)
     person.update = (dt, player) => {
@@ -117,17 +103,12 @@ function placeCaretaker(scene, isMorning, LINES, place, trackPerson) {
 function placeKidsWithBlocks(scene, isMorning, LINES, place) {
     place("radek", 11.7, 3.1, 0.3, "Radek", LINES.radek, { pose: "crouches" })
     place("iwona", 12.8, 3.6, -1.2, "Iwonka", LINES.iwona, { pose: "crouches" })
-    scene.propItem(model(
-        "placeKidsWithBlocks"
-    ), { x: 12.2, y: 0.085, z: 3.75, ry: 0.5, condition: isMorning, castsShadow: 1, shadowHeight: 0.08 })
 }
 
 /// Jacek carries a new school satchel.
 function placeJacekWithSatchel(scene, isMorning, LINES, place) {
     let jacek = place("jacek", 1.9, 15.4, -1.2, "Jacek", LINES.jacek)
-    let satchel = scene.propItem(model(
-        "placeJacekWithSatchel"
-    ), { x: 1.9, y: 0.72, z: 15.4, condition: isMorning })
+    let satchel = scene.movables.satchel
     Object.assign(satchel, { carriedBy: jacek, carriedAt: [-0.15, 0.72, 0], carriedTurn: 0 })
     scene.riders = scene.riders or []
     scene.riders.push(satchel)
@@ -151,21 +132,10 @@ function buildTowerRoof(geometry) {
 function placeKidsOnIce(scene, isMorning, LINES, place, trackPerson) {
     let kaska = trackPerson(place("kasia", -27, 84, 0, "Kaśka", LINES.kasia, { small: 1 }))
     let marek = place("marek", -33.4, 87.2, 0.5, "Marek", LINES.marek)
-    let disc = scene.propItem(model("placeKidsOnIce"), {
-        x: -33,
-        y: 0.09,
-        z: 86,
-        condition: isMorning,
-    })
+    let disc = scene.movables.puck
     kaska.legsPair = [[0.25, -0.3], [0.1, 0.5]]
     kaska.animation = "person-skatesArmsOut"
-    let hockeyStick = scene.propItem(model("placeKidsOnIce-2"), {
-        x: -33.15,
-        y: 0.8,
-        z: 87.0,
-        rx: -0.55,
-        condition: isMorning,
-    })
+    let hockeyStick = scene.movables.hockeyStick
     Object.assign(hockeyStick, { carriedBy: marek, carriedAt: [0.3, 0.8, -0.04], carriedTurn: 0 })
     scene.riders = scene.riders or []
     scene.riders.push(hockeyStick)
@@ -174,28 +144,6 @@ function placeKidsOnIce(scene, isMorning, LINES, place, trackPerson) {
         hands: [[0, -0.05, 0.013], [0, -0.4, 0.107]],
     }
     Morning.skates = [kaska, marek, disc]
-}
-
-/// One trail of tracks from the stairwell, with a cane every other step.
-function leaveTracksFromStairwell(scene, isMorning) {
-    let tracks = []
-    let go = (x0, z0, x1, z1) => {
-        let length = distance(x1 - x0, z1 - z0)
-        let stepCount = Math.round(length / 0.62)
-        for i in 0..stepCount {
-            tracks.push([
-                lerp(x0, x1, i / stepCount),
-                lerp(z0, z1, i / stepCount),
-                Math.atan2(x1 - x0, z1 - z0)
-            ])
-        }
-    }
-    go(0.1, 1.0, -0.35, 5.0)
-    go(-1.1, 12.0, -2.2, 17.2)
-    go(-2.2, 17.2, -4.1, 25.1)
-    scene.propItem(model(
-        "leaveTracksFromStairwell"
-    ), { x: 0, y: 0.088, z: 0, transparentOnes: 1, transparency: 0.9, condition: isMorning, large: 1 })
 }
 
 /// Neighbors who walk to church and back.
@@ -271,16 +219,6 @@ function placeDadWithBrush(scene, isMorning, LINES, place, trackPerson) {
             condition: () => isMorning() and not Morning.dadStage,
         }
     )
-    let brush = scene.propItem(model(
-        "placeDadWithBrush"
-    ), {
-        x: -8.6,
-        y: 1.05,
-        z: 7.4,
-        ry: -PI / 2,
-        condition: () => isMorning() and not Morning.dadStage,
-        castsShadow: 1,
-    })
     let previousChange = person.update.bind(person)
     person.update = (dt, player) => {
         previousChange(dt, player)
@@ -295,7 +233,7 @@ function placeDadWithBrush(scene, isMorning, LINES, place, trackPerson) {
         person.yaw = -PI / 2
         person.animation = "person-brushesCoat"
     }
-    person.brush = brush
+    person.brush = scene.movables.dadBrush
     trackPerson(person)
 }
 
@@ -341,7 +279,6 @@ function placeGirlsWithWalkman(scene, isMorning, LINES, place) {
     )
     aska.animation = "person-sharesWalkman"
     beata.animation = "person-holdsWalkman"
-    scene.propItem(model("placeGirlsWithWalkman"), { x: 0, y: 0, z: 0, condition: isMorning })
 }
 
 /// Fourteen pigeons on the roof. The white one lands only when Tomek released Generał.
@@ -470,7 +407,6 @@ appendToScene("yard", (scene, geometry) => {
     place("sister", 13.2, 108.2, -0.9, "Siostra Bernadeta", LINES.sister)
     place("mother", 3.9, 24.7, 1.9, "Mama z sankami", LINES.mother, { pose: "crouches" })
     place("small", 6.2, 24.8, -2.2, "Mały", LINES.small)
-    placeSnowman(scene, isMorning)
     placeMrsWanda(scene, LINES, place)
     sendPeopleToChurch(scene, isMorning, LINES, trackPerson)
     prepareRoofView(scene, isMorning)
@@ -478,7 +414,6 @@ appendToScene("yard", (scene, geometry) => {
     Morning.characters = scene.characters.splice(previousCount)
     Morning.items = scene.items.splice(previousItemCount)
     Morning.raw.yard = geometry.vertices
-    leaveTracksFromStairwell(scene, isMorning)
 })
 // Lamps and neons have the day off; instead the roofs drip, someone skates on the ice, and the crows gossip about everything from above.
 {
@@ -629,16 +564,13 @@ function placeBrothPlates(scene) {
     for spot in Morning.plateSpots { placePlate(..spot) }
 }
 
+TriggerChecks.isFourthPlateOut = () => Morning.isWaking and not Morning.wiping
+TriggerChecks.isBreakfastLaid = () => Morning.plates and Morning.nightFields.house
+
 /// In the morning the fourth plate stands on the table until mum takes it away with a cloth.
 function placeFourthPlate(scene) {
     let mum = Morning.houseN[0]
     let isWiping = () => Morning.wiping == 1 and not not mum.visible
-    scene.propItem(model("placeFourthPlate"), {
-        x: 2.3,
-        y: 0.776,
-        z: 5.05,
-        condition: () => not not Morning.isWaking and not Morning.wiping,
-    })
     // mum holds them while she wipes (data/sequences/person-wipesPlate.json)
     mum.plate = scene.propItem(model("layPlate"), { condition: isWiping })
     mum.cloth = scene.propItem(model("placeFourthPlate-2"), {
@@ -647,13 +579,6 @@ function placeFourthPlate(scene) {
             mum.animation = "person-wipesPlate"
         },
     })
-}
-
-/// Salt cellar and bread: the loaf with its cut face toward Tomek, two slices beside it.
-function placeBreadAndSalt(scene) {
-    scene.propItem(model(
-        "placeBreadAndSalt"
-    ), { x: 2.07, y: 0.776, z: 5.16, condition: () => Morning.plates and not not Morning.nightFields.house })
 }
 
 /// The flat in the morning: mum, dad and mr Mietek at the table, rosół, bread and sun in the windows.
@@ -689,7 +614,6 @@ appendToScene("house", (scene, geometry) => {
     Morning.houseI = scene.items.splice(previousItemCount)
     placeBrothPlates(scene)
     placeFourthPlate(scene)
-    placeBreadAndSalt(scene)
     scene.propItem(model("furnishTomekAndGrandpaRoom"), {
         x: 3.59,
         y: 0,

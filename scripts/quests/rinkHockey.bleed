@@ -2,14 +2,8 @@
 // then the can in the kitchen and what is said about it. At the bottom the hook-up of the match (Hockey, quests/hockey.bleed) to motion, hands and camera.
 
 /// Karolina defends with a broom, and outside the match sweeps with it.
-function giveKarolinaBroom(scene, kids, isNear, isItTime) {
-    let broom = scene.propItem(model("giveKarolinaBroom"), {
-        x: -35,
-        y: 0.03,
-        z: 84.2,
-        castsShadow: 1,
-        condition: () => isItTime() and isNear(),
-    })
+function giveKarolinaBroom(scene, kids) {
+    let broom = scene.movables.karolinaBroom
     Ruch.holdTool(kids.karolina.person, broom, [0, 1.12, -0.088], [0, 0.824, -0.056], 0.035)
     kids.karolina.person.animationTempo = 1.25
 }
@@ -95,43 +89,31 @@ function addChildrenToRink(scene, kids, isNear, isItTime) {
 }
 
 /// Can on the ice; travels to where Hockey.tin is.
-function putCanOnIce(scene, isNear, isItTime) {
-    scene.propItem(model("putCanOnIce"), {
-        y: 0.031,
-        castsShadow: 1,
-        large: 1,
-        condition: () => isItTime() and isNear() and not State.flags.hockeyPassed,
-        refresh: (thing) => {
-            let tin = Hockey.tin
-            thing.x = tin.x
-            thing.z = tin.z
-            thing.ry = tin.rolling or 0
-            thing.y = 0.031
-        },
-    })
+function putCanOnIce(scene) {
+    scene.movables.canOnIce.refresh = (thing) => {
+        let tin = Hockey.tin
+        thing.x = tin.x
+        thing.z = tin.z
+        thing.ry = tin.rolling or 0
+        thing.y = 0.031
+    }
 }
 
 /// The goalie defends with a carpet beater.
-function giveBeaterToPrzemek(scene, kids, isNear, isItTime) {
-    let carpetBeater = scene.propItem(model("giveBeaterToPrzemek"), {
-        x: -19,
-        y: 0.6,
-        z: 84,
-        castsShadow: 1,
-        condition: () => isItTime() and isNear(),
-        refresh: (thing) => {
-            let person = kids.przemek.person
-            let sine = Math.sin(person.yaw)
-            let cosine = Math.cos(person.yaw)
-            let flap = Math.sin(Game.time * 2.2) * 0.12 + clamp(kids.przemek.vz or 0, -1, 1) * -0.25
-            thing.x = person.x + cosine * (0.27 + flap) + sine * 0.42
-            thing.z = person.z - sine * (0.27 + flap) + cosine * 0.42
-            thing.y = 0.74
-            thing.ry = person.yaw
-            thing.rx = 1.95
-            thing.rz = -0.35 - flap
-        },
-    })
+function giveBeaterToPrzemek(scene, kids) {
+    let carpetBeater = scene.movables.carpetBeater
+    carpetBeater.refresh = (thing) => {
+        let person = kids.przemek.person
+        let sine = Math.sin(person.yaw)
+        let cosine = Math.cos(person.yaw)
+        let flap = Math.sin(Game.time * 2.2) * 0.12 + clamp(kids.przemek.vz or 0, -1, 1) * -0.25
+        thing.x = person.x + cosine * (0.27 + flap) + sine * 0.42
+        thing.z = person.z - sine * (0.27 + flap) + cosine * 0.42
+        thing.y = 0.74
+        thing.ry = person.yaw
+        thing.rx = 1.95
+        thing.rz = -0.35 - flap
+    }
     kids.przemek.person.grip = { thing: carpetBeater, hands: [[0, -0.24, 0], null] }
 }
 
@@ -198,10 +180,11 @@ appendToScene("yard", (scene) => {
     let kids = (Hockey.kids = {})
     let isNear = () => distance(Game.player.x + 27, Game.player.z - 84) < 48
     let isItTime = (kids.exists = () => Hockey.timeOfDay())
+    TriggerChecks.isHockeySeen = () => isItTime() and isNear()
     addChildrenToRink(scene, kids, isNear, isItTime)
     giveSticksToRafalAndEdyta(scene, kids, isNear, isItTime)
-    giveKarolinaBroom(scene, kids, isNear, isItTime)
-    giveBeaterToPrzemek(scene, kids, isNear, isItTime)
+    giveKarolinaBroom(scene, kids)
+    giveBeaterToPrzemek(scene, kids)
     // Marek and Kaśka are already here. Marek now skates beside the room, and for the match stands on our side
     let marek = scene.characters.find((character) => character.id == "marek")
     let kaska = scene.characters.find((character) => character.id == "kasia")
@@ -224,7 +207,7 @@ appendToScene("yard", (scene) => {
     interaction.priority = () => isItTime() and not State.flags.hockeyPassed ? 1 : 0
     kids.playing = [kids.rafal, kids.edyta, kids.przemek, kids.karolina, kids.marek]
     kids.everyone = [..kids.playing, kids.kamil, kids.kaska]
-    putCanOnIce(scene, isNear, isItTime)
+    putCanOnIce(scene)
     addCanGlint(scene)
     scene.spot("ice", null, { condition: () => not not State.flags.hockeyPassed and not Hockey.on })
 })
@@ -341,16 +324,6 @@ wrap task Actions.mum(..args) {
     }
     return next(..args)
 }
-appendToScene("house", (scene) => {
-    scene.propItem(model("rinkHockey"), {
-        x: 0.49,
-        y: 0.851,
-        z: 2.3,
-        ry: 0.7,
-        castsShadow: 1,
-        condition: () => State.flags.canAfterMatch == 2,
-    })
-})
 /// At night the pea in the can rattles in the kitchen: once, quietly.
 Hockey.night = (dt) => {
     let scene = Game.scene

@@ -134,20 +134,6 @@ function buildSchoolPorterDesk(geometry, ceilingHeight, floorLevel, wallOptions,
     )
 }
 
-/// The chairs lie on the desks, as they should; someone has taken one down.
-function arrangeClass3B(scene, geometry, floorLevel) {
-    scene.propItem(model("arrangeClass3B"), {
-        x: 24.4,
-        y: floorLevel,
-        z: -4.1,
-        ry: -PI / 2,
-        condition: () => School.stage() >= 3,
-        refresh: (chair) => {
-            chair.ry = School.stage() >= 6 ? 1.2 : 2.9
-        },
-    })
-}
-
 /// The door of class I a, the doors of neighbouring rooms ajar, ferns and the wall newspaper.
 function furnishUpperCorridor(scene, geometry, floorLevel) {
     scene.classroomDoor = scene.propItem(model(
@@ -204,9 +190,9 @@ function buildBiologyRoom(geometry, ceilingHeight, floorLevel, wallOptions, wain
 
 /// Three ropes hang still, the fourth cannot stop swinging.
 function hangGymRopes(scene) {
-    let hook = scene.propItem(model("invisibleSpeck"), { x: 3.4, y: 5.95, z: -4 })
-    let knots = [3, 6, 9].map((point) => scene.propItem(model("ropeKnot"), { x: 3.4, y: 5.95 - point * 0.4, z: -4 }))
-    let end = scene.propItem(model("buildRope"), { x: 3.4, y: 0.75, z: -4 })
+    let hook = scene.movables.ropeHook
+    let knots = [1, 2, 3].map((number) => scene.movables["ropeKnot${number}"])
+    let end = scene.movables.ropeEnd
     School.rope = Ropes.tie(
         hook,
         "gymRope",
@@ -256,15 +242,10 @@ function buildSchoolFloor(geometry, floorLevel, wallOptions, wainscot) {
     }
 }
 
-/// The key board (one nail empty), a couch and a hand bell on the counter.
-function hangJanitorKeys(scene) {
-    scene.propItem(model("hangJanitorKeys"), {
-        x: 14.72,
-        y: 1,
-        z: -2.2,
-        condition: () => not School.carriesBell,
-    })
-}
+// the key board, a couch and a hand bell on the counter are in the scene file
+TriggerChecks.isBellOnCounter = () => not School.carriesBell
+
+TriggerChecks.isJanitorAtSchool = () => not not School.isJanitorVisible
 
 /// Bartek, his mum, the janitor with a shovel, and the slipper and bell that follow Tomek's hand.
 function placeSchoolPeople(scene, floorLevel) {
@@ -284,14 +265,7 @@ function placeSchoolPeople(scene, floorLevel) {
         })
     )
     let janitor = scene.person("janitor", { condition: () => not not School.isJanitorVisible, look: false })
-    let shovel = scene.propItem(model("placeSchoolPeople"), {
-        x: 17.15 + Math.sin(PI - 0.4) * 0.3 - Math.cos(PI - 0.4) * 0.3,
-        y: 0,
-        z: -0.75 + Math.cos(PI - 0.4) * 0.3 + Math.sin(PI - 0.4) * 0.3,
-        ry: PI - 0.4,
-        condition: () => not not School.isJanitorVisible,
-    })
-    janitor.grip = { thing: shovel, hands: [null, [0, 1.12, 0]] }
+    janitor.grip = { thing: scene.movables.janitorShovel, hands: [null, [0, 1.12, 0]] }
     for person in [bartek, mum] {
         letFollow(
             scene.items.find((spot) => spot.character == person),
@@ -375,12 +349,7 @@ function leaveOneSlipperTracks(scene, floorLevel) {
 
 /// The board, the teacher's desk with the register and an abacus in the only warmly lit classroom.
 function setFrontOfClassOne(scene, geometry, floorLevel) {
-    scene.chair = scene.propItem(model("arrangeClass3B"), {
-        x: 9.75,
-        y: floorLevel,
-        z: -5.1,
-        ry: PI / 2,
-    })
+    scene.chair = scene.movables.chair
 }
 
 /// Stairwell: two flights, a landing, a handrail and windows.
@@ -391,31 +360,10 @@ function buildSchoolStairs(geometry, floorLevel, wallOptions, wainscot) {
 
 /// The skeleton stands on wheels, so it can be turned around.
 function placeBiologySkeleton(scene) {
-    scene.skeleton = scene.propItem(model("placeBiologySkeleton"), {
-        x: 31.9,
-        y: 0,
-        z: -5.3,
-        ry: 0,
-        refresh: (skeleton) => {
-            skeleton.ry = School.stage() >= 3 and School.dreadLevel() ? PI + 0.5 : 0.4
-        },
-    })
-}
-
-/// Vaulting buck, mattress, box with a removable top, a small bench and balls.
-function placeGymEquipment(scene) {
-    // the top of the box, askew from the third stage
-    scene.propItem(model("placeGymEquipment"), {
-        x: 7.6,
-        y: 0.8,
-        z: -5.2,
-        ry: 0.08,
-        refresh: (topSide) => {
-            let isCrooked = School.stage() >= 3
-            topSide.ry = isCrooked ? 0.3 : 0.08
-            topSide.x = isCrooked ? 7.72 : 7.6
-        },
-    })
+    scene.skeleton = scene.movables.skeleton
+    scene.skeleton.refresh = (skeleton) => {
+        skeleton.ry = School.stage() >= 3 and School.dreadLevel() ? PI + 0.5 : 0.4
+    }
 }
 
 /// Two mesh cubicles on each side of the passage; in the last one on the right hang class I a and Tomek's bag.
@@ -444,7 +392,6 @@ scene("school", (scene, geometry) => {
     buildSchoolHall(scene, geometry, ceilingHeight, floorLevel, wallOptions, wainscot)
 
     buildSchoolPorterDesk(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
-    hangJanitorKeys(scene, geometry)
 
     buildDentistOffice(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
     buildSchoolCloakroom(geometry, ceilingHeight, floorLevel, wallOptions, wainscot, windows)
@@ -454,7 +401,6 @@ scene("school", (scene, geometry) => {
     buildSchoolStairs(geometry, floorLevel, wallOptions, wainscot, windows)
 
     buildGym(geometry, floorLevel, wallOptions, wainscot, windows)
-    placeGymEquipment(scene, geometry, place)
     hangGymRopes(scene, geometry)
 
     buildSchoolFloor(geometry, floorLevel, wallOptions, wainscot, windows)
@@ -462,7 +408,6 @@ scene("school", (scene, geometry) => {
 
     setFrontOfClassOne(scene, geometry, floorLevel)
 
-    arrangeClass3B(scene, geometry, floorLevel)
 
     leaveOneSlipperTracks(scene, floorLevel)
 

@@ -344,9 +344,36 @@ School.everyStairwell = (dt) => {
         slideThroughHall(dt, bartek)
     }
 }
+/// Once in the whole game, when Tomek looks at the lit windows upstairs, someone small hops past them.
+School.watchWindows = (dt) => {
+    if State.flags.schoolShadowSeen or not School.isShopOpen() or School.stage() > 5 or Game.lock { return }
+    let { x, y, z } = Game.player
+    let isLooking = (
+        z < 109 and
+        distance(x + 27.5, z - 113) < 40 and
+        angleTo(-27.5, 113) < 0.4 and
+        not isOccluded(x, y + 1.22, z, -27.5, 5.3, 112.8, Game.scene.builder.occluders)
+    )
+    School.windowsWatchedFor = isLooking ? (School.windowsWatchedFor or 0) + dt : 0
+    if School.windowsWatchedFor < 0.5 { return }
+    State.flags.schoolShadowSeen = 1
+    School.isShadowPassing = true
+    Sequence.play("school-shadowPassesWindows", { skippable: false }).then(() => School.isShadowPassing = false)
+}
+School.dropShadow = () => {
+    School.isShadowPassing = false
+    Sequence.stop("school-shadowPassesWindows")
+}
 wrap story(dt) {
     next(dt)
     School.everyStairwell(dt)
+    if Game.scene.id == "yard" { School.watchWindows(dt) }
+    // whoever leaves in the middle will not see how it ends
+    if Game.scene.id != "yard" and School.isShadowPassing { School.dropShadow() }
+}
+wrap toMenu(..args) {
+    School.dropShadow()
+    return next(..args)
 }
 /// How many ground floor zones have already heard the last bell (needed by the goals note).
 const zonesWithBell = () => School.GROUND_FLOOR_ZONES.filter(
@@ -409,6 +436,8 @@ appendToScene("yard", (scene) => {
         (spot) => spot.label == "Szkoła" and Math.abs(spot.x + 32) < 1 and spot.z > 110
     )
     let areWindowsLit = () => State.stage < 4 or (State.stage > 4 and not not State.flags.schoolCompleted)
+    TriggerChecks.areSchoolWindowsLit = areWindowsLit
+    TriggerChecks.isShadowPassingWindows = () => School.isShadowPassing
     let comeIn = task () => {
         wait for actOut(Talks.school.schoolDoorFromYard, {
             isSchoolOpen: () => School.isShopOpen(),
@@ -420,28 +449,8 @@ appendToScene("yard", (scene) => {
     } else {
         scene.spot("school2", comeIn, { range: 2.4, priority: 1 })
     }
-    // three windows of class I a: x = −14 − 10,5 / 13,5 / 16,5
-    scene.propItem(model(
-        "schoolMotionAndSounds"
-    ), {
-        x: -14,
-        y: 0,
-        z: 113.335,
-        ry: PI,
-        large: 1,
-        condition: () => areWindowsLit() and not State.flags.writeIAmInWindow,
-    })
-    // written panes: just warm light and the frame's cross, so that the letters can be seen all the way from the carpet frame
-    scene.propItem(model(
-        "schoolMotionAndSounds-2"
-    ), {
-        x: -14,
-        y: 0,
-        z: 113.335,
-        ry: PI,
-        large: 1,
-        condition: () => areWindowsLit() and not not State.flags.writeIAmInWindow,
-    })
+    // three windows of class I a (x = −14 − 10,5 / 13,5 / 16,5) are in the scene file: the written ones are just warm
+    // light and the frame's cross, so that the letters can be seen all the way from the carpet frame
     for writingStyle in [1, 2] {
         scene.propItem(
             (builder) => School.lettersOnPanes(builder, writingStyle, false),
@@ -455,30 +464,9 @@ appendToScene("yard", (scene) => {
             }
         )
     }
-    // Bartek's shadow in the classroom window hops every few seconds
-    scene.propItem(model("schoolMotionAndSounds-3"), {
-        x: -27.5,
-        y: 4.7,
-        z: 113.32,
-        ry: PI,
-        large: 1,
-        condition: () => School.isShopOpen() and School.stage() < 7,
-        isHopping: () => Math.abs(self.goalX - self.x) > 0.05 ? 1 : 0,
-        // the two halves of the wave together: up on every step
-        motion: [
-            { kind: "nod", field: "y", by: 0.07, speed: 5, strength: "isHopping" },
-            { kind: "nod", field: "y", by: 0.07, speed: 5, phase: PI, strength: "isHopping" },
-        ],
-        refresh: (shadow) => {
-            let spotInClassroom = [10.6, 13.4, 13.9, 16.3][Math.floor(Game.time / 9) % 4]
-            let goalX = -14 - spotInClassroom
-            if goalX == shadow.goalX { return }
-            shadow.goalX = goalX
-            glide(shadow, { x: goalX }, Math.abs(goalX - shadow.x) / 1.2, "line")
-        },
+    scene.spot("oknaNaPietrze", null, {
+        values: () => ({ isSzkOpen: not not School.isShopOpen(), isSzkShadow: School.isShadowPassing }),
     })
-    scene.halo(-27.5, 5.7, 113, 3.2, [0.2, 0.15, 0.07], areWindowsLit)
-    scene.spot("oknaNaPietrze", null, { values: () => ({ isSzkOpen: not not School.isShopOpen() }) })
 })
 takeOverItem("yard", "janitor", task (usualTalk) => {
     let stage = School.stage()

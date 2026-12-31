@@ -77,7 +77,7 @@ function dripping(scene, soundKey, x, y0, z, y1, options = {}) {
     })
 }
 /// A stream from the point (x, y0, z) to the height y1, offset by dx, dz on the way. Three variants in turn, so the water
-/// trembles; a splash at the end.
+/// trembles. The rings of the splash are in the scene file.
 function stream(scene, x, y0, z, dx, dz, y1, width, condition) {
     let pickRandom = randomDraw((x * 31 + z * 7) | 0)
     for k in 0..3 {
@@ -163,32 +163,12 @@ function stream(scene, x, y0, z, dx, dz, y1, width, condition) {
             }
         )
     }
-    for k in 0..2 {
-        scene.propItem(model("stream"), {
-            x: x + dx,
-            y: y1 + 0.012,
-            z: z + dz,
-            transparentOnes: 1,
-            transparency: 0.5,
-            scaling: 0.05,
-            condition,
-            // a ring grows and fades, and the next one starts
-            motion: [
-                { kind: "repeat", field: "size", by: width * 5, speed: 0.9, phase: k * 0.5 },
-                { kind: "repeat", field: "transparency", by: -0.5, speed: 0.9, phase: k * 0.5 },
-            ],
-        })
-    }
 }
 
 // ---------- parts ----------
 
 /// A round gauge on a pipe; the number picks a dial on the heat node texture.
 const pressureGauge = (geometry, x, y, z, dialNumber, radius = 0.075) => {}
-/// A bare bulb in a wire cage, with its light and glow.
-const bulb = (scene, geometry, x, z, range = 4.2, brightness = 1.2) => {
-    scene.halo(x, 1.86, z, 0.5, [0.5, 0.34, 0.14], () => scene.lampBrightness > 0.1)
-}
 /// A plank laid on the floor or on other planks.
 const plank = (
     geometry,
@@ -293,14 +273,9 @@ function fillOppositeWall(scene, geometry) {
 
 /// The wheel with which the player shuts off and opens the leaking pipe.
 function fitLeakValve(scene) {
-    scene.propItem(model("fitLeakValve"), {
-        x: 2.85,
-        y: 1.36,
-        z: 0.46,
-        refresh: (thing, moment, dt) => {
-            thing.rz = lerp(thing.rz or 0, State.flags.valveClosed ? -4.4 : 0, Math.min(1, dt * 2.2))
-        },
-    })
+    scene.movables.leakValve.refresh = (thing, moment, dt) => {
+        thing.rz = lerp(thing.rz or 0, State.flags.valveClosed ? -4.4 : 0, Math.min(1, dt * 2.2))
+    }
     scene.addInteraction(
         2.85,
         1.36,
@@ -331,8 +306,6 @@ function fitLeakValve(scene) {
 appendToScene("basement", (scene, geometry) => {
     let place = placer(geometry)
     let height = 2.05
-    bulb(scene, geometry, 3.1, 1.75, 4.6, 1.5)
-    bulb(scene, geometry, 7.3, 1.6, 4.4, 1.5)
 
     /// A pipe in white lagging.
     let pipe = (startPoint, end, radius, options) => cylinder(geometry, startPoint, end, radius, "otulina", {
@@ -352,16 +325,11 @@ appendToScene("basement", (scene, geometry) => {
 
 /// A siren on a tripod. The cranked handle spins it up and it slowly winds down; Tomek won't touch it a second time.
 function placeCrankSiren(scene) {
-    let crank = scene.propItem(model("placeCrankSiren"), {
-        x: 11.5 + 0.1 * Math.cos(0.5),
-        y: 0.74,
-        z: 2.05 - 0.1 * Math.sin(0.5),
-        ry: 0.5,
-        refresh: (thing, moment, dt) => {
-            thing.momentum = Math.max(0, (thing.momentum or 0) - dt * 2.2)
-            thing.rx = (thing.rx or 1) + thing.momentum * dt
-        },
-    })
+    let crank = scene.movables.sirenCrank
+    crank.refresh = (thing, moment, dt) => {
+        thing.momentum = Math.max(0, (thing.momentum or 0) - dt * 2.2)
+        thing.rx = (thing.rx or 1) + thing.momentum * dt
+    }
     scene.spot(
         "pokrecicKorba",
         task () => {
@@ -382,7 +350,6 @@ function placeCrankSiren(scene) {
 
 // =================== SHELTER ===================
 appendToScene("basement", (scene, geometry) => {
-    bulb(scene, geometry, 12.0, 4.3, 4.8, 1.55)
 
     placeCrankSiren(scene, geometry)
 
@@ -391,7 +358,6 @@ appendToScene("basement", (scene, geometry) => {
 // =================== FLOODED END AND DRIPPING IN THE CORRIDORS ===================
 
 appendToScene("basement", (scene, geometry) => {
-    bulb(scene, geometry, 11.9, 11.25, 3.8, 1.25)
     dripping(scene, "wiad", 10.74, 1.76, 6.55, 0.22, { what: [1.3, 3.1], ringRadius: 0.12 })
     steamPipe(scene, geometry)
 })

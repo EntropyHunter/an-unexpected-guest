@@ -15,66 +15,33 @@
         person.workReach = 2.1
     }
 
-    /// Light passes through the wares in the shop windows and falls on the snow in a grid.
-    function lightSnowBeforeKiosk(scene) {
-        scene.propItem(model(
-            "lightSnowBeforeKiosk"
-        ), {
-            x: -21,
-            y: 0.062,
-            z: 21.42,
-            add: 1,
-            glowing: [0.3, 0.19, 0.085],
-            condition: () => State.stage != 4,
-        })
+    /// A thing of the scene file that a trader holds in the evening: it shows only while it is in the hand.
+    let inTheHand = (scene, id) => {
+        let thing = scene.movables[id]
+        thing.condition = () => beforeEvening() and thing.inHand
+        return thing
     }
 
     /// Postcards on a revolving stand: the wind turns it, and so does everyone who brushes past.
     function placePostcardStand(scene) {
         let turns = { ..HingeData.postcardStand }
-        scene.propItem(model("placePostcardStand"), {
-            x: -19.26,
-            y: 1.02,
-            z: 20.98,
-            condition: beforeEvening,
-            refresh: (rack, moment, dt) => {
-                turns.push = Math.max(0, wind(moment, 4) - 0.45)
-                turns.player = Game.player
-                turns.speedX = Game.speedX
-                turns.speedZ = Game.speedZ
-                Hinge.step(rack, dt, turns)
-            },
-        })
+        scene.movables.postcardStand.refresh = (rack, moment, dt) => {
+            turns.push = Math.max(0, wind(moment, 4) - 0.45)
+            turns.player = Game.player
+            turns.speedX = Game.speedX
+            turns.speedZ = Game.speedZ
+            Hinge.step(rack, dt, turns)
+        }
     }
 
     /// What moves at the kiosk: postcards on the stand, light from the displays on the snow and Mr Rysiek with his newspaper.
     EstateProps.animateKiosk = (scene) => {
         placePostcardStand(scene)
-        lightSnowBeforeKiosk(scene)
         // the newspaper: two pages outwards, two inwards, one page turns
         let rysiek = scene.characters.find((person) => person.id == "rysiek")
-        let readsNewspaper = () => beforeEvening() and newspaper.inHand
-        let newspaper = scene.propItem(model(
-            "animateKiosk"
-        ), { x: -20.72, y: 1.42, z: 20.81, rx: 0.2, condition: readsNewspaper })
-        let turningPage = scene.propItem(model(
-            "animateKiosk-2"
-        ), {
-            x: -20.72,
-            y: 1.42,
-            z: 20.8,
-            rx: 0.2,
-            condition: () => beforeEvening() and turningPage.inHand,
-        })
-        scene.propItem(model(
-            "animateKiosk-3"
-        ), {
-            x: -20.34,
-            y: 1.02,
-            z: 20.93,
-            ry: 0.22,
-            condition: () => beforeEvening() and not readsNewspaper(),
-        })
+        let newspaper = inTheHand(scene, "newspaper")
+        let turningPage = inTheHand(scene, "turningPage")
+        TriggerChecks.isNewspaperRead = () => not not newspaper.inHand
         if rysiek {
             rysiek.newspaper = newspaper
             rysiek.turningPage = turningPage
@@ -127,44 +94,6 @@
         busyWith(jeansSeller, "person-foldsJeans")
     }
 
-    /// After packing up: in the snow, what nobody bought and nobody cleared away.
-    function scatterBazaarLeftovers(eveningAtBack) {
-        eveningAtBack.push((geometry) => {
-            for [x, z, angle] in [[23.0, 88.4, 0.3], [21.2, 88.9, 1.4], [28.6, 84.6, 2.2]] {
-                geometry.at(x, 0.02, z, angle, (geometry) => {
-                    geometry.box(-0.34, 0, -0.24, 0.34, 0.014, 0.24, "carton", {
-                        wholeTexture: 1,
-                        pieceSide: 9,
-                        skip: "ny",
-                    })
-                })
-            }
-            for [x, z, y, angle] in [[23.6, 89.6, 0, 0.2], [23.62, 89.62, 0.285, 0.1], [23.1, 89.9, 0, 1.1]] {
-                geometry.at(
-                    x,
-                    y,
-                    z,
-                    angle,
-                    (geometry) => EstateProps.crateP(geometry, 0, none, 1, [0.62, 0.62, 0.66])
-                )
-            }
-            for i in 0..9 {
-                geometry.at(24.2 +
-                    ((i * 37) % 17) * 0.09, 0.03, 88.2 + ((i * 23) % 13) * 0.14, i, (geometry) => {
-                    geometry.quad(
-                        [-0.04, 0, 0.03],
-                        [0.04, 0.004, 0.03],
-                        [0.03, 0.02, -0.03],
-                        [-0.03, 0.014, -0.03],
-                        "whiteness",
-                        painted([1.1, 0.5, 0.1])
-                    )
-                })
-            }
-            geometry.at(19.6, 0, 88.6, 0, (geometry) => Furnishings.wrappers(geometry, 8, 1.6, 4))
-        })
-    }
-
     /// Ice cream: the only stall that tells the truth in December.
     function placeIceCreamBooth(scene) {
         scene.spot("iceCream", null)
@@ -172,67 +101,38 @@
 
     /// The binoculars man looks through them at other people's balconies, and then warms his hands.
     function placeBinocularsMan(scene) {
-        let binoculars = scene.propItem(model("placeBinocularsMan"), {
-            x: 31.8,
-            y: 1.5,
-            z: 81.7,
-            condition: () => beforeEvening() and binoculars.inHand,
-        })
         let binocularsMan = scene.addCharacter("rk_russian", 32.12, 0, 81.62, -PI / 2 + 0.08, {
             name: "Pan z lornetkami",
             condition: beforeEvening,
             action: inTurn(Talks.requisites.bazaar.binocularsMan),
         })
-        binocularsMan.binoculars = binoculars
+        binocularsMan.binoculars = inTheHand(scene, "binoculars")
         busyWith(binocularsMan, "person-looksThroughBinoculars")
     }
 
     /// The bauble lady paints a bauble, turning it in her fingers.
     function placeBaubleLady(scene) {
-        let bauble = scene.propItem(model(
-            "placeBaubleLady"
-        ), { x: 7.4, y: 1, z: 88.4, condition: () => beforeEvening() and bauble.inHand })
         let baubleLady = scene.addCharacter("rk_bauble", 7.31, 0, 88.78, PI - 0.1, {
             name: "Pani od bombek",
             condition: beforeEvening,
             action: inTurn(Talks.requisites.bazaar.baubleLady),
             pose: "sits",
         })
-        baubleLady.bauble = bauble
+        baubleLady.bauble = inTheHand(scene, "paintedBauble")
         // the bauble spins; the hands hold what does not
         baubleLady.baubleHolder = {}
         busyWith(baubleLady, "person-paintsBauble")
     }
 
-    /// The cassette seller: half the bazaar listens to whatever he happens to be copying.
-    function placeCassetteStall(geometry, pickRandom, eveningByEntrance) {
-        eveningByEntrance.push(
-            (geometry) => geometry.at(16.6, 0, 80.5, 0.4, (geometry) => {
-                geometry.box(-0.3, 0.02, -0.2, 0.3, 0.035, 0.2, "carton", { wholeTexture: 1, pieceSide: 9 })
-                geometry.at(0.5, 0, 0.3, 1, (geometry) => Furnishings.wrappers(geometry, 5, 0.5, 3))
-            })
-        )
-    }
-
     /// The same lady's second bed: things upon things, under foil on hoops.
-    function placeCotUnderFoil(geometry, place, eveningByEntrance) {
+    function placeCotUnderFoil(geometry, place) {
         geometry.at(24.4, 0, 86.4, -0.2, (geometry) => {
             place("toyCars", 0.05, 0.55, 0.2, 0)
         })
-        eveningByEntrance.push(
-            (geometry) => geometry.at(
-                24.4,
-                0,
-                86.4,
-                -0.2,
-                (geometry) => EstateProps.bedspread(geometry, 1.04, 0.45, 1.19, "tarpaulin", [1, 1, 1], 0.3)
-            )
-        )
     }
 
     /// Oranges: a big Fiat as stall, warehouse and home; beside it a little table with scales and a lamp on a gas bottle.
-    function placeOrangeStall(scene, geometry, place, bazaarLamp) {
-        bazaarLamp(26.15, 1.5, 90.4)
+    function placeOrangeStall(scene, geometry, place) {
         scene.spot("oranges", null)
     }
 
@@ -243,19 +143,12 @@
             condition: beforeEvening,
             action: inTurn(Talks.requisites.bazaar.orangeSeller),
         })
-        let banknotes = scene.propItem(model("placeOrangeSeller"), {
-            x: 26.6,
-            y: 1.1,
-            z: 87.7,
-            condition: () => beforeEvening() and banknotes.inHand,
-        })
-        orangeSeller.banknotes = banknotes
+        orangeSeller.banknotes = inTheHand(scene, "banknotes")
         busyWith(orangeSeller, "person-countsBanknotes")
     }
 
     /// „Cały świat na jednym łóżku”: a striped roof, sweaters on a rail, figurines and alarm clocks on the bed.
-    function placeSweaterCot(scene, geometry, eveningByEntrance, bazaarLamp) {
-        bazaarLamp(20.5, 1.98, 85.35)
+    function placeSweaterCot(scene, geometry) {
         EstateProps.frill(
             scene,
             20.6 + Math.sin(0.1) * 0.84 + 0.06,
@@ -267,31 +160,13 @@
             [1, 1, 1],
             0
         )
-        eveningByEntrance.push(
-            (geometry) => geometry.at(
-                20.6,
-                0,
-                85.4,
-                0.1,
-                (geometry) => EstateProps.occluder(geometry, -1.3, 1.42, -1.3, 0.66, 2.36, 2.08, "rk_pasy", [
-                    0.9,
-                    0.9,
-                    0.9
-                ])
-            )
-        )
     }
 
     /// The cassette seller rewinds a cassette with a pencil, the tradeswoman arranges her wares.
     function giveOccupationToOldTraders(scene) {
         let cassetteSeller = scene.characters.find((person) => person.id == "cassetteSeller")
         let tradeswoman = scene.characters.find((person) => person.id == "tradeswoman")
-        let cassetteOnPencil = scene.propItem(model("giveOccupationToOldTraders"), {
-            x: 17.05,
-            y: 1.2,
-            z: 78.8,
-            condition: () => beforeEvening() and cassetteOnPencil.inHand,
-        })
+        let cassetteOnPencil = inTheHand(scene, "cassetteOnPencil")
         if cassetteSeller {
             cassetteSeller.cassette = cassetteOnPencil
             busyWith(cassetteSeller, "person-windsCassette")
@@ -368,63 +243,24 @@
     }
 
     /// Scrap iron: the man isn't there, the wares are guarded by a net and fear of the window.
-    function placeScrapStall(scene, geometry, bazaarLamp) {
-        bazaarLamp(18.4, 1.75, 90.95)
+    function placeScrapStall(scene, geometry) {
         scene.spot("scrapIron", null)
     }
 
     /// The man from beyond the Bug: a samovar, matryoshkas, binoculars and a rug instead of a wall.
-    function placeBinocularsStall(scene, geometry, eveningAtBack, bazaarLamp) {
-        {
-            let angle = -PI / 2 + 0.08
-            let x = 31.4 + Math.cos(angle) * -1.38
-            let z = 81.7 + Math.sin(angle) * 1.38
-            bazaarLamp(x, 1.57, z)
-        }
+    function placeBinocularsStall(scene, geometry) {
         scene.spot("binocularSets", null)
-        eveningAtBack.push(
-            (geometry) => geometry.at(31.4, 0, 81.7, -PI / 2 + 0.08, (geometry) => {
-                EstateProps.bedspread(geometry, 1.06, 0.42, 1.13, "tarpaulin", [1.1, 1.05, 0.95])
-            })
-        )
     }
 
     /// Jeans: an army surplus tent and a mirror for the undecided.
-    function placeJeansStall(scene, geometry, eveningByEntrance, bazaarLamp) {
-        bazaarLamp(16.75, 2.0, 87.75)
+    function placeJeansStall(scene, geometry) {
         EstateProps.frill(scene, 16.4 + 0.1 * 0.95, 2.41, 87.6 + 0.95, 0.1, 2.7, "tarpaulin", [1, 1, 0.95], 2)
         scene.spot("mirror", null)
-        eveningByEntrance.push(
-            (geometry) => geometry.at(
-                16.4,
-                0,
-                87.6,
-                0.1,
-                (geometry) => EstateProps.occluder(geometry, -1.3, 1.3, -0.95, 0.78, 2.4, 2.1, "tarpaulin", [
-                    0.9,
-                    0.9,
-                    0.88
-                ])
-            )
-        )
     }
 
     /// Baubles: a table under a beach umbrella, a sign on legs and a little chair made from a crate.
-    function placeBaubleStall(scene, geometry, eveningAtBack, bazaarLamp) {
-        bazaarLamp(6.7, 1.92, 87.95)
+    function placeBaubleStall(scene, geometry) {
         scene.spot("baubles", null)
-        eveningAtBack.push(
-            (geometry) => geometry.at(7.4, 0, 87.9, PI - 0.1, (geometry) => {
-                EstateProps.bedspread(geometry, 0.95, 0.41, 0.86, "rk_pasy", [0.8, 0.8, 0.8])
-            })
-        )
-    }
-
-    /// One switch for the whole bazaar: after packing up all the lamps go out at once. Returns a function that puts the glow
-    /// around a stall lamp of the scene file.
-    function bazaarLamps(scene) {
-        scene.lamp("stallLamp").power = () => beforeEvening() ? 1 : 0
-        return (x, y, z) => scene.halo(x, y, z, 0.7, [0.4, 0.29, 0.12], beforeEvening)
     }
 
     /// The footwear jaws stall, closed since Friday: a boot under the snow and boxes.
@@ -432,85 +268,41 @@
         scene.spot("zamknietaSzczeka", null)
     }
 
-    /// After dark: the stalls at the back covered with a blanket and canvas.
-    function coverStallsForNight(geometry) {
-        geometry.at(
-            28.6,
-            0,
-            88.6,
-            1.9 + PI,
-            (geometry) => geometry.at(
-                0,
-                0,
-                1.42,
-                0,
-                (geometry) => EstateProps.bedspread(geometry, 0.8, 0.5, 1.2, "blanket", [0.8, 0.8, 0.8], 0.62)
-            )
-        )
-        geometry.at(
-            25.5,
-            0,
-            88.45,
-            -PI / 2 + 0.12,
-            (geometry) => EstateProps.bedspread(geometry, 0.52, 0.33, 1.22, "tarpaulin", [1, 1, 1], 0.4)
-        )
-        geometry.at(
-            25.55,
-            0,
-            89.62,
-            -PI / 2 - 0.1,
-            (geometry) => geometry.at(
-                -0.28,
-                0,
-                0,
-                0,
-                (geometry) => EstateProps.bedspread(geometry, 0.62, 0.24, 0.62, "tarpaulin", [1, 0.95, 0.9])
-            )
-        )
-    }
-
     /// The whole bazaar: stalls with wares, traders and their occupations, shoppers and what remains after dark.
     EstateProps.bazaar = (scene, geometry) => {
         let place = placer(geometry)
-        let pickRandom = randomDraw(91)
-        let eveningByEntrance = []
-        let eveningAtBack = []
         let entranceCenter = [20, 85]
         let backCenter = [26, 84]
-        let bazaarLamp = bazaarLamps(scene)
+        // one switch for the whole bazaar: after packing up all the lamps go out at once (the glows are in the scene file)
+        scene.lamp("stallLamp").power = () => beforeEvening() ? 1 : 0
 
-        placeCassetteStall(geometry, pickRandom, eveningByEntrance)
+        placeSweaterCot(scene, geometry)
 
-        placeSweaterCot(scene, geometry, eveningByEntrance, bazaarLamp)
+        placeCotUnderFoil(geometry, place)
 
-        placeCotUnderFoil(geometry, place, eveningByEntrance)
-
-        placeJeansStall(scene, geometry, eveningByEntrance, bazaarLamp)
+        placeJeansStall(scene, geometry)
         placeJeansSeller(scene)
 
-        placeScrapStall(scene, geometry, bazaarLamp)
+        placeScrapStall(scene, geometry)
 
         placeIceCreamBooth(scene, geometry)
 
         placeClosedFootwear(scene, geometry)
 
-        placeBinocularsStall(scene, geometry, eveningAtBack, bazaarLamp)
+        placeBinocularsStall(scene, geometry)
         placeBinocularsMan(scene)
 
         // ---- baubles: a beach umbrella, egg trays ----
-        placeBaubleStall(scene, geometry, eveningAtBack, bazaarLamp)
+        placeBaubleStall(scene, geometry)
         placeBaubleLady(scene)
 
-        placeOrangeStall(scene, geometry, place, bazaarLamp)
+        placeOrangeStall(scene, geometry, place)
         placeOrangeSeller(scene)
-        eveningAtBack.push(coverStallsForNight)
 
-        scatterBazaarLeftovers(eveningAtBack)
-        for [stuff, [x, z]] in [[eveningByEntrance, entranceCenter], [eveningAtBack, backCenter]] {
+        // after packing up: covers and what nobody cleared away
+        for [piles, [x, z]] in [["bazaarPilesByEntrance", entranceCenter], ["bazaarPilesAtBack", backCenter]] {
             scene.propItem(
-                (geometry) => geometry.at(-x, 0, -z, 0, (geometry) => {
-                    for placeThing in stuff { placeThing(geometry) }
-                }),
+                (geometry) => geometry.at(-x, 0, -z, 0, model(piles)),
                 { x, z, large: 1, condition: () => not beforeEvening() }
             )
         }

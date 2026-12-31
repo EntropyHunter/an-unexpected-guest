@@ -6,126 +6,27 @@
 /// Walls, floors, panelling and windows of the three rooms.
 RadioHam.wallList = (scene, geometry) => {}
 
-/// Behind the glass: Colonia B shrunk and moved closer. In the eighth row one window with a candle, that's Mrs Stefania.
-RadioHam.view = (scene, geometry) => {
-    let glowing = { glowing: 1, pieceSide: 9 }
-    let fromView = -9.2
-    let rng = randomDraw(1973)
-    geometry.quad(
-        [-14, -6, fromView - 0.3],
-        [6, -6, fromView - 0.3],
-        [6, 9, fromView - 0.3],
-        [-14, 9, fromView - 0.3],
-        "whiteness",
-        {
-            ..glowing,
-            color: [0.035, 0.045, 0.085],
-        }
-    )
-    geometry.quad(
-        [-14, -6, fromView - 0.05],
-        [6, -6, fromView - 0.05],
-        [6, 0.62, fromView - 0.05],
-        [-14, 0.62, fromView - 0.05],
-        "whiteness",
-        {
-            ..glowing,
-            color: [0.07, 0.085, 0.13],
-        }
-    )
-    for [x0, x1, y1, columns, rows] in [
-        [-7.6, -5.5, 1.36, 14, 5],
-        [-5.15, -2.5, 2.08, 24, 11],
-        [-2.2, 0.2, 1.36, 16, 5]
-    ] {
-        geometry.quad(
-            [x0, 0.58, fromView],
-            [x1, 0.58, fromView],
-            [x1, y1, fromView],
-            [x0, y1, fromView],
-            "whiteness",
-            {
-                ..glowing,
-                color: [0.055, 0.062, 0.095],
-            }
-        )
-        let width = (x1 - x0) / columns
-        let height = (y1 - 0.64) / rows
-        for i in 0..columns {
-            for j in 0..rows {
-                if (rows == 11 and j == 7 and i == 11) or rng() > 0.4 { continue }
-                let x = x0 + i * width + width * 0.22
-                let y = 0.62 + j * height + height * 0.25
-                let lightKind = rng()
-                geometry.quad(
-                    [x, y, fromView + 0.02],
-                    [x + width * 0.56, y, fromView + 0.02],
-                    [x + width * 0.56, y + height * 0.5, fromView + 0.02],
-                    [x, y + height * 0.5, fromView + 0.02],
-                    "whiteness",
-                    {
-                        ..glowing,
-                        color:
-                            lightKind < 0.2
-                                ? [0.32, 0.45, 0.75]
-                                : lightKind < 0.8
-                                    ? [0.85, 0.6, 0.28]
-                                    : [0.8, 0.74, 0.5],
-                    }
-                )
-            }
-        }
-    }
-    // lamps along the tracks
-    for i in 0..9 {
-        let x = -8 + i * 1.05
-        geometry.quad(
-            [x, 0.5, fromView + 0.03],
-            [x + 0.03, 0.5, fromView + 0.03],
-            [x + 0.03, 0.53, fromView + 0.03],
-            [x, 0.53, fromView + 0.03],
-            "whiteness",
-            {
-                ..glowing,
-                color: [1.2, 0.7, 0.3],
-            }
-        )
-    }
-    let paneX = -5.15 + (11.5 * 2.65) / 24
-    let paneY = 0.62 + (7.5 * (2.08 - 0.64)) / 11
-    scene.windowPane = [paneX, paneY, fromView + 0.03]
-    scene.propItem(model(
-        "view"
-    ), { x: paneX, y: paneY, z: fromView + 0.035, condition: () => RadioHam.okS >= 0 })
-    scene.halo(paneX, paneY, fromView + 0.1, 0.62, [0.8, 0.8, 0.66], () => RadioHam.okS > 0, 1)
-    scene.halo(paneX, paneY, fromView + 0.1, 0.16, [0.4, 0.26, 0.1], () => RadioHam.okS == 0, 1)
-}
+// the window opposite and the lamp with a shutter, for the scene file
+TriggerChecks.isWindowSeen = () => RadioHam.okS >= 0
+TriggerChecks.isWindowOpposite = () => RadioHam.okS > 0
+TriggerChecks.isWindowDark = () => RadioHam.okS == 0
+TriggerChecks.isSignalLampLit = () => not not RadioHam.sw
+
 /// A framed picture on the wall; the side it faces is pz, px, nz or nx.
 RadioHam.hangPicture = (geometry, x, y, z, width, height, whichSide, texture, options = {}) => {}
 
 /// A lamp with a shutter for blinking at Colonia B, a cactus and curtains.
 function furnishSillWithSignalLamp(scene) {
-    scene.propItem(model("furnishSillWithSignalLamp"), {
-        x: -3.35,
-        y: 0.98,
-        z: -5.052,
-        condition: () => not not RadioHam.sw,
-    })
-    scene.halo(-3.35, 0.99, -5.1, 1.5, [0.7, 0.72, 0.66], () => not not RadioHam.sw, 1)
     scene.spot("lampaZZaluzja", null)
     scene.spot("windowPane", null)
 }
 
 /// The red valve wheel that turns in the game, and the bleed valve with a mug put under it.
 function addAugustynValve(scene, geometry, isWarm, pipeX) {
-    scene.valve = scene.propItem(model("addAugustynValve"), {
-        x: pipeX - 0.075,
-        y: 0.66,
-        z: -1.57,
-        refresh: (valve) => {
-            valve.rx = RadioHam.angle
-        },
-    })
+    scene.valve = scene.movables.redValve
+    scene.valve.refresh = (valve) => {
+        valve.rx = RadioHam.angle
+    }
     scene.addInteraction(
         pipeX - 0.06,
         0.72,
@@ -152,18 +53,8 @@ function hangSignalFlags(scene) {
 
 /// A clock with moving hands, a barometer, a ship photo, an alphabet cheat sheet, a certificate and a lifebuoy.
 function hangDialAndLifebuoy(scene, geometry) {
-    let addHand = (length, width, isMinuteHand) => scene.propItem(
-        (geometry) => geometry.quad(
-            [-width, -0.02, 0],
-            [width, -0.02, 0],
-            [width * 0.4, length, 0],
-            [-width * 0.4, length, 0],
-            "whiteness",
-            {
-                pieceSide: 9,
-                color: [0.06, 0.06, 0.07],
-            }
-        ),
+    let addHand = (hand, isMinuteHand) => scene.propItem(
+        model(hand),
         {
             x: -1.2 - isMinuteHand * 0.002,
             y: 1.66,
@@ -178,8 +69,8 @@ function hangDialAndLifebuoy(scene, geometry) {
             },
         }
     )
-    addHand(0.075, 0.008, 0)
-    addHand(0.115, 0.006, 1)
+    addHand("radioHamHourHand", 0)
+    addHand("radioHamMinuteHand", 1)
     scene.spot("zegarZKolorowymiKawalkami", null)
     scene.spot("barometr", null)
     scene.spot("zdjecieStatku", null)
@@ -192,44 +83,9 @@ function hangDialAndLifebuoy(scene, geometry) {
 function placeTreeOfLights(scene, geometry) {
     let xmasTreeX = -1.62
     let xmasTreeZ = -4.5
-    let lightsByColor = [[], [], [], []]
-    for floorNo in 0..6 {
-        let y = 0.62 + floorNo * 0.15
-        let radius = 0.27 - floorNo * 0.043
-        let lightCount = 7 - floorNo
-        for i in 0..lightCount {
-            let angle = (i / lightCount) * FULL_TURN + floorNo * 0.7
-            lightsByColor[(i + floorNo) % 4].push([
-                Math.cos(angle) * radius,
-                y - 0.02,
-                Math.sin(angle) * radius
-            ])
-        }
-    }
-    lightsByColor.forEach((fairyLights, i) => {
-        let tint = [[0.35, 1.5, 0.5], [1.6, 0.3, 0.16], [1.5, 1, 0.3], [0.4, 0.7, 1.6]][i]
+    for [i, lights] in [[0, "treeLightsGreen"], [1, "treeLightsRed"], [2, "treeLightsAmber"], [3, "treeLightsBlue"]] {
         scene.propItem(
-            (geometry) => {
-                for [x, y, z] in fairyLights {
-                    geometry.at(
-                        x,
-                        y,
-                        z,
-                        0,
-                        (geometry) => geometry.lathe(
-                            [
-                                { y: -0.022, radius: 0.004 },
-                                { y: -0.012, radius: 0.014 },
-                                { y: 0.008, radius: 0.014 },
-                                { y: 0.014, radius: 0.006 }
-                            ],
-                            6,
-                            "lamp",
-                            { glowing: 1, color: tint, lid: true }
-                        )
-                    )
-                }
-            },
+            model(lights),
             {
                 x: xmasTreeX,
                 y: 0,
@@ -238,19 +94,14 @@ function placeTreeOfLights(scene, geometry) {
                 glowing: i == 0 ? [1, 1, 1] : { rhythm: "treeColours", number: (4 - i) % 3, tint: [1, 1, 1] },
             }
         )
-    })
-    scene.halo(xmasTreeX, 0.95, xmasTreeZ, 1, [0.08, 0.12, 0.06], () => 1)
+    }
     scene.spot("choinkaZLampek", null, { x: xmasTreeX, z: xmasTreeZ + 0.1 })
 }
 
 /// A ship's bell that can be struck.
 function hangShipBell(scene) {
-    scene.bell = scene.propItem(model("hangShipBell"), {
-        x: -3.08,
-        y: 2.0,
-        z: -0.58,
-        refresh: (bell, moment, dt) => Hinge.step(bell, dt, HingeData.shipBell),
-    })
+    scene.bell = scene.movables.shipBell
+    scene.bell.refresh = (bell, moment, dt) => Hinge.step(bell, dt, HingeData.shipBell)
     scene.addInteraction(
         -3.08,
         1.72,
@@ -289,7 +140,6 @@ function layOutSeaKeepsakes(scene) {
 /// A desk with a radio with a green scale (the set itself is in the scene file), a telegraph key, headphones and a log;
 /// the radio stands at depth radioZ.
 function placeRadioStation(scene, geometry, brass, westWall, radioZ) {
-    scene.halo(westWall + 0.46, 1.13, radioZ, 0.95, [0.05, 0.2, 0.09], () => 1)
     scene.spot("radioZZielonaSkala", null, { x: westWall + 0.42, z: radioZ })
     scene.spot("telegraphKey", null, { x: westWall + 0.5 })
     scene.spot("dziennikRadiowy", null, { x: westWall + 0.52 })
@@ -301,9 +151,6 @@ function setTableForTwo(scene, geometry, isWarm) {
     let tableX = -3.4
     let tableZ = -2.08
     scene.table = [tableX, tableZ]
-    scene.halo(tableX, 0.94, tableZ, 0.42, [0.5, 0.3, 0.1], () => 1)
-    // its glow flickers with the candle of the scene file
-    scene.halos[scene.halos.length - 1].lampIndex = scene.lamp("candle").lampIndex
     scene.spot("stolNaDwieOsoby", null, { x: tableX, z: tableZ - 0.1 })
     scene.addInteraction(
         tableX,
@@ -401,7 +248,6 @@ RadioHam.hallwayAndKitchen = (scene, geometry, place) => {
 scene("radioHam", (scene, geometry) => {
     geometry.fineness = 0.9
     let place = placer(geometry)
-    RadioHam.view(scene, geometry)
     RadioHam.room(scene, geometry, place)
     RadioHam.hallwayAndKitchen(scene, geometry, place)
     let augustyn = (
