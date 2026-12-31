@@ -6,6 +6,9 @@
 //     Sequence.cue("click")                    // data/cues/click.json, at once; gives how long it lasts
 //     Sequence.cue("drip", { output: source.exit, moment })
 
+/// The caption at the bottom; inside `Sequences` the same name is the clip kind's own.
+function sequenceCaption(content, seconds) { subtitle(content, seconds) }
+
 const Sequences = {
     /// Decoded recordings by name, and the promises of the ones on the way.
     buffers: {},
@@ -14,18 +17,50 @@ const Sequences = {
     /// Script functions that events may call, by name.
     calls: {
         /// A sound of the game at a place of the scene, muffled by walls like any other.
-        heardAt: ({ sound, at, volume, range, tempo }) => Director.game(
-            sound, at[0], at[1], at[2], volume, tempo ? { tempo } : {}, range
-        ),
-        fear: ({ value }) => Breath.fear = value,
+        heardAt: ({ sound, at, add, volume, range, tempo }) => {
+            let [x, y, z] = Sequences.spot(at, add)
+            Director.game(sound, x, y, z, volume, tempo ? { tempo } : {}, range)
+        },
+        /// One of the sounds of a sound source of the scene (a lift, a dog), from where that source is.
+        sourceHit: ({ source, hit, seconds }) => SoundSources.hit(source, hit, ..(seconds == none ? [] : [seconds])),
+        /// Someone calls from a place: the recording or chatter, and the caption. `text` names one the script chose.
+        callOut: ({ who, text, at, add, pitch, syllables, recording }) => {
+            let [x, y, z] = Sequences.spot(at, add)
+            Incidents.speaks(who, Sequences.given().texts[text](), x, y, z, pitch, syllables, recording)
+        },
+        /// A line heard through a door: the recording if there is one, else chatter; `text` is a path of the texts.
+        babble: ({ who, text, at, pitch, syllables, volume, range }) => {
+            let [x, y, z] = Sequences.spot(at)
+            let content = text ? Sequences.words(text) : ""
+            if not content or not Incidents.speaksRecording(who, content, x, z) {
+                Humor.isChattering(x, y, z, pitch, syllables, volume, range)
+            }
+            if content and not Game.lock { subtitle(content, 3.6) }
+        },
+        jolt: ({ strength }) => Incidents.jolted(strength),
+        /// A thought of the hero, unless the game holds them; `text` names one the script chose.
+        thought: ({ text, seconds }) => {
+            if not Game.lock { subtitle(Sequences.given().texts[text](), seconds) }
+        },
+        /// Sets fields of something the script gave by name: a gesture of a person, the place of a thing put down.
+        set: ({ who, values }) => Object.assign(Sequences.thing(who), values),
+        /// Moves those named along x, from wherever they are (a ride that goes on in a copy of the place).
+        shiftX: ({ who, by }) => {
+            for name in who { Sequences.thing(name).x += by }
+        },
+        flatDoor: ({ flat, angle }) => Humor.door(flat, angle),
+        brightOnes: ({ title }) => Humor.brightOnes(title),
+        trace: ({ name }) => Humor.trace(name),
+        fear: ({ value, atLeast }) => Breath.fear = atLeast ? Math.max(Breath.fear, value) : value,
         /// A sound heard from a point, with the options of SoundSources.where.
         soundAt: ({ sound, at, volume, range, options }) => Sound.on and SoundSources.where(
             sound, at, volume, range, options
         ),
         cue: ({ name, options }) => Sequence.cue(name, options),
         /// Particles let go at a point, each up to `across` metres to either side of it.
-        release: ({ name, at, count, across }) => {
-            for i in 0..count { Particles.release(name, at[0] + Sound.randomly(-across, across), at[1], at[2]) }
+        release: ({ name, at, add, count = 1, across = 0 }) => {
+            let [x, y, z] = Sequences.spot(at, add)
+            for i in 0..count { Particles.release(name, x + (across ? Sound.randomly(-across, across) : 0), y, z) }
         },
     },
     /// What animations of people may call, by name: each gets the person and what the event gives.
@@ -40,8 +75,6 @@ const Sequences = {
     spoken: {},
     /// The name of the function that says a sequence is over before its end, by sequence.
     endWhen: {},
-    /// What each sequence was given by its script: points, calls and talk options.
-    given: {},
     /// The sequences whose files have been read.
     loaded: {},
     /// How long each of them plays, in seconds.
@@ -62,22 +95,35 @@ const Sequences = {
     openLine: null,
 
     // ---------- loading ----------
-    function load(name, data) {
+    function load(name, data, values) {
         Sequences.loaded[name] = true
         Sequences.options[name] = data.shot
         Sequences.endWhen[name] = data.endWhen
-        Sequences.lengths[name] = Sequence.load(name, data)
+        if data.dials and not values { Sequences.files[name] = data }
+        Sequences.lengths[name] = Sequence.load(name, data, values)
         Sequences.spoken[name] = (data.tracks or []).filter(
             (track) => (track.kind == "voice" or track.kind == "subtitle") and not track.mute
         )
         Sequences.decodeAll(data)
     },
+    /// The files that have dials, by name.
+    files: {},
+    /// The name under which the file plays with these values of its dials.
+    function dialled(name, values) {
+        let known = "${name} ${JSON.stringify(values)}"
+        if not Sequences.loaded[known] and Sequences.files[name] {
+            Sequences.load(known, Sequences.files[name], values)
+        }
+        return Sequences.loaded[known] ? known : name
+    },
     /// Decodes every recording of the file ahead of time, so that its sounds start on time.
     function decodeAll(data) {
         for track in data.tracks or [] {
             for clip in track.clips or [] {
-                if typeof(clip.sound) == "string" { Sequences.buffer(clip.sound) }
-                else { for name in clip.sound or [] { Sequences.buffer(name) } }
+                for name in typeof(clip.sound) == "string" ? [clip.sound] : clip.sound or [] {
+                    // sounds of the game are decoded by their own player
+                    if not Sequences.ofGame(name) { Sequences.buffer(name) }
+                }
             }
         }
     },
@@ -112,10 +158,64 @@ const Sequences = {
         }
         return Sequences.musicGain
     },
-    /// Lays one sound on the audio clock. A recording that is still being decoded starts when it arrives, as far in as
-    /// it would be by then.
+    /// A sound of a sequence or a cue. One of a sequence that has a place (`at`, `near`) is heard from there by the
+    /// rule of the game's own noises (`Incidents.dz`), as far as its `range`; near "source:<key>" it comes out of that
+    /// sound source of the scene (a lift's motor).
     function sound(handle, what) {
         if not Sound.on or not Sound.context { return }
+        if what.near and what.near.startsWith("source:") {
+            let source = SoundSources.sources.find((one) => one.key == what.near.slice(7))
+            if source and source.currentVolume > 0.003 { Sequences.through(handle, what, source.exit, 1, 0.012) }
+            return
+        }
+        let spot = handle == "cue" ? none : Sequences.spotOf(what)
+        if spot and Game.scene {
+            return Incidents.dz(spot[0], spot[1], spot[2], (moment, exit, sources) => {
+                Sequences.through(handle, what, exit, 1 / (sources.power[Game.scene.id] or 2), 0.012)
+            }, what.range or 14)
+        }
+        if not what.wave and Sequences.ofGame(what.name) { return Sequences.through(handle, what, Sound.effects, 1, 0) }
+        Sequences.schedule(handle, what)
+    },
+    /// Sends the sound into `exit`, `scale` times as loud: a sound of the game by its player, anything else as it is.
+    function through(handle, what, exit, scale, lead) {
+        if what.wave or not Sequences.ofGame(what.name) {
+            let envelope = what.envelope.map((point) => [point[0], point[1] * scale])
+            return Sequences.schedule(handle, {
+                ..what, at: none, near: none, envelope, volume: what.volume * scale, output: exit,
+            })
+        }
+        let context = Sound.context
+        let moment = context.currentTime + lead + what.delay
+        let gain = context.createGain()
+        Sequences.shape(gain.gain, what.envelope, moment, 0, scale)
+        gain.connect(exit)
+        let voice = { source: { stop: () => {} }, gain, stopped: false }
+        let list = Sequences.voices[handle] or (Sequences.voices[handle] = [])
+        list.push(voice)
+        setTimeout(() => {
+            let i = list.indexOf(voice)
+            if i >= 0 { list.splice(i, 1) }
+        }, (what.delay + what.length + 2) * 1000)
+        // a fade of its own stands in for the player's short one at a cut
+        let fades = what.envelope[what.envelope.length - 1][1] < 0.001
+        // "cue:<name>": a whole cue as one clip, out of one speaker
+        if what.name.startsWith("cue:") {
+            return Sequence.cue(what.name.slice(4), { moment, output: gain, tempo: what.speed })
+        }
+        SoundPlayer.playSound(what.name, {
+            moment, volume: 1, exit: gain, tempo: what.speed, length: what.length,
+            from: what.offset ? what.offset : none, decaying: fades ? 0.001 : none,
+        })
+    },
+    /// Played by the game itself (a sound of its own or a whole cue), not an entry of the packs.
+    function ofGame(name) {
+        return Pr.recipes[name] or name.startsWith("cue:")
+    },
+    /// Lays one sound on the audio clock. A recording that is still being decoded starts when it arrives, as far in as
+    /// it would be by then.
+    function schedule(handle, what) {
+        if what.decay { return Sequences.strikeOnTrack(handle, what) }
         // a wave of a note has no recording
         let entry = what.wave ? null : Sequences.buffer(what.name)
         let list = Sequences.voices[handle] or (Sequences.voices[handle] = [])
@@ -163,9 +263,9 @@ const Sequences = {
                 let panner = context.createStereoPanner()
                 panner.pan.value = heard.side
                 gain.connect(panner)
-                panner.connect(Sequences.output(what.kind))
+                panner.connect(what.output or Sequences.output(what.kind))
             } else {
-                gain.connect(Sequences.output(what.kind))
+                gain.connect(what.output or Sequences.output(what.kind))
             }
             source.onended = () => {
                 list.splice(list.indexOf(voice), 1)
@@ -181,8 +281,9 @@ const Sequences = {
     /// The point a sound comes from: `at`, or where the thing or person it stays `near` is now; none for neither.
     function spotOf(what) {
         if what.near {
-            let named = Sequences.thing(what.near)
-            if named { return [named.x, named.y, named.z] }
+            let named = Sequences.given().points?.[what.near] or Sequences.thing(what.near)
+            if typeof(named) == "function" { named = named() }
+            if named { return Array.isArray(named) ? named : [named.x, named.y, named.z] }
         }
         return what.at
     },
@@ -203,6 +304,7 @@ const Sequences = {
         let volume = what.volume * (options.volume == none ? 1 : options.volume)
         let tempo = what.speed * (options.tempo or 1)
         let spot = options.at ? (Array.isArray(options.at) ? options.at : [options.at.x, options.at.y, options.at.z]) : Sequences.spotOf(what)
+        if what.decay { return Sequences.strikeInCue(what, moment, volume, tempo, spot, options.output) }
         if what.wave or not Pr.recipes[what.name] {
             let length = what.length or 60
             let envelope = what.envelope ? what.envelope.map((point) => [point[0], point[1] * (options.volume == none ? 1 : options.volume)]) : [[0, volume], [length, volume]]
@@ -210,6 +312,7 @@ const Sequences = {
                 name: what.name, kind: "sound", delay: moment - Sound.context.currentTime, offset: what.offset or 0,
                 length, speed: tempo, side: what.side, loop: what.loop, envelope, at: spot,
                 wave: what.wave, frequency: what.frequency, speeds: what.speeds, lowpass: what.lowpass,
+                exit: options.output,
             })
             if what.wave { return length }
             let entry = Sequences.buffer(what.name)
@@ -219,11 +322,54 @@ const Sequences = {
             moment, volume, tempo, pan: what.side, from: what.offset, length: what.length, fadeInTime: what.fadeIn,
             decaying: what.fadeOut, variant: what.variant, exit: options.output,
         }
+        if what.lowpass and not spot {
+            // a recording heard muffled: its own filter before wherever it goes
+            let filterFn = Sound.context.createBiquadFilter()
+            filterFn.type = "lowpass"
+            filterFn.frequency.value = what.lowpass[0][1]
+            filterFn.connect(options.output or Sound.effects)
+            played.exit = filterFn
+            setTimeout(() => filterFn.disconnect(), 6000)
+        }
         if not spot { return SoundPlayer.playSound(what.name, played) }
         let { exit, ..heard } = played
         return SoundSources.where(what.name, spot, volume, options.range, {
             ..heard, masonry: options.masonry, reverbStrength: options.reverbStrength,
         })
+    },
+    /// A struck sound (`decay`) is made by the game's own synth, `Sound.tone` and `Sound.noise`, so that it falls as
+    /// everything else they make does. `tempo` multiplies its frequency; with `to` it slides there.
+    function strike(what, moment, volume, tempo, exit) {
+        let to = what.to ? what.to * tempo : none
+        if what.wave == "noise" {
+            return Sound.noise(moment, what.length, what.frequency * tempo, what.q ?? 1, volume,
+                what.filter or "bandpass", exit, to)
+        }
+        return Sound.tone(moment, what.length, what.frequency * tempo, volume, what.wave, exit, to, what.fadeIn or none)
+    },
+    /// A struck sound of a cue: into the output the cue was given, or from its place.
+    function strikeInCue(what, moment, volume, tempo, spot, output) {
+        let heard = spot ? Sequences.heardFrom({ at: spot, side: what.side }) : { volume: 1, side: what.side }
+        Sequences.strike(what, moment, volume * heard.volume, tempo, Sequences.sidedOutput(output, heard.side))
+        return what.length
+    },
+    /// The same on a sound track of a sequence, where skipping and stopping silence it.
+    function strikeOnTrack(handle, what) {
+        let heard = Sequences.heardFrom(what)
+        let exit = what.output or Sequences.sidedOutput(what.kind == "music" ? Sequences.output("music") : null, heard.side)
+        let made = Sequences.strike(what, Sound.context.currentTime + what.delay, what.volume * heard.volume,
+            what.speed, exit)
+        if not made { return }
+        let list = Sequences.voices[handle] or (Sequences.voices[handle] = [])
+        list.push({ source: made.source, gain: made.gain, stopped: false })
+    },
+    /// `output` heard from one side; `output` itself when there is no side (nothing: where the synth sends it).
+    function sidedOutput(output, side) {
+        if not side or not Sound.context { return output or none }
+        let panner = Sound.context.createStereoPanner()
+        panner.pan.value = side
+        panner.connect(output or Sound.effects)
+        return panner
     },
     /// The volume line of a sound: points (seconds from its start, volume).
     function shape(volume, envelope, start, late, factor = 1) {
@@ -283,10 +429,11 @@ const Sequences = {
         Sequences.openLine = () => {
             if say.finishUp == mine and mine { mine() }
         }
-        delay(seconds).then(Sequences.openLine)
+        pause(seconds).then(Sequences.openLine)
     },
     function subtitle(who, written, seconds) {
-        subtitle(Sequences.words(written), seconds)
+        let content = Sequences.words(written)
+        sequenceCaption(who ? "${who}: ${content}" : content, seconds)
     },
 
     // ---------- picture ----------
@@ -325,8 +472,21 @@ const Sequences = {
     },
     /// Moves a person, a lamp, a thing or any property of the scene to what the track says.
     function apply(kind, target, values) {
+        // a playing that is set aside for a moment leaves everything to whoever took over
+        if Sequences.given().idle?.() { return }
         if Sequences.body[target] { return Sequences.moveBody(target, values) }
         if kind == "person" or kind == "actor" {
+            let given = Sequences.given().cast?.[target]
+            if target == "player" { return Sequences.movePlayer(values) }
+            // the game's camera moved as a thing: from wherever it is, without a shot taking it over
+            if target == "camera" {
+                if not Game.camera { return }
+                if values.at { Object.assign(Game.camera, { x: values.at[0], y: values.at[1], z: values.at[2] }) }
+                if values.turn != none { Game.camera.yaw = values.turn }
+                if values.pitch != none { Game.camera.pitch = values.pitch }
+                return
+            }
+            if given { return kind == "person" ? Sequences.movePerson(given, values) : Sequences.moveThing(given, values) }
             let person = Sequences.personNamed(target)
             if person { Sequences.movePerson(person, values) } else { Sequences.moveThing(Game.scene.movables?.[target] or Game.scene[target], values) }
         } else if kind == "lamp" {
@@ -337,12 +497,12 @@ const Sequences = {
         }
     },
     /// What property tracks may move besides the scene: their paths begin with one of these names.
-    owners: { Game },
+    owners: { Game, Humor, State },
     /// The object a path like "Game.forcedPower" or "shadow.visible" leads to, and the name of its last step.
     function property(path) {
         let steps = path.split(".")
         let name = steps.pop()
-        let place = Sequences.owners[steps[0]]
+        let place = Sequences.given().cast?.[steps[0]] or Sequences.owners[steps[0]]
         if place { steps.shift() } else { place = Game.scene }
         for step in steps { place = place?.[step] }
         return [place, name]
@@ -426,6 +586,13 @@ const Sequences = {
         let drop = person.y + person.headHeight() - point[1]
         person.headTilt = clamp(drop / Math.max(Math.sqrt(dx * dx + dz * dz), 0.5) * 0.8, -0.5, 0.6)
     },
+    /// Tomek's own eyes: where they stand, and where he looks.
+    function movePlayer(values) {
+        let player = Game.player
+        if values.at { Object.assign(player, { x: values.at[0], z: values.at[2] }) }
+        if values.turn != none { player.yaw = values.turn }
+        if values.pitch != none { player.pitch = values.pitch }
+    },
     /// A thing the scene keeps under a name (a car, a sled, a door): place, turn, pitch and roll.
     function moveThing(thing, values) {
         if not thing { return }
@@ -448,9 +615,11 @@ const Sequences = {
             return [place?.[name] or 0]
         }
         if kind == "fade" { return [1 - Game.brightness] }
-        let thing = Sequences.thing(target)
+        let thing = target == "camera" ? Game.camera : Sequences.thing(target)
         if not thing { return none }
+        if target == "camera" and channel != "at" { return [(channel == "turn" ? thing.yaw : thing.pitch) * 180 / PI] }
         if channel == "at" { return [thing.x, thing.y, thing.z] }
+        if target == "player" { return [(channel == "turn" ? thing.yaw : thing.pitch) * 180 / PI] }
         let angles = { turn: thing.ry ?? thing.yaw, pitch: thing.rx, roll: thing.rz }
         return [(angles[channel] or 0) * 180 / PI]
     },
@@ -478,6 +647,7 @@ const Sequences = {
     // ---------- the game ----------
     /// Who can stand in the way of the thing or person `target` of a track that yields: Tomek and the others.
     function others(target) {
+        if target == "player" { return [] }
         let moved = Sequences.personNamed(target)
         let points = [[Game.player.x, Game.player.y, Game.player.z]]
         for person in Game.scene?.characters or [] {
@@ -485,6 +655,12 @@ const Sequences = {
             points.push([person.x, person.y ?? 0, person.z])
         }
         return points
+    },
+    /// Conditions that hold a track (`yields.when`) by name, besides those a script gives (`holds`).
+    conditions: {},
+    function held(condition, target) {
+        let holds = Sequences.given().holds?.[condition] or Sequences.conditions[condition]
+        return holds ? not not holds(Sequences.personNamed(target)) : false
     },
     /// Whether the person a track moves is busy talking or looking at Tomek.
     function engaged(target) {
@@ -523,7 +699,7 @@ const Sequences = {
             let reach = far * Math.cos(camera.pitch)
             base = [camera.x + Math.sin(camera.yaw) * reach, camera.y + Math.sin(camera.pitch) * far, camera.z - Math.cos(camera.yaw) * reach]
         } else {
-            let named = (Sequences.current.points or {})[spot.of] or Sequences.startsFrom[spot.of] or Sequences.thing(spot.of)
+            let named = (Sequences.given().points or {})[spot.of] or Sequences.startsFrom[spot.of] or Sequences.thing(spot.of)
             if typeof(named) == "function" { named = named() }
             if not named { return none }
             base = Array.isArray(named) ? named : [named.x, named.y, named.z]
@@ -548,16 +724,25 @@ const Sequences = {
     /// A reference picked in the editor that the script does not give: the player, a person or a thing of the scene.
     function thing(name) {
         if name == "player" { return Game.player }
-        return Sequences.personNamed(name) or Game.scene.movables?.[name] or Game.scene[name]
+        return Sequences.given().cast?.[name] or Sequences.personNamed(name) or Game.scene.movables?.[name] or Game.scene[name]
+    },
+    /// The point an event names: one the script gave in `points`, or where something it gave is now.
+    function spot(name, add) {
+        if Array.isArray(name) { return name }
+        let point = Sequences.given().points?.[name] or Sequences.thing(name)
+        if typeof(point) == "function" { point = point() }
+        let at = Array.isArray(point) ? point : [point.x, point.y, point.z]
+        return add ? at.map((value, i) => value + add[i]) : at
     },
     /// A talk of the talk files by its id, e.g. "turon.sceneWithBolek.applause". Time waits for its end.
     function talk(handle, id) {
         let talk = Talks
         for part in id.split(".") { talk = talk[part] }
-        Sequences.waitFor(handle, actOut(talk, (Sequences.current.talks or {})[id]))
+        Sequences.waitFor(handle, actOut(talk, (Sequences.given().talks or {})[id]))
     },
     function waitFor(handle, done) {
-        Sequences.busy[handle] = true
+        // who waits: what that playing was given, so that an ended shot forgets only its own
+        Sequences.busy[handle] = Sequences.given()
         Promise.resolve(done).then(() => delete Sequences.busy[handle]).catch((failure) => {
             console.error(failure)
             delete Sequences.busy[handle]
@@ -573,7 +758,7 @@ const Sequences = {
             return
         }
         if name == "subtitle" { return subtitle(given.text(), given.seconds) }
-        let deed = (Sequences.current.calls or {})[name] or Sequences.calls[name]
+        let deed = (Sequences.given().calls or {})[name] or Sequences.calls[name]
         if not deed { return console.warn("Sekwencja woła nieznaną funkcję: " + name) }
         let done = deed(given, on)
         if waits { Sequences.waitFor(handle, done) }
@@ -596,30 +781,35 @@ const Sequences = {
         }
         if Shots.z and not (Sequences.options[name] or {}).takeOver { return Promise.resolve(false) }
         return Shots.scene(task (operator) => {
-            Sequences.current = given
-            Sequences.current.operator = operator
+            given.operator = operator
             Sequences.still = null
             Sequences.wrote = null
             Sequences.yielded = false
-            Sequences.inShot = { name, shot: Shots.z }
-            wait for Sequence.play(name)
+            Sequences.inShot = { name, shot: Shots.z, given }
+            wait for Sequence.play(name, { given })
         }, { ..Sequences.options[name], ..given.options })
     },
     /// Plays a sequence without a shot, stopped as soon as `holds` says no more. Resolves with true when it ran to the end.
     function playWhile(name, holds, given = {}) {
-        Sequences.current = given
-        Sequences.still = null
-        Sequences.wrote = null
-        Sequences.watched = { name, holds }
-        return Sequence.play(name, { skippable: false })
+        // what a shot beside it wrote to the camera stays its own
+        if not Sequences.inShot {
+            Sequences.still = null
+            Sequences.wrote = null
+        }
+        Sequences.watched.push({ name, holds })
+        return Sequence.play(name, { skippable: false, given })
     },
-    watched: null,
+    /// Those played with `playWhile`, and what has to hold for each.
+    watched: [],
     /// The sequence a shot is running, and that shot.
     inShot: null,
     /// The shot options of each sequence file.
     options: {},
-    /// What the running sequence was given.
-    current: {},
+    /// What the script gave the playing the stage is asked about now (points, cast, texts, talk options, calls, the
+    /// operator of its shot): each playing keeps its own, so that several run at once.
+    function given() {
+        return Sequence.given() or {}
+    },
 
     // ---------- beginning and end ----------
     function wasPlayed(name) {
@@ -631,6 +821,8 @@ const Sequences = {
     },
     function began(name, about) {
         if name == Sequences.motion { return }
+        // a track that moves Tomek takes the controls away while it plays
+        if about.player { Game.lock += 1 }
         // a camera track that comes in later must write even where an earlier sequence stood
         if not about.camera and not Shots.z and not Sequences.taken {
             Sequences.still = (Sequences.wrote = null)
@@ -650,7 +842,8 @@ const Sequences = {
             Game.lock += 1
             if not ownEyes { document.body.classList.add("kadr") }
         }
-        Sequences.skippable = about.skippable
+        // one without a picture of its own, begun beside a shot, leaves the shot's skipping as it is
+        if about.camera or not Shots.z or Sequences.inShot?.name == name { Sequences.skippable = about.skippable }
     },
     function ended(name, about) {
         // an animation of the body takes nothing away from a shot
@@ -658,6 +851,7 @@ const Sequences = {
             if name == Sequences.motion { Sequences.endAnimation() }
             return
         }
+        if about.player { Game.lock = Math.max(0, Game.lock - 1) }
         if Sequences.inShot?.name == name { Sequences.inShot = null }
         if Sequences.skipper and nextLine == Sequences.skipper { nextLine = null }
         // a skipped sequence takes its line with it
@@ -667,11 +861,7 @@ const Sequences = {
         Sequences.walkers.clear()
         for person in Sequences.stared { person.look = true }
         Sequences.stared = []
-        if Shots.z { Sequences.current = {} }
-        if Sequences.watched?.name == name {
-            Sequences.watched = null
-            Sequences.current = {}
-        }
+        Sequences.watched = Sequences.watched.filter((one) => one.name != name)
         if not about.camera or not Sequences.taken { return }
         let taken = Sequences.taken
         Sequences.taken = null
@@ -687,23 +877,30 @@ const Sequences = {
     },
     /// Ends the running shot when the script says it is over.
     function askOver(name) {
-        let over = (Sequences.current.calls or {})[Sequences.endWhen[name]]
+        let over = (Sequences.inShot?.given.calls or {})[Sequences.endWhen[name]]
         if not over or not over() { return }
-        Sequences.inShot = null
-        Sequences.busy = {}
+        Sequences.forgetShot()
         Sequence.stop(name)
+    },
+    /// The shot is gone: its talks are not waited for any more.
+    function forgetShot() {
+        for handle in Object.keys(Sequences.busy) {
+            if Sequences.busy[handle] == Sequences.inShot.given { delete Sequences.busy[handle] }
+        }
+        Sequences.inShot = null
     },
     /// Each frame, just before the picture. E, space and a click skip when no line waits for them.
     function frame() {
         // a shot thrown away by the game (another scene, a loaded save) takes its sequence with it
         if Sequences.inShot and Shots.z != Sequences.inShot.shot {
             let name = Sequences.inShot.name
-            Sequences.inShot = null
-            Sequences.busy = {}
+            Sequences.forgetShot()
             Sequence.stop(name)
         }
         if Sequences.inShot { Sequences.askOver(Sequences.inShot.name) }
-        if Sequences.watched and not Sequences.watched.holds() { Sequence.stop(Sequences.watched.name) }
+        for one in Sequences.watched.slice() {
+            if not one.holds() { Sequence.stop(one.name) }
+        }
         let shot = Shots.z
         // a shot offers skipping only after a moment, and never while a talk holds the sequence
         if Sequences.skippable and not nextLine and not Object.keys(Sequences.busy).length and (not shot or shot.time > 0.5) {

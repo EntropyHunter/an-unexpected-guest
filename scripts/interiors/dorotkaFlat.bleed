@@ -172,39 +172,19 @@ Cabinet.stuff = (scene, geometry) => {
     let afterThingsCarried = () => stage() > 0
     let afterTableSet = () => stage() > 1
     let { x: tableX, z: tableZ, height: tableY } = Cabinet.TABLE
-    /// A thing visible only from a certain stage; lightPoint says where to compute the light, and the solid is moved back by that much.
-    let addThing = (construct, { lightPoint = [0, 0, 0], ..options } = {}) => {
-        let [x, y, z] = lightPoint
-        return scene.propItem(
-            (b) => b.at(-x, -y, -z, 0, construct),
-            {
-                large: 1,
-                condition: afterThingsCarried,
-                x,
-                y,
-                z,
-                ..options,
-            }
-        )
-    }
-    let wardrobeSpot = { x: 5.62, y: 0.94, z: 1.35, ry: -PI / 2 }
-    addThing(
-        model("dorotkaWardrobeShut"),
-        { ..wardrobeSpot, condition: () => stage() == 1 and not Cabinet.opening }
-    )
-    addThing(
-        model("dorotkaWardrobeEmpty"),
-        { ..wardrobeSpot, condition: () => stage() > 1 or not not Cabinet.opening }
-    )
+    /// What appears in the flat from a certain stage (data/scenes/houseMove.json).
+    let showFrom = (id, condition = afterThingsCarried) => { scene.movables[id].condition = condition }
+    showFrom("wardrobeShutInFlat", () => stage() == 1 and not Cabinet.opening)
+    showFrom("wardrobeEmptiedInFlat", () => stage() > 1 or not not Cabinet.opening)
     // cartons in the hallway and kitchen, a pot on a stool and jars on the sill
-    addThing(model("dorotkaCartonsByDoor"), { lightPoint: [1.6, 1.0, 1.2] })
-    addThing(model("dorotkaCartonsKitchen"), { lightPoint: [1.6, 1.2, 4.0] })
+    showFrom("cartonsByDoorInFlat")
+    showFrom("cartonsInKitchen")
     // the back room: here Dorotka sleeps on a mattress
-    addThing(model("dorotkaMovedFurniture"), { lightPoint: [4.2, 1.1, -3.4] })
+    showFrom("furnitureInBackRoom")
     scene.spot("materac", null, { condition: afterTableSet })
     scene.spot("wardrobe", null, { condition: afterTableSet })
     // table: two doors on crates, newspapers, plates
-    addThing(model("dorotkaSupperTable"), { condition: afterTableSet, lightPoint: [tableX, 0.85, tableZ - 0.3] })
+    showFrom("supperTableInFlat", afterTableSet)
     turnDorotkaCandles(scene)
     blockDorotkaFurniture(scene, geometry, tableX, tableZ)
     scene.spot("table", null, { x: tableX, y: tableY + 0.1, z: tableZ + 0.2, condition: afterTableSet })
@@ -518,11 +498,7 @@ Object.assign(Cabinet, {
             self.buttonsUp = 0
             setCamera(3.2, 1.3, 1.6, 5.4, 0.95, 1.4, 1.15)
             wait for actOut(Talks.wardrobeOnLanding.supperOnDoor.whoWasFirst)
-            wait for fadeOut(1, 0.6)
-            play("plates", 0.5)
-            wait 0.5
-            play("sztucce", 0.5)
-            wait 0.5
+            wait for Sequence.play("dorotkaFlat-layTable", { skippable: false })
             self.atTable = 1
             Object.assign(Game.player, { x: 4.65, y: 0, z: 2.02, yaw: PI })
             setCamera(4.65, 1.3, 1.92, 4.65, 0.78, 4.1, 1.14)

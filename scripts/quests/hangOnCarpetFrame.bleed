@@ -60,43 +60,35 @@ const Dangle = {
         let sine = Math.sin(angle)
         return [x + cosine * along + sine * inward, z - sine * along + cosine * inward]
     },
-    /// The camera turns upside down and moves up under the pipe.
+    /// The camera turns upside down and moves up under the pipe (data/sequences/hangOnCarpetFrame-upsideDown.json).
     task turnUpsideDown(player, tubeX, tubeZ, droop) {
-        play("skrobanie", 0.2, { tempo: 1.5 })
         self.currentOne = droop
-        Game.camera = { ..Shots.atEyes(player), x: droop.start.x, y: 1.22, z: droop.start.z, pitch: 0, fov: 1.05 }
-        let fromBelow = {
-            x: tubeX + droop.frontX * 0.12,
-            z: tubeZ + droop.frontZ * 0.12,
-            yaw: droop.yaw,
-            pitch: 0.06,
-            roll: PI,
-        }
-        glide(Game.camera, fromBelow, 0.95)
-        wait for passage(0.95, (progress) => {
-            Game.camera.y = lerp(1.22, 0.46, progress) + Math.sin(progress * PI) * 0.25
+        let camera = { ..Shots.atEyes(player), x: droop.start.x, y: 1.22, z: droop.start.z, pitch: 0, fov: 1.05 }
+        Game.camera = camera
+        let turn = droop.yaw - camera.yaw
+        turn -= Math.round(turn / (2 * PI)) * 2 * PI
+        wait for Sequence.play("hangOnCarpetFrame-upsideDown", {
+            skippable: false,
+            given: {
+                cast: { view: camera },
+                points: {
+                    toX: [tubeX + droop.frontX * 0.12],
+                    toZ: [tubeZ + droop.frontZ * 0.12],
+                    toYaw: [camera.yaw + turn],
+                },
+            },
         })
     },
     /// Turning back onto the feet. Returns the direction Tomek was looking.
     task jumpDown(screenView, droop) {
         screenView.className = ""
-        let initialTilt = PI
         let endAngle = droop.yaw
-        play("stuk_metal", 0.25, { tempo: 1.1 })
-        let hasTapped = 0
-        wait for passage(0.7, (progress) => {
-            let camera = Game.camera
-            if not camera { return }
-            camera.roll = initialTilt + PI * progress
-            camera.y = lerp(0.46, 1.22, progress * progress) + Math.sin(progress * PI) * 0.3
-            camera.pitch = lerp(droop.pitch, 0.1, progress)
-            camera.yaw = endAngle
-            camera.fov = 1.05
-            if progress > 0.8 and not hasTapped {
-                hasTapped = 1
-                play("puk_drewno", 0.35, { tempo: 0.6 })
-            }
-        }, "line")
+        if Game.camera {
+            wait for Sequence.play("hangOnCarpetFrame-jumpDown", {
+                skippable: false,
+                given: { cast: { view: Game.camera }, points: { pitch: [droop.pitch], yaw: [endAngle] } },
+            })
+        }
         return endAngle
     },
     /// Sets the dangle state and hooks up controls: mouse, touch and keys.
@@ -505,13 +497,11 @@ function setQueue(which, facingCounter, addHanger) {
                 0.2 + (whichInQueue % 2) * 0.06
             )
             let isLookingAtTomek = who == "hang_man" and Dangle.isManLooking
-            self.headTurn +=
-                (
-                    (isLookingAtTomek ? 1.15 : Math.sin(Game.time * 0.4 + whichInQueue * 2) * 0.2) -
-                        self.headTurn
-                ) *
-                Math.min(1, dt * 5)
-            self.animation = who == "hang_man" and Dangle.isManCapless ? "person-holdsHeadBare" : none
+            let isCapless = who == "hang_man" and Dangle.isManCapless
+            // data/sequences/person-queuesSways*.json: each place in the queue sways in its own time
+            self.animation = isCapless
+                ? (isLookingAtTomek ? "person-holdsHeadBareLooking" : "person-holdsHeadBare")
+                : isLookingAtTomek ? "person-looksAtTomek" : "person-queuesSways${whichInQueue}"
         }
     }
 }

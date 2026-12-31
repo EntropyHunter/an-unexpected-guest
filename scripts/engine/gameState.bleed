@@ -167,7 +167,6 @@ const Actions = {
     },
     task toHome() {
         wait for goToScene("house", "door", "door")
-        if State.stage == 2 and not State.flags.answeredDadPhone { Game.isRinging = 0 }
         if State.stage == 5 { refreshSheet(true) }
     },
     task toHalina() {
@@ -350,10 +349,15 @@ const Actions = {
                 let angle = (alphabet.indexOf(sign) / alphabet.length) * FULL_TURN - PI / 2
                 let letterX = 6.6 + Math.cos(angle) * 0.29
                 let letterZ = 5.4 + Math.sin(angle) * 0.29
-                play("skrobanie", 0.25, { tempo: 1.5, length: 0.55, decaying: 0.2 })
-                wait for glide(saucer, { x: letterX, z: letterZ }, 0.52)
-                letter(sign)
-                wait 0.42
+                // data/sequences/gameState-letter.json
+                wait for Sequence.play("gameState-letter", {
+                    skippable: false,
+                    given: {
+                        cast: { saucer },
+                        points: { toX: [letterX], toZ: [letterZ] },
+                        calls: { shows: () => letter(sign) },
+                    },
+                })
             }
             letter("")
         }
@@ -410,37 +414,44 @@ const Actions = {
         let goalZ = isFromYard ? clamp(player.z, 12.5, 14.6) : clamp(player.z, 6.6, 8)
         let haltX = goalX - 0.4 * direction
         Object.assign(wolga, { visible: true, x: haltX - 46 * direction, z: 10.35, ry: (direction * PI) / 2 })
-        Sound.engine(7)
-        Sound.playSound("")
-        Sound.backdrop("k_wolga", { volume: 0.85, fadeInTime: 3 })
         let tomekEyes = { x: player.x, y: player.y + 1.22, z: player.z, yaw: 0, pitch: 0, herring: wolga }
         Game.camera = tomekEyes
         // from far off only the lights are visible, the last metres are seen from behind Tomek's back
-        wait for glide(wolga, { x: haltX - direction * 15 }, 2.6, "line")
+        // (data/sequences/gameState-wolga*.json)
+        wait for Sequence.play("gameState-wolgaComes", {
+            skippable: false,
+            given: {
+                cast: { car: wolga },
+                points: { near: [haltX - direction * 15] },
+                calls: {
+                    heard: () => {
+                        Sound.engine(7)
+                        Sound.playSound("")
+                        Sound.backdrop("k_wolga", { volume: 0.85, fadeInTime: 3 })
+                    },
+                },
+            },
+        })
         Object.assign(player, { x: goalX, z: goalZ })
         let whichSide = isFromYard ? 1 : -1
         wait for ((beforeTomek, whereFrom) => Sequences.shot("gameState-wolga", {
+            cast: { car: wolga },
             points: {
                 whereFrom: () => whereFrom,
                 beforeTomek: () => beforeTomek,
                 whereFrom2: () => [whereFrom[0], 0, whereFrom[2] - whichSide * 0.35],
                 goal: () => [goalX, 0, 0],
+                halt: [haltX],
             },
             calls: {
                 step1: () => {
                     Shots.z.finalTurn = isFromYard ? PI : 0
                     beforeTomek = [goalX - direction * 1.2, 0.95, 10.35]
                     whereFrom = Shots.freeFrame(
-                                        [
-                                            1.1,
-                                            -1.1,
-                                            0.6,
-                                            -0.6
-                                        ].map((sideways) => [goalX + sideways, 0.95, goalZ + whichSide * 2.3]),
-                                        beforeTomek
-                                    )
+                        [1.1, -1.1, 0.6, -0.6].map((sideways) => [goalX + sideways, 0.95, goalZ + whichSide * 2.3]),
+                        beforeTomek
+                    )
                 },
-                step2: () => glide(wolga, { x: haltX }, 2.9, "out"),
             },
         }))()
         wolga.x = haltX
@@ -462,15 +473,26 @@ const Actions = {
         } else {
             wait for actOut(Talks.gameState.wolga.replySilence)
         }
-        Sound.engine(5)
-        // the farther the Volga, the quieter; the power will go out in complete silence
-        Sound.backdrop(null, { tail: 2.5 })
-        wait for glide(wolga, { x: haltX + direction * 58 }, 1.35, "in")
-        wolga.visible = false
-        Game.camera = null
-        player.yaw = 0
-        player.pitch = 0
-        wait 0.5
+        wait for Sequence.play("gameState-wolgaLeaves", {
+            skippable: false,
+            given: {
+                cast: { car: wolga },
+                points: { away: [haltX + direction * 58] },
+                calls: {
+                    leaves: () => {
+                        Sound.engine(5)
+                        // the farther the Volga, the quieter; the power will go out in complete silence
+                        Sound.backdrop(null, { tail: 2.5 })
+                    },
+                    gone: () => {
+                        wolga.visible = false
+                        Game.camera = null
+                        player.yaw = 0
+                        player.pitch = 0
+                    },
+                },
+            },
+        })
         // the whole estate from above: still lit, and then not
         wait for Sequences.shot("gameState-wolga-2", {
             talks: {
@@ -494,24 +516,25 @@ const Actions = {
                 let player = Game.player
                 let shadow = yard.shadow
                 Game.camera = Shots.atEyes(player)
-                wait for glide(Game.camera, { pitch: 0.02 }, 1.2)
-                let streetLamp = findStreetlampInRange(yard, player)
-                setStage(5)
-                Sound.electricity(0)
-                if streetLamp {
-                    Object.assign(shadow, {
-                        x: streetLamp[0] + 0.7,
-                        y: 0,
-                        z: streetLamp[1] + 0.4,
-                        yaw: Math.atan2(player.x - streetLamp[0], player.z - streetLamp[1]),
-                        visible: 0,
-                        transparency: 0.85,
-                    })
-                    State.hallucinations.t = State.time
+                let lampFound = () => {
+                    let streetLamp = findStreetlampInRange(yard, player)
+                    setStage(5)
+                    Sound.electricity(0)
+                    if streetLamp {
+                        Object.assign(shadow, {
+                            x: streetLamp[0] + 0.7,
+                            y: 0,
+                            z: streetLamp[1] + 0.4,
+                            yaw: Math.atan2(player.x - streetLamp[0], player.z - streetLamp[1]),
+                            visible: 0,
+                            transparency: 0.85,
+                        })
+                        State.hallucinations.t = State.time
+                    }
+                    // without a lamp nearby the shadow stays where nobody sees it
+                    if not streetLamp { shadow.y = -50 }
                 }
-                // without a lamp nearby the shadow stays where nobody sees it
-                if not streetLamp { shadow.y = -50 }
-                wait for Sequence.play("gameState-powerReturns", { skippable: false })
+                wait for Sequences.playWhile("gameState-powerReturns", () => true, { calls: { lampFound } })
                 shadow.y = 0
             },
             powerSteadyNow: () => {
@@ -543,13 +566,21 @@ const Actions = {
             },
         })
         wait for actOut(Talks.gameState.christmasEve.threeShort)
-        wait for fadeOut(1)
-        house.showDad = true
-        Object.assign(player, { x: 4.95, y: 0, z: 2.3, yaw: PI / 2, pitch: 0.06 })
-        Game.camera = { x: 4.95, y: 1.22, z: 2.3, yaw: PI / 2, pitch: 0.08 }
-        Sound.door()
-        Sound.backdrop("k_christmasEve", { fadeInTime: 2.5 })
-        wait for fadeOut(0)
+        // data/sequences/gameState-dadComes.json
+        wait for Sequence.play("gameState-dadComes", {
+            skippable: false,
+            given: {
+                calls: {
+                    dadComes: () => {
+                        house.showDad = true
+                        Object.assign(player, { x: 4.95, y: 0, z: 2.3, yaw: PI / 2, pitch: 0.06 })
+                        Game.camera = { x: 4.95, y: 1.22, z: 2.3, yaw: PI / 2, pitch: 0.08 }
+                        Sound.door()
+                        Sound.backdrop("k_christmasEve", { fadeInTime: 2.5 })
+                    },
+                },
+            },
+        })
         /// A shot of the door where dad stands; meanwhile the conversation passed in goes on.
         let greets = (talkScene) => Sequences.shot("gameState-finale-2", {
             calls: {
@@ -599,20 +630,25 @@ const Actions = {
             if choice == 1 { wait for actOut(Talks.gameState.end.coversEars) }
         }
         wait for whileTomekIsHeld(task () => {
-            Sequence.cue("click")
             Game.inBathroom = 1
-            wait for actOut(Talks.gameState.end.carpSwimsUp)
-            house.carpSpeaks = 1
-            wait 1.6
-            house.carpSpeaks = 0
-            wait for actOut(Talks.gameState.end.carpSpeaks)
-            house.carpSpeaks = 1
-            wait 1.1
-            house.carpSpeaks = 0
-            Sequence.cue("tapDrips")
-            wait 1.86
-            wait for actOut(Talks.gameState.end.tapDrips)
-            wait for fadeOut(1)
+            // data/sequences/gameState-carp.json: the talks hold its time
+            wait for Sequence.play("gameState-carp", {
+                skippable: false,
+                given: {
+                    cast: { house },
+                    calls: {
+                        swimsUp: task () => {
+                            wait for actOut(Talks.gameState.end.carpSwimsUp)
+                        },
+                        speaks: task () => {
+                            wait for actOut(Talks.gameState.end.carpSpeaks)
+                        },
+                        drips: task () => {
+                            wait for actOut(Talks.gameState.end.tapDrips)
+                        },
+                    },
+                },
+            })
             Game.camera = null
             Game.inBathroom = 0
             Sound.playSound("carol")
@@ -647,24 +683,18 @@ const Actions = {
     task dad() {},
 }
 
-/// The ticking of the wound clock and the phone that rings every five seconds until Tomek answers.
-function watchClockAndPhoneAtHome(dt, scene, player, flags) {
-    if scene.id == "house" {
-        Game.toFullSecond = (Game.toFullSecond or 0) + dt
-        if flags.woundClock and Game.toFullSecond > 1 {
-            Game.toFullSecond = 0
-            Game.tickOrTock = not Game.tickOrTock
-            let distanceTo = distance(player.x - 1.55, player.z - 3.1)
-            if distanceTo < 5 { Sound.tickSound(Game.tickOrTock) }
-        }
-        if State.stage == 2 and not flags.answeredDadPhone {
-            Game.isRinging = (Game.isRinging == none ? 0 : Game.isRinging) - dt
-            if Game.isRinging <= 0 {
-                Game.isRinging = 5
-                Sequence.cue("doorbell")
-            }
-        }
-    }
+/// The ticking of the wound clock and the phone that rings every five seconds until Tomek answers
+/// (data/sequences/gameState-clockTicks.json, gameState-dadPhoneRings.json).
+function watchClockAndPhoneAtHome(scene, player, flags) {
+    playWhileTrue("gameState-clockTicks", () => Game.scene.id == "house" and State.flags.woundClock and
+        distance(Game.player.x - 1.55, Game.player.z - 3.1) < 5)
+    playWhileTrue("gameState-dadPhoneRings", () => Game.scene.id == "house" and State.stage == 2 and
+        not State.flags.answeredDadPhone)
+}
+
+/// Starts a looping sequence once its condition holds; it stops when the condition does not.
+function playWhileTrue(name, holds) {
+    if holds() and not Sequences.watched.some((one) => one.name == name) { Sequences.playWhile(name, holds) }
 }
 
 /// The timer switches off the light on the stairs; the first few times the game hints at the switch and the torch.
@@ -753,7 +783,7 @@ function story(dt) {
     let player = Game.player
     let flags = State.flags
     if not scene { return }
-    watchClockAndPhoneAtHome(dt, scene, player, flags)
+    watchClockAndPhoneAtHome(scene, player, flags)
     watchStairwellLight(dt, scene)
     watchVolgaAndStar(dt, scene, player, flags)
 }

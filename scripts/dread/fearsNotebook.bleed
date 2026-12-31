@@ -227,42 +227,29 @@ Actions.compute = task () => {
     let beyondTracks = SceneList.beyondTracks
     let eighthChild = beyondTracks.eighthOne
     wait for actOut(Talks.fearsNotebook.eighthChild, {
-        showKidsOnHill: task () => {
-            // from behind the kids' backs: the whole top and the run down to the lamp are visible
-            Game.camera = {
-                x: 3.4,
-                y: terrainHeight(3.4, 60) + 3.2,
-                z: 67.6,
-                yaw: -0.75,
-                pitch: -0.24,
-                fov: 0.95,
-                handheld: 1,
-            }
-            Object.assign(eighthChild, {
-                x: 15.9,
-                z: 42.6,
-                y: terrainHeight(15.9, 42.6),
-                yaw: -0.5,
-                home: -0.5,
-                transparency: 0.82,
-                visible: 1,
+        // from behind the kids' backs: the whole top and the run down to the lamp are visible
+        showKidsOnHill: () => {
+            Game.camera = { x: 3.4, y: 0, z: 67.6, yaw: 0, pitch: 0, fov: 0.95, handheld: 1 }
+            return Sequences.playWhile("fearsNotebook-kidsOnHill", () => true, {
+                cast: { child: eighthChild },
+                points: {
+                    behind: [3.4, terrainHeight(3.4, 60) + 3.2, 67.6],
+                    onHill: [15.9, terrainHeight(15.9, 42.6), 42.6],
+                },
             })
-            wait for Actions.turnCamera(0.62, -0.24, 5)
         },
-        cameraReturnsLeft: () => Actions.turnCamera(-0.7, -0.24, 2.6),
+        cameraReturnsLeft: () => Sequences.playWhile("fearsNotebook-gazeLeft", () => true),
         // the second time the gaze stops on the one nobody knows
         cameraGoesRight: () => {
             let { x, y, z } = Game.camera
             let onEighth = Shots.angle([x, y, z], [eighthChild.x, eighthChild.y + 0.7, eighthChild.z])
-            return Actions.turnCamera(onEighth.yaw, onEighth.pitch, 3.6, 0.42)
+            return Sequences.playWhile("fearsNotebook-gazeOnEighth", () => true, {
+                points: { eighthYaw: [onEighth.yaw * 180 / PI], eighthPitch: [onEighth.pitch * 180 / PI] },
+            })
         },
-        eighthChildVanishes: task () => {
-            for i in 0..8 {
-                eighthChild.transparency *= 0.6
-                wait 0.03
-            }
-            eighthChild.visible = 0
-        },
+        eighthChildVanishes: () => Sequences.playWhile("fearsNotebook-eighthVanishes", () => true, {
+            cast: { child: eighthChild },
+        }),
         noteEighthChild: () => Fears.enterInNotebook("eighthOne"),
     })
 }
@@ -372,7 +359,7 @@ const whistleFourNotes = (moment, exit) => {
                     time > 9 or
                     (angleTo(x, z) < 0.07 and time > 1.2) or
                     distance(x - player.x, z - player.z) < 18
-                eighthChild.transparency = clamp(eighthChild.transparency + (isEnd ? -1 : 0.06), 0, 0.72)
+                eighthChild.transparency = clamp(eighthChild.transparency + (isEnd ? -1 : 3.6 * Game.dt), 0, 0.72)
                 if isEnd { eighthChild.visible = 0 }
                 return isEnd
             },

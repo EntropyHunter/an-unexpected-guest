@@ -2620,24 +2620,9 @@ const TurboPictures = {
     let FIGURINE_PRICE = 4000
     /// The box of gums on the kiosk counter; as many are gone from it as Tomek has bought.
     appendToScene("yard", (scene) => {
-        let boxX = -20.8
-        let boxZ = 21.33
         let isKioskOpen = () => State.stage >= 1
-        for i in 0..5 {
-            scene.propItem(
-                (geometry) => geometry.box(-0.032, 0, -0.015, 0.032, 0.016, 0.015, "ob_s", {
-                    uv: [0.51, 0.67, 0.7, 0.8],
-                    pieceSide: 9,
-                    color: i % 2 ? [1, 1, 1] : [0.9, 1.05, 1.1],
-                }),
-                {
-                    x: boxX + (i % 2 ? 0.046 : -0.042),
-                    y: 0.998 + (i > 3 ? 0.016 : 0),
-                    z: boxZ + (i > 3 ? 0 : i > 1 ? 0.032 : -0.03),
-                    ry: -0.12 + i * 0.03,
-                    condition: () => isKioskOpen() and 4 - i >= (State.flags.boughtGums or 0),
-                }
-            )
+        for let i = 0; i < 5; i += 1 {
+            scene.movables["kioskGum${i + 1}"].condition = () => isKioskOpen() and 4 - i >= (State.flags.boughtGums or 0)
         }
         scene.spot(
             "gumaZObrazkiem",
@@ -3216,6 +3201,8 @@ const TurboPictures = {
         if not slapGame or slapGame.playthroughNo != Game.playthroughNo or not Game.camera {
             return next(scene, surroundTint, lampsTint)
         }
+        // the pictures the slap's sequence moves
+        for picture in [..slapGame.littlePile, ..(slapGame.flying or [])] { setCard(picture) }
         let light = scene.lightAtPoint(
             PLYWOOD_X,
             1.1,
@@ -3252,14 +3239,12 @@ const TurboPictures = {
     let gently = (progress) => smoothStep(0, 1, progress)
     /// From where and to where the pictures being turned over fly, so that they land side by side on the winner's side.
     function planPictureFlight(isGrzesiek, flippedCount, flipped) {
-        let start = flipped.map((picture) => ({ u: picture.u, v: picture.v, h: picture.h, ry: picture.ry }))
-        let flightEnd = flipped.map((picture, i) => ({
+        return flipped.map((picture, i) => ({
             u: (isGrzesiek ? -1 : 1) * (0.1 + i * 0.03),
             v: (i - (flippedCount - 1) / 2) * 0.11,
             h: 0.01 + i * 0.0045,
             ry: (Math.random() - 0.5) * 0.5,
         }))
-        return { start, flightEnd }
     }
 
     /// The yellow zone turns over one picture, the green one two, the middle three.
@@ -3346,26 +3331,6 @@ const TurboPictures = {
         return overlay
     }
 
-    /// One frame of flight: the pictures fly in an arc and turn over one after another.
-    function moveFlyingPictures(flipped, start, flightEnd, progress) {
-        flipped.forEach((picture, i) => {
-            let startPoint = start[i]
-            let end = flightEnd[i]
-            let flightPart = clamp(progress * 1.15 - i * 0.06, 0, 1)
-            picture.u = lerp(startPoint.u, end.u, flightPart)
-            picture.v = lerp(startPoint.v, end.v, flightPart)
-            picture.h = lerp(startPoint.h, end.h, flightPart) + Math.sin(flightPart * PI) * (0.13 + i * 0.02)
-            picture.ry = lerp(startPoint.ry, end.ry, flightPart)
-            picture.flipOver = PI * (1 - gently(flightPart))
-            setCard(picture)
-        })
-    }
-
-    /// The camera returns to Tomek's eyes.
-    function restoreCameraFromBoard({ x, z, yaw }) {
-        return glide(Game.camera, { x, y: 1.22, z, yaw, pitch: 0, fov: 1.1 }, 0.5)
-    }
-
     /// The camera moves smoothly from Tomek's eyes over the pile.
     function zoomCameraOnBoard(viewBefore) {
         let overBoard = [PLYWOOD_X, 1.5, PLYWOOD_Z - 0.78]
@@ -3444,7 +3409,7 @@ const TurboPictures = {
 
     /// Puts a picture on the plywood where its u, v, h, turn and flip say.
     let setCard = (picture) => {
-        let [x, y, z] = pointOnPlywood(picture.u, picture.v, picture.h)
+        let [x, y, z] = pointOnPlywood(picture.u, picture.v, picture.h + (picture.arc or 0))
         Object.assign(picture.gpu, { x, y, z, ry: PI + picture.ry, rx: PLYWOOD_TILT, rz: picture.flipOver })
     }
 
@@ -3506,34 +3471,10 @@ const TurboPictures = {
         return [texts.onlyBanged, "", texts.twoAtOnce, texts.threeAtOnce][flipped.length]
     }
 
-    /// One slap: hand down, paper up, turned-over pictures to the winnings pile.
+    /// One slap: hand down, paper up, turned-over pictures to the winnings pile. The course: the sequences
+    /// data/sequences/turboPictures-slap.json and -slapMissed.json; what turns over and where it lands is chosen here.
     task hitPile(game, palm, isGrzesiek, strength) {
-    /// The pictures that turned over go onto the winner's pile.
-    task layOnWonPile(game, isGrzesiek, flipped, wins) {
-        let { animate, showResult } = game
-        let beforePuttingDown = flipped.map(({ u, v, h, ry }) => ({ u, v, h, ry }))
-        putOnWonPile(isGrzesiek, flipped, wins)
-        if flipped.length {
-            showResult()
-            playIfAudible("paper", 0.3, { tempo: 1.4 })
-            wait for animate(
-                0.3,
-                (progress) => flipped.forEach((picture, i) => {
-                    for cellArea in ["u", "v", "h", "ry"] {
-                        picture[cellArea] = lerp(
-                            beforePuttingDown[i][cellArea],
-                            picture.goal[cellArea],
-                            gently(progress)
-                        )
-                    }
-                    picture.h += Math.sin(progress * PI) * 0.03
-                    setCard(picture)
-                })
-            )
-        }
-    }
-
-        let { situation, animate, isOngoing, showText, showResult } = game
+        let { situation, isOngoing, showText, showResult } = game
         let littlePile = situation.littlePile
         let pileHeight = 0.004 + littlePile.length * 0.0045
         let whereFrom = palm.position.slice()
@@ -3542,45 +3483,49 @@ const TurboPictures = {
                 ? pointOnPlywood(-0.06, 0.0, pileHeight + 0.018)
                 : pointOnPlywood(0, -0.055, pileHeight + 0.018)
         palm.visibility = 1
-        wait for animate(0.09, (progress) => {
-            palm.position = moveHand(whereFrom, hitPoint, progress * progress)
-            palm.rx = lerp(0.28, -0.04, progress)
-        })
-        if not isOngoing() { return }
-        playIfAudible("ob_klep", 0.75, { tempo: Sound.randomly(0.92, 1.08) })
-        // fine crumbs of snow: the camera is right above the plywood and lumps of ordinary size look like grey dice
-        Particles.release("snowPattedOnPlywood", PLYWOOD_X, PLYWOOD_Y + 0.03, PLYWOOD_Z)
-        wait for animate(0.1, () => {})
-        if not isOngoing() { return }
         let flippedCount = Math.min(strength, littlePile.length)
         let flipped = littlePile.splice(littlePile.length - flippedCount, flippedCount)
         let wins = isGrzesiek ? situation.grzesiekPile : situation.tomekPile
-        for picture in littlePile {
-            picture.freshTurn = picture.ry + (Math.random() - 0.5) * 0.16
-            picture.oldRotation = picture.ry
-        }
-        if flippedCount {
-            playIfAudible("paper", 0.5, { tempo: 1.1 + Math.random() * 0.2 })
-        } else {
-            playIfAudible("stuk_tepy", 0.2, { tempo: 1.5 })
-        }
-        let { start, flightEnd } = planPictureFlight(isGrzesiek, flippedCount, flipped)
-        wait for animate(0.5, (progress) => {
-            palm.position = moveHand(hitPoint, whereFrom, gently(Math.min(1, progress * 1.5)))
-            palm.rx = lerp(-0.04, 0.28, progress)
-            for picture in littlePile {
-                picture.ry = lerp(picture.oldRotation, picture.freshTurn, gently(progress))
-                setCard(picture)
-            }
-            moveFlyingPictures(flipped, start, flightEnd, progress)
+        let points = {}
+        ["x", "y", "z"].forEach((axis, i) => {
+            points["from" + axis] = [whereFrom[i]]
+            points["hit" + axis] = [hitPoint[i]]
         })
-        if not isOngoing() { return }
-        if flippedCount { playIfAudible("papier_stos", 0.25, { tempo: 1.5 }) }
-        showText(describeSlap(isGrzesiek, flipped), 1)
-        showResult()
-        wait for animate(flippedCount ? 0.95 : 0.7, () => {})
-        if not isOngoing() { return }
-        wait for layOnWonPile(game, isGrzesiek, flipped, wins)
+        let cast = { hand: palm }
+        littlePile.forEach((picture, i) => {
+            cast["l" + i] = picture
+            points["l${i}from"] = [picture.ry]
+            points["l${i}to"] = [picture.ry + (Math.random() - 0.5) * 0.16]
+        })
+        let flightEnd = planPictureFlight(isGrzesiek, flippedCount, flipped)
+        // where they will lie on the winner's pile
+        putOnWonPile(isGrzesiek, flipped, [..wins])
+        flipped.forEach((picture, i) => {
+            cast["f" + i] = picture
+            for c in ["u", "v", "h", "ry"] {
+                points["f$i${c}0"] = [picture[c]]
+                points["f$i${c}1"] = [flightEnd[i][c]]
+                points["f$i${c}2"] = [picture.goal[c]]
+            }
+        })
+        situation.flying = flipped
+        let ran = wait for Sequences.playWhile(flippedCount ? "turboPictures-slap" : "turboPictures-slapMissed", isOngoing, {
+            cast,
+            points,
+            calls: {
+                text: () => {
+                    showText(describeSlap(isGrzesiek, flipped), 1)
+                    showResult()
+                },
+                lay: () => {
+                    wins.push(..flipped)
+                    showResult()
+                },
+            },
+        })
+        if not ran { return }
+        flipped.forEach(setCard)
+        situation.flying = []
     }
 
     /// The second game: Grzesiek spits on his hand. Returns 1 if Tomek let him.
@@ -3875,7 +3820,6 @@ const TurboPictures = {
             return new Promise(task (resolve) => {
                 let isOngoing = () => episode == Game.playthroughNo and self.slapGameRunning == situation
                 let game = prepareSlapGame(overlay, situation, isOngoing)
-                let { animate } = game
                 attachSlapping(overlay, situation, game.slap)
                 Game.lock += 1
                 document.body.classList.add("clapperOpen")
@@ -3897,15 +3841,30 @@ const TurboPictures = {
                     if isGrzesiek { isHandWet = 0 }
                 }
                 if not isOngoing() { return }
-                summarizeSlapGame(game, mine)
-                wait for animate(1.5, () => {})
-                if not isOngoing() { return }
-                let result = {
-                    me: situation.tomekPile.map((picture) => picture.carMake),
-                    on: situation.grzesiekPile.map((picture) => picture.carMake),
-                }
-                wait for restoreCameraFromBoard(viewBefore)
-                if not isOngoing() { return }
+                let result
+                let yaw = Game.camera.yaw
+                let turn = viewBefore.yaw - yaw
+                // the result, a pause, and back to Tomek's eyes: data/sequences/turboPictures-slapEnds.json
+                let ran = wait for Sequences.playWhile("turboPictures-slapEnds", isOngoing, {
+                    points: {
+                        eyesx: [viewBefore.x],
+                        eyesy: [1.22],
+                        eyesz: [viewBefore.z],
+                        eyesyaw: [yaw + Math.atan2(Math.sin(turn), Math.cos(turn))],
+                        eyespitch: [0],
+                        eyesfov: [1.1],
+                    },
+                    calls: {
+                        result: () => {
+                            summarizeSlapGame(game, mine)
+                            result = {
+                                me: situation.tomekPile.map((picture) => picture.carMake),
+                                on: situation.grzesiekPile.map((picture) => picture.carMake),
+                            }
+                        },
+                    },
+                })
+                if not ran { return }
                 Game.camera = null
                 Object.assign(Game.player, { yaw: viewBefore.yaw, pitch: 0 })
                 TurboPictures.endSlapGame()

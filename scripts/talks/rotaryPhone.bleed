@@ -423,7 +423,7 @@ const Dial = {
                     }
                 }
                 display.textContent = self.withDash(photoCamera.number) or "· ·"
-                self.paint(canvasSurface, photoCamera, Game.time % 0.8 < 0.4)
+                self.paint(canvasSurface, photoCamera, World.brightness({ rhythm: "dialMark" }, Game.time) > 0.5)
             }
             requestAnimationFrame(dialFrame)
             windowPane.querySelector(
@@ -441,12 +441,9 @@ const Dial = {
         }
         return ""
     },
-    /// Long tones in the receiver.
+    /// Long tones in the receiver: data/sequences/rotaryPhone-tone.json, once for each.
     task dialTones(timesCount = 2) {
-        for i in 0..timesCount {
-            play("telefon_sygnal", 0.32, { length: 0.9 })
-            wait 1.7
-        }
+        for i in 0..timesCount { wait for Sequence.play("rotaryPhone-tone", { skippable: false }) }
     },
     /// The whole phone call: picking up the receiver, dialling the number and the talk.
     task startNow(isHomePhone) {
@@ -639,19 +636,20 @@ const Dial = {
                 wait 1.6
                 return actOut(Talks.rotaryPhone.knownNumbers.sevenSilent)
             }
-            wait 1.4
-            Sequence.cue("click")
-            Breath.fear = Math.max(Breath.fear, 0.4)
-            wait 1.1
-            wait for dialog(
-                ..Texts.rotaryPhone.seven.silenceAfterSeven,
-                exchange(Texts.rotaryPhone.seven.whomToConnect),
-                ..Texts.rotaryPhone.seven.operatorPlugsCord,
-                tomek(Texts.rotaryPhone.seven.withSeven),
-                exchange(Texts.rotaryPhone.seven.exchangeRings)
-            )
-            Sequence.cue("exchangeRings")
-            wait 3.6
+            // the silence, the click and the exchange's ring: data/sequences/rotaryPhone-sevenSilence.json
+            let episode = Game.playthroughNo
+            let rang = wait for Sequences.playWhile("rotaryPhone-sevenSilence", () => episode == Game.playthroughNo, {
+                calls: {
+                    exchange: () => dialog(
+                        ..Texts.rotaryPhone.seven.silenceAfterSeven,
+                        exchange(Texts.rotaryPhone.seven.whomToConnect),
+                        ..Texts.rotaryPhone.seven.operatorPlugsCord,
+                        tomek(Texts.rotaryPhone.seven.withSeven),
+                        exchange(Texts.rotaryPhone.seven.exchangeRings)
+                    ),
+                },
+            })
+            if not rang { return }
             wait for dialog(
                 grandpa(Texts.rotaryPhone.seven.grandpaAnswers),
                 ..Texts.rotaryPhone.seven.youngVoice,

@@ -829,30 +829,28 @@ const Hockey = {
         }
         self.quietUntil = Game.time + 2.4
     },
-    /// Scrapes their shoes as on a doormat and only then goes in.
-    function wipeShoesBeforeRoom(dt, entering, person, newPhase) {
-        self.turnAround(person, PI, dt, 9)
-        let legMotion = Math.sin(self.phaseTime * 13)
-        entering.wiping = legMotion
-        if self.phaseTime > 0.95 {
-            entering.wiping = none
-            entering.inRoom = 1
-            newPhase("entersNow")
-            if not self.shotInProgress or self.timesInRoom > 1 {
-                if self.onlyOnce(
-                    "wchodzi " + entering.id
-                ) { self.speak(self.entrySentences[entering.id], 2.6) }
-            }
-        }
-    },
-    /// Two knocks in the air, where the door once was.
-    function knockOnRoom(dt, entering, person, newPhase) {
-        self.turnAround(person, PI, dt, 9)
-        entering.knockSound = self.phaseTime < 1 ? Math.max(0, Math.sin(self.phaseTime * PI * 2.6)) : 0
-        if self.phaseTime > 1.15 {
-            entering.knockSound = 0
-            newPhase("shoes")
-        }
+    /// Two knocks in the air, where the door once was, then the shoes scraped as on a doormat, and only then in
+    /// (data/sequences/hockey-intoRoom.json). Given up when Tomek takes the can.
+    function knockAndGoIn(entering, person, newPhase) {
+        newPhase("knocks")
+        Sequences.playWhile("hockey-intoRoom", () => self.on and self.phase == "knocks", {
+            cast: { kid: person, player: entering },
+            calls: {
+                knocks: () => self.cueAt("roomKnocks", person.x, 82.9),
+                doormat: () => self.cueAt("doormatSteps", person.x, person.z),
+                entered: () => {
+                    entering.wiping = none
+                    entering.knockSound = 0
+                    entering.inRoom = 1
+                    newPhase("entersNow")
+                    if not self.shotInProgress or self.timesInRoom > 1 {
+                        if self.onlyOnce(
+                            "wchodzi " + entering.id
+                        ) { self.speak(self.entrySentences[entering.id], 2.6) }
+                    }
+                },
+            },
+        })
     },
     /// Comes out with the can and passes it towards the middle of the ice.
     function leaveRoom(dt, tin, entering, person, doorX) {
@@ -928,8 +926,6 @@ const Hockey = {
         let newPhase = (phaseName) => {
             self.phase = phaseName
             self.phaseTime = 0
-            if phaseName == "knocks" { self.cueAt("roomKnocks", person.x, 82.9) }
-            if phaseName == "shoes" { self.cueAt("doormatSteps", person.x, person.z) }
         }
         self.letTomekInForCan(tin, entering, player, isCanStill, phase)
         if self.phase == "tomek" {
@@ -955,20 +951,13 @@ const Hockey = {
         }
         if phase == "isWalking" {
             if self.drive(entering, doorX, 84.35, 3, dt, 1) or self.phaseTime > 6 {
-                newPhase("knocks")
+                self.knockAndGoIn(entering, person, newPhase)
                 entering.vx = (entering.vz = 0)
             }
             self.turnAround(person, PI, dt, 7)
             return
         }
-        if phase == "knocks" {
-            self.knockOnRoom(dt, entering, person, newPhase)
-            return
-        }
-        if phase == "shoes" {
-            self.wipeShoesBeforeRoom(dt, entering, person, newPhase)
-            return
-        }
+        if phase == "knocks" { return }
         if phase == "entersNow" {
             let distanceToCan = distance(tin.x - person.x, tin.z - person.z)
             if distanceToCan < 1.28 or self.phaseTime > 6 {

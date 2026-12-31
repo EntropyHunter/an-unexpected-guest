@@ -127,92 +127,32 @@ appendToScene("yard", (scene, geometry) => {
 SOURCES.arcadeMachines = [
     placed("arcadeMachines", "click", {
         condition: () => not Machines.playerCabinet,
-        /// Mr Waldek's tape: three pieces, between them tape hiss and the clunk of the lid.
+        // it goes on by itself, so that no other sound's turn opens a gap between two parts of a song
+        constant: 1,
+        /// Mr Waldek's tape: three songs, between them tape hiss and the clunk of the lid. A song is data/cues
+        /// arcadeTape<tape>_<part>.json, part by part, so that the tape stops soon after nobody hears it.
         function what(moment, source) {
             if source.melodyNo == none {
                 source.melodyNo = (Math.random() * 3) | 0
-                source.barNo = 0
+                source.partNo = 0
             }
-            let melody = ArcadeData.tapes[source.melodyNo]
-            let barNo = melody.bars[source.barNo % melody.bars.length]
-            let songPart = source.barNo >> 3
-            if source.barNo >= 24 + source.melodyNo * 4 {
+            if source.partNo >= ArcadeData.tapes[source.melodyNo].parts {
                 source.melodyNo = (source.melodyNo + 1) % 3
-                source.barNo = 0
+                source.partNo = 0
                 Sequence.cue("radioBreak", { moment, output: source.exit })
                 return Sound.randomly(6, 14)
             }
-            barNo.forEach((sound, i) => {
-                if not sound { return }
-                let isPlaying = songPart == 2 and i % 2 ? 0 : 1
-                if isPlaying {
-                    Sound.tone(
-                        moment + i * melody.noteLength,
-                        melody.noteLength * 0.85,
-                        Sound.hz(sound + (songPart == 1 and i > 3 ? 24 : 12)),
-                        melody.waveType == "square" ? 0.045 : 0.09,
-                        melody.waveType,
-                        source.exit
-                    )
-                }
-                if melody.bass.includes(i) {
-                    Sound.tone(
-                        moment + i * melody.noteLength,
-                        melody.noteLength * 0.9,
-                        Sound.hz(sound - 12),
-                        0.09,
-                        "triangle",
-                        source.exit
-                    )
-                }
-            })
-            if songPart {
-                for let i = 1; i < barNo.length; i += 2 {
-                    Sound.noise(
-                        moment + i * melody.noteLength,
-                        0.05,
-                        5200,
-                        0.8,
-                        0.045,
-                        "highpass",
-                        source.exit
-                    )
-                }
-            }
-            source.barNo += 1
-            return barNo.length * melody.noteLength
+            let part = "arcadeTape${source.melodyNo}_${source.partNo}"
+            source.partNo += 1
+            return Sequence.cue(part, { moment, output: source.exit })
         },
     }),
     placed("arcadeMachines", "cabinetBeeps", {
         condition: () => not Machines.playerCabinet,
         /// The cabinets beep until Tomek plays himself.
         function what(moment, source) {
-            let which = Sound.rng("autS", 5)
-            let frequencyHz = [660, 520, 880, 392, 740][which]
-            if which == 3 {
-                for i in 0..5 {
-                    Sound.tone(
-                        moment + i * 0.07,
-                        0.06,
-                        frequencyHz * (1 + i * 0.12),
-                        0.06,
-                        "square",
-                        source.exit
-                    )
-                }
-            } else if which == 1 {
-                Sound.noise(moment, 0.25, 900, 0.8, 0.1, "bandpass", source.exit, 200)
-            } else {
-                Sound.tone(
-                    moment,
-                    0.1,
-                    frequencyHz,
-                    0.06,
-                    "square",
-                    source.exit,
-                    frequencyHz * (which ? 0.5 : 1.6)
-                )
-            }
+            let beep = ["arcadeBeep0", "arcadeBeep1", "arcadeBeep2", "arcadeBeep3", "arcadeBeep4"][Sound.rng("autS", 5)]
+            Sequence.cue(beep, { moment, output: source.exit })
             return Sound.randomly(0.18, 1.3)
         },
     }),
@@ -229,18 +169,8 @@ SOURCES.yard.push(placed("yard", "arcadeThroughWall", {
     condition: arcadeOpen,
     /// Beeps from the arcade, heard through the wagon wall.
     function what(moment, source) {
-        let which = Sound.rng("autP", 4)
-        let frequencyHz = [660, 392, 880, 523][which]
-        for i in 0..(3 + which) {
-            Sound.tone(
-                moment + i * 0.09,
-                0.08,
-                frequencyHz * (1 + i * (which % 2 ? 0.12 : -0.08)),
-                0.07,
-                "square",
-                source.exit
-            )
-        }
+        let beeps = ["arcadeWall0", "arcadeWall1", "arcadeWall2", "arcadeWall3"][Sound.rng("autP", 4)]
+        Sequence.cue(beeps, { moment, output: source.exit })
         return Sound.randomly(0.6, 2.6)
     },
 }))

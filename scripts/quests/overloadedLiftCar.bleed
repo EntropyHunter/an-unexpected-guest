@@ -84,51 +84,28 @@ function addNeighborsToLift(scene) {
 
 /// Wet tracks: where the invisible one stands, and its way from the lift to a flat door.
 function addWetTracks(scene, lift) {
-    let trace = (x, z, rotation, condition, transparency = 0.62) => scene.propItem(model("trace"), {
-        x,
-        y: 0.014,
-        z,
-        ry: rotation,
-        transparentOnes: 1,
-        transparency,
-        condition,
-    })
-    trace(1.38, 7.06, PI, () => not not Lift.z and Lift.z.invisible > 0 and lift.where == 0, 0.8)
-    trace(41.38, 7.06, PI, () => not not Lift.z and Lift.z.invisible > 0 and lift.where == 1, 0.8)
-    let TRACKS_TO_DOOR = [
-        [41.85, 5.5, 0.15],
-        [42.2, 4.75, -0.75],
-        [42.95, 4.2, -1.1],
-        [43.75, 3.85, -1.2],
-        [44.55, 3.65, -0.8]
-    ]
-    TRACKS_TO_DOOR.forEach(([x, z, rotation], i) => {
-        let footTrack = trace(
-            x,
-            z,
-            rotation,
-            () => (
-                Lift.hasTracks > 0 and
-                Game.player.x > 20 and
-                Lift.tracksTime > i * 0.62 and
-                Lift.tracksTime < 75
-            ),
-            0.7
+    // where the tracks are: data/scenes/highRise.json
+    for i in 0..2 {
+        scene.movables["liftWetStand${i + 1}"].condition = () => not not Lift.z and Lift.z.invisible > 0 and lift.where == i
+    }
+    for let i = 0; i < 5; i += 1 {
+        let footTrack = scene.movables["liftWetStep${i + 1}"]
+        footTrack.condition = () => (
+            Lift.hasTracks > 0 and
+            Game.player.x > 20 and
+            Lift.tracksTime > i * 0.62 and
+            Lift.tracksTime < 75
         )
         footTrack.refresh = () => {
             footTrack.transparency = 0.7 * clamp((75 - Lift.tracksTime) / 40, 0, 1) * (1 - i * 0.1)
         }
-    })
+    }
 }
 
 /// Plate with the load capacity and two lamps over the buttons: overload and occupied.
-function hangPlateAndLamps(scene, lift, carGlow, glowing, offset) {
-    scene.propItem(model("hangPlateAndLamps"), {
-        x: offset + 1.157,
-        y: 1.5,
-        z: 6.3,
-        glowing: carGlow,
-    })
+function hangPlateAndLamps(scene, lift, carGlow, offset) {
+    let end = offset ? "Top" : "Ground"
+    scene.movables["liftPlate${end}"].glowing = carGlow
     scene.look(
         offset + 1.13,
         1.5,
@@ -137,43 +114,16 @@ function hangPlateAndLamps(scene, lift, carGlow, glowing, offset) {
         Texts.liftOverload.plateInCar.plateText,
         { range: 1.3 }
     )
-    scene.propItem(model("hangPlateAndLamps-2"), {
-        x: offset + 1.15,
-        y: 1.76,
-        z: 6.75,
-        glowing: carGlow,
-    })
-    for [whichLamp, height, litTint, unlitTint] in [
-        [1, 1.803, [1.5, 0.22, 0.14], [0.3, 0.09, 0.07]],
-        [2, 1.718, [1.5, 1.05, 0.25], [0.3, 0.24, 0.1]]
-    ] {
+    scene.movables["liftPlateOver${end}"].glowing = carGlow
+    for whichLamp in [1, 2] {
         let isShining = () => Lift.shines == whichLamp and lift.where * 40 == offset
-        scene.propItem(
-            (geometry) => geometry.box(0, -0.022, -0.022, 0.014, 0.022, 0.022, "whiteness", glowing(litTint)),
-            {
-                x: offset + 1.181,
-                y: height,
-                z: 6.844,
-                condition: isShining,
-            }
-        )
-        scene.propItem(
-            (geometry) => geometry.box(0, -0.022, -0.022, 0.014, 0.022, 0.022, "whiteness", {
-                color: unlitTint,
-                pieceSide: 9,
-            }),
-            {
-                x: offset + 1.181,
-                y: height,
-                z: 6.844,
-                condition: () => not isShining(),
-                glowing: carGlow,
-            }
-        )
+        let litLamp = scene.movables["liftLamp${whichLamp}Lit${end}"]
+        litLamp.condition = isShining
+        Object.assign(scene.movables["liftLamp${whichLamp}Dark${end}"], { condition: () => not isShining(), glowing: carGlow })
         scene.halo(
-            offset + 1.22,
-            height,
-            6.844,
+            litLamp.x + 0.039,
+            litLamp.y,
+            litLamp.z,
             whichLamp == 1 ? 0.42 : 0.32,
             whichLamp == 1 ? [0.75, 0.1, 0.06] : [0.5, 0.33, 0.08],
             isShining
@@ -190,37 +140,21 @@ function addNeighborsShopping(scene) {
 }
 
 /// Indicators with floor numbers and a glowing marker: inside over the door and in the corridor.
-function hangFloorIndicators(scene, carGlow, glowing, offset) {
-    for [z, whichSide] in [[6.075, 1], [5.925, -1]] {
-        let height = whichSide > 0 ? 2.2 : 2.24
+function hangFloorIndicators(scene, carGlow, offset) {
+    let end = offset ? "Top" : "Ground"
+    for [name, whichSide] in [["InCar", 1], ["InCorridor", -1]] {
+        let strip = scene.movables["liftStrip${name}${end}"]
+        let { y: height, z } = strip
         let HALF_INDICATOR = 0.43
-        let forward = whichSide > 0 ? "pz" : "nz"
         let markerX = () => (
             offset +
             1.9 +
             whichSide * lerp(-HALF_INDICATOR + 0.025, HALF_INDICATOR - 0.025, Math.round(Lift.floorNo) / 10)
         )
-        scene.propItem(
-            (geometry) => geometry.box(
-                -HALF_INDICATOR - 0.02,
-                -0.055,
-                -0.012,
-                HALF_INDICATOR + 0.02,
-                0.055,
-                0.012,
-                { all: "metal", [forward]: "wi_pas" },
-                { wholeTextureOn: [forward], pieceSide: 9 }
-            ),
-            { x: offset + 1.9, y: height, z, glowing: whichSide > 0 ? carGlow : none }
-        )
-        scene.propItem(model("hangFloorIndicators"), {
-            x: offset + 1.9,
-            y: height,
-            z: z + whichSide * 0.018,
-            refresh: (tagName) => {
-                tagName.x = markerX()
-            },
-        })
+        if whichSide > 0 { strip.glowing = carGlow }
+        scene.movables["liftMarker${name}${end}"].refresh = (tagName) => {
+            tagName.x = markerX()
+        }
         scene.halo(
             offset + 1.9,
             height,
@@ -246,17 +180,12 @@ function addLightInDoorGaps(scene, lift) {
     let GAP_TOP = 1.706
     for offset in [0, 40] {
         for whichSide in [-1, 1] {
-            for wing in [-1, 1] {
-                let x = offset + 1.9 + whichSide * 0.25 + wing * 0.13 + 0.003
-                scene.propItem(model(
-                    "addLightInDoorGaps"
-                ), { x, z: 5.9985, condition: () => drives() and Game.player.x > 20 == (not not offset) })
-                scene.propItem(model("addLightInDoorGaps-2"), {
-                    x,
-                    z: 6.0025,
-                    sx: 1,
-                    sy: 0.01,
-                    condition: () => drives() and Game.player.x > 20 == (not not offset),
+            for wing in ["a", "b"] {
+                let id = "${whichSide < 0 ? "A" : "B"}${wing}${offset ? "Top" : "Ground"}"
+                let condition = () => drives() and Game.player.x > 20 == (not not offset)
+                scene.movables["liftGapDark${id}"].condition = condition
+                Object.assign(scene.movables["liftGapLight${id}"], {
+                    condition,
                     refresh: (stripe) => {
                         let floorPart = ((Lift.floorNo % 1) + 1) % 1
                         let barCenter = lerp(GAP_TOP + 0.55, GAP_BOTTOM - 0.55, floorPart)
@@ -276,7 +205,6 @@ function addLightInDoorGaps(scene, lift) {
 appendToScene("highRise", (scene, geometry) => {
     let lift = scene.lift
     let carGlow = lampLikeGlow(scene)
-    let glowing = (tint, power = 2) => ({ glowing: power, color: tint, pieceSide: 9 })
     addNeighborsToLift(scene)
     scene.tomekInLift = scene.person("tomekd", {
         look: false,
@@ -298,9 +226,9 @@ appendToScene("highRise", (scene, geometry) => {
 
     addNeighborsShopping(scene)
     for offset in [0, 40] {
-        hangPlateAndLamps(scene, lift, carGlow, glowing, offset)
+        hangPlateAndLamps(scene, lift, carGlow, offset)
 
-        hangFloorIndicators(scene, carGlow, glowing, offset)
+        hangFloorIndicators(scene, carGlow, offset)
     }
 
     addLightInDoorGaps(scene, lift)

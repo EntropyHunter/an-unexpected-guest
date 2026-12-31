@@ -28,6 +28,7 @@ const Atari = {
             silenced: State.flags.receiverPutDown ? { tel: 1 } : {},
             lastPlank: -1,
             heardNumbers: 0,
+            isCounting: 0,
             playthroughNo: Game.playthroughNo,
             rewinding: 0,
         }
@@ -100,8 +101,7 @@ const Atari = {
                 not situation.silenced[obstacle.id] and
                 situation.time >= obstacle.moment {
                 situation.obstacle = obstacle
-                situation.obstacleTime = 0
-                situation.untilRepeat = 0
+                self.obstacleNoise(situation, obstacle)
                 if obstacle.who == 0 {
                     Incidents.speaks("Bolek", obstacle.what, 0.75, 1.2, -0.3, 250, 8)
                 } else {
@@ -130,67 +130,37 @@ const Atari = {
             }
         }
     },
-    /// A rhythm appears in the squeal and grandpa's numbers can be heard; not the sixth.
+    /// A rhythm appears in the squeal and grandpa's numbers can be heard from the 47th second of the loading; not
+    /// the sixth (data/sequences/atari-countTapeSqueal.json).
     function countTapeSqueal(situation) {
-        let numbers = [
-            [Texts.atari.numbersInSqueal.three, 47],
-            [Texts.atari.numbersInSqueal.sevenCount, 48.6],
-            [Texts.atari.numbersInSqueal.eleven, 50.2],
-            [Texts.atari.numbersInSqueal.fourteen, 51.8],
-            [Texts.atari.numbersInSqueal.twentySix, 53.4]
-        ]
-        if situation.heardNumbers < numbers.length and situation.time > numbers[situation.heardNumbers][1] {
-            if not situation.heardNumbers and Sound.on { play("telegraph", 0.5, { tempo: 0.8 }) }
-            subtitle(numbers[situation.heardNumbers][0], 1.7)
-            if Sound.on {
-                play("ata_licz", 0.55, { tempo: [0.98, 1.02, 0.96, 1, 0.94][situation.heardNumbers] })
-            }
-            situation.heardNumbers += 1
-            if situation.heardNumbers == numbers.length {
-                setTimeout(
-                    () => {
-                        if self.loading == situation and situation.playthroughNo == Game.playthroughNo {
-                            Thoughts.show(Texts.atari.numbersInSqueal.sixthInaudible)
-                        }
-                    },
-                    2300
-                )
-            }
-        }
+        if situation.isCounting or situation.time <= 47 { return }
+        situation.isCounting = 1
+        Sequences.playWhile(
+            "atari-countTapeSqueal",
+            () => self.loading == situation and situation.playthroughNo == Game.playthroughNo,
+            { cast: { situation }, calls: { sixth: () => Thoughts.show(Texts.atari.numbersInSqueal.sixthInaudible) } }
+        )
     },
-    /// The ongoing obstacle repeats its sound, and if not silenced in time ends with a big noise.
-    function obstacleNoise(dt, scene, situation) {
-        let obstacle = situation.obstacle
-        if obstacle {
-            situation.obstacleTime += dt
-            situation.untilRepeat -= dt
-            if situation.untilRepeat <= 0 {
-                situation.untilRepeat = obstacle.sound[3]
-                let spot = obstacle.dog and scene.bajt ? [scene.bajt.x, 0.4, scene.bajt.z] : obstacle.position
-                Incidents.dz(
-                    ..spot,
-                    (t, exit, sounds) => sounds.playBack(
-                        obstacle.sound[0],
-                        t,
-                        exit,
-                        obstacle.sound[1] * (obstacle.dog ? 0.6 + situation.obstacleTime * 0.1 : 1),
-                        { ..obstacle.sound[2] }
-                    ),
-                    18
-                )
-            }
-            self.addNoise(dt * 0.035)
-            if situation.obstacleTime > obstacle.length {
-                situation.silenced[obstacle.id] = 1
-                situation.obstacle = null
-                self.addNoise(0.62)
-                subtitle(obstacle.not, 4)
-                if obstacle.dog {
-                    let bark = (moment, output) => Sequence.cue("dogBarks", { moment, output })
-                    Incidents.dz(scene.bajt.x, 0.4, scene.bajt.z, bark, 18)
-                }
-            }
-        }
+    /// The obstacle repeats its sound, and if not silenced in time ends with a big noise: the sounds and the time it
+    /// gives are data/sequences/atari-obstacle-*.json.
+    function obstacleNoise(situation, obstacle) {
+        let sequence = "atari-obstacle-${obstacle.id}"
+        Sequence.stop(sequence)
+        Sequences.playWhile(sequence, () => self.loading == situation and situation.obstacle == obstacle, {
+            calls: {
+                tooLate: () => {
+                    situation.silenced[obstacle.id] = 1
+                    situation.obstacle = null
+                    self.addNoise(0.62)
+                    subtitle(obstacle.not, 4)
+                    let scene = Game.scene
+                    if obstacle.dog and scene?.bajt {
+                        let bark = (moment, output) => Sequence.cue("dogBarks", { moment, output })
+                        Incidents.dz(scene.bajt.x, 0.4, scene.bajt.z, bark, 18)
+                    }
+                },
+            },
+        })
     },
     /// One frame of loading: steps, boards and obstacles add noise, and silence takes it away.
     function gameFrame(dt) {
@@ -232,7 +202,8 @@ const Atari = {
             )
             self.checkPlanks(situation, player)
             self.startObstacle(situation)
-            self.obstacleNoise(dt, scene, situation)
+            // the noise of what goes on unsilenced
+            if situation.obstacle { self.addNoise(dt * 0.035) }
             self.countTapeSqueal(situation)
             if situation.noiseLevel >= 1 { self.loadingError() }
             if situation.time >= self.LOADING_TIME {

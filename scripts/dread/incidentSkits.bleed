@@ -507,33 +507,6 @@ function chaseToTree(cat, dog, tree, direction, time, since) {
     }
 }
 
-/// A shoe scrapes on the ice.
-function shoeScrapes(person) {
-    Incidents.dz(
-        person.x,
-        0.1,
-        person.z,
-        (moment, exit, sources) => sources.playBack("skrobanie", moment, exit, 0.7, {
-            tempo: 1.5,
-            length: 0.5,
-            decaying: 0.2,
-        }),
-        30
-    )
-}
-
-/// A thud and snow all round.
-function bodyHitsSnow(person) {
-    Incidents.dz(
-        person.x,
-        0.1,
-        person.z,
-        (moment, exit, sources) => sources.playBack("upadek_snieg", moment, exit, 1.2),
-        34
-    )
-    Particles.release("snowFromFallingPerson", person.x, 0.08, person.z)
-}
-
 /// The one lying on the ice calls for help.
 function shoutForHelp(person, isLady, firstName) {
     Incidents.speaks(
@@ -614,14 +587,17 @@ generator slideSnowOffRoof(x, y, z, nx, nz, fallTime) {
 }
 
 /// The heap where the snow landed, with a cloud over it.
-function leaveSnowHeap(skit, x, z, nx, nz) {
-    skit.thing("heap", model("snowHeap"), {
+function snowHeap(skit, x, z, nx, nz) {
+    return skit.thing("heap", model("snowHeap"), {
         x: x + nx * 0.8,
         y: 0,
         z: z + nz * 0.8,
         ry: nx ? PI / 2 : 0,
         scaling: 1,
+        visible: 0,
     })
+}
+function snowHeapClouds(x, z, nx, nz) {
     for i in 0..8 {
         Particles.release(
             "snowHeapCloud",
@@ -800,12 +776,12 @@ function stepCarolers(kings, goals, hasArrived, dt) {
 
 /// Arms windmilling and down on the backside; the cap flies off. Gives back the cap.
 generator slipAndFall(skit, isLady, person, sine, cosine) {
-    shoeScrapes(person)
-    // arms windmilling, legs higher than planned, and down on the backside
-    person.animation = "person-slipsOnIce"
-    glide(person, { x: person.x + sine * 0.37, z: person.z + cosine * 0.37 }, 0.62, "out")
-    yield ..Incidents.pause(0.62)
-    bodyHitsSnow(person)
+    let x = person.x + sine * 0.37
+    let z = person.z + cosine * 0.37
+    yield ..playedWithScene(skit, "incidentSkits-slipAndFall", none, {
+        cast: { faller: person },
+        points: { feet: [person.x, 0.1, person.z], landing: () => [x, person.y, z], snow: [x, 0.08, z] },
+    })
     let hat = capFalls(skit, isLady, person)
     Object.assign(hat, { matter: MatterData.woolCap, vx: sine * 1.6, vy: 1.6, vz: cosine * 1.6, spin: 7 })
     return hat
@@ -1595,40 +1571,11 @@ const SCENES = {
             let burning = () => firecracker.visible
             skit.emit(firecracker, "fuseSpark", 0.035, [0, 0.06, 0]).condition = burning
             skit.emit(firecracker, "fuseSmoke", [0.05, 0.17], [0, 0.08, 0]).condition = burning
-            self.dz(
-                x,
-                0.2,
-                z,
-                (moment, exit, sources) => sources.playBack("matchstick", moment, exit, 0.8),
-                24
-            )
-            yield ..self.pause(1.7)
-            firecracker.visible = 0
-            self.dz(
-                x,
-                0.2,
-                z,
-                (moment, exit, sources) => sources.playBack("firecracker", moment, exit, 1.4),
-                60
-            )
-            self.jolted(0.18)
-            Particles.release("snowFromFirecracker", x, 0.1, z)
-            Particles.release("firecrackerSmoke", x, 0.25, z)
-            Particles.release("firecrackerFlash", x, 0.08, z)
-            yield ..self.pause(0.07)
-            SoundSources.hit("szarik", "bark")
-            yield ..self.pause(0.9)
-            self.speaks(
-                "Pan z okna",
-                takeText(Texts.incidents.firecracker.shoutFromWindow, "pet"),
-                x,
-                5,
-                z - 6,
-                118,
-                9,
-                "wola_chlop"
-            )
-            yield ..self.pause(2)
+            yield ..playedWithScene(skit, "incidentSkits-firecracker", none, {
+                cast: { firecracker },
+                points: { bang: [x, 0.2, z] },
+                texts: { shout: () => takeText(Texts.incidents.firecracker.shoutFromWindow, "pet") },
+            })
         },
     },
     /// Balcony: a cigarette or shaking out a tablecloth.
@@ -1658,25 +1605,28 @@ const SCENES = {
             let tablecloth = isTablecloth ? skit.thing("obrusT", model("shakenTablecloth")) : null
             let time = 0
             let untilNoise = 0
-            self.dz(
-                person.x,
-                person.y + 1,
-                person.z,
-                (moment, exit, sources) => sources.playBack("drzwi_deska", moment, exit, 0.5, { tempo: 1.15 })
-            )
             if isTablecloth {
                 ember.visible = 0
-                Object.assign(person, { tablecloth, animation: "person-shakesTablecloth" })
-                yield ..self.pause(9)
+                person.tablecloth = tablecloth
+                yield ..playedWithScene(skit, "incidentSkits-tablecloth", none, {
+                    cast: { woman: person },
+                    points: { balcony: [person.x, person.y + 1, person.z] },
+                })
             } else {
+                self.dz(
+                    person.x,
+                    person.y + 1,
+                    person.z,
+                    (moment, exit, sources) => sources.playBack("drzwi_deska", moment, exit, 0.5, { tempo: 1.15 })
+                )
                 yield ..smokeOnBalcony(skit, person, ember, sine, cosine)
+                self.dz(
+                    person.x,
+                    person.y + 1,
+                    person.z,
+                    (moment, exit, sources) => sources.playBack("drzwi_zam", moment, exit, 0.5, { tempo: 1.15 })
+                )
             }
-            self.dz(
-                person.x,
-                person.y + 1,
-                person.z,
-                (moment, exit, sources) => sources.playBack("drzwi_zam", moment, exit, 0.5, { tempo: 1.15 })
-            )
         },
     },
     /// Calling from a window to come for barszcz.
@@ -1693,20 +1643,15 @@ const SCENES = {
             })
             if not inWindow { return }
             let [calling, reply] = takeText(Texts.incidents.callFromWindow.callAndReply, "wol")
-            yield ..self.pause(2.2)
-            self.speaks(0, calling, windowPane.x, windowPane.y + 0.5, windowPane.z, 225, 12, "wola_mama")
-            if inWindow.person { inWindow.person.talk = 2 }
-            yield ..self.pause(3.4)
-            self.speaks(
-                "Z podwórka",
-                reply,
-                windowPane.x + Sound.randomly(-14, 14),
-                1.4,
-                windowPane.z + Math.cos(windowPane.rotation) * 24,
-                290,
-                7
-            )
-            yield ..self.pause(3)
+            let z = windowPane.z + Math.cos(windowPane.rotation) * 24
+            yield ..playedWithScene(skit, "incidentSkits-calling", none, {
+                points: {
+                    window: [windowPane.x, windowPane.y + 0.5, windowPane.z],
+                    yard: [windowPane.x + Sound.randomly(-14, 14), 1.4, z],
+                },
+                texts: { calling: () => calling, reply: () => reply },
+                cast: { inWindow },
+            })
         },
     },
     /// Someone comes home: the stairwell lights up floor by floor.
@@ -1851,6 +1796,8 @@ const SCENES = {
             let direction = person.yaw
             let sine = Math.sin(direction)
             let cosine = Math.cos(direction)
+            // the walls the flying cap is checked against
+            let scene = skit.scene
             let hat = yield ..slipAndFall(skit, isLady, person, sine, cosine)
             let isTomekHelping = 0
             let hasShouted = 0
@@ -1914,23 +1861,27 @@ const SCENES = {
             let z = wall + (isByOurBlock ? Sound.randomly(0.25, 0.8) : -Sound.randomly(0.25, 0.8))
             let icicles = yield ..dropIcicles(skit, x, z)
             icicles.forEach((icicle) => (icicle.visible = 0))
-            self.dz(x, 0.2, z, (moment, exit, sources) => sources.playBack("icicle", moment, exit, 1.4), 40)
-            Particles.release("icicleShatters", x, 0.2, z)
-            Particles.release("snowUnderIcicle", x, 0.1, z)
-            if distance(player.x - x, player.z - z) < 6 {
-                self.jolted(0.5)
-                if not afterCough and Arms.action == null { Arms.tiltSideways += 0.05 }
-            }
-            yield ..self.pause(1.3)
-            if not Game.lock and distance(player.x - x, player.z - z) < 9 {
-                subtitle(
-                    afterCough
-                        ? Texts.incidents.icicle.afterCough
-                        : takeText(Texts.incidents.icicle.thoughts, "sop"),
-                    5
-                )
-            }
-            yield ..self.pause(1)
+            yield ..playedWithScene(skit, "incidentSkits-icicle", none, {
+                points: { hit: [x, 0.2, z], under: [x, 0.1, z] },
+                calls: {
+                    startle: () => {
+                        if distance(player.x - x, player.z - z) < 6 {
+                            self.jolted(0.5)
+                            if not afterCough and Arms.action == null { Arms.tiltSideways += 0.05 }
+                        }
+                    },
+                    icicleThought: () => {
+                        if not Game.lock and distance(player.x - x, player.z - z) < 9 {
+                            subtitle(
+                                afterCough
+                                    ? Texts.incidents.icicle.afterCough
+                                    : takeText(Texts.incidents.icicle.thoughts, "sop"),
+                                5
+                            )
+                        }
+                    },
+                },
+            })
         },
     },
     roofSnow: {
@@ -1955,24 +1906,27 @@ const SCENES = {
             })
             if not roofs.length { return }
             let [x, y, z, nx, nz] = roofs[(Math.random() * roofs.length) | 0]
-            self.dz(
-                x,
-                y,
-                z,
-                (moment, exit, sources) => sources.playBack("sled", moment, exit, 0.7, {
-                    tempo: 0.7,
-                    length: 1,
-                    fadeInTime: 0.4,
-                    decaying: 0.35,
-                }),
-                44
-            )
             let fallTime = Math.sqrt((2 * y) / 9.8)
-            yield ..slideSnowOffRoof(x, y, z, nx, nz, fallTime)
-            yield ..self.pause(Math.max(0, fallTime - 0.9))
-            self.dz(x, 0.2, z, (moment, exit) => Sequence.cue("roofSnowLands", { moment, output: exit }), 44)
-            leaveSnowHeap(skit, x, z, nx, nz)
-            if distance(player.x - x, player.z - z) < 12 { self.jolted(0.2) }
+            // the flakes over the edge are drawn by chance, frame by frame
+            let flakes = null
+            let release = (dt) => {
+                if flakes and flakes.next(dt).done { flakes = null }
+            }
+            let heap = snowHeap(skit, x, z, nx, nz)
+            yield ..playedWithScene(skit, y > 10 ? "incidentSkits-roofSnowHigh" : "incidentSkits-roofSnowLow", release, {
+                points: { edge: [x, y, z], heap: [x, 0.2, z] },
+                cast: { heap },
+                calls: {
+                    flakes: () => {
+                        flakes = slideSnowOffRoof(x, y, z, nx, nz, fallTime)
+                        flakes.next()
+                    },
+                    lands: () => {
+                        snowHeapClouds(x, z, nx, nz)
+                        if distance(player.x - x, player.z - z) < 12 { self.jolted(0.2) }
+                    },
+                },
+            })
             yield ..self.pause(80)
         },
     },
@@ -2238,11 +2192,11 @@ const SCENES = {
         group: "thing",
         stages: [1, 2],
         /// Someone downstairs knocks on the door pane.
-        generator course() {
-            self.dz(1.3, -0.6, 5.6, (moment, exit) => Sequence.cue("knockOnGlass", { moment, output: exit }), 16)
-            yield ..self.pause(2.2)
-            if not Game.lock { subtitle(takeText(Texts.incidents.knockOnGlass.thoughts, "house"), 4) }
-            yield ..self.pause(1)
+        generator course(skit) {
+            yield ..playedWithScene(skit, "incidentSkits-intercom", none, {
+                points: { pane: [1.3, -0.6, 5.6] },
+                texts: { knock: () => takeText(Texts.incidents.knockOnGlass.thoughts, "house") },
+            })
         },
     },
 
@@ -2331,19 +2285,22 @@ const SCENES = {
     coal: {
         group: "thing",
         /// Coal slides down behind your back.
-        generator course() {
+        generator course(skit) {
             let player = Game.player
             let angle = player.yaw + (Math.random() < 0.5 ? 1 : -1) * Sound.randomly(1.6, 2.6)
             let x = player.x + Math.sin(angle) * 4
             let z = player.z - Math.cos(angle) * 4
-            self.dz(x, 0.4, z, (moment, exit) => Sequence.cue("coalSlides", { moment, output: exit }), 14)
-            self.jolted(0.12)
-            yield ..self.pause(1.5)
-            if not State.flags.coalSlid {
-                State.flags.coalSlid = 1
-                subtitle(Texts.incidents.coal.thought, 3.5)
-            }
-            yield ..self.pause(1)
+            yield ..playedWithScene(skit, "incidentSkits-coal", none, {
+                points: { coal: [x, 0.4, z] },
+                calls: {
+                    coalThought: () => {
+                        if not State.flags.coalSlid {
+                            State.flags.coalSlid = 1
+                            subtitle(Texts.incidents.coal.thought, 3.5)
+                        }
+                    },
+                },
+            })
         },
     },
     thud: {
@@ -2406,36 +2363,31 @@ const SCENES = {
     flush: {
         group: "pipe",
         /// Flushed water runs through the pipe overhead.
-        generator course() {
+        generator course(skit) {
             let player = Game.player
             let x = player.x + Sound.randomly(-2.5, 2.5)
             let z = player.z + Sound.randomly(-2.5, 2.5)
-            self.dz(x, 2.1, z, (moment, exit) => Sequence.cue("waterInPipe", { moment, output: exit }), 11)
-            yield ..self.pause(4.6)
-            if not State.flags.flushedWaterInPipe {
-                State.flags.flushedWaterInPipe = 1
-                subtitle(Texts.incidents.waterInPipe.thought, 4)
-            }
-            yield ..self.pause(1)
+            yield ..playedWithScene(skit, "incidentSkits-flush", none, {
+                points: { pipe: [x, 2.1, z] },
+                calls: {
+                    flushThought: () => {
+                        if not State.flags.flushedWaterInPipe {
+                            State.flags.flushedWaterInPipe = 1
+                            subtitle(Texts.incidents.waterInPipe.thought, 4)
+                        }
+                    },
+                },
+            })
         },
     },
     doorP: {
         group: "pipe",
         /// Someone looks into the basement and wants to switch off the light.
-        generator course() {
-            self.dz(0.8, 1.4, 0.4, (moment, exit) => Sequence.cue("basementDoorOpens", { moment, output: exit }), 24)
-            yield ..self.pause(1)
-            self.speaks(
-                "Głos z piwnicy",
-                takeText(Texts.incidents.someoneTurnsOffLight.scream, "drzP"),
-                0.8,
-                1.5,
-                0.6,
-                128,
-                9,
-                "wola_chlop"
-            )
-            yield ..self.pause(2.4)
+        generator course(skit) {
+            yield ..playedWithScene(skit, "incidentSkits-doorP", none, {
+                points: { door: [0.8, 1.4, 0.4], voice: [0.8, 1.5, 0.6] },
+                texts: { shout: () => takeText(Texts.incidents.someoneTurnsOffLight.scream, "drzP") },
+            })
         },
     },
     /// The only accident in the basement; dread/incidentConditions.bleed asks about it every half second.

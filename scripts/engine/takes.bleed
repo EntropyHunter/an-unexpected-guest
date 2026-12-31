@@ -672,8 +672,13 @@ const SHOTS = {
             let fromWallX = Math.sin(windowPane.rotation)
             let fromWallZ = Math.cos(windowPane.rotation)
             let atPane = [windowPane.x + fromWallX * 0.5, windowPane.y + 0.75, windowPane.z + fromWallZ * 0.5]
-            ((turnToPane, backdrop, shotOver) => Sequences.shot("takes-show-7", {
+            // Tomek's double turns to the pane, when there is one
+            let cast = {}
+            ((turnToPane, turnFrom, backdrop, shotOver) => Sequences.shot("takes-show-7", {
+                cast,
                 points: {
+                    turnFrom: () => [turnFrom or 0],
+                    turnTo: () => [(turnToPane or 0) * 180 / PI],
                     atPane: () => atPane,
                     player: () => [player.x, 0, player.z],
                     windowPane: () => [windowPane.x + fromWallX * 0.55, windowPane.y, windowPane.z + fromWallZ * 0.55],
@@ -691,25 +696,16 @@ const SHOTS = {
                         backdrop = Sound.backdrop("k_pane")
                     },
                     step2: () => {
+                        let double = Shots.z.tomekCharacter
+                        if double and not shotOver {
+                            cast.double = double
+                            turnFrom = double.yaw * 180 / PI
+                        }
                         if Shots.cameraMoves.skipped {
                                             if backdrop { backdrop.stop(0.5) }
                                             shotOver = true
                         return
                                         }
-                    },
-                    step3: task () => {
-                        if not shotOver {
-                        if Shots.z.tomekCharacter {
-                                            let tomek = Shots.z.tomekCharacter
-                                            let initialTurn = tomek.yaw
-                                            let difference =
-                                                shortWay(initialTurn, turnToPane)
-                                            for let i = 1; i <= 12; i += 1 {
-                                                tomek.yaw = (tomek.home = initialTurn + (difference * i) / 12)
-                                                wait for Shots.cameraMoves.stand(0.03)
-                                            }
-                                        }
-                        }
                     },
                     step4: () => {
                         if not shotOver {

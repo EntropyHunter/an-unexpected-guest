@@ -29,19 +29,78 @@ function drawFromBag(key, listing, fits = () => true) {
     return chosen
 }
 
-/// Transition from a to b with a gentle start and end.
-const smoothly = (a, b, t) => lerp(a, b, smoothStep(0, 1, t))
-/// What part of the time interval from a to b is already behind us (0–1).
-const segment = (t, a, b) => clamp((t - a) / (b - a), 0, 1)
+/// What happens in each phase of a skit is data/sequences; it writes the numbers of the skit (how far each half is
+/// drawn, where the person stands) and the script turns them into places.
+const WINDOW_COURSES = {
+    entersNow: { sequence: "window-comesUp" },
+    gap: { sequence: "window-peeks", movement: "person-holdsCurtainAside" },
+    // goes round: each window starts it at its own place (the movement of the arms goes with what they do)
+    looks: { sequence: "window-stands", from: (skit) => (skit.windowPane.x / 0.35 % (Math.PI / 0.175) + Math.PI / 0.175) % (Math.PI / 0.175) },
+    gasi: { sequence: "window-switchesOff", movement: "person-reachesToSwitch" },
+    fast: { sequence: "window-yanks", movement: "person-yanksCurtain" },
+    occludes: { sequence: "window-drawsCurtain", movement: "person-drawsCurtain" },
+    odslania: { sequence: "window-opensCurtain" },
+    odchodzi: { sequence: "window-walksOff" },
+}
+const WINDOW_NUMBERS = [
+    "leftDrawn",
+    "rightDrawn",
+    "darkAround",
+    "inward",
+    "across",
+    "aslant",
+    "held",
+    "nearness",
+    "pulled",
+    "swing"
+]
+
+/// Plays a course of data/sequences on the numbers of this skit, `from` seconds into it.
+function playOnSkit(skit, name, from = 0) {
+    let on = {}
+    for field in WINDOW_NUMBERS { on["window." + field] = "windowSkit${skit.bundle.number}." + field }
+    on["window.pane"] = "windowSkit${skit.bundle.number}Pane"
+    on["person.visible"] = "windowSkit${skit.bundle.number}Person.visible"
+    Sequence.play(name, { on, as: "windowSkit${skit.bundle.number}", from, skippable: false })
+}
+
+/// Starts what the phase of the skit does: its course and what the arms of the person do meanwhile.
+function beginPhase(skit) {
+    let course = WINDOW_COURSES[skit.phase]
+    Sequence.stop("windowSkit${skit.bundle.number}")
+    if skit.person { skit.person.animation = none }
+    if not course { return }
+    // where the courses that close on something start from
+    Object.assign(skit, {
+        wasInward: skit.inward,
+        wasSideways: skit.sideways,
+        wasDrawn: [skit.leftDrawn, skit.rightDrawn],
+        across: skit.phase == "entersNow" ? 1.25 : 0,
+        aslant: skit.phase == "entersNow" ? 1 : 0,
+        held: 1,
+        nearness: 0,
+        pulled: 0,
+        swing: 0,
+    })
+    if skit.person and course.movement {
+        skit.person.armPair = none
+        skit.person.animation = course.movement
+    }
+    playOnSkit(skit, course.sequence, course.from?.(skit) or 0)
+}
+
+/// The skit whose numbers a course is playing on.
+const skitOf = (on) => Game.scene[on["window.inward"].split(".")[0]]
+afterLoad(() => Object.assign(Sequences.calls, {
+    windowRustle: (given, on) => FlatWindows.playCurtainRustle(skitOf(on), given.kind),
+}))
 
 /// Entering the frame: a step from the side of the room to the pane.
 function approachWindow(skit, person, windowPane, phaseTime, goTo) {
-    let progress = segment(phaseTime, 0, 1.5)
-    skit.sideways = smoothly(skit.whichSide * 1.25, skit.whichSide * 0.12, progress)
-    skit.inward = smoothly(-0.8, -0.44, progress)
-    person.pose = progress < 1 ? "isWalking" : "standing"
-    person.yaw = windowPane.rotation - skit.whichSide * (1 - progress) * 1.2
-    if progress >= 1 { goTo("looks") }
+    skit.sideways = skit.whichSide * skit.across
+    person.pose = phaseTime < 1.5 ? "isWalking" : "standing"
+    person.yaw = windowPane.rotation - skit.whichSide * skit.aslant * 1.2
+    if phaseTime >= 1.5 { goTo("looks") }
 }
 
 /// The person freezes for a moment, drawn once per skit, and then disappears in their own way.
@@ -311,8 +370,8 @@ const FlatWindows = {
         }
         self.curtainMeshes = sewWindowCurtains()
         self.propMeshes = makeWindowProps()
-        self.kits = [0, 1, 2, 3].map(() => {
-            let bundle = { occupation: 0 }
+        self.kits = [0, 1, 2, 3].map((number) => {
+            let bundle = { number, occupation: 0 }
             let addSolid = (whenVisible) => scene.propItem(
                 () => {},
                 {
@@ -510,6 +569,11 @@ const FlatWindows = {
             skit.sideways = skit.phase == "gap" ? 0 : skit.whichSide * 1.25
             skit.inward = -0.8
         }
+        scene["windowSkit${bundle.number}"] = skit
+        // what its courses are heard from, and whom they take away
+        scene["windowSkit${bundle.number}Pane"] = { x: windowPane.x, y: windowPane.y + 0.5, z: windowPane.z }
+        scene["windowSkit${bundle.number}Person"] = skit.person or {}
+        beginPhase(skit)
         self.vignettes.push(skit)
         self.recentWindows.push([windowPane, State.time or Game.time])
         if self.recentWindows.length > 24 { self.recentWindows.shift() }
@@ -517,6 +581,7 @@ const FlatWindows = {
     },
     /// Hides the person and hands the set of solids to the next skit.
     function endScene(skit) {
+        Sequence.stop("windowSkit${skit.bundle.number}")
         skit.bundle.occupation = 0
         skit.bundle.skit = null
         if skit.person {
@@ -529,101 +594,35 @@ const FlatWindows = {
     function endAll() {
         for skit in self.vignettes.slice() { self.endScene(skit) }
     },
-    function playWindowSound(skit, soundKind) {
+    function playCurtainRustle(skit, soundKind) {
         self.paneWithSound = skit
         SoundSources.hit("windowPane", soundKind)
     },
     function peekThroughGap(skit, person, phaseTime, goTo) {
-        let progress = segment(phaseTime, 0.2, 1.1)
-        skit.rightDrawn = 1 - smoothly(0, 0.34, progress)
         skit.sideways = 0.24
         skit.inward = -0.36
-        person.armPair = [[-0.1, -0.2], [-1.7, -0.9, 0.5]]
         if phaseTime > skit.count * 0.6 or (skit.timeWatched > 0.9 and phaseTime > 1.2) {
             if skit.timeWatched > 0.9 { self.rememberFirstLook() }
             goTo("fast")
         }
     },
-    function turnOffWindowLight(skit, dt, person, phaseTime) {
-        if phaseTime < 0.4 and person {
-            person.armPair = [[-0.2, -0.3], [-1.6, -0.4, 0.8]]
-        }
-        if phaseTime > 0.45 and not skit.hasClicked {
-            skit.hasClicked = 1
-            self.playWindowSound(skit, "click")
-        }
-        skit.darkAround = phaseTime > 0.45 ? 1 : 0
-        if phaseTime > 0.6 and person {
-            person.armPair = none
-            skit.whereLooking = 1
-        }
-        if phaseTime > 5.5 and person {
-            skit.inward -= dt * 0.5
-            if skit.inward < -1.2 { person.visible = 0 }
-        }
+    function turnOffWindowLight(skit, phaseTime) {
+        if phaseTime > 0.6 and skit.person { skit.whereLooking = 1 }
     },
-    function closeCurtainFast(skit, dt, person, phaseTime, goTo) {
-        skit.inward += (-0.82 - skit.inward) * Math.min(1, dt * 9)
-        if not skit.isYanked {
-            skit.isYanked = 1
-            skit.drawnBefore = [skit.leftDrawn, skit.rightDrawn]
-            self.playWindowSound(skit, "yank")
-        }
-        let progress = smoothly(0, 1, segment(phaseTime, 0.05, 0.42))
-        skit.leftDrawn = lerp(skit.drawnBefore[0], 1, progress)
-        skit.rightDrawn = lerp(skit.drawnBefore[1], 1, progress)
-        if person {
-            person.armPair = [[-1.9, -0.4, 0.5 - progress], [-1.9, -0.4, -0.5 + progress]]
-        }
-        if phaseTime > 0.7 {
-            if person { person.visible = 0 }
-            skit.rightDrawn = 1 - Math.sin(Math.min(1, (phaseTime - 0.7) * 2) * PI) * 0.05
-            if phaseTime > 1.2 {
-                goTo("zaslon")
-                skit.count = Sound.randomly(24, 70)
-            }
+    function closeCurtainFast(skit, person, phaseTime, goTo) {
+        skit.inward = lerp(skit.wasInward, -0.82, skit.nearness)
+        skit.leftDrawn = lerp(skit.wasDrawn[0], 1, skit.pulled)
+        skit.rightDrawn = phaseTime > 0.7 ? 1 - skit.swing * 0.05 : lerp(skit.wasDrawn[1], 1, skit.pulled)
+        if phaseTime > 1.2 {
+            goTo("zaslon")
+            skit.count = Sound.randomly(24, 70)
         }
     },
     /// Draws the curtain in two goes on each side, because the curtain clip gets stuck.
-    function closeCurtainSlowly(skit, dt, person, phaseTime, goTo) {
+    function closeCurtainSlowly(skit, person, phaseTime, goTo) {
         skit.whereLooking = 0
-        skit.inward += (-0.7 - skit.inward) * Math.min(1, dt * 5)
-        let jerks = [
-            [0.15, 0.5, 0, 0.5],
-            [0.75, 1.05, 0.5, 0.97],
-            [1.35, 1.75, 0, 0.62],
-            [2.05, 2.35, 0.62, 1]
-        ]
-        let curtainPosition = (i) => {
-            let [startPoint, end, whereFrom, whereTo] = jerks[i]
-            return (
-                phaseTime < startPoint
-                    ? null
-                    : smoothly(whereFrom, whereTo, segment(phaseTime, startPoint, end))
-            )
-        }
-        let leftHand = curtainPosition(1) != null ? curtainPosition(1) : curtainPosition(0)
-        let rightSide = curtainPosition(3) != null ? curtainPosition(3) : curtainPosition(2)
-        if leftHand != null { skit.leftDrawn = leftHand }
-        if rightSide != null { skit.rightDrawn = rightSide }
-        for i in 0..4 {
-            // each yank is heard once: audibleOne is the bits of those already played
-            if phaseTime >= jerks[i][0] and not (skit.audibleOne & (1 << i)) {
-                skit.audibleOne |= 1 << i
-                self.playWindowSound(skit, "occluder")
-            }
-        }
-        if person {
-            let pullsLeft = phaseTime < 1.2
-            skit.sideways +=
-                ((pullsLeft ? -0.55 + skit.leftDrawn * 0.5 : 0.55 - skit.rightDrawn * 0.5) - skit.sideways) *
-                Math.min(1, dt * 6)
-            let armRaise = -2.1 + Math.sin(phaseTime * 5) * 0.1
-            person.armPair =
-                pullsLeft
-                    ? [[armRaise, -0.35, -0.5 + skit.leftDrawn * 0.8], [-0.2, -0.4]]
-                    : [[-0.2, -0.4], [armRaise, -0.35, 0.5 - skit.rightDrawn * 0.8]]
-        }
+        skit.inward = lerp(skit.wasInward, -0.7, skit.nearness)
+        skit.sideways = skit.wasSideways * skit.held + skit.across
         if phaseTime > 2.6 {
             if person { person.visible = 0 }
             goTo("zaslon")
@@ -640,7 +639,7 @@ const FlatWindows = {
         if activity == "cigarette" { skit.armRaise = Math.max(0, Math.sin(phaseTime * 0.8)) }
         if activity == "binoculars" { person.targetHeadTurn = clamp(person.targetHeadTurn, -0.6, 0.6) }
         if activity == "phone" and phaseTime % 4 < 2.6 { person.talk = 0.02 }
-        skit.sideways += (Math.sin(phaseTime * 0.35 + windowPane.x) * 0.14 - skit.sideways) * dt * 0.8
+        skit.sideways += (skit.across - skit.sideways) * dt * 0.8
         let noticed = skit.timeWatched > (activity == "waves" ? 4 : 1.1) and phaseTime > 1.4
         if noticed or phaseTime > skit.count {
             if activity == "spirit" {
@@ -665,7 +664,7 @@ const FlatWindows = {
         let goTo = (newPhase) => {
             skit.phase = newPhase
             skit.phaseTime = 0
-            if person { person.animation = none }
+            beginPhase(skit)
         }
         if phase == "entersNow" {
             approachWindow(skit, person, windowPane, phaseTime, goTo)
@@ -676,52 +675,40 @@ const FlatWindows = {
         } else if phase == "zauwazyl" {
             noticePlayer(skit, person, phaseTime, goTo)
         } else if phase == "occludes" {
-            self.closeCurtainSlowly(skit, dt, person, phaseTime, goTo)
+            self.closeCurtainSlowly(skit, person, phaseTime, goTo)
         } else if phase == "fast" {
-            self.closeCurtainFast(skit, dt, person, phaseTime, goTo)
+            self.closeCurtainFast(skit, person, phaseTime, goTo)
         } else if phase == "gasi" {
-            self.turnOffWindowLight(skit, dt, person, phaseTime)
+            self.turnOffWindowLight(skit, phaseTime)
             if phaseTime > skit.count + 16 {
                 skit.darkAround = 0
                 self.endScene(skit)
                 return
             }
         } else if phase == "odchodzi" {
-            let progress = segment(phaseTime, 0, 1.4)
-            skit.sideways = smoothly(skit.sideways, -skit.whichSide * 1.3, progress * 0.2)
-            skit.inward = lerp(-0.44, -0.9, progress)
+            let far = -skit.whichSide * 1.3
+            skit.sideways = far + (skit.wasSideways - far) * skit.held
             person.pose = "isWalking"
             person.armPair = none
-            person.yaw = windowPane.rotation + skit.whichSide * progress * 1.4
+            person.yaw = windowPane.rotation + skit.whichSide * skit.aslant * 1.4
             if phaseTime > 1.7 {
                 self.endScene(skit)
                 return
             }
         } else if phase == "nobody" {
-            if (phaseTime > skit.count and viewingAngle < 0.8) or phaseTime > 20 {
-                let progress = segment(phaseTime, skit.count, skit.count + 4.2)
-                if phaseTime > 20 and not progress {
-                    self.endScene(skit)
-                    return
-                }
-                skit.leftDrawn = smoothly(0, 1, progress)
-                skit.rightDrawn = smoothly(0, 1, segment(progress, 0.25, 1))
-                if progress >= 1 {
-                    goTo("zaslon")
-                    skit.count = 60
-                }
+            if not skit.isDrawing and ((phaseTime > skit.count and viewingAngle < 0.8) or phaseTime > 20) {
+                skit.isDrawing = 1
+                playOnSkit(skit, "window-drawsByItself", Math.min(phaseTime - skit.count, 4.15))
+            }
+            if skit.isDrawing and phaseTime >= skit.count + 4.2 {
+                skit.leftDrawn = (skit.rightDrawn = 1)
+                goTo("zaslon")
+                skit.count = 60
             }
         } else if phase == "zaslon" {
             if phaseTime > skit.count { goTo("odslania") }
         } else if phase == "odslania" {
-            let progress = segment(phaseTime, 0, 0.9)
-            if phaseTime < 0.1 and not skit.isBeingUncovered {
-                skit.isBeingUncovered = 1
-                self.playWindowSound(skit, "occluder")
-            }
-            skit.leftDrawn = 1 - progress
-            skit.rightDrawn = 1 - smoothly(0, 1, progress)
-            if progress >= 1 {
+            if phaseTime >= 0.9 {
                 self.endScene(skit)
                 return
             }
@@ -852,7 +839,7 @@ const FlatWindows = {
     },
 }
 
-// Rustle of a curtain and click of a switch, heard from the window of the last skit.
+// Rustle of a curtain, heard from the window of the last skit.
 SOURCES.yard.push(placed("yard", "windowPane", {
     livePosition: (player) => {
         let skit = FlatWindows.paneWithSound
@@ -861,9 +848,6 @@ SOURCES.yard.push(placed("yard", "windowPane", {
         )
     },
     function whenHit(moment, source, sounds, soundKind) {
-        if soundKind == "click" {
-            return SoundPlayer.playSound("click", { moment: moment, exit: source.exit, volume: 0.7 })
-        }
         let hardYank = soundKind == "yank"
         SoundPlayer.playSound("ubranie", {
             moment: moment,
@@ -871,15 +855,5 @@ SOURCES.yard.push(placed("yard", "windowPane", {
             volume: hardYank ? 1 : 0.7,
             tempo: hardYank ? Sound.randomly(1.1, 1.25) : Sound.randomly(0.85, 1),
         })
-        // at the end of the yank the curtain clips jingle
-        if hardYank {
-            SoundPlayer.playSound("sztucce", {
-                moment: moment + 0.3,
-                exit: source.exit,
-                volume: 0.2,
-                tempo: 1.4,
-                length: 0.25,
-            })
-        }
     },
 }))

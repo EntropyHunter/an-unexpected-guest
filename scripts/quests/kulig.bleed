@@ -110,7 +110,7 @@ const SleighRide = {
         let stuff = self.stuff
         let place = self.beside(self.pointOnRoute(self.travelled - SleighData.behindCar[1]), 0.24, 0.27)
         Object.assign(stuff.flare, { ..place, y: 0.62 })
-        Object.assign(stuff.flareGlow, { ..place, y: 1.2 + Math.sin(Game.time * 13) * 0.03 })
+        Object.assign(stuff.flareGlow, { ..place, y: 1.2 })
         stuff.passengers[1].grip = stuff.flareGrip
     },
     /// Zbych's dad stands on the snow, not up to his calves in a drift.
@@ -330,26 +330,33 @@ const SleighRide = {
         if self.lasts { return }
         Game.lock += 1
         try {
-            wait for fadeOut(1, 0.35)
-            Incidents.clearAll()
-            self.lasts = { playthroughNo: episode }
-            self.travelled = 0
-            self.speed = 0
-            self.snakeStrength = 0
-            self.straightenSledAndGaze()
-            self.captionNumber = 0
-            self.stuff.ropes[4].isSlack = 0
-            self.fallsBeforeStart = flags.fallsOnRide | 0
-            self.situation = "waits"
-            Game.descent = 1
-            self.stuff.dad.visible = 0
-            self.setEverything()
-            Game.camera = { x: 0, y: 1, z: 0, yaw: 0, pitch: 0, fov: 1.12 }
-            // neither of the two views, so that setView switches for sure
-            self.outsideView = none
-            self.everyStairwell(0)
-            play("maluch_zapal", 0.6)
-            wait for fadeOut(0, 0.45)
+            // data/sequences/kulig-setOff.json
+            wait for Sequence.play("kulig-setOff", {
+                skippable: false,
+                given: {
+                    calls: {
+                        setsOff: () => {
+                            Incidents.clearAll()
+                            self.lasts = { playthroughNo: episode }
+                            self.travelled = 0
+                            self.speed = 0
+                            self.snakeStrength = 0
+                            self.straightenSledAndGaze()
+                            self.captionNumber = 0
+                            self.stuff.ropes[4].isSlack = 0
+                            self.fallsBeforeStart = flags.fallsOnRide | 0
+                            self.situation = "waits"
+                            Game.descent = 1
+                            self.stuff.dad.visible = 0
+                            self.setEverything()
+                            Game.camera = { x: 0, y: 1, z: 0, yaw: 0, pitch: 0, fov: 1.12 }
+                            // neither of the two views, so that setView switches for sure
+                            self.outsideView = none
+                            self.everyStairwell(0)
+                        },
+                    },
+                },
+            })
             wait for dialog(
                 dad(Texts.kulig.beforeRide.countOff),
                 ..Texts.kulig.beforeRide.childrenCountOff,
@@ -375,17 +382,13 @@ const SleighRide = {
         self.gazeTurn = 0
         self.gazeTilt = 0
     },
-    /// Tomek falls off the sled and gets back on; after two falls the bends throw less hard.
+    /// Tomek falls off the sled and gets back on; after two falls the bends throw less hard
+    /// (data/sequences/kulig-fall.json).
     task fallDown(whichSide) {
         let camera = Game.camera
         self.situation = "spadl"
         self.speed = 0
         State.flags.fallsOnRide = (State.flags.fallsOnRide | 0) + 1
-        if Sound.on {
-            play("upadek_snieg", 1, { tempo: 0.85 })
-            Sound.step("snow", 1.6)
-        }
-        Particles.release("snowFromSledSpill", self.mySledSpot.x, 0.4, self.mySledSpot.z)
         // Tomek rolls onto the snow beside the sled, so he is seen from the side, not from inside
         let { x, z, direction } = self.mySledSpot
         let nextTo = 1.25 * whichSide
@@ -396,25 +399,33 @@ const SleighRide = {
         // looks at the child on the sled ahead and the maluch's lights
         let sledAheadOf = self.pointOnRoute(self.travelled - SleighData.behindCar[2])
         let toSleighRide = Shots.angle([isLying.x, 0.34, isLying.z], [sledAheadOf.x, 0.4, sledAheadOf.z])
-        self.stuff.legsPair.visible = 0
-        glide(camera, { y: 0.34 }, 0.36, "in")
-        wait for glide(camera, {
-            x: isLying.x,
-            z: isLying.z,
-            yaw: toSleighRide.yaw,
-            pitch: toSleighRide.pitch - 0.1,
-            roll: 0.6 * whichSide,
-        }, 0.36, "line")
-        if not self.lasts { return }
-        wait 0.4
-        let whichFall = State.flags.fallsOnRide - self.fallsBeforeStart
-        wait for actOut(Talks.kulig.fall.tailFellOff, { firstFall: whichFall == 1 })
-        if not self.lasts { return }
-        wait for fadeOut(1, 0.3)
-        self.straightenSledAndGaze()
-        self.stuff.legsPair.visible = 1
-        self.situation = "dolly"
-        wait for fadeOut(0, 0.4)
+        let turn = toSleighRide.yaw - camera.yaw
+        turn -= Math.round(turn / (2 * PI)) * 2 * PI
+        Sequences.playWhile("kulig-fall", () => not not self.lasts, {
+            cast: { view: camera, legs: self.stuff.legsPair },
+            points: {
+                toX: [isLying.x],
+                toY: [0.34],
+                toZ: [isLying.z],
+                toYaw: [camera.yaw + turn],
+                toPitch: [toSleighRide.pitch - 0.1],
+                toRoll: [0.6 * whichSide],
+            },
+            calls: {
+                spill: () => {
+                    if Sound.on { Sound.step("snow", 1.6) }
+                    Particles.release("snowFromSledSpill", self.mySledSpot.x, 0.4, self.mySledSpot.z)
+                },
+                words: task () => {
+                    let whichFall = State.flags.fallsOnRide - self.fallsBeforeStart
+                    wait for actOut(Talks.kulig.fall.tailFellOff, { firstFall: whichFall == 1 })
+                },
+                back: () => {
+                    self.straightenSledAndGaze()
+                    self.situation = "dolly"
+                },
+            },
+        })
     },
     /// After the return the children count off and someone at the back says “five”; Tomek turns round and sees only the cord.
     task rideEnd() {
@@ -423,8 +434,6 @@ const SleighRide = {
         let tomek = (line) => [Texts.kulig.afterTheRide.tomek, line]
         let camera = Game.camera
         self.situation = "isChattering"
-        // the count-off is to be heard in silence: someone at the back will say “five”
-        Sound.backdrop(null, { tail: 2 })
         self.sideSway = (self.sideSpeed = 0)
         self.setEverything()
         let mySpot = self.mySledSpot
@@ -438,52 +447,69 @@ const SleighRide = {
             roll: 0,
             fov: 1.1,
         })
-        wait 0.5
-        stuff.dad.visible = 1
-        let byCar = self.pointOnRoute(self.travelled - 1.2)
-        self.placeDad(byCar.x, byCar.z + 1.5)
-        stuff.dad.yaw = (stuff.dad.home = PI / 2)
-        wait for dialog(
-            dad(Texts.kulig.afterTheRide.terminus),
-            ..Texts.kulig.afterTheRide.childrenCountOff,
-            tomek(Texts.kulig.afterTheRide.four)
-        )
-        wait 0.9
-        if Sound.on { play("mumble_c", 0.6, { tempo: 0.92, variant: 3, length: 0.5, decaying: 0.12 }) }
-        wait for dialog(..Texts.kulig.afterTheRide.voiceFromBehind, dad(Texts.kulig.afterTheRide.itAddsUp))
-        wait 1.1
-        wait for dialog(
-            ..Texts.kulig.afterTheRide.dadFreezes,
-            dad(Texts.kulig.afterTheRide.howManyOfYou),
-            ..Texts.kulig.afterTheRide.foursome
-        )
-        if Sound.on { play("sub", 0.3) }
-        stuff.ropes[4].isSlack = 1
-        self.setEverything()
-        wait for glide(camera, { yaw: camera.yaw - PI, pitch: -0.7, fov: 0.95 }, 1.2)
-        wait 1.3
-        wait for dialog(
-            [
-                "",
-                flags.lookedBackOnRide
-                    ? Texts.kulig.afterTheRide.knownCord
-                    : Texts.kulig.afterTheRide.unknownCord
-            ],
-            ..Texts.kulig.afterTheRide.krzysIsHome,
-            dad(Texts.kulig.afterTheRide.toHomes),
-            ..Texts.kulig.afterTheRide.thereIsFuel
-        )
-        flags.sleighRideCompleted = 1
-        save()
-        wait for fadeOut(1, 0.3)
-        let player = Game.player
-        Object.assign(player, { x: mySpot.x - 0.3, y: 0, z: mySpot.z + 1.7, yaw: -1.2, pitch: -0.1 })
-        self.cleanUp()
-        self.travelled = 0
-        self.setEverything()
-        let finish = self.endTalk
-        self.endTalk = null
-        wait for fadeOut(0, 0.35)
+        let finish = null
+        // data/sequences/kulig-rideEnd.json: the talks hold its time
+        wait for Sequences.playWhile("kulig-rideEnd", () => true, {
+            cast: { view: camera },
+            points: { toYaw: [camera.yaw - PI], toPitch: [-0.7], toFov: [0.95] },
+            calls: {
+                // the count-off is to be heard in silence: someone at the back will say “five”
+                silence: () => Sound.backdrop(null, { tail: 2 }),
+                dadAppears: () => {
+                    stuff.dad.visible = 1
+                    let byCar = self.pointOnRoute(self.travelled - 1.2)
+                    self.placeDad(byCar.x, byCar.z + 1.5)
+                    stuff.dad.yaw = (stuff.dad.home = PI / 2)
+                },
+                terminus: task () => {
+                    wait for dialog(
+                        dad(Texts.kulig.afterTheRide.terminus),
+                        ..Texts.kulig.afterTheRide.childrenCountOff,
+                        tomek(Texts.kulig.afterTheRide.four)
+                    )
+                },
+                voice: task () => {
+                    wait for dialog(..Texts.kulig.afterTheRide.voiceFromBehind, dad(Texts.kulig.afterTheRide.itAddsUp))
+                },
+                dadFreezes: task () => {
+                    wait for dialog(
+                        ..Texts.kulig.afterTheRide.dadFreezes,
+                        dad(Texts.kulig.afterTheRide.howManyOfYou),
+                        ..Texts.kulig.afterTheRide.foursome
+                    )
+                },
+                cordSlack: () => {
+                    stuff.ropes[4].isSlack = 1
+                    self.setEverything()
+                },
+                cord: task () => {
+                    wait for dialog(
+                        [
+                            "",
+                            flags.lookedBackOnRide
+                                ? Texts.kulig.afterTheRide.knownCord
+                                : Texts.kulig.afterTheRide.unknownCord
+                        ],
+                        ..Texts.kulig.afterTheRide.krzysIsHome,
+                        dad(Texts.kulig.afterTheRide.toHomes),
+                        ..Texts.kulig.afterTheRide.thereIsFuel
+                    )
+                },
+                done: () => {
+                    flags.sleighRideCompleted = 1
+                    save()
+                },
+                home: () => {
+                    let player = Game.player
+                    Object.assign(player, { x: mySpot.x - 0.3, y: 0, z: mySpot.z + 1.7, yaw: -1.2, pitch: -0.1 })
+                    self.cleanUp()
+                    self.travelled = 0
+                    self.setEverything()
+                    finish = self.endTalk
+                    self.endTalk = null
+                },
+            },
+        })
         if finish { finish() }
     },
     /// End of the sleigh ride: Tomek gets up from the sled, and the player walks again.
@@ -568,6 +594,7 @@ function lightRideFlares(scene, isItTime, stuff, sharedOptions) {
     })
     scene.halo(0, 1.2, 0, 1.9, [0.75, 0.42, 0.14], isItTime, 1)
     stuff.flareGlow = scene.halos[scene.halos.length - 1]
+    stuff.flareGlow.motion = [{ kind: "sway", field: "y", by: 0.03, speed: 13 }]
 }
 
 /// Four pairs of sleds, five ropes, the trail of the fifth sled and Tomek's legs seen through his eyes.

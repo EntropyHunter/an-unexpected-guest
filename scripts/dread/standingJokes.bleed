@@ -3,85 +3,52 @@
 
 // ==================== PERMANENT THINGS ====================
 /// Doors that know how to open. hingeSide: -1 on the left, 1 on the right.
-const buildOpeningDoor = (scene, apartment, x, y, z, angle, texture, hingeSide) => {
+const buildOpeningDoor = (scene, apartment, hingeSide) => {
+    // the frame and the leaf stand in data/scenes/stairwell.json; the doorway is a little behind the frame's middle
+    let hall = scene.movables["flatDoorHall_${apartment}"]
+    let wing = scene.movables["flatDoorWing_${apartment}"]
+    let angle = hall.ry
     let cosine = Math.cos(angle)
     let sine = Math.sin(angle)
+    let x = hall.x - 0.034 * sine
+    let z = hall.z - 0.034 * cosine
+    let y = hall.y
     let point = (sideways, forward) => [
         x + sideways * cosine + forward * sine,
         z - sideways * sine + forward * cosine
     ]
     let door = (Humor.flatDoors[apartment] = { y, direction: angle, x, z, angle: 0, goal: 0, point })
-    let [hingeX, hingeZ] = point(hingeSide * 0.46, 0.036)
-    let [hallwayX, hallwayZ] = point(0, 0.034)
     let [lightX, lightZ] = point(0, 0.3)
     let isAjar = () => door.angle > 0.008
-    scene.propItem(model("buildOpeningDoor"), { x: hallwayX, y, z: hallwayZ, ry: angle, condition: isAjar })
-    scene.propItem(
-        (geometry) => {
-            let toHandle = -hingeSide * 0.92
-            geometry.box(
-                Math.min(0, toHandle),
-                0,
-                -0.02,
-                Math.max(0, toHandle),
-                2.04,
-                0.02,
-                { all: "wood", pz: texture, nz: "drzwiW" },
-                { wholeTextureOn: ["pz", "nz"], pieceSide: 9 }
-            )
+    hall.condition = isAjar
+    Object.assign(wing, {
+        condition: isAjar,
+        refresh: () => {
+            wing.ry = angle + hingeSide * door.angle
         },
-        {
-            x: hingeX,
-            y,
-            z: hingeZ,
-            ry: angle,
-            condition: isAjar,
-            refresh: (wing) => {
-                wing.ry = angle + hingeSide * door.angle
-            },
-        }
-    )
+    })
     scene.halo(lightX, y + 1.2, lightZ, 1.5, [0.42, 0.3, 0.14], () => door.angle > 0.3)
 }
 /// Stairwell: four pairs of doors that open, and slippers in front of number ten.
 appendToScene("stairwell", (scene) => {
     let floorY2 = (floorNo) => floorNo * 2.8
-    buildOpeningDoor(scene, "n3", 3.44, floorY2(0), 0.9, -PI / 2, "drzwiC", -1)
-    buildOpeningDoor(scene, "n5", 1.3, floorY2(1), 0.06, 0, "drzwiC", -1)
-    buildOpeningDoor(scene, "n7", -0.84, floorY2(2), 0.9, PI / 2, "door3", 1)
-    buildOpeningDoor(scene, "n10", 1.3, floorY2(3), 0.06, 0, "drzwiC", -1)
-    // seven pairs and one that nobody put out
-    let slipperPairs = [
-        [1.28, [0.42, 0.3, 0.2]],
-        [1.18, [0.3, 0.36, 0.55]],
-        [1.12, [0.5, 0.46, 0.4]],
-        [1.0, [0.8, 0.3, 0.4]],
-        [0.94, [0.35, 0.5, 0.35]],
-        [0.76, [0.85, 0.6, 0.25]],
-        [0.62, [0.9, 0.55, 0.65]]
-    ]
-    // a row of slippers; the third pair appears only with the neighbour
-    slipperPairs.forEach(
-        ([scaling, tint], i) => scene.propItem(
-            (geometry) => HumorProps.slipper(geometry, scaling, tint),
-            {
-                x: 1.3 + (i - 3) * 0.33,
-                y: floorY2(3) + 0.003,
-                z: 0.82,
-                ry: i % 2 ? 0.04 : -0.03,
-                condition: () => (
-                    State.flags.slippersOnStairwell and
-                    State.stage < 4 and
-                    (i != 2 or Humor.slippersPutOut or State.flags.slippersReturned)
-                ),
-                refresh: (slipper, time, dt) => {
-                    let targetHeight =
-                        floorY2(3) + (Humor.raisedSlipper == i and Humor.slippersPutOut ? 0.16 : 0.003)
-                    slipper.y += (targetHeight - slipper.y) * Math.min(1, (dt or 0.016) * 12)
-                },
-            }
+    for [apartment, hingeSide] in [["n3", -1], ["n5", -1], ["n7", 1], ["n10", -1]] {
+        buildOpeningDoor(scene, apartment, hingeSide)
+    }
+    // seven pairs and one that nobody put out; the third pair appears only with the neighbour
+    for let i = 0; i < 7; i += 1 {
+        let slipper = scene.movables["slippers${i + 1}"]
+        let floor = slipper.y
+        slipper.condition = () => (
+            State.flags.slippersOnStairwell and
+            State.stage < 4 and
+            (i != 2 or Humor.slippersPutOut or State.flags.slippersReturned)
         )
-    )
+        slipper.refresh = (thing, time, dt) => {
+            let targetHeight = floor + (Humor.raisedSlipper == i and Humor.slippersPutOut ? 0.157 : 0)
+            thing.y += (targetHeight - thing.y) * Math.min(1, (dt or 0.016) * 12)
+        }
+    }
 })
 TriggerChecks.isCoatRackMoving = () => Humor.coatRackMotion
 
@@ -123,22 +90,9 @@ appendToScene("yard", (scene) => {
         coatRack.ry = spot[3]
     }
     // writing on the block. After dusk it is different and nobody talks about it
-    let labelX = 10.85
     let afterDusk = () => State.stage >= 2 and State.stage < 6
-    for [texture, condition] in [
-        ["hm_mur1", () => not afterDusk()],
-        ["hm_mur2", afterDusk]
-    ] {
-        scene.propItem(
-            (geometry) => wallPicture(geometry, 0, 0, 0, 1.15, 0.85, "pz", texture),
-            {
-                x: labelX,
-                y: 1.02,
-                z: 0.115,
-                condition,
-            }
-        )
-    }
+    scene.movables.tallyByDay.condition = () => not afterDusk()
+    scene.movables.tallyAfterDusk.condition = afterDusk
     scene.spot("subtitle", null, { condition: () => not afterDusk() })
 })
 /// Home: the crystals in the wall unit.
@@ -155,11 +109,7 @@ appendToScene("house", (scene) => {
 /// Tower block: floor boards where you don't get off, needles from a tree and a button that starts the joke in the lift.
 appendToScene("highRise", (scene) => {
     for floorNo in [4, 6] {
-        scene.propItem(HumorProps.board(floorNo), {
-            x: 41.9,
-            y: 1.62,
-            z: 3.13,
-            scaling: 1.25,
+        Object.assign(scene.movables["liftFloorBoard${floorNo}"], {
             condition: () => Humor.floorNo == floorNo,
             glowing: () => [scene.lampBrightness, scene.lampBrightness, scene.lampBrightness],
         })

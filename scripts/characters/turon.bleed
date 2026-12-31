@@ -203,15 +203,16 @@ const Turon = {
             if situation.snowHandfulCount < 3 {
                 situation.snowHandfulCount += 1
                 wait for whileTomekIsHeld(task () => {
-                    Arms.gesture("reachFor", 0.9, {
-                        x: situation.snowHandfulCount % 2 ? 0.1 : -0.1,
-                        y: -0.2,
-                        z: -0.45,
+                    wait for Sequences.playWhile("turon-rubWithSnow", () => true, {
+                        points: { head: [situation.x, 0.4, situation.z] },
+                        calls: {
+                            reaches: () => Arms.gesture("reachFor", 0.9, {
+                                x: situation.snowHandfulCount % 2 ? 0.1 : -0.1,
+                                y: -0.2,
+                                z: -0.45,
+                            }),
+                        },
                     })
-                    wait 0.3
-                    if Sound.on { play("skrobanie", 0.5, { tempo: 1.3, length: 0.5, decaying: 0.1 }) }
-                    Particles.release("snowScrapedByTuron", situation.x, 0.4, situation.z)
-                    wait 0.5
                 })
                 if situation.snowHandfulCount == 1 {
                     wait for actOut(Talks.turon.reviving.firstSnow)
@@ -261,7 +262,7 @@ const Turon = {
                                 ), [self.spotX + 2.3, 1, self.spotZ - 3]),
                     },
                     calls: {
-                        step1: () => {
+                        sideView: () => {
                             sideView = Shots.freeFrame(
                                                         [
                                                             [-0.1, -3.7],
@@ -272,43 +273,6 @@ const Turon = {
                                                         ].map(([sideways, inward]) => [self.spotX + sideways, 0.8, self.spotZ + inward]),
                                                         [situation.x, 0.6, situation.z]
                                                     )
-                        },
-                        step2: task () => {
-                            Breath.fear = Math.max(Breath.fear, 0.5)
-                            situation.currentMode = "standing"
-                            self.snap(0.7)
-                            wait for self.changeSmoothly("pad", 0, 1.5)
-                        },
-                        step3: () => {
-                            self.snap()
-                        },
-                        step4: () => {
-                            self.snap()
-                        },
-                        step5: () => {
-                            self.snap()
-                        },
-                        step6: task () => {
-                            wait for Walks.walk(bolek, [[self.spotX + 2.3, self.spotZ - 3]], { speed: 3.4 })
-                        },
-                        step7: () => {
-                            Breath.fear = 1
-                        },
-                        step8: task () => {
-                            wait for self.changeSmoothly("glow", 0.55, 1.3)
-                        },
-                        step9: task () => {
-                            for i in 0..3 {
-                                                        self.snap(1)
-                                                        wait 0.42
-                                                    }
-                        },
-                        step10: task () => {
-                            situation.glow = 0
-                            situation.withoutLegs = 1
-                            Director.game("stuk_tepy", situation.x, 0.3, situation.z, 0.6, { tempo: 0.6 }, 26)
-                            wait for self.changeSmoothly("vacant", 1, 0.32)
-                            Particles.release("snowUnderSinkingTuron", situation.x, 0.2, situation.z)
                         },
                     },
                 }))()
@@ -507,12 +471,16 @@ afterLoad(() => {
                 task () => {
                     try {
                         wait for actOut(Talks.turon.turonAfterPasterka, {
-                            snapsThreeTimes: task () => {
-                                for i in 0..3 {
-                                    Turon.snap(1)
-                                    wait 0.45
-                                }
-                            },
+                            snapsThreeTimes: () => Sequences.playWhile("turon-snapsThreeTimes", () => true, {
+                                points: {
+                                    muzzle: () => [
+                                        situation.x + Math.sin(situation.yaw) * 0.8,
+                                        0.9,
+                                        situation.z + Math.cos(situation.yaw) * 0.8,
+                                    ],
+                                },
+                                calls: { muzzle: () => situation.muzzle = 1 },
+                            }),
                             sinks: task () => {
                                 situation.withoutLegs = 1
                                 wait for Turon.changeSmoothly("vacant", 1, 0.3)
@@ -551,7 +519,7 @@ wrap Effects.tally() {
 
 afterLoad(() => {
     Sequences.owners.Turon = Turon
-    Sequences.calls.turonSnaps = () => Turon.snap()
+    Sequences.calls.turonSnaps = (given) => Turon.snap(given?.volume ?? 1)
     Sequences.calls.turonBell = () => Turon.ringFalling()
     Sequences.calls.turonThud = () => Turon.hitSnow()
 })

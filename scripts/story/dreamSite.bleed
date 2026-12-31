@@ -42,21 +42,9 @@ function shapeSiteTerrain(scene, geometry, terrainHeight) {
 }
 
 /// Stairwell threshold: first formwork with rods, after pouring wet concrete.
-function layThreshold(dreamStage, propAtSpot) {
-    propAtSpot(
-        0.1,
-        0.1,
-        10.75,
-        model("dreamThreshold"),
-        { condition: () => dreamStage() < 8 and not Dream.thresholdPoured, large: 1 }
-    )
-    propAtSpot(
-        0.1,
-        0.1,
-        10.75,
-        model("dreamThresholdPoured"),
-        { condition: () => dreamStage() >= 8 or not not Dream.thresholdPoured, large: 1 }
-    )
+function layThreshold(scene, dreamStage) {
+    scene.movables.thresholdFormwork.condition = () => dreamStage() < 8 and not Dream.thresholdPoured
+    scene.movables.thresholdConcrete.condition = () => dreamStage() >= 8 or not not Dream.thresholdPoured
 }
 
 /// The foreman's site trailer with a calendar, stairwell plan, quilted jackets and matches.
@@ -265,27 +253,8 @@ function placeSlabsOnRack(scene, geometry, dreamStage, propAtSpot) {
                 condition: () => dreamStage() != 6,
             }
         )
-        propAtSpot(
-            x,
-            1.55,
-            16,
-            (geometry) => {
-                let onSlabFace = (pointX, y) => [pointX, y, fromSlab(y) + 0.02]
-                geometry.quad(
-                    onSlabFace(x - 0.22, 1.35),
-                    onSlabFace(x + 0.22, 1.35),
-                    onSlabFace(x + 0.22, 1.8),
-                    onSlabFace(x - 0.22, 1.8),
-                    "sen_x",
-                    { pieceSide: 9 }
-                )
-            },
-            {
-                large: 1,
-                condition: () => (
-                    State.flags.whichSlabDull == i + 1 and (dreamStage() >= 7 or not not Dream.crossDrawn)
-                ),
-            }
+        scene.movables["slabCross${i + 1}"].condition = () => (
+            State.flags.whichSlabDull == i + 1 and (dreamStage() >= 7 or not not Dream.crossDrawn)
         )
     })
 }
@@ -354,20 +323,10 @@ function turnManAway(pan) {
 }
 
 /// Light, net curtains and mum's shadow in the window that hangs on the hook.
-function lightWindowOnHook(scene, hookX, hookZ, swaying, windowPart) {
-    windowPart(model("dreamWindowPane"))
+function lightWindowOnHook(scene) {
     Dream.mumInWindow = 0
-    scene.propItem(model("lightWindowOnHook"), {
-        ..swaying,
-        condition: () => Dream.mumInWindow and Dream.lightsBrightness.windowPane > 0.5,
-        // she walks to and fro along the window
-        motion: [
-            { kind: "sway", field: "x", by: Math.cos(swaying.ry) * 0.24, speed: 0.7 },
-            { kind: "sway", field: "z", by: -Math.sin(swaying.ry) * 0.24, speed: 0.7 }
-        ],
-        glowing: [0.5, 0.5, 0.5],
-    })
-    windowPart(model("dreamWindowCurtains"))
+    // she walks to and fro along the window
+    scene.movables.hookWindowMum.condition = () => Dream.mumInWindow and Dream.lightsBrightness.windowPane > 0.5
 }
 
 TriggerChecks.isHolePlugged = () => Dream.holePlugged
@@ -379,14 +338,9 @@ function prepareLathOnWall(scene, dreamStage) {
     let lathY = 1.0
     let lathZ = 10.125
     Dream.lathSpot = [lathX, lathY, lathZ]
-    [-1, 0, 1].forEach(
-        (offset, i) => scene.propItem(model("prepareLathOnWall-4"), {
-            x: lathX + offset * 0.028,
-            y: lathY - 0.108,
-            z: lathZ + 0.03,
-            condition: () => dreamStage() >= 9 or Dream.hollowCount > i,
-        })
-    )
+    for i in 0..3 {
+        scene.movables["hollow${i + 1}"].condition = () => dreamStage() >= 9 or Dream.hollowCount > i
+    }
     scene.spot("dziuraPrzyDrzwiach", null, { condition: () => dreamStage() < 8 })
     scene.spot(
         "mokraLata",
@@ -488,13 +442,7 @@ function placeBrazier(scene, geometry, onTerrain, light, afterglow, dreamStage) 
         }
     )
     afterglow("coke", brazierX, 0.95, brazierZ, 2.5, [0.66, 0.26, 0.08])
-    scene.propItem(model("placeBrazier"), {
-        x: brazierX,
-        y: 0.84,
-        z: brazierZ,
-        sx: 0.8,
-        sy: 0.85,
-        motion: [..FLAME_MOTION, { kind: "sway", field: "turnY", by: 0.5, speed: 2.3 }],
+    Object.assign(scene.movables.brazierFlame, {
         condition: () => Dream.lightsBrightness.coke > 0.3,
         refresh: (flame) => flame.scaling = Dream.lightsBrightness.coke,
     })
@@ -543,23 +491,9 @@ function placeDoorInField(scene, geometry, terrainHeight, light, afterglow, drea
         )
         afterglow("door", doorX + angleSin * 0.3, doorY + 1.3, doorZ + angleCos * 0.3, 3.8, [0.2, 0.13, 0.05])
     }
-    scene.door = scene.propItem(model("placeDoorInField"), {
-        x: doorX - Math.cos(doorAngle) * 0.46,
-        y: doorY + 0.14,
-        z: doorZ + Math.sin(doorAngle) * 0.46,
-        ry: doorAngle,
-        large: 1,
-    })
+    scene.door = scene.movables.doorInField
     // light in the gap, when the door opens
-    scene.propItem(model("placeDoorInField-2"), {
-        x: doorX,
-        y: doorY,
-        z: doorZ,
-        ry: doorAngle,
-        large: 1,
-        condition: () => Dream.doorOpenAmount > 0.01,
-        glowing: [1.1, 0.8, 0.55],
-    })
+    scene.movables.doorInFieldGapLight.condition = () => Dream.doorOpenAmount > 0.01
     let beforeDoor = [doorX + Math.sin(doorAngle) * 0.1, doorY + 1.35, doorZ + Math.cos(doorAngle) * 0.1]
     scene.addInteraction(
         ..beforeDoor,
@@ -592,28 +526,14 @@ function placeCraneWithWindow(scene, geometry, lightGroups, light, afterglow, dr
     let hookY = 19
     let hookZ = 13.6
     let jibAngle = Math.atan2(hookX - craneX, hookZ - craneZ)
-    let swaying = {
-        x: hookX,
-        y: hookY,
-        z: hookZ,
-        large: 1,
-        ry: -0.42,
-        motion: [
-            { kind: "sway", field: "turnX", by: 0.012, speed: 0.41 },
-            { kind: "sway", field: "turnZ", by: 0.016, speed: 0.33, phase: 1 },
-            { kind: "sway", field: "turnY", by: 0.07, speed: 0.23 },
-        ],
-    }
-    scene.propItem(model("placeCraneWithWindow"), swaying)
-    /// Part of the window that sways together with the slab and glows like the light group “okno”.
-    let windowPart = (buildIt) => scene.propItem(buildIt, {
-        ..swaying,
-        glowing: () => {
+    // the slab, its window, the curtains and mum's shadow hang together (data/scenes/dream.json)
+    for id in ["hookWindowPane", "hookWindowCurtains"] {
+        scene.movables[id].glowing = () => {
             let brightness = Dream.lightsBrightness.windowPane
             return [brightness, brightness, brightness]
-        },
-    })
-    lightWindowOnHook(scene, hookX, hookZ, swaying, windowPart)
+        }
+    }
+    lightWindowOnHook(scene)
     light("windowPane", hookX, 11.2, hookZ + 1.6, [1, 0.66, 0.32], 8.5, 104, { withShadows: 0 })
     afterglow("windowPane", hookX, 11.3, hookZ + 0.3, 3.6, [0.34, 0.21, 0.08])
     {
@@ -727,7 +647,7 @@ scene("dream", (scene, geometry) => {
         (b) => b.at(-x, -y, -z, 0, fn),
         { x, y, z, ..options }
     )
-    layThreshold(dreamStage, propAtSpot)
+    layThreshold(scene, dreamStage)
     prepareLathOnWall(scene, dreamStage)
 
     // three slabs on a rack: two good, one dull

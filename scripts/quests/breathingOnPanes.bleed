@@ -119,8 +119,6 @@ function drawingTools(canvasSurface, rng) {
 
 /// The panes one can breathe on, and what is visible on them.
 const Glazing = {
-    /// After how many seconds the steam vanishes.
-    VISIBLE_DURATION: 11,
     /// The pane fogged up now: { id, scena, czas }, or null.
     foggedUp: null,
     /// A 128 × 128 image on which the steam is painted.
@@ -315,9 +313,8 @@ const Glazing = {
         if choice < 2 {
             flags.drawingOnPane = choice + 1
             self.foggedUp.time = 0
-            if Sound.on { play("glassCup", 0.25, { tempo: 2.2, length: 0.3 }) }
             self.paintSteam(self.DRAWINGS.house().paint)
-            wait 0.9
+            wait for Sequence.play("breathingOnPanes-addDrawing", { skippable: false })
             wait for actOut(Talks.breathingOnPanes.addToDrawing.afterAddingDrawing, {
                 hasWritten: not not choice,
             })
@@ -332,12 +329,21 @@ const Glazing = {
         let scene = Game.scene
         Game.lock += 1
         try {
-            if Arms.gesture { Arms.gesture("breathesOn", 1.7, {}) }
-            if Sound.on { play("breath", 0.8, { tempo: 1.05 }) }
-            wait 0.55
-            self.paintSteam(drawing.paint, drawing.mirror)
-            self.foggedUp = { id: whichHour, scene, time: 0 }
-            wait 1.5
+            // the breath and the pane fogging over: data/sequences/breathingOnPanes-breatheOn.json
+            wait for Sequence.play("breathingOnPanes-breatheOn", {
+                skippable: false,
+                given: {
+                    calls: {
+                        leans: () => {
+                            if Arms.gesture { Arms.gesture("breathesOn", 1.7, {}) }
+                        },
+                        fogs: () => {
+                            self.paintSteam(drawing.paint, drawing.mirror)
+                            self.foggedUp = { id: whichHour, scene, time: 0 }
+                        },
+                    },
+                },
+            })
             if drawing.fright {
                 Breath.fear = Math.max(Breath.fear, drawing.fright)
                 if Sound.on { play("whisper", 0.14, { tempo: 0.8, length: 0.5 }) }
@@ -356,42 +362,22 @@ const Glazing = {
             self.isBreathing = 0
         }
     },
-    /// How strongly the steam is visible now (0–0,9): appears quickly, fades slowly.
+    /// How strongly the steam is visible now (0–0,9), by the pane's own clock: data/sequences/breathingOnPanes-steam.json.
     function visibility() {
         let glassPane = self.foggedUp
         if not glassPane { return 0 }
-        let time = glassPane.time
-        return 0.9 * clamp(time / 1.1, 0, 1) * clamp((self.VISIBLE_DURATION - time) / 4, 0, 1)
+        return Sequence.pose("breathingOnPanes-steam", glassPane.time)["glass.share"].value
     },
     /// Adds to the scene a pane one can breathe on: center, rotation (0 = facing +z) and size of the steam puff.
-    function addToScene(scene, whichHour, x, y, z, angle, width, height, options = {}) {
-        let steam = scene.propItem(
-            (geometry) => geometry.quad(
-                [-width / 2, -height / 2, 0],
-                [width / 2, -height / 2, 0],
-                [width / 2, height / 2, 0],
-                [-width / 2, height / 2, 0],
-                "sz_steam",
-                {
-                    glowing: options.glowing or 0.55,
-                    pieceSide: 9,
-                }
-            ),
-            {
-                x,
-                y,
-                z,
-                ry: angle,
-                transparentOnes: 1,
-                transparency: 0.01,
-                large: 1,
-                condition: () => (
-                    Glazing.foggedUp and
-                    Glazing.foggedUp.id == whichHour and
-                    Glazing.foggedUp.scene == scene and
-                    Glazing.visibility() > 0.02
-                ),
-            }
+    function addToScene(scene, whichHour, options = {}) {
+        // where the pane is and how big the puff: the scene file
+        let steam = scene.movables["breathOnPane_${whichHour}"]
+        let { x, y, z, ry: angle } = steam
+        steam.condition = () => (
+            Glazing.foggedUp and
+            Glazing.foggedUp.id == whichHour and
+            Glazing.foggedUp.scene == scene and
+            Glazing.visibility() > 0.02
         )
         steam.refresh = (thing) => {
             thing.transparency = Math.max(0.01, Glazing.visibility())
@@ -406,28 +392,27 @@ const Glazing = {
         )
     },
 }
-appendToScene("house", (s) => Glazing.addToScene(s, "house", 6.28, 1.6, 7.17, PI, 0.55, 0.62, { dy: 0.22 }))
-appendToScene("stairwell", (s) => Glazing.addToScene(s, "stairwell", 1.55, 2.95, 5.88, PI, 0.66, 0.8))
+appendToScene("house", (s) => Glazing.addToScene(s, "house", { dy: 0.22 }))
+appendToScene("stairwell", (s) => Glazing.addToScene(s, "stairwell"))
 appendToScene(
     "shop",
-    (s) => Glazing.addToScene(s, "shop", 8.05, 1.98, 6.02, PI, 0.8, 0.7, { range: 2.1, glowing: 0.4 })
+    (s) => Glazing.addToScene(s, "shop", { range: 2.1 })
 )
 appendToScene(
     "hotel",
-    (s) => Glazing.addToScene(s, "hotel", 0.05, 1.6, 16.38, PI / 2, 0.66, 0.8, { range: 2 })
+    (s) => Glazing.addToScene(s, "hotel", { range: 2 })
 )
 appendToScene(
     "highRise",
-    (s) => Glazing.addToScene(s, "highRise", 34.8, 1.6, 0.04, 0, 0.66, 0.72, { range: 2 })
+    (s) => Glazing.addToScene(s, "highRise", { range: 2 })
 )
 appendToScene(
     "waitingRoom",
-    (s) => Glazing.addToScene(s, "waitingRoom", 4.05, 1.9, 6.54, PI, 0.9, 0.8, { range: 2.2 })
+    (s) => Glazing.addToScene(s, "waitingRoom", { range: 2.2 })
 )
 appendToScene(
     "north",
-    (s) => Glazing.addToScene(s, "booth", 9.85, 1.5, -110.4, -PI /
-        2, 0.7, 0.7, { range: 1.6, condition: () => State.stage < 5 })
+    (s) => Glazing.addToScene(s, "booth", { range: 1.6, condition: () => State.stage < 5 })
 )
 /// Every frame: the steam fades, and during a talk about the drawing it waits.
 wrap story(dt) {
@@ -438,7 +423,7 @@ wrap story(dt) {
             Glazing.foggedUp = null
         } else if not Game.lock or glassPane.time < 1.4 {
             glassPane.time += dt
-            if glassPane.time > Glazing.VISIBLE_DURATION { Glazing.foggedUp = null }
+            if glassPane.time > 1.1 and Glazing.visibility() <= 0 { Glazing.foggedUp = null }
         }
     }
 }

@@ -97,20 +97,26 @@ Object.assign(BoilerRoom, {
                 self.opening = 1
             },
             opensPadlock: task () => {
-                try {
-                    Sequence.cue("padlockOpens")
-                    wait 1.2
-                    State.flags.boilerRoomOpen = 1
-                    self.swingDoor(Game.scene)
-                    save()
-                    self.soundAtSpot(11, 1, 9, "drzwi_stal", 0.8, { tempo: 0.8 })
-                    self.soundAtSpot(11, 1.6, 9, "skrzyp_metal", 0.7, { tempo: 0.6 })
-                    wait 1.5
-                } finally {
-                    Game.lock -= 1
-                    self.opening = 0
-                }
-                self.soundAtSpot(9.9, 3, 16, "sheetMetal", 0.5, { tempo: 0.55 }, 26)
+                let free = null
+                let handsFree = new Promise((done) => { free = done })
+                // the sheet metal still sounds after his hands are free: the talk does not wait for it
+                Sequence.play("boilerRoomSteps-opensDoor", {
+                    skippable: false,
+                    given: {
+                        calls: {
+                            doorIsOpen: () => {
+                                State.flags.boilerRoomOpen = 1
+                                save()
+                            },
+                            handsAreFree: () => {
+                                Game.lock -= 1
+                                self.opening = 0
+                                free()
+                            },
+                        },
+                    },
+                })
+                wait for handsFree
             },
             isTorchOn: () => Game.flash,
         })

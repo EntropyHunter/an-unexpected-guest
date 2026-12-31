@@ -938,59 +938,40 @@ const Binoculars = {
             let [x, y] = self.windowCorner(self.NEW_BLOCK, ..self.BOY_WINDOW)
             view.goalX = x + 23
             view.targetY = y + 18
-            Breath.fear = Math.max(Breath.fear, 0.35)
-            self.showDescription(view, Texts.binoculars.boyInWindow.seesBoy)
-            wait 1.2
+            // what happens between Tomek's own moves: data/sequences/binoculars-*.json
+            let seen = Texts.binoculars.boyInWindow
+            let happen = (name, calls = {}) => Sequences.playWhile(name, () => not isInterrupted(), {
+                cast: { view },
+                calls: { ..calls, describe: ({ line }) => self.showDescription(view, seen[line]) },
+            })
+            wait for happen("binoculars-boySeen")
             for whichTime in 0..2 {
                 result = wait for self.watchUntilDone(view, () => 0)
                 if isInterrupted() { return }
                 if result == "end" { break }
-                self.showDescription(
-                    view,
-                    whichTime ? Texts.binoculars.boyInWindow.waveAgain : Texts.binoculars.boyInWindow.iWave
-                )
-                wait 1.7
-                view.wavingTime = 1.9
-                wait 1
-                self.showDescription(
-                    view,
-                    whichTime
-                        ? Texts.binoculars.boyInWindow.wavedBackAgain
-                        : Texts.binoculars.boyInWindow.wavedBack
-                )
-                wait 1.6
+                wait for happen("binoculars-waveBack", {
+                    waves: () => self.showDescription(view, whichTime ? seen.waveAgain : seen.iWave),
+                    boyWaves: () => view.wavingTime = 1.9,
+                    answered: () => self.showDescription(view, whichTime ? seen.wavedBackAgain : seen.wavedBack),
+                })
                 if isInterrupted() { return }
             }
             let waitDuration = 0
             result = wait for self.watchUntilDone(view, (dt) => (waitDuration += dt) > 2.2)
             if isInterrupted() { return }
-            view.wavingTime = 2.2
-            if Sound.on { play("sub", 0.4) }
-            Breath.fear = Math.max(Breath.fear, 0.7)
-            wait 1
-            self.showDescription(
-                view,
-                result == "waves"
-                    ? Texts.binoculars.boyInWindow.wavedTogether
-                    : Texts.binoculars.boyInWindow.wavedFirst
-            )
-            wait 3.2
-            if isInterrupted() { return }
-            view.isAdultEntering = 1
-            wait 1.8
-            self.showDescription(view, Texts.binoculars.boyInWindow.someAdult)
-            wait 2.4
-            view.isPointing = 1
-            view.hasBinoculars = 0
-            wait 0.7
-            self.showDescription(view, Texts.binoculars.boyInWindow.pointsFinger)
-            wait 3
+            wait for happen("binoculars-adultComes", {
+                boyWaves: () => view.wavingTime = 2.2,
+                together: () => self.showDescription(view, result == "waves" ? seen.wavedTogether : seen.wavedFirst),
+            })
             if isInterrupted() { return }
             flags.boyInNewBlock = 1
             save()
             self.closeIt(view)
             let player = Game.player
-            wait for glide(player, { yaw: player.yaw + PI, pitch: 0 }, 0.42)
+            wait for Sequences.playWhile("binoculars-turnsRound", () => not isInterrupted(), {
+                cast: { tomek: player },
+                points: { turned: [player.yaw + PI] },
+            })
             if isInterrupted() { return }
             wait for actOut(Talks.binoculars.binocularsMan.whoLivesThere)
         } finally {

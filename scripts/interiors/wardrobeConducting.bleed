@@ -42,18 +42,12 @@ const HOLDS_LEASH = [[0.05, -0.12], [-0.5, -0.35]]
 const HOLDS_BUCKET = [[0.05, -0.12], [-0.12, -0.2]]
 const HOLDS_DISH = [[-0.75, -0.9, -0.2], [-0.75, -0.9, 0.2]]
 
-/// The man with the bucket walks back and forth on the ground floor, because the carp doesn't like standing still.
+/// The man with the bucket walks back and forth on the ground floor, because the carp doesn't like standing still:
+/// data/sequences/wardrobeConducting-bucketStroll.json.
 function strollsWithBucket(manWithBucket, moment, place) {
-    let stroll = (moment * 0.22) % 2
-    let strollX = stroll < 1 ? lerp(0.55, 1.0, stroll) : lerp(1.0, 0.55, stroll - 1)
-    place(
-        manWithBucket,
-        strollX,
-        1.4,
-        0.5 + Math.sin(stroll * PI) * 0.25,
-        stroll < 1 ? 1.2 : -1.2,
-        { armPair: HOLDS_BUCKET }
-    )
+    let walk = Sequence.pose("wardrobeConducting-bucketStroll", moment % (2 / 0.22))?.["Cabinet.bucketWalk"]
+    if not walk { return }
+    place(manWithBucket, walk.x, 1.4, walk.z, walk.turn, { armPair: HOLDS_BUCKET })
 }
 
 /// The wardrobe blocks a different spot at each placement; a disabled obstacle lands 90 metres higher.
@@ -69,23 +63,14 @@ function enableWardrobeObstacles(scene, setting, stage) {
     enableObstacle(scene.obstacleUpstairs, setting == 8 and stage == 0)
 }
 
-/// A mug of borscht travels over the wardrobe from hand to hand and back.
+/// A mug of borscht travels over the wardrobe from hand to hand and back: data/sequences/wardrobeConducting-mugRound.json.
 function passMugOverWardrobe(setting, stage, dad, moment) {
-    if setting == 0 and not Cabinet.on and stage == 0 {
-        let inCycle = (moment % 9) / 5.2
-        let reachOut =
-            inCycle < 0.3 ? inCycle / 0.3 : inCycle < 0.7 ? 1 : inCycle < 1 ? 1 - (inCycle - 0.7) / 0.3 : 0
-        let smoothly = smoothStep(0, 1, reachOut)
-        Cabinet.mugTrip = Math.sin(smoothly * PI)
-        Object.assign(Cabinet.wanderingMug, {
-            x: lerp(0.6, 1.86, smoothly),
-            y: lerp(3.96, 4.2, smoothly) + Math.sin(smoothly * PI) * 0.75,
-            z: lerp(4.62, 3.4, smoothly),
-            ry: 1,
-            rz: smoothly > 0.98 ? 0.5 : 0,
-        })
-        if smoothly > 0.6 { dad.armPair = [dad.armPair[0], [-2.0, -1.1, 0.25]] }
-    }
+    if setting != 0 or Cabinet.on or stage != 0 { return }
+    let mug = Sequence.pose("wardrobeConducting-mugRound", moment % 9)?.["Cabinet.mugRound"]
+    if not mug { return }
+    Cabinet.mugTrip = mug.trip
+    Object.assign(Cabinet.wanderingMug, { x: mug.x, y: mug.y, z: mug.z, ry: 1, rz: mug.rz })
+    if mug.reach > 0.6 { dad.armPair = [dad.armPair[0], [-2.0, -1.1, 0.25]] }
 }
 
 /// Who shouts when the light goes out; in the same order as the shouts in data/talks/wardrobeOnLanding.json.
@@ -335,6 +320,17 @@ Object.assign(Cabinet, {
     task go(scene, isUpward) {
         Game.lock += 1
         let isFirstTime = isUpward and not State.flags.passedUnderWardrobe
+        // Tomek comes out on the other side of the wardrobe
+        let across = () => {
+            Object.assign(
+                Game.player,
+                isUpward
+                    ? { x: 0.6, z: 2.0, y: self.upperFlightHeight(2.0), yaw: PI, pitch: -0.3 }
+                    : { x: 1.98, z: 2.2, y: self.lowerFlightHeight(2.2), yaw: PI, pitch: 0.1 }
+            )
+            save()
+            Game.camera = null
+        }
         try {
             if isFirstTime {
                 self.freeOne = 1
@@ -348,23 +344,12 @@ Object.assign(Cabinet, {
                 play("ubranie", 0.6)
                 wait for Sequence.play("wardrobeConducting-passOut", { skippable: false })
                 State.flags.passedUnderWardrobe = 1
-            } else {
-                wait for fadeOut(1, 0.3)
-                play("ubranie", 0.6)
-                if isUpward { State.flags.passedUnderWardrobe = 1 }
-            }
-            Object.assign(
-                Game.player,
-                isUpward
-                    ? { x: 0.6, z: 2.0, y: self.upperFlightHeight(2.0), yaw: PI, pitch: -0.3 }
-                    : { x: 1.98, z: 2.2, y: self.lowerFlightHeight(2.2), yaw: PI, pitch: 0.1 }
-            )
-            save()
-            Game.camera = null
-            if not isFirstTime {
-                wait for fadeOut(0, 0.3)
-            } else {
+                across()
                 wait for actOut(Talks.wardrobeOnLanding.sidewaysPassage.becomesConductor)
+            } else {
+                if isUpward { State.flags.passedUnderWardrobe = 1 }
+                let given = { calls: { wardrobeAcross: across } }
+                wait for Sequence.play("wardrobeConducting-slipPast", { skippable: false, given })
             }
         } finally {
             self.freeOne = 0
@@ -496,39 +481,39 @@ Object.assign(Cabinet, {
             self.holding = 1.4
             if setting == 0 {
                 self.lampSwinging = 1.2
-                Incidents.dz(
-                    1.3,
-                    5,
-                    5,
-                    (moment, exit, recordings) => recordings.playBack("zarowka_trzask", moment, exit, 0.8),
-                    10
-                )
-                scene.lampBrightness = 0.4
-                setTimeout(
-                    () => {
-                        scene.lampBrightness = 1
+                Sequence.play("wardrobeConducting-lampHit", {
+                    skippable: false,
+                    given: {
+                        calls: {
+                            wardrobeBulb: () => Incidents.dz(
+                                1.3,
+                                5,
+                                5,
+                                (moment, exit, recordings) => recordings.playBack("zarowka_trzask", moment, exit, 0.8),
+                                10
+                            ),
+                        },
                     },
-                    260
-                )
+                })
             }
         }
     },
     /// Placements without watching the moment: the wardrobe moves to the next spot by itself.
-    task moveWardrobe(setting, whereFrom, whereTo, gently) {
-        self.bang("skrzyp_drewno", 0.8, [0.6, 0.8])
-        self.stack("T")
-        let isHalfway = 0
-        wait for passage({ "1": 1.5, "2": 2.4, "3": 2, "5": 2, "6": 2.4 }[setting], (u) => {
-            let easedProgress = gently(u)
-            self.position = self.intermediatePosition(whereFrom, whereTo, easedProgress)
-            if setting == 2 or setting == 6 { self.position.y += Math.sin(easedProgress * PI) * 0.1 }
-            self.peopleProgress = easedProgress
-            if u > 0.5 and not isHalfway {
-                isHalfway = 1
-                self.stack("G")
-                self.bang("skrzyp_drewno", 0.7, [0.7, 0.95])
-            }
-        }, "line")
+    task moveWardrobe(setting, whereFrom) {
+        // property tracks reach the wardrobe by this name
+        Sequences.owners.Cabinet = Cabinet
+        self.position = { ..whereFrom }
+        // the way from this placement to the next: data/sequences/wardrobeConducting-move1.json and on
+        wait for Sequence.play("wardrobeConducting-move${setting}", {
+            skippable: false,
+            given: {
+                calls: {
+                    wardrobeCreak: () => self.bang("skrzyp_drewno", 0.8, [0.6, 0.8]),
+                    wardrobeCreakAgain: () => self.bang("skrzyp_drewno", 0.7, [0.7, 0.95]),
+                    wardrobeGrunt: ({ who }) => self.stack(who),
+                },
+            },
+        })
         if setting == 2 { self.lampSwinging = 0.5 }
     },
     /// Carries out the conductor's command: a good one moves the wardrobe to the next placement, a bad one ends in a knock.
@@ -621,7 +606,7 @@ Object.assign(Cabinet, {
                 }, "line")
             }
         } else {
-            wait for self.moveWardrobe(setting, whereFrom, whereTo, gently)
+            wait for self.moveWardrobe(setting, whereFrom)
         }
         self.bang("mebel_gora", 0.5, [1.1, 1.3])
         self.bang()
@@ -658,25 +643,37 @@ Object.assign(Cabinet, {
                 turnAround: { ry: 0.2 },
                 tiltAngle: { rx: 0.17, rz: -0.08 },
             }[commandName]
-        let leanOut = (howMuch) => {
-            let position = { ..whereFrom }
-            for cellArea in Object.keys(swing ?? {}) { position[cellArea] += swing[cellArea] * howMuch }
-            self.position = position
+        let line = null
+        // the sequence says how far it leans, from 0 to 1; which way and from where is this command's own
+        let lean = {
+            prop far = howMuch {
+                let position = { ..whereFrom }
+                for cellArea in Object.keys(swing ?? {}) { position[cellArea] += swing[cellArea] * howMuch }
+                Cabinet.position = position
+            },
         }
         self.exertion = 1
         self.errorCount += 1
-        self.bang("skrzyp_drewno", 0.6, [0.8, 1.1])
-        wait for passage(0.38, (u) => leanOut(u * u), "line")
-        self.bang("stuk_tepy", 1)
-        if commandName == "topPart" { self.lampSwinging = 0.7 }
-        self.holding = 1
-        self.stack(instruction % 2 ? "G" : "T")
-        let boxNo = (
-            self.boxNumbers[commandName] =
-                ((self.boxNumbers[commandName] == none ? -1 : self.boxNumbers[commandName]) + 1) % 3
-        )
-        let line = self.shout(..self.wrongReplies[commandName][boxNo])
-        wait for passage(0.5, (u) => leanOut(1 - u), "line")
+        wait for Sequence.play("wardrobeConducting-wrongCommand", {
+            skippable: false,
+            given: {
+                cast: { lean },
+                calls: {
+                    wardrobeCreaks: () => self.bang("skrzyp_drewno", 0.6, [0.8, 1.1]),
+                    wardrobeRefuses: () => {
+                        self.bang("stuk_tepy", 1)
+                        if commandName == "topPart" { self.lampSwinging = 0.7 }
+                        self.holding = 1
+                        self.stack(instruction % 2 ? "G" : "T")
+                        let boxNo = (
+                            self.boxNumbers[commandName] =
+                                ((self.boxNumbers[commandName] == none ? -1 : self.boxNumbers[commandName]) + 1) % 3
+                        )
+                        line = self.shout(..self.wrongReplies[commandName][boxNo])
+                    },
+                },
+            },
+        })
         self.exertion = 0
         wait for line
         wait 0.35
@@ -690,13 +687,18 @@ Object.assign(Cabinet, {
     task dorotka(whereFrom) {
         wait for actOut(Talks.wardrobeOnLanding.dorotkaInWardrobe, {
             tryThreeTimes: task () => {
-                for i in 0..3 {
-                    self.stack(i % 2 ? "G" : "T")
-                    wait for passage(0.45, (u) => {
-                        self.position = { ..whereFrom, ry: whereFrom.ry + Math.sin(u * PI) * 0.05 }
-                    }, "line")
-                    self.bang("stuk_tepy", 0.6)
-                }
+                // property tracks reach the wardrobe by this name
+                Sequences.owners.Cabinet = Cabinet
+                self.position = { ..whereFrom }
+                wait for Sequence.play("wardrobeConducting-threeHeaves", {
+                    skippable: false,
+                    given: {
+                        calls: {
+                            wardrobeThud: () => self.bang("stuk_tepy", 0.6),
+                            wardrobeGrunt: ({ who }) => self.stack(who),
+                        },
+                    },
+                })
                 wait for self.shout(
                     Texts.wardrobeOnLanding.someoneInWardrobe.dorotkaDad,
                     Texts.wardrobeOnLanding.someoneInWardrobe.doNotMove

@@ -179,17 +179,12 @@ const HideAndSeek = {
     boxObstacle: null,
     /// The lid of the TV box, a thing of the yard.
     boxLid: null,
-    /// How hard the box is being knocked on: 1 just after a knock, dies out by itself.
+    /// How hard the box is being knocked on: 1 just after a knock (a sequence sets it).
     knockingOnBox: 0,
-    /// Someone knocks on the TV box.
-    function knockOnBox() {
-        self.knockingOnBox = 1
-        glide(self, { knockingOnBox: 0 }, 1 / 2.4, "line")
-    },
     /// Turns the lid at once and leaves it there.
     function setBoxLid(angle) {
         if not self.boxLid { return }
-        Glides.stop(self.boxLid)
+        Sequence.stop("hideAndSeek-boxLidFlies")
         self.boxLid.rx = angle
     },
     function closeBox() { self.setBoxLid(0) },
@@ -199,9 +194,51 @@ const HideAndSeek = {
         self.holdBoxOpen()
         let lid = self.boxLid
         if not lid { return }
-        glide(lid, { rx: -1.15 }, 0.97).then((isStillOpen) => {
-            if isStillOpen { glide(lid, { rx: 0 }, 1.03, "line") }
-        })
+        Sequence.play("hideAndSeek-boxLidFlies", { skippable: false, given: { cast: { lid } } })
+    },
+    // ---------- what is acted out on a timeline ----------
+    /// The sequences that play now, each with what has to hold for it.
+    performances: [],
+    performanceNumber: 0,
+    /// Plays a sequence (with `values` of its dials), stopped as soon as `holds` says no more.
+    function perform(name, holds, given = {}, values) {
+        let key = "${name} ${++self.performanceNumber}"
+        self.performances.push({ key, holds })
+        return Sequence.play(values ? Sequences.dialled(name, values) : name, { as: key, skippable: false, given })
+            .then((ran) => {
+                self.performances = self.performances.filter((one) => one.key != key)
+                return ran
+            })
+    },
+    function stopAbandoned() {
+        for one in self.performances.slice() {
+            if not one.holds() { Sequence.stop(one.key) }
+        }
+    },
+    /// A part of Danka's behaviour that is a sequence: it waits while a talk or an interruption has her, and is
+    /// dropped with the behaviour it belongs to.
+    generator acted(name, given = {}, values) {
+        let owner = self.cutscene or self.dankaBehavior
+        let gameRun = self.gameRun
+        let aside = () => not not (Game.lock or Game.camera or (self.cutscene and self.cutscene != owner))
+        let done = false
+        self.perform(
+            name,
+            () => self.gameRun == gameRun and (self.dankaBehavior == owner or self.cutscene == owner),
+            {
+                ..given,
+                cast: { danka: self.characters.D, hide: self },
+                holds: { aside },
+                idle: aside,
+            },
+            values
+        ).then(() => done = true)
+        while not done { yield }
+    },
+    /// The points of a look to both sides, degrees.
+    function sway(person, swing) {
+        let start = person.yaw * 180 / PI
+        return { start: [start], right: [start + swing * 180 / PI], left: [start - swing * 180 / PI] }
     },
     /// Name of the hideout where Tomek last crouched.
     lastHideout: null,
@@ -609,19 +646,17 @@ const HideAndSeek = {
             person.yaw = (person.home = startAngle + turnAmount * progress)
         }
     },
-    /// Looks around both ways and for that time looks far, not at her feet.
+    /// Looks around both ways and for that time looks far, not at her feet
+    /// (data/sequences/hideAndSeek-lookAround.json).
     generator lookAround(duration = 2.4, swing = 1.35) {
-        let person = self.characters.D
         let gameRun = self.gameRun
         let previousDirection = gameRun.gazeDirection
-        let startAngle = person.yaw
         gameRun.gazeDirection = "topPart"
-        person.pose = "standing"
-        let progress = 0
-        while progress < 1 {
-            progress = Math.min(1, progress + (yield) / duration)
-            person.yaw = (person.home = startAngle + Math.sin(progress * FULL_TURN) * swing)
-        }
+        yield ..self.acted(
+            "hideAndSeek-lookAround",
+            { points: self.sway(self.characters.D, swing) },
+            { length: duration }
+        )
         gameRun.gazeDirection = previousDirection
     },
     /// The whole search round by the plan from ROUNDS; Tomek is put back into the plan up to four times.
@@ -671,20 +706,16 @@ const HideAndSeek = {
     generator runToTag() {
         let gameRun = self.gameRun
         let danka = self.characters.D
-        danka.animation = "person-pointsAhead"
-        yield ..self.hold(0.7)
-        danka.animation = none
+        yield ..self.acted("hideAndSeek-pointsAtTomek")
         gameRun.gazeDirection = "down"
         let carpetFrameSide = danka.z < self.CARPET_FRAME[1] ? -0.62 : 0.62
         let x = clamp(danka.x, -15.0, -13)
         yield ..self.walkUpTo(x, self.CARPET_FRAME[1] + carpetFrameSide, 3.55)
-        yield ..self.spinRound(carpetFrameSide < 0 ? 0 : PI, 0.12)
-        danka.animation = "person-tagsPost"
-        play("stuk_metal", 0.5)
-        self.sayAloud("D", Texts.hideAndSeek.runToTag.tagsTomek)
+        yield ..self.acted("hideAndSeek-tags", {
+            points: { frame: [carpetFrameSide < 0 ? 0 : 180] },
+            calls: { tags: () => self.sayAloud("D", Texts.hideAndSeek.runToTag.tagsTomek) },
+        })
         self.endRound("dankaPierwsza")
-        yield ..self.hold(1)
-        danka.animation = none
     },
     /// Goes to check where the snowball fell: if something flies into the snow, someone is there.
     generator followSnowball(x, z) {
@@ -998,17 +1029,16 @@ const HideAndSeek = {
         let footprints = gameRun.tomekTrail
         let sweptNumber = footprintNumber + 1
         gameRun.gazeDirection = "topPart"
-        yield ..self.hold(0.6)
-        self.sayAloud(
-            "D",
-            gameRun.spirit
-                ? Texts.hideAndSeek.searchFurtherTrack.sweptNeatly
-                : takeText(Texts.hideAndSeek.searchFurtherTrack.seesSwept, "choZa")
-        )
-        person.pose = "crouches"
-        let crouchTime = 2.6
-        while crouchTime > 0 { crouchTime -= yield }
-        person.pose = "standing"
+        yield ..self.acted("hideAndSeek-findsSwept", {
+            calls: {
+                says: () => self.sayAloud(
+                    "D",
+                    gameRun.spirit
+                        ? Texts.hideAndSeek.searchFurtherTrack.sweptNeatly
+                        : takeText(Texts.hideAndSeek.searchFurtherTrack.seesSwept, "choZa")
+                ),
+            },
+        })
         State.flags.hideAndSeekTricks |= 64
         gameRun.gazeDirection = "down"
         // walks beside, so as not to trample
@@ -1213,19 +1243,27 @@ const HideAndSeek = {
     },
     /// Lidka hides behind Danka, who searches everywhere until Lidka speaks up.
     generator findChildBehindBack(child, danka) {
-        yield ..self.lookAround(2.4)
-        self.sayAloud("D", Texts.hideAndSeek.goForChild.searchesForLidka)
-        yield ..self.hold(1.9)
-        self.sayAloud("L", Texts.hideAndSeek.goForChild.lidkaSpeaksUp)
-        yield ..self.hold(1.0)
-        yield ..self.spinRound(Math.atan2(child.x - danka.x, child.z - danka.z), 0.4)
-        yield ..self.hold(0.9)
-        self.sayAloud("L", Texts.hideAndSeek.goForChild.lidkaExplains)
-        yield ..self.hold(2.2)
+        let gameRun = self.gameRun
+        let previousDirection = gameRun.gazeDirection
+        yield ..self.acted("hideAndSeek-behindHerBack", {
+            points: {
+                ..self.sway(danka, 1.35),
+                child: () => [Math.atan2(child.x - danka.x, child.z - danka.z) * 180 / PI],
+            },
+            calls: {
+                looksFar: () => gameRun.gazeDirection = "topPart",
+                looksBack: () => gameRun.gazeDirection = previousDirection,
+            },
+        })
         self.findChild("L")
     },
-    /// Short exchange at the found hideout, depending on the place.
+    /// Short exchange at the found hideout, depending on the place; at the carton she knocks first.
     generator talkAtHideout(whose, placeKind) {
+        if placeKind == "carton" {
+            let again = self.gameRun.gameRound == 1 ? "" : "Again"
+            yield ..self.acted("hideAndSeek-atCarton" + again)
+            return
+        }
         let exchangeOfWords =
             {
                 washing: Texts.hideAndSeek.talkAtHideout.norbertBehindLaundry,
@@ -1235,29 +1273,13 @@ const HideAndSeek = {
                 fiat: Texts.hideAndSeek.talkAtHideout.lidkaBehindFiat,
                 fort: Texts.hideAndSeek.talkAtHideout.norbertInFort,
             }[placeKind]
-        if placeKind == "carton" {
-            let danka = self.characters.D
-            danka.animation = "person-knocksOnBox"
-            for i in 0..2 {
-                play("puk_drewno", 0.35, { tempo: 0.7 })
-                self.knockOnBox()
-                yield ..self.hold(0.35)
-            }
-            danka.animation = none
-            for [
-                whoSpeaks,
-                text
-            ] in self.gameRun.gameRound == 1
-                ? Texts.hideAndSeek.talkAtHideout.tadzioInBox
-                : Texts.hideAndSeek.talkAtHideout.tadzioInBoxAgain {
-                self.sayAloud(whoSpeaks, text)
-                yield ..self.hold(2.3)
-            }
-            return
-        }
         for [whoSpeaks, text] in exchangeOfWords or [] {
-            self.sayAloud(whoSpeaks, text)
-            yield ..self.hold(1.5 + text.length * 0.035)
+            // data/sequences/hideAndSeek-lineHeld.json, stretched to what the line asks
+            yield ..self.acted(
+                "hideAndSeek-lineHeld",
+                { calls: { says: () => self.sayAloud(whoSpeaks, text) } },
+                { length: 1.5 + text.length * 0.035 }
+            )
         }
     },
     /// Just a pair of boots under the laundry: Danka thinks it's Norbert.
@@ -1265,16 +1287,11 @@ const HideAndSeek = {
         let danka = self.characters.D
         let [x, z] = self.BOOTS
         yield ..self.walkUpTo(x, z + 1.7, 1.9, 0.4)
-        yield ..self.spinRound(PI, 0.3)
-        self.sayAloud("D", Texts.hideAndSeek.checkBoots.seesBoots)
-        yield ..self.hold(2.6)
-        self.sayAloud("D", Texts.hideAndSeek.checkBoots.asksIfNorbert)
-        yield ..self.hold(1.4)
+        yield ..self.acted("hideAndSeek-seesBoots")
         yield ..self.walkUpTo(x + 2.6, z - 0.4, 1.7, 0.3)
-        yield ..self.spinRound(Math.atan2(x - danka.x, z - danka.z), 0.3)
-        yield ..self.hold(0.8)
-        self.sayAloud("D", Texts.hideAndSeek.checkBoots.bootsAreEmpty)
-        yield ..self.hold(2)
+        yield ..self.acted("hideAndSeek-bootsEmpty", {
+            points: { boots: () => [Math.atan2(x - danka.x, z - danka.z) * 180 / PI] },
+        })
     },
     /// Child found: comes out of the hideout and returns to the carpet frame.
     function findChild(whose) {
@@ -1315,6 +1332,17 @@ const HideAndSeek = {
 
     // ---------- other children ----------
 
+    /// In the fort one claps frozen mittens: heard until they are found.
+    function claps(child) {
+        if child.isClapping { return }
+        child.isClapping = true
+        self.perform(
+            "hideAndSeek-fortClaps",
+            () => child.alwaysOn == "kryty" and child.hidingPlace and child.hidingPlace.kind == "fort" and
+                not Game.lock,
+            { points: { clapper: () => [child.x, 0.8, child.z] } }
+        ).then(() => child.isClapping = false)
+    },
     /// Moves Norbert, Lidka and Tadzio: way to the hideout, sitting in it and return.
     function moveKids(dt) {
         let gameRun = self.gameRun
@@ -1334,17 +1362,8 @@ const HideAndSeek = {
                 self.creepBehindDanka(child, gameRun.dankaRoute, danka, dt)
             } else if child.alwaysOn == "kryty" and child.hidingPlace.kind == "eyes" {
                 child.headTilt = 0.26
-            } else if child.alwaysOn == "kryty" and
-                child.hidingPlace.kind == "fort" and
-                (child.timeToBark = (child.timeToBark or 0) - dt) < 0 {
-                child.timeToBark = 1.5
-                Incidents.dz(
-                    child.x,
-                    0.8,
-                    child.z,
-                    (moment, output) => Sequence.cue("handClaps", { moment, output }),
-                    9
-                )
+            } else if child.alwaysOn == "kryty" and child.hidingPlace.kind == "fort" {
+                self.claps(child)
             }
         }
     },
@@ -1663,27 +1682,22 @@ const HideAndSeek = {
             return
         }
         self.flyFromBench(gameRun, [player.x, player.z], landingSpot)
-        Sequence.cue("benchJump")
     },
     /// Flight from the bench to the chosen spot.
     function flyFromBench(gameRun, whereFrom, whereTo) {
         gameRun.jump = { whereFrom, whereTo }
-        passage(0.62, (progress) => {
-            if self.gameRun != gameRun or not gameRun.jump { return }
-            let player = Game.player
-            player.x = lerp(whereFrom[0], whereTo[0], progress)
-            player.z = lerp(whereFrom[1], whereTo[1], progress)
-            self.jumpHeight = 0.46 * (1 - progress) * (progress > 0 ? 1 : 0) + Math.sin(progress * PI) * 0.62
-            if progress >= 1 { self.landFromBench(gameRun) }
-        }, "line")
+        // data/sequences/hideAndSeek-jumpFromBench.json
+        self.perform("hideAndSeek-jumpFromBench", () => self.gameRun == gameRun, {
+            cast: { hide: self },
+            points: { toX: [whereTo[0]], toZ: [whereTo[1]], to: [whereTo[0], 0.2, whereTo[1]] },
+            calls: { landed: () => self.landFromBench(gameRun) },
+        })
     },
     /// Thud into the snow: flakes fly and two footprints stay.
     function landFromBench(gameRun) {
         let player = Game.player
         self.jumpHeight = 0
         gameRun.jump = null
-        play("upadek_snieg", 0.5)
-        Particles.release("snowFromJumpLanding", player.x, 0.2, player.z)
         let tomekFoot = {}
         let angle = player.yaw
         for sideways in [-0.09, 0.09] {
@@ -1864,26 +1878,6 @@ const HideAndSeek = {
             if spot.kind == "carton" { self.holdBoxOpen() }
         }
     },
-    /// What Danka says while counting in each round: [second, line].
-    COUNTDOWN: [
-        null,
-        [
-            [0.6, Texts.hideAndSeek.COUNTDOWN.firstStart],
-            [8.4, Texts.hideAndSeek.COUNTDOWN.firstMiddle],
-            [15.5, Texts.hideAndSeek.COUNTDOWN.firstNearEnd],
-            [19.6, Texts.hideAndSeek.COUNTDOWN.firstEnd]
-        ],
-        [
-            [0.6, Texts.hideAndSeek.COUNTDOWN.secondStart],
-            [8.4, Texts.hideAndSeek.COUNTDOWN.secondMiddle],
-            [18, Texts.hideAndSeek.COUNTDOWN.secondEnd]
-        ],
-        [
-            [0.6, Texts.hideAndSeek.COUNTDOWN.thirdStart],
-            [9, Texts.hideAndSeek.COUNTDOWN.thirdMiddle],
-            [18, Texts.hideAndSeek.COUNTDOWN.thirdEnd]
-        ]
-    ],
     /// The characters stand on snowdrifts.
     function setCharacterHeight() {
         for whose in Object.keys(self.characters ?? {}) {
@@ -1917,16 +1911,22 @@ const HideAndSeek = {
             if self.dankaBehavior and self.dankaBehavior.next(dt).done { self.dankaBehavior = null }
         }
     },
-    /// Danka counts aloud, and after the last number sets off searching.
+    /// Danka counts aloud (data/sequences/hideAndSeek-count*.json), and after the last number sets off searching.
     function countAtCarpetFrame(dt, gameRun, danka) {
-        if gameRun.time > 1.4 { self.addHint(1, Texts.hideAndSeek.refresh.tracksHint) }
-        let countdown = self.COUNTDOWN[gameRun.gameRound]
-        while countdown[gameRun.countingRhymeNumber] and
-            self.COUNTING_TIME - gameRun.countdown > countdown[gameRun.countingRhymeNumber][0] {
-            self.sayAloud("D", countdown[gameRun.countingRhymeNumber++][1])
+        if not gameRun.isCounting {
+            gameRun.isCounting = true
+            let aside = () => not not (Game.lock or Game.camera)
+            self.perform(
+                ["hideAndSeek-countFirst", "hideAndSeek-countSecond", "hideAndSeek-countThird"][gameRun.gameRound - 1],
+                () => self.gameRun == gameRun and gameRun.phase == "liczy",
+                {
+                    cast: { danka, hide: self },
+                    holds: { aside },
+                    idle: aside,
+                    calls: { tracksHint: () => self.addHint(1, Texts.hideAndSeek.refresh.tracksHint) },
+                }
+            )
         }
-        danka.headTilt = 0.5
-        gameRun.countdown -= dt
         self.sweepBehindBack(dt)
         if gameRun.countdown <= 0 {
             gameRun.phase = "szuka"
@@ -1940,6 +1940,7 @@ const HideAndSeek = {
     /// Called every frame: minds whether play is still on and runs its phases (liczy, szuka, goni, koniec).
     function refresh(dt) {
         let scene = Game.scene
+        self.stopAbandoned()
         if self.lastSession != Game.playthroughNo {
             self.lastSession = Game.playthroughNo
             if self.characters { self.endGame() }
@@ -2479,4 +2480,9 @@ const HideAndSeek = {
             self.drawBranchOnBar(canvasSurface, SHADOW)
         }
     },
+}
+
+/// The voices of the sequences are heard from the children, by their rules of who hears whom.
+for who in ["D", "N", "T", "L"] {
+    Sequences.speakers["hide:" + who] = (words) => HideAndSeek.sayAloud(who, words)
 }

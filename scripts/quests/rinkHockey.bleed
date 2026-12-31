@@ -124,22 +124,10 @@ function takeOverMarekSkating(scene, kids, isItTime, marek) {
     let disc = scene.props[stickNumber + 1]
     let usualMarekMotion = Person.prototype.update.bind(marek)
     kids.marek.hockeyStick = hockeyStick
-    let skatingPhase = 0
+    // he skates after a point of a figure of eight (data/sequences/rinkHockey-eight*.json); the time of the figure
+    // waits while he stands and picks up again over 0.4 s
+    let figureTime = 0
     let stopping = 0
-    wrap disc.condition() {
-        return next() and not isItTime()
-    }
-    // in a match the stick is played; otherwise it rides with Marek
-    hockeyStick.refresh = (thing) => {
-        thing.carriedBy = Hockey.on ? none : marek
-        if Hockey.on {
-            Hockey.stickOn(kids.marek, thing)
-        } else {
-            thing.rx = -0.55
-            thing.rz = 0
-            thing.scaling = 1
-        }
-    }
     marek.update = (dt, player) => {
         if Hockey.on {
             let rotation = marek.yaw
@@ -158,13 +146,10 @@ function takeOverMarekSkating(scene, kids, isItTime, marek) {
             return
         }
         stopping = Math.max(0, stopping - dt)
-        skatingPhase += dt * 0.52 * (1 - stopping)
-        let isThereRoom = isItTime()
-        let x = isThereRoom ? -21.9 + Math.sin(skatingPhase) * 2.1 : -27 + Math.sin(skatingPhase) * 7.4
-        let z =
-            isThereRoom ? 87.3 + Math.sin(skatingPhase * 2) * 1.5 : 86.6 + Math.sin(skatingPhase * 2) * 2.7
-        let dx = x - marek.x
-        let dz = z - marek.z
+        figureTime += dt * (1 - stopping)
+        let guide = Sequence.pose(isItTime() ? "rinkHockey-eightByRoom" : "rinkHockey-eightOnRink", figureTime)
+        let dx = guide["guide.x"].value - marek.x
+        let dz = guide["guide.z"].value - marek.z
         let distanceToLane = distance(dx, dz)
         let ratio = Math.min(1, dt * 3) * Math.min(1, 2.6 / (distanceToLane + 0.01))
         marek.x += dx * ratio

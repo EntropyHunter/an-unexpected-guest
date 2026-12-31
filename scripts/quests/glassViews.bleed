@@ -633,7 +633,10 @@ const GlassViews = {
             let exposedAmount = 0
             let isEnd = 0
             let previousFrame = 0
-            let timeSinceUncovered = 0
+            // from the moment enough is uncovered: data/sequences/glassViews-uncovered*.json
+            let isUncovered = 0
+            let uncovering = { since: 0 }
+            let meltSteps = 0
             let startPoint = performance.now()
             let result = null
             let secondHeadStrength = 0
@@ -696,33 +699,40 @@ const GlassViews = {
                         ((pressed.down or 0) - (pressed.topPart or 0)) * step
                     )
                 }
-                if exposedAmount > 0.74 and not timeSinceUncovered {
-                    timeSinceUncovered = 0.01
+                if exposedAmount > 0.74 and not isUncovered {
+                    isUncovered = 1
                     if nextLine == isEnough { nextLine = null }
                     caption.textContent = ""
+                    // the second head is reflected in the glass only once
+                    Sequences.playWhile(
+                        which == 1 and not hadShadow ? "glassViews-uncoveredHead" : "glassViews-uncovered",
+                        () => not isEnd and episode == Game.playthroughNo,
+                        {
+                            cast: { uncovering },
+                            calls: {
+                                shiver: () => hadShiver = 1,
+                                seen: () => end(true),
+                            },
+                        }
+                    )
                 }
-                if timeSinceUncovered {
-                    timeSinceUncovered += dt
-                    brightenRemains(earth)
+                if isUncovered {
+                    // a step every sixtieth of a second, so that it melts as fast on any screen
+                    while meltSteps < Math.floor(uncovering.since * 60) {
+                        brightenRemains(earth)
+                        meltSteps += 1
+                    }
                 }
                 let targetStrength =
                     which == 1 and exposedAmount > 0.45 and not hadShiver and not hadShadow ? 1 : 0
                 secondHeadStrength +=
                     (targetStrength - secondHeadStrength) * Math.min(1, dt * (targetStrength ? 0.7 : 14))
                 if secondHeadStrength > 0.3 { State.flags.shadowInGlass = 1 }
-                // the second head is reflected in the glass only once
-                if which == 1 and not hadShadow and timeSinceUncovered > 2.1 and not hadShiver {
-                    hadShiver = 1
-                    play("inhalation", 0.5)
-                    Breath.fear = 0.7
-                }
                 self.drawHole(canvasSurface, glassView, soilLayer, exposedAmount, secondHeadStrength, timeNow)
-                if not timeSinceUncovered {
+                if not isUncovered {
                     drawFinger(canvasSurface, finger)
                 }
-                if timeSinceUncovered > (which == 1 and not hadShadow ? 3.6 : 2.6) {
-                    end(true)
-                } else if result != null { end(result) }
+                if result != null { end(result) }
             }
             requestAnimationFrame(frame)
         })
@@ -812,7 +822,11 @@ const GlassViews = {
         let targetGreenness = self.isAtEye ? 1 : 0
         if targetGreenness != self.fadingTo {
             self.fadingTo = targetGreenness
-            glide(self, { greenness: targetGreenness }, 0.5, "out")
+            Sequence.stop("glassViews-green")
+            Sequences.playWhile("glassViews-green", () => self.fadingTo == targetGreenness, {
+                cast: { glass: self },
+                points: { green: [targetGreenness] },
+            })
         }
         if not self.isAtEye or not Sound.on { return }
         self.toSound -= dt
@@ -953,27 +967,12 @@ const GlassViews = {
                     condition: isVisible,
                 }
             )
-            scene.propItem(
-                (geometry) => geometry.cylinder(0, 0.001, 0.12, 0.085, 0.014, 10, "whiteness", {
-                    color: [
-                        [0.2, 0.42, 0.26],
-                        [0.2, 0.42, 0.26],
-                        [0.42, 0.27, 0.12],
-                        [0.5, 0.56, 0.54]
-                    ][which],
-                    pieceSide: 9,
-                }),
-                {
-                    x,
-                    y: 0,
-                    z,
-                    ry: which * 1.3,
-                    refresh: (thing) => {
-                        thing.y = height()
-                    },
-                    condition: () => isVisible() and dugUpCount() <= which,
-                }
-            )
+            Object.assign(scene.movables["dugShard${which + 1}"], {
+                refresh: (thing) => {
+                    thing.y = height()
+                },
+                condition: () => isVisible() and dugUpCount() <= which,
+            })
         })
     }
 
@@ -1181,18 +1180,11 @@ function placeHaniaAndJanek(scene, dugUpCount, isDaytime) {
 /// House number seven with a fence; it stood here until seventy-two.
 function buildHouseSeven(scene, dugUpCount, isDaytime) {
     let [houseX, houseZ] = GlassViews.HOUSE
-    GlassViews.onlyThroughGlass(
-        scene,
-        model("houseSeven"),
-        {
-            x: houseX,
-            z: houseZ,
-            vanishesUpClose: 15,
-            seenFromAfar: 36,
-            once: "domZnikl",
-            condition: () => isDaytime() and dugUpCount() >= 3,
-        }
-    ).thoughtAfterVanishing = Texts.glassViews.scene_yard.houseVanished
+    GlassViews.seenThroughGlass(scene.movables.houseNumberSeven, {
+        vanishesUpClose: 15,
+        seenFromAfar: 36,
+        condition: () => isDaytime() and dugUpCount() >= 3,
+    }).thoughtAfterVanishing = Texts.glassViews.scene_yard.houseVanished
     return { houseX, houseZ }
 }
 

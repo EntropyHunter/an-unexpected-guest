@@ -459,15 +459,10 @@ const Parcel = {
                 self.reniaSays(sentence[1])
             } else {
                 subtitle(sentence[1], 4.6)
-                [[-0.8, 0.9], [1.3, 0.1], [3.4, 0.9]].forEach(([x, z], i) => {
-                    Incidents.dz(
-                        x,
-                        3.9,
-                        z,
-                        (moment, output) => Sequence.cue("neighbourListens", { moment: moment + i * 0.4, output }),
-                        8
-                    )
-                })
+                Sequences.playWhile(
+                    "parcelFromBochum-neighboursListen",
+                    () => Game.scene?.id == "stairwell",
+                )
             }
         }
     },
@@ -509,37 +504,46 @@ const Parcel = {
         if not flags.darkWithParcel and player.y > 3.6 and player.y < 5 and not Game.lock {
             flags.darkWithParcel = 1
             scene.time = Math.min(scene.time or 0, 0.05)
-            self.darkTime = 0
+            self.passInSlippers()
         }
-        if self.darkTime != none {
-            let previously = self.darkTime
-            self.darkTime += dt
-            for i in 0..9 {
-                let stepMoment = 0.9 + i * 0.42
-                if previously < stepMoment and self.darkTime >= stepMoment {
-                    Incidents.dz(
-                        player.x + (player.x > 1.3 ? -0.5 : 0.5),
-                        player.y - 1 + i * 0.32,
-                        player.z + 1.4 - i * 0.3,
-                        (moment, options, recordings) => recordings.playBack("step_carpet", moment, options, 1.3, {
-                            tempo: i % 2 ? 0.82 : 0.9,
-                        }),
-                        12
-                    )
-                }
-            }
-            if self.darkTime > 5.4 {
-                self.darkTime = none
-                Actions.machine()
-                self.reniaSays(Texts.parcelFromBochum.onStairwell.reniaTurnsOnLight)
-            }
-        } else if (scene.time or 0) <= 0 and flags.darkWithParcel {
+        if not self.slippers and (scene.time or 0) <= 0 and flags.darkWithParcel {
             self.timeWithoutLight = (self.timeWithoutLight or 0) + dt
             if self.timeWithoutLight > 1.3 {
                 self.timeWithoutLight = 0
                 Actions.machine()
             }
         }
+    },
+    /// The dark, the steps in slippers past Tomek and the light back: data/sequences/parcelFromBochum-slippers.json.
+    /// Each step is heard beside the place where Tomek is at that moment.
+    function passInSlippers() {
+        let token = (self.slippers = {})
+        let points = {}
+        for i in 0..9 {
+            points["slipper${i}"] = () => {
+                let player = Game.player
+                return [
+                    player.x + (player.x > 1.3 ? -0.5 : 0.5),
+                    player.y - 1 + i * 0.32,
+                    player.z + 1.4 - i * 0.3
+                ]
+            }
+        }
+        let episode = Game.playthroughNo
+        Sequences.playWhile(
+            "parcelFromBochum-slippers",
+            () => self.slippers == token and self.isCarrying and episode == Game.playthroughNo,
+            {
+                points,
+                calls: {
+                    lightOn: () => {
+                        self.slippers = none
+                        Actions.machine()
+                        self.reniaSays(Texts.parcelFromBochum.onStairwell.reniaTurnsOnLight)
+                    },
+                },
+            }
+        )
     },
     /// Everything that happens with the parcel in every game frame: finger pain, sliding down the stairs, darkness and sentences on the
     /// way.
@@ -592,8 +596,8 @@ const Parcel = {
                 }
             }
         } else {
-            if self.darkTime != none {
-                self.darkTime = none
+            if self.slippers {
+                self.slippers = none
                 Actions.machine()
             }
             self.fingerPain = Math.max(0, self.fingerPain - dt * 0.4)
@@ -713,9 +717,7 @@ const Parcel = {
                 wait for self.inspectSlippers()
                 return
             }
-            play("klucz_sznurek", 0.7, { tempo: 0.8 })
-            play("skrobanie", 0.25, { length: 0.7, tempo: 1.6, fadeInTime: 0.1, decaying: 0.2 })
-            wait 1.1
+            wait for Sequence.play("parcelFromBochum-untie", { skippable: false })
             let knotCount = flags.parcelUnpacking or 0
             if knotCount < 3 {
                 flags.parcelUnpacking = knotCount + 1
@@ -727,11 +729,7 @@ const Parcel = {
             wait for actOut(Talks.parcelFromBochum.untieKnot.lidComesOff)
             wait for UnsignedLetter.show("pc_letter")
             flags.parcelUnpacking = 4
-            for i in 0..8 {
-                self.laidOutCount = i + 1
-                play(["doorHandle", "paper", "stuk_tepy", "ubranie"][i % 4], 0.4, { tempo: 1.1 })
-                wait 0.28
-            }
+            wait for Sequence.play("parcelFromBochum-layOut", { skippable: false, given: { cast: { parcel: self } } })
             self.laidOutCount = 9
             save()
             wait for self.inspectSlippers()
@@ -886,21 +884,22 @@ const Parcel = {
             .filter((who) => who != toWhom)
             .map(firstItem)
             .filter((thing) => thing)
-        wait for fadeOut(1, 0.35)
-        if ending == 3 {
-            for thing in self.ORDER {
-                if subdivision[thing] != "w" { subdivision[thing] = self.THINGS[thing].ok }
-            }
-        } else if whoEmptyHanded == "m" {
-            self.whatTheyHave("t").forEach((thing, i) => {
-                subdivision[thing] = i < 4 ? "m" : "w"
-            })
-        } else if whoEmptyHanded == "t" or whoEmptyHanded == "b" {
-            for thing in oneEachFromOthers(whoEmptyHanded) { subdivision[thing] = whoEmptyHanded }
-        } else if whoEmptyHanded == "r" { subdivision.pineapple = "w" }
-        self.hasDadComeOut = 0
-        play("ubranie", 0.5)
-        wait for fadeOut(0, 0.35)
+        // the dark and the rustle: data/sequences/parcelFromBochum-thingsChangeHands.json
+        let moved = () => {
+            if ending == 3 {
+                for thing in self.ORDER {
+                    if subdivision[thing] != "w" { subdivision[thing] = self.THINGS[thing].ok }
+                }
+            } else if whoEmptyHanded == "m" {
+                self.whatTheyHave("t").forEach((thing, i) => {
+                    subdivision[thing] = i < 4 ? "m" : "w"
+                })
+            } else if whoEmptyHanded == "t" or whoEmptyHanded == "b" {
+                for thing in oneEachFromOthers(whoEmptyHanded) { subdivision[thing] = whoEmptyHanded }
+            } else if whoEmptyHanded == "r" { subdivision.pineapple = "w" }
+            self.hasDadComeOut = 0
+        }
+        wait for Sequence.play("parcelFromBochum-thingsChangeHands", { skippable: false, given: { calls: { moved } } })
     },
     /// What the household says at a given ending; the third word in a line is a shot from SHOTS.
     function composeVerdictLines(ending, whoEmptyHanded) {
@@ -973,10 +972,10 @@ const Parcel = {
             let lastLines = dialogueLines.splice({ t: -2, m: -4, b: -3, r: -3 }[whoEmptyHanded] or -1)
             if whoEmptyHanded == "t" {
                 wait for speakWithCamera(dialogueLines.shift())
-                wait for fadeOut(1, 0.35)
-                self.hasDadComeOut = 1
-                play("drzwi_otw", 0.6)
-                wait for fadeOut(0, 0.35)
+                wait for Sequence.play("parcelFromBochum-dadComesOut", {
+                    skippable: false,
+                    given: { calls: { comesOut: () => self.hasDadComeOut = 1 } },
+                })
             }
             wait for speakWithCamera(..dialogueLines)
             if ending > 2 {

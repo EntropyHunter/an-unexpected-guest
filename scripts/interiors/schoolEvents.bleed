@@ -32,45 +32,6 @@ School.handBell = (geometry) => {
     geometry.tube([0, 0.05, 0], [0, -0.005, 0], 0.008, "metal", { sides: 5 })
     geometry.box(0.012, 0.06, -0.01, 0.018, 0.16, 0.012, "wool", { color: [0.8, 0.2, 0.2], pieceSide: 9 })
 }
-/// The writing JE ST EM on three windows. Writing style 1: readable from the classroom, 2: mirrored, readable from outside;
-/// isFromInside: we are looking from the classroom.
-School.lettersOnPanes = (geometry, writingStyle, isFromInside) => [10.5, 13.5, 16.5].forEach((x, i) => {
-    let pieceNumber = writingStyle == 1 ? i : 2 - i
-    let [uLeft, vTop, uRight, vBottom] = front2(pieceNumber).uv
-    let isFlipped = (writingStyle == 2) != (not not isFromInside)
-    let cutout = isFlipped ? [uRight, vTop, uLeft, vBottom] : [uLeft, vTop, uRight, vBottom]
-    let halfWidth = 0.95
-    if isFromInside {
-        geometry.quad(
-            [x + halfWidth, 0, 0],
-            [x - halfWidth, 0, 0],
-            [x - halfWidth, halfWidth * 1.7, 0],
-            [x + halfWidth, halfWidth * 1.7, 0],
-            "sz_exists",
-            {
-                uv: cutout,
-                pieceSide: 9,
-                glowing: 1,
-                color: [0.62, 0.64, 0.7],
-            }
-        )
-    } else {
-        geometry.quad(
-            [x - halfWidth, 0, 0],
-            [x + halfWidth, 0, 0],
-            [x + halfWidth, halfWidth * 1.7, 0],
-            [x - halfWidth, halfWidth * 1.7, 0],
-            "sz_exists",
-            {
-                uv: cutout,
-                pieceSide: 9,
-                glowing: 1,
-                color: [1.3, 1.3, 1.2],
-            }
-        )
-    }
-})
-
 /// The hall, the porter's desk and the dentist's office.
 function spotsInHallAndDentist(scene) {
     scene.spot("gazetkaScienna", null)
@@ -313,18 +274,7 @@ School.lookIntoBag = () => School.playOutScene(task () => {
         },
         isScary: () => School.dreadLevel(),
         hopsOnOneLeg: () => {
-            School.scheduleJumps(
-                [
-                    [25, -6, 3.2],
-                    [23.8, -6.6, 3.2],
-                    [22.6, -7, 3.2],
-                    [21.4, -7, 3.2],
-                    [20.2, -7, 3.2],
-                    [19, -7, 3.2],
-                    [17.8, -7, 3.2]
-                ],
-                0.36
-            )
+            School.hops("schoolEvents-hopsUpstairs")
         },
     })
 })
@@ -395,51 +345,29 @@ School.grabRope = () => {
         School.ropeCaught = 1
         wait for actOut(Talks.school.grabRope.ropeCaught)
         if School.dreadLevel() {
-            School.fading = Game.time
-            play("stair_switch", 0.5)
-            wait 1.1
-            Breath.fear = 0.85
-            Incidents.dz(
-                7.7,
-                0.8,
-                -5.2,
-                (when, exit, soundPlayer) => soundPlayer.playBack("skrzyp_drewno", when, exit, 0.8),
-                14
-            )
-            wait 0.9
-            School.scheduleJumps(
-                [
-                    [7.6, -5.8],
-                    [8, -6.6],
-                    [8.6, -7.3],
-                    [9.6, -7.5],
-                    [10.8, -7.5],
-                    [12, -7.5],
-                    [13.4, -7.5],
-                    [14.8, -7.5],
-                    [16.2, -7.5]
-                ],
-                0.3
-            )
-            wait for actOut(Talks.school.grabRope.someonePassesInDark)
-            wait 1.2
-            School.fading = 0
-            play("stair_switch", 0.4)
+            wait for Sequence.play("schoolEvents-ropeInDark", {
+                skippable: false,
+                given: {
+                    cast: { room: School },
+                    calls: {
+                        jumps: () => School.hops("schoolEvents-hopsInDark"),
+                    },
+                },
+            })
         }
         School.goToStage(3)
-        wait 0.6
-        for i in 0..3 {
-            Incidents.dz(
-                14,
-                3.4,
-                -3,
-                (when, exit, soundPlayer) => {
-                    soundPlayer.playBack("mebel_gora", when + i * 0.7, exit, 0.6, { tempo: 1.2 + i * 0.06 })
+        let chairsSaid = none
+        wait for Sequence.play("schoolEvents-chairsUp", {
+            skippable: false,
+            given: {
+                calls: {
+                    startTalk: () => {
+                        chairsSaid = actOut(Talks.school.grabRope.chairsUp)
+                    },
                 },
-                22
-            )
-        }
-        wait for actOut(Talks.school.grabRope.chairsUp)
+            },
+        })
+        wait for chairsSaid
         Director.changePhase("breath", 25)
     })
 }
@@ -790,19 +718,7 @@ School.finalScene = () => School.playOutScene(task () => {
     wait for actOut(Talks.school.finalScene.wasItLast)
     School.shovelWentQuiet = 1
     wait for actOut(Talks.school.finalScene.shovelWentQuiet)
-    wait 0.8
-    for i in 0..4 {
-        Incidents.dz(
-            18,
-            0.2,
-            1.6 - i * 0.4,
-            (when, exit, soundPlayer) => soundPlayer.playBack("step_concrete", when +
-                i * 0.42, exit, 0.8, { tempo: 1.05 }),
-            14
-        )
-    }
-    wait 1.9
-    play("doorHandle", 0.5)
+    wait for Sequence.play("schoolEvents-stepsToDoor", { skippable: false })
     wait for Sequences.shot("schoolEvents-schoolFinished", {
         calls: {
             step1: () => {
@@ -813,31 +729,30 @@ School.finalScene = () => School.playOutScene(task () => {
                 School.isMumVisible = 1
                 Incidents.dz(18, 1.3, -1, (when, exit, person) => person.isChattering(when, exit, 228, 2, 1), 14)
             },
-            step3: () => {
-                School.bartekSlide = { time: 0 }
-            },
+            slides: () => bartek.animation = "person-slidesArmsOut",
+            slideEnds: () => bartek.animation = none,
         },
     })
-    School.bartekSlide = null
     School.isMumVisible = 1
     School.isJanitorVisible = 1
     School.doorAjarTarget = 1
     Object.assign(mum, { x: 18.3, z: -0.95 })
     Object.assign(bartek, { x: 18.15, z: -1.62, y: 0, yaw: 0.2, home: 0.2, pose: "standing", animation: none })
     wait for actOut(Talks.school.finalScene.greetingMum)
-    wait for fadeOut(1, 0.8)
-    play("drzwi_zam", 0.6, { tempo: 0.85 })
-    School.isMumVisible = 0
-    School.isJanitorVisible = 0
-    School.isBartekVisible = 0
-    School.doorAjarTarget = 0
-    School.doorAjarness = 0
-    State.flags.schoolStage = 7
-    State.flags.schoolCompleted = 1
-    save()
-    refreshSheet(true)
-    wait 0.8
-    wait for fadeOut(0, 0.8)
+    wait for Sequence.play("schoolEvents-homeFromSchool", {
+        skippable: false,
+        given: {
+            cast: { room: School },
+            calls: {
+                schoolIsOver: () => {
+                    State.flags.schoolStage = 7
+                    State.flags.schoolCompleted = 1
+                    save()
+                    refreshSheet(true)
+                },
+            },
+        },
+    })
     Director.changePhase("breath", 60)
     wait for actOut(Talks.school.finalScene.afterExit)
 })

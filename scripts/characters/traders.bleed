@@ -231,26 +231,23 @@ const Traders = {
     task shoutOverEachOther() {
         let stall = self.stall
         State.flags.shoutAtBazaar = 1
-        stall.manInLeather.home = Math.atan2(
-            stall.shopCounter.x - stall.manInLeather.x,
-            stall.shopCounter.z - stall.manInLeather.z
-        )
-        self.callLoudly(
-            Texts.traders.menAtBazaar.manInLeather,
-            Texts.traders.menAtBazaar.whatHour,
-            stall.manInLeather
-        )
-        wait 3
-        if not Game.lock {
-            self.callLoudly(
-                Texts.traders.menAtBazaar.manAtCounter,
-                Texts.traders.menAtBazaar.youHaveFortyWatches,
-                stall.shopCounter
-            )
-        }
-        wait 3.8
-        stall.manInLeather.home = stall.manInLeather.previousTurn
-        stall.manInLeather.looksAtPlayer = (stall.shopCounter.looksAtPlayer = 4)
+        let leather = stall.manInLeather
+        let lines = Texts.traders.menAtBazaar
+        wait for Sequences.playWhile("traders-shoutOver", () => true, {
+            cast: { leather, counter: stall.shopCounter },
+            points: {
+                toCounter: [Math.atan2(stall.shopCounter.x - leather.x, stall.shopCounter.z - leather.z)],
+                asBefore: [leather.previousTurn],
+            },
+            calls: {
+                shout: ({ who }) => {
+                    if who == "leather" { self.callLoudly(lines.manInLeather, lines.whatHour, leather) }
+                    else if not Game.lock {
+                        self.callLoudly(lines.manAtCounter, lines.youHaveFortyWatches, stall.shopCounter)
+                    }
+                },
+            },
+        })
         if not Game.lock { wait for actOut(Talks.traders.menAtBazaar.spottedTomek) }
     },
 }
@@ -391,8 +388,8 @@ function placeCups(scene, cartonHeight, inTint, stall, isCartonStanding) {
 }
 
 /// A Lada with an open boot full of goods.
-function placeCounter(scene, areMenThere, counterX, counterZ, counterAngle) {
-    scene.propItem(model("tradersCarBoot"), { x: counterX, z: counterZ, ry: counterAngle, large: 1, condition: areMenThere })
+function placeCounter(scene, areMenThere) {
+    scene.movables.tradersCar.condition = areMenThere
 }
 
 appendToScene("yard", (scene, geometry) => {
@@ -426,7 +423,7 @@ appendToScene("yard", (scene, geometry) => {
         counterX + Math.cos(counterAngle) * x + Math.sin(counterAngle) * z,
         counterZ - Math.sin(counterAngle) * x + Math.cos(counterAngle) * z
     ]
-    placeCounter(scene, areMenThere, counterX, counterZ, counterAngle)
+    placeCounter(scene, areMenThere)
     {
         let corners = [[-0.8, -2.12], [0.8, -2.12], [-0.8, 2.1], [0.8, 2.1]].map(([x, z]) => atCounter(x, z))
         let coordsX = corners.map((p) => p[0])

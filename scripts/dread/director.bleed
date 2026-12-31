@@ -451,6 +451,13 @@ const Director = {
         self.standsAndListens(dt, someone, player, terrain, habits)
     },
 
+    /// The course of a peak (data/sequences/director-*.json) by the thread's own clock, which stands still when the director does.
+    function follow(name, notes) {
+        let posed = Sequence.pose(name, notes.peakTime, { since: notes.followed or 0 })
+        notes.followed = notes.peakTime
+        for [path, track] in Object.entries(posed) { Sequences.apply("property", path, track) }
+    },
+
     /// Draws a thread that fits the place. Skips the last three and prefers those that have happened less often.
     function pickMore(skipped) {
         let scene = Game.scene
@@ -709,6 +716,7 @@ const Director = {
         } else if phase == "peak" {
             self.notes.peakTime += dt
             if thread.lasts and not self.notes.isEmpty { thread.lasts(self.notes, dt) }
+            if thread.course and not self.notes.isEmpty { self.follow(thread.course, self.notes) }
             if self.someone and self.someone.hasLost {
                 self.finish(1)
             } else if self.phaseTime > self.count and
@@ -948,18 +956,8 @@ const THREADS = {
                 )
             }
         },
-        function peak(notes) {
-            notes.hasClunked = 0
-        },
-        function lasts(notes) {
-            if not notes.hasClunked and notes.peakTime > 2.8 {
-                notes.hasClunked = 1
-                let player = Game.player
-                let [x, z] = pointAroundTomek(1.7, PI)
-                Director.game("knock_three", x, player.y + 1.2, z, 1, {}, 12)
-                Director.scare(1)
-            }
-        },
+        peak: () => 0,
+        course: "director-blockOfFlats",
         speaks: () => Texts.director.blockOfFlats.explanations,
     },
     /// Behind one of the doors someone walks in slippers and turns a key. At the end the handle slowly moves and nobody comes out.
@@ -999,26 +997,9 @@ const THREADS = {
             }
         },
         function peak(notes) {
-            notes.handleMoveCount = 0
             notes.doorSpot = pointAroundTomek(1.9, PI + Sound.randomly(-0.6, 0.6))
         },
-        function lasts(notes) {
-            let when = [2.4, 4.6, 5.1][notes.handleMoveCount]
-            if when and notes.peakTime > when {
-                let [x, z] = notes.doorSpot
-                let volume = [0.6, 0.85, 1][notes.handleMoveCount++]
-                Director.game(
-                    "doorHandle",
-                    x,
-                    Game.player.y + 1,
-                    z,
-                    volume,
-                    { tempo: volume < 1 ? 0.5 : 0.62 },
-                    12
-                )
-                Director.scare(1)
-            }
-        },
+        course: "director-door",
         speaks: () => Texts.director.door.explanations,
     },
     /// Swings, gates and bottles move by themselves, finally all at once.
@@ -1053,18 +1034,11 @@ const THREADS = {
                 34
             )
         },
-        function peak(notes) {
-            notes.noiseCount = 0
+        function peak() {
             Breath.fear = 0.9
             Swings.moveAll()
         },
-        function lasts(notes) {
-            let noises = ["bottle", "puk_szyba", "brama_garaz", "bottleCap", "brama_blok"]
-            if notes.noiseCount < noises.length and notes.peakTime > 0.7 + notes.noiseCount * 0.55 {
-                let [x, z] = pointAroundTomek(9 - notes.noiseCount * 1.1, notes.noiseCount * 1.35 + 0.6)
-                Director.game(noises[notes.noiseCount++], x, Game.player.y + 0.8, z, 1, { tempo: 0.8 }, 34)
-            }
-        },
+        course: "director-stuff",
         speaks: () => Texts.director.stuff.explanations,
     },
     /// The way grows longer: the block Tomek is walking to moves away.
@@ -1201,17 +1175,8 @@ const THREADS = {
             )
         },
         // all of them go quiet at once. Then one, very close, softly
-        function peak(notes) {
-            notes.hasHowled = 0
-        },
-        function lasts(notes) {
-            if not notes.hasHowled and notes.peakTime > 3.2 {
-                notes.hasHowled = 1
-                Director.scare(1)
-                let [x, z] = pointAroundTomek(7, PI)
-                Director.game("pies_wycie", x, 0.6, z, 0.7, { tempo: 0.82 }, 40)
-            }
-        },
+        peak: () => 0,
+        course: "director-animal",
         speaks: () => Texts.director.animals.explanations,
     },
     /// The clock slows down along with the snow, until both stop.
@@ -1235,18 +1200,7 @@ const THREADS = {
             Graphics.snowTempo = 0
             notes.tickCount = 0
         },
-        function lasts(notes) {
-            if notes.peakTime < 4.6 {
-                Graphics.snowTempo = 0
-            } else {
-                Graphics.snowTempo = 1
-                if not notes.clockStruck {
-                    notes.clockStruck = 1
-                    let [x, z] = pointAroundTomek(Game.scene.isOutdoors ? 22 : 6)
-                    Director.game("zegar_bije", x, Game.player.y + 3, z, 0.9, { tempo: 0.8 }, 60)
-                }
-            }
-        },
+        course: "director-time",
         function stop() {
             Graphics.snowTempo = 1
         },
@@ -1288,32 +1242,36 @@ const THREADS = {
                     ? "wola_mama"
                     : "szept_imie"
         },
-        function lasts(notes) {
-            if not notes.hasBeenCalled and notes.peakTime > 2.6 {
-                notes.hasBeenCalled = 1
-                Director.scare(1)
-                let isMumCalling = notes.whatIsCalled == "wola_mama"
-                let [
-                    x,
-                    z
-                ] = pointAroundTomek(
-                    isMumCalling ? Game.scene.isOutdoors ? 15 : 4 : 1.4,
-                    PI + Sound.randomly(-0.4, 0.4)
-                )
-                Director.game(
-                    notes.whatIsCalled,
-                    x,
-                    Game.player.y + 1.4,
-                    z,
-                    0.8,
-                    { tempo: isMumCalling ? 0.88 : 1 },
-                    isMumCalling ? 40 : 10
-                )
-            }
-        },
+        course: "director-voices",
         speaks: () => Texts.director.voices.explanations,
     },
 }
+afterLoad(() => {
+    Sequences.owners.Graphics = Graphics
+    // at a place round Tomek: degrees from where he looks, height above his feet or above the ground
+    Sequences.calls.directorSound = ({ sound, distance, degrees, height, ground, volume, tempo, range }) => {
+        let [x, z] = pointAroundTomek(distance, degrees * PI / 180)
+        let y = ground == none ? Game.player.y + height : ground
+        Director.game(sound, x, y, z, volume, tempo == none ? {} : { tempo }, range)
+    }
+    Sequences.calls.directorFear = ({ level }) => Director.scare(level)
+    Sequences.calls.directorHandle = ({ volume, tempo }) => {
+        let [x, z] = Director.notes.doorSpot
+        Director.game("doorHandle", x, Game.player.y + 1, z, volume, { tempo }, 12)
+    }
+    Sequences.calls.directorStrike = () => {
+        let [x, z] = pointAroundTomek(Game.scene.isOutdoors ? 22 : 6)
+        Director.game("zegar_bije", x, Game.player.y + 3, z, 0.9, { tempo: 0.8 }, 60)
+    }
+    // the cry chosen when the peak began: mum from far off, or the name close behind
+    Sequences.calls.directorCall = () => {
+        let cry = Director.notes.whatIsCalled
+        let isMum = cry == "wola_mama"
+        let [x, z] = pointAroundTomek(isMum ? Game.scene.isOutdoors ? 15 : 4 : 1.4, PI + Sound.randomly(-0.4, 0.4))
+        Director.game(cry, x, Game.player.y + 1.4, z, 0.8, { tempo: isMum ? 0.88 : 1 }, isMum ? 40 : 10)
+    }
+})
+
 // an illusion on the director's demand: skips the random allotment, but not the conditions of the place
 Director.apparition = (title) => {
     let hallucinations = State.hallucinations

@@ -63,6 +63,18 @@ class Scene {
             sequence: (name) => SceneMovementFiles[name],
             thing: (id) => self.movables[id],
             person: (name) => self.named?.[name],
+            // What a person's own movement says and sounds like is heard only near them.
+            sound: (name, volume, at) => {
+                if at and Math.hypot(Game.player.x - at.x, Game.player.z - at.z) > 10 { return }
+                Sequences.voice({ name, volume: volume ?? 1, speed: 1, delay: 0, offset: 0, side: 0, loop: false },
+                    { at: at ? [at.x, at.y + 1.2, at.z] : none })
+            },
+            line: (person, who, text, seconds) => {
+                // A caption, not the talk box: it must not stop the player, who only walked by.
+                if Math.hypot(Game.player.x - person.x, Game.player.z - person.z) < 6 {
+                    subtitle(who ? "${who}: ${text}" : text, seconds)
+                }
+            },
             flags: () => State.flags,
             holds: (person) => [0, 1].map((arm) => Ruch.heldItem(person, arm)?.thing).filter((thing) => thing),
             spot: (one) => {
@@ -483,13 +495,13 @@ const shadowUnderThing = (scene) => {
     scene.characters.push(person)
 }
 /// A bottle cap to find; outdoors it lies on the snow, not under it.
-const addBottleCap = (scene, id, x, y, z) => {
-    let bottleCap = scene.propItem(model(
-        "addBottleCap"
-    ), { x, y: y + 0.07, z, spinning: 2, condition: () => not State.bottleCaps.includes(id), highlight: 0.5 })
+const addBottleCap = (scene, id) => {
+    let bottleCap = Object.assign(scene.movables["bottleCap_${id}"], { spinning: 2, condition: () => not State.bottleCaps.includes(id) })
+    // the node stands a little over the ground the cap lies on
+    let { x, y, z } = bottleCap
     let interaction = scene.addInteraction(
         x,
-        y + 0.07,
+        y,
         z,
         Texts.basicScenes.foundThing.bottleCap,
         () => Actions.bottleCap(id),
@@ -502,6 +514,6 @@ const addBottleCap = (scene, id, x, y, z) => {
     bottleCap.refresh = (thing) => {
         if thing.snowedOnes or not scene.deepSnow { return }
         thing.snowedOnes = 1
-        if y < 0.5 { thing.y = (interaction.y = Math.max(y + 0.07, 0.055 + Snowdrifts.depth(x, z, scene))) }
+        if y < 0.57 { thing.y = (interaction.y = Math.max(y, 0.055 + Snowdrifts.depth(x, z, scene))) }
     }
 }

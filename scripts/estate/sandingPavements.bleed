@@ -16,46 +16,6 @@ function tossSandAhead(scene, person, throwCount) {
     )
 }
 
-/// Right arm: into the bucket, a moment inside, a throw to the side and back.
-function moveSandHand(person, throwProgress, leftArm) {
-    let betweenPoses = (startPoint, end, progress) => startPoint.map(
-        (v, j) => lerp(v, end[j], smoothStep(0, 1, progress))
-    )
-    let lowered = [0.02, -0.2, -0.1]
-    let inBucket = [-0.5, -0.95, 0.42]
-    let fling = [-0.95, -0.22, -0.62]
-    person.armPair = [
-        leftArm,
-        throwProgress < 0.3
-            ? betweenPoses(lowered, inBucket, throwProgress / 0.3)
-            : throwProgress < 0.42
-                ? inBucket
-                : throwProgress < 0.62
-                    ? betweenPoses(inBucket, fling, (throwProgress - 0.42) / 0.2)
-                    : betweenPoses(fling, lowered, (throwProgress - 0.62) / 0.38)
-    ]
-    person.tiltIt =
-        0.06 +
-        (
-            throwProgress > 0.15 and throwProgress < 0.5
-                ? Math.sin(((throwProgress - 0.15) / 0.35) * PI) * 0.12
-                : 0
-        )
-}
-
-/// Bent over the bin, scoops sand into the bucket.
-function scoopFromBin(person, bucket, options, scoopToEnd) {
-    person.pose = "standing"
-    person.home = options.sandBin[2]
-    let tilting = Math.sin(clamp(scoopToEnd / 3.2, 0, 1) * PI)
-    person.tiltIt = 0.75 * tilting
-    person.armPair = [
-        [-0.5 * tilting, -0.2, 0.1],
-        [-0.95 * tilting + Math.sin(Game.time * 5) * 0.16 * tilting, -0.35, 0]
-    ]
-    carries(person, bucket, 0.3, lerp(0.34, 0.16, tilting), 0.1 + tilting * 0.3, 0, BUCKET_HANDLE)
-}
-
 const Sand = {
     /// The yard divided into cells of ninety centimetres; returns the cell's name.
     cellArea: (x, z) => Math.round(x / 0.9) + "," + Math.round(z / 0.9),
@@ -95,14 +55,19 @@ const Sand = {
     /// the bin. When someone talks to him, he stands. Options: soundbox [x, z, turn at it] and speed.
     function startSander(scene, person, bucket, route, options = {}) {
         let pointNumber = 0
-        let throwProgress = 0
         let throwCount = 0
         let scoopToEnd = 0
         let isGoingToBin = 0
+        // What the hands do is data/sequences/person-sandsPavement, -scoopsSand and -holdsSandBucket, the bucket with them.
+        person.bucket = bucket
+        person.tossSand = () => {
+            throwCount += 1
+            tossSandAhead(scene, person, throwCount)
+        }
         let previousUpdate = person.update.bind(person)
         person.update = (dt, looker) => {
             previousUpdate(dt, looker)
-            person.tiltIt = none
+            person.tiltIt = (person.armPair = none)
             let isTalking =
                 person.talk > 0 or
                 person.looksAtPlayer > 0 or
@@ -110,23 +75,24 @@ const Sand = {
                     distance(looker.x - person.x, looker.z - person.z) < 1.5 and
                         Math.abs(looker.y - person.y) < 1
                 )
-            let leftArm = [-0.06, -0.12, 0.16]
             if scoopToEnd > 0 {
                 scoopToEnd -= dt
-                scoopFromBin(person, bucket, options, scoopToEnd)
+                person.pose = "standing"
+                person.home = options.sandBin[2]
                 if scoopToEnd <= 0 { throwCount = 0 }
                 return
             }
             if isTalking {
                 person.pose = "standing"
-                person.armPair = [leftArm, [0.04, -0.16, -0.1]]
-                throwProgress = 0
+                person.animation = "person-holdsSandBucket"
             } else {
+                person.animation = "person-sandsPavement"
                 let goal = isGoingToBin ? options.sandBin : route[pointNumber]
                 if stride(person, goal[0], goal[1], options.speed or 0.62, dt) {
                     if isGoingToBin {
                         isGoingToBin = 0
                         scoopToEnd = 3.2
+                        person.animation = "person-scoopsSand"
                         return
                     }
                     if options.sandBin and
@@ -136,16 +102,7 @@ const Sand = {
                     }
                     pointNumber = (pointNumber + 1) % route.length
                 }
-                let previousProgress = throwProgress
-                throwProgress += dt / 2.1
-                if previousProgress < 0.56 and throwProgress >= 0.56 {
-                    throwCount += 1
-                    tossSandAhead(scene, person, throwCount)
-                }
-                if throwProgress >= 1 { throwProgress -= 1 }
-                moveSandHand(person, throwProgress, leftArm)
             }
-            carries(person, bucket, 0.31, 0.34, 0.05, 0, BUCKET_HANDLE)
         }
     },
     /// To start with, a stretch is already sanded: the work has been going on since morning.
@@ -176,7 +133,6 @@ const Sand = {
 }
 
 /// The ice slides left for Tomek: by the stairwell, by the bench and where you step off the kerb.
-Sand.ICE_SLIDES = [[-1.7, 2.5], [2.6, 2.9], [0.2, 4.75]]
 /// Mr Gienek walks with his bucket from stairwell to stairwell; the start of the pavement is already sanded.
 function placeMrGienek(scene) {
     let mrGienek = scene.person("mrGienek", {
@@ -195,10 +151,9 @@ function placeMrGienek(scene) {
 }
 
 /// Ice that Tomek may sand once he has promised Mr Gienek.
-function addIceSlide(scene, geometry, x, z, i) {
+function addIceSlide(scene, geometry, i) {
     let flag = "ps_s${i}"
-    let y = z > 4 ? 0.034 : 0.03
-    scene.propItem(model("addIceSlide"), { x, y, z, castsShadow: 1 })
+    let { x, z } = scene.movables["iceSlide${i + 1}"]
     geometry.floor(x - 0.7, z - 0.6, x + 0.7, z + 0.6, 0.006, "ice")
     let floorPanel = geometry.floors[geometry.floors.length - 1]
     let interaction = scene.addInteraction(
@@ -222,7 +177,7 @@ function addIceSlide(scene, geometry, x, z, i) {
             wait 0.35
             Sand.sandIceSlide(scene, i)
             floorPanel.surface = "packed"
-            let sandedCount = Sand.ICE_SLIDES.filter((_, j) => State.flags["ps_s" + j]).length
+            let sandedCount = [0, 1, 2].filter((j) => State.flags["ps_s" + j]).length
             if sandedCount == 3 {
                 wait for actOut(Talks.sandingPavements.sandingIceSlides.thirdIceSlide)
             } else {
@@ -238,13 +193,11 @@ function addIceSlide(scene, geometry, x, z, i) {
 /// Mr Gienek with his bucket outside the block and the three ice slides he leaves for Tomek.
 appendToScene("yard", (scene, geometry) => {
     placeMrGienek(scene)
-    Sand.ICE_SLIDES.forEach(([x, z], i) => {
-        addIceSlide(scene, geometry, x, z, i)
-    })
+    for i in 0..3 { addIceSlide(scene, geometry, i) }
 })
 /// Three patches of sand on one ice slide.
 Sand.sandIceSlide = (scene, i) => {
-    let [x, z] = Sand.ICE_SLIDES[i]
+    let { x, z } = scene.movables["iceSlide${i + 1}"]
     for [dx, dz] in [[-0.3, -0.1], [0.3, 0.12], [0, 0.3]] {
         Sand.layStain(scene, x + dx, z + dz, dx * 3 + i, 0, 0.85)
     }
@@ -256,7 +209,7 @@ Sand.sandIceSlide = (scene, i) => {
     /// What was sanded in the saved game is sanded again.
     function restoreSandedSlides(scene, flags) {
         let iceSlides = scene.items.filter((spot) => spot.iceSlideFloor)
-        Sand.ICE_SLIDES.forEach((_, i) => {
+        [0, 1, 2].forEach((i) => {
             let interaction = iceSlides[i]
             if interaction { interaction.iceSlideFloor.surface = flags["ps_s" + i] ? "packed" : "ice" }
             if flags["ps_s" + i] { Sand.sandIceSlide(scene, i) }
@@ -341,31 +294,25 @@ Actions.gienek = task () => {
 appendToScene("north", (scene) => {
     let person = scene.characters.find((character) => character.id == "pn_caretaker")
     if not person { return }
-    let previousSwing = 0
-    let previousUpdate = person.update.bind(person)
-    person.update = (dt, looker) => {
-        previousUpdate(dt, looker)
-        if person.pose != "isWalking" { return }
-        let windup = Math.sin(Game.time * 2.6)
-        if previousSwing > 0.2 and windup <= 0.2 and Math.random() < 0.75 {
-            let angle = person.yaw + (Math.random() - 0.5)
-            Sand.layStain(
-                scene,
-                person.x + Math.sin(angle) * 0.7,
-                person.z + Math.cos(angle) * 0.7,
-                PI - angle,
-                person.y,
-                0.9
-            )
-            Sand.throwHandful(
-                person.x + Math.sin(angle) * 0.35,
-                person.y + 0.95,
-                person.z + Math.cos(angle) * 0.35,
-                angle,
-                7
-            )
-        }
-        previousSwing = windup
+    // called by his movement, data/sequences/person-scattersAsh, on every swing
+    person.throwsAsh = () => {
+        if person.pose != "isWalking" or Math.random() >= 0.75 { return }
+        let angle = person.yaw + (Math.random() - 0.5)
+        Sand.layStain(
+            scene,
+            person.x + Math.sin(angle) * 0.7,
+            person.z + Math.cos(angle) * 0.7,
+            PI - angle,
+            person.y,
+            0.9
+        )
+        Sand.throwHandful(
+            person.x + Math.sin(angle) * 0.35,
+            person.y + 0.95,
+            person.z + Math.cos(angle) * 0.35,
+            angle,
+            7
+        )
     }
     Sand.sandSinceMorning(scene, [[36, -106.2, 50, -106.2]])
 })
@@ -380,6 +327,15 @@ appendToScene("railStation", (scene) => {
     Sand.startSander(scene, manFromPlatform, bucket, [[282, 133.3], [204, 133.3]], { speed: 0.7 })
     Sand.sandSinceMorning(scene, [[198, 133.3, 213, 133.3, 0.48]])
 })
+// The events of the movements above.
+afterLoad(() => Object.assign(Sequences.deeds, {
+    throwSand: (person) => {
+        if person.tossSand { person.tossSand() }
+    },
+    throwAsh: (person) => {
+        if person.throwsAsh { person.throwsAsh() }
+    },
+}))
 for sceneId in ["yard", "railStation", "north"] {
     (Sound.PLACE_PRELOADS[sceneId] = Sound.PLACE_PRELOADS[sceneId] or []).push("piasek_sypie")
 }

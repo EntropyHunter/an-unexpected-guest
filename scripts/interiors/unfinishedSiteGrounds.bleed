@@ -61,12 +61,8 @@ function placeJarWithCandle(scene, structure) {
 
 
 /// A bulb on a cable, which the watchman hangs at the end.
-function hangBulbAtSikoras(scene, structure, tableX, tableZ) {
-    scene.propItem(model("hangBulbAtSikoras"), {
-        x: tableX + 0.3,
-        y: 11.76,
-        z: tableZ,
-        large: 1,
+function hangBulbAtSikoras(scene, structure) {
+    Object.assign(scene.movables.sikoraBulb, {
         condition: () => structure.bulbHangs or State.flags.siteCompleted,
         glowing: () => [
             1.4 * structure.bulb + 0.06,
@@ -254,26 +250,10 @@ Object.assign(Construction, {
         let countBefore = geometry.obstacles.length
         geometry.solid(254, 37.2, 258.2, 37.5, 0, 2)
         let gateObstacles = geometry.obstacles.slice(countBefore)
-        for [x, whichSide] in [[254.05, 1], [258.15, -1]] {
-            scene.propItem(
-                (geometry) => geometry.box(
-                    whichSide > 0 ? 0 : -2.03,
-                    0.1,
-                    -0.03,
-                    whichSide > 0 ? 2.03 : 0,
-                    1.9,
-                    0.0,
-                    "szczeble",
-                    {
-                        meters: 1.3,
-                        color: [0.8, 0.7, 0.6],
-                    }
-                ),
+        for [id, whichSide] in [["siteGateWingLeft", 1], ["siteGateWingRight", -1]] {
+            Object.assign(
+                scene.movables[id],
                 {
-                    x,
-                    y: 0,
-                    z: 37.4,
-                    large: 1,
                     refresh: (wing, moment, dt) => {
                         let targetAngle =
                             structure.isShopOpen()
@@ -355,26 +335,7 @@ Object.assign(Construction, {
         let plankX = self.originX + 19.9
         let plankZ = self.originZ + 15.95
         for drawingNumber in [1, 2, 3] {
-            scene.propItem(
-                (geometry) => geometry.quad(
-                    [0.72, 0.1, 0],
-                    [-0.72, 0.1, 0],
-                    [-0.72, 1.6, 0],
-                    [0.72, 1.6, 0],
-                    "bd_rys",
-                    {
-                        uv: structure.textureQuadrant(drawingNumber - 1),
-                        pieceSide: 9,
-                        color: [1.3, 1.3, 1.25],
-                    }
-                ),
-                {
-                    x: plankX,
-                    y: 9,
-                    z: plankZ - 0.03,
-                    condition: () => State.flags.drawingAtSikoras == drawingNumber,
-                }
-            )
+            scene.movables["drawingBoard${drawingNumber}"].condition = () => State.flags.drawingAtSikoras == drawingNumber
         }
         return { plankX, plankZ }
     },
@@ -619,7 +580,7 @@ Object.assign(Construction, {
                 let brightness =
                     structure.flame.power > 0.03
                         ? 0.3 + 0.45 * structure.flame.power
-                        : 0.12 * (Math.sin(Game.time * 12) > 0 ? 1 : 0.5)
+                        : 0.12 * World.brightness({ rhythm: "deadEmber" }, Game.time)
                 return (
                     structure.flame.power > 0.03
                         ? CANDLE_TINT.map((component) => component * brightness)
@@ -659,7 +620,7 @@ Object.assign(Construction, {
         placeJarWithCandle(scene, structure, buildJar)
         let CANDLE_TINT = [1, 0.58, 0.22]
         self.spreadCandleGlow(scene, structure, CANDLE_TINT)
-        hangBulbAtSikoras(scene, structure, tableX, tableZ)
+        hangBulbAtSikoras(scene, structure)
         self.putCandleInHands(scene, structure, buildJar, CANDLE_TINT)
 
         self.seatSikorasAtTable(scene, structure, onMap)

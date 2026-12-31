@@ -20,16 +20,12 @@ const waterStain = (geometry, x, y, z, width, height, direction) => wallPicture(
 )
 /// A drop swells under the pipe at y0, breaks off, falls with acceleration to y1 and only then is it heard.
 /// options.co is the shortest and longest pause in seconds, options.ringRadius is the size of the ring on the water.
-function dripping(scene, soundKey, x, y0, z, y1, options = {}) {
-    let circle = scene.propItem(model("dripping"), {
-        x,
-        y: y1 + 0.012,
-        z,
-        transparentOnes: 1,
-        transparency: 0,
-        scaling: 0.01,
-        condition: () => circle.freshness > 0,
-    })
+function dripping(scene, soundKey, name, options = {}) {
+    let circle = scene.movables["${name}Ring"]
+    let drop = scene.movables["${name}Drop"]
+    let y0 = drop.y
+    let y1 = circle.y - 0.012
+    circle.condition = () => circle.freshness > 0
     circle.freshness = 0
     let falls = 0
     let swellTime = Sound.randomly(0, 2)
@@ -39,10 +35,7 @@ function dripping(scene, soundKey, x, y0, z, y1, options = {}) {
         return Math.random() < 0.14 ? 0.25 : Sound.randomly(shortest, longest)
     }
     let intermission = drawPause()
-    scene.propItem(model("dripping-2"), {
-        x,
-        y: y0,
-        z,
+    Object.assign(drop, {
         condition: options.condition,
         refresh: (droplet, moment, dt) => {
             if Game.paused { return }
@@ -248,7 +241,7 @@ function hangControlCabinet(scene) {
 function makeLeak(scene) {
     let waterRunning = () => not State.flags.valveClosed
     stream(scene, 3.33, 1.3, 0.27, 0.04, 0.3, 0.012, 0.07, waterRunning)
-    dripping(scene, "glowny", 3.36, 1.27, 0.27, 0.012, {
+    dripping(scene, "glowny", "dripLeak", {
         what: [0.5, 1.3],
         condition: () => State.flags.valveClosed,
     })
@@ -288,12 +281,7 @@ function fitLeakValve(scene) {
             wait for actOut(Talks.underground.valveInHeatNode, {
                 turnValve: () => {
                     State.flags.valveClosed = State.flags.valveClosed ? 0 : 1
-                    for i in 0..4 {
-                        setTimeout(
-                            () => Sound.creak(Sound.randomly(0.07, 0.13)),
-                            i * Sound.randomly(260, 330)
-                        )
-                    }
+                    Sequence.cue("underground-valveCreaks")
                 },
             })
         },
@@ -357,6 +345,6 @@ appendToScene("basement", (scene, geometry) => {
 // =================== FLOODED END AND DRIPPING IN THE CORRIDORS ===================
 
 appendToScene("basement", (scene, geometry) => {
-    dripping(scene, "wiad", 10.74, 1.76, 6.55, 0.22, { what: [1.3, 3.1], ringRadius: 0.12 })
+    dripping(scene, "wiad", "dripCorridor", { what: [1.3, 3.1], ringRadius: 0.12 })
     steamPipe(scene, geometry)
 })

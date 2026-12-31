@@ -35,12 +35,12 @@ const TapeRecorder = {
     recording: null,
     RECORDING_SECONDS: 9,
     /// The places to record at, by the key kept in game saves: scene, the spot (y above the floor), the writing on the
-    /// cassette (heading) and what is on the tape, piece by piece with Tomek's thought (dialogueLines).
+    /// cassette (heading) and Tomek's thought at each piece of the tape (thoughts).
     SPOTS: Object.fromEntries(
         Object.entries(TapeData.spots).map(([key, spot]) => [key, {
             ..spot,
             heading: textOf(spot.heading),
-            dialogueLines: spot.tape.map((piece) => [piece.sounds, textOf(piece.thought)]),
+            thoughts: spot.tape.map((piece) => textOf(piece.thought)),
         }])
     ),
     /// How many places are in this state: 1 recorded, 2 listened to.
@@ -53,22 +53,40 @@ const TapeRecorder = {
     function startRecording(spot) {
         if self.recording or Game.lock { return }
         play("click", 0.5, { tempo: 0.8 })
-        self.recording = {
+        let recording = (self.recording = {
             spot,
-            time: 0,
             x: Game.player.x,
             z: Game.player.z,
             scene: Game.scene,
-            secondNo: -1,
-        }
-        if not State.flags.recordingHint {
+        })
+        let isFirst = not State.flags.recordingHint
+        if isFirst {
             State.flags.recordingHint = 1
             subtitle(Texts.tapeRecorder.hints.dontMove, 3)
-            self.recording.secondNo = 2
         }
+        // the seconds on the screen and the click at the end: data/sequences/tapeRecorder-recording*.json
+        Sequences.playWhile(
+            isFirst ? "tapeRecorder-recordingFirst" : "tapeRecorder-recording",
+            () => self.recording == recording,
+            { calls: { recorded: () => self.recorded() } }
+        )
     },
-    /// Watches the recording: moving or leaving the scene spoils it, and after nine seconds of silence it is ready.
-    function everyStairwell(dt) {
+    /// Nine seconds of silence are on the tape.
+    function recorded() {
+        let spot = self.recording.spot
+        self.recording = null
+        (State.flags.silenceRecordings or (State.flags.silenceRecordings = {}))[spot] = 1
+        save()
+        let recordedCount = self.placeCount(1) + self.placeCount(2)
+        subtitle(
+            recordedCount == 1
+                ? Texts.tapeRecorder.isRecordingNow.firstRecording
+                : "Nagrane. Na kasecie: ${recordedCount} z ${Object.keys(self.SPOTS).length}.",
+            4.5
+        )
+    },
+    /// Watches the recording: moving or leaving the scene spoils it.
+    function everyStairwell() {
         let recording = self.recording
         if not recording or Game.paused or Game.menu { return }
         if recording.scene != Game.scene {
@@ -79,28 +97,7 @@ const TapeRecorder = {
             self.recording = null
             play("click", 0.4)
             subtitle(Texts.tapeRecorder.isRecordingNow.recordingSpoiled, 3)
-            return
         }
-        recording.time += dt
-        let secondNo = Math.floor(recording.time)
-        if secondNo != recording.secondNo and
-            secondNo > recording.secondNo and
-            secondNo < self.RECORDING_SECONDS {
-            recording.secondNo = secondNo
-            subtitle("● 0:0${secondNo}", 1.4)
-        }
-        if recording.time < self.RECORDING_SECONDS { return }
-        self.recording = null
-        play("click", 0.5)
-        (State.flags.silenceRecordings or (State.flags.silenceRecordings = {}))[recording.spot] = 1
-        save()
-        let recordedCount = self.placeCount(1) + self.placeCount(2)
-        subtitle(
-            recordedCount == 1
-                ? Texts.tapeRecorder.isRecordingNow.firstRecording
-                : "Nagrane. Na kasecie: ${recordedCount} z ${Object.keys(self.SPOTS).length}.",
-            4.5
-        )
     },
 
     /// A layer with the cassette canvas; creates it on first use.
@@ -237,17 +234,12 @@ const TapeRecorder = {
         }
     },
     /// Plays the successive sounds of the place together with what Tomek thinks about them; false when a new playthrough has started.
-    task playTrack(filePath) {
-        for [noises, description] in filePath {
-            noises.forEach((noise, i) => {
-                if noise {
-                    play(noise, noise == "dzieci_smiech" ? 0.16 : 0.3, { fadeInTime: i * 0.42, tempo: 0.94 })
-                }
-            })
-            wait Math.min(1.5, 0.3 + noises.length * 0.3)
-            wait for say("", description)
-        }
-        return 1
+    task playTrack(spot) {
+        let episode = Game.playthroughNo
+        // what is on the tape at each place: data/sequences/tapeRecorder-track-<place>.json
+        return Sequences.playWhile("tapeRecorder-track-" + spot, () => episode == Game.playthroughNo, {
+            calls: { thought: ({ piece }) => say("", self.SPOTS[spot].thoughts[piece]) },
+        })
     },
     /// Tomek puts down the tape recorder and listens to all new recordings; after the third he finds grandpa's cassette.
     task listenToRecordings() {
@@ -272,7 +264,7 @@ const TapeRecorder = {
                 if recordings[spot] != 1 { continue }
                 cassette.subtitle = self.SPOTS[spot].heading
                 Breath.fear = Math.max(Breath.fear, 0.3)
-                if not wait for self.playTrack(self.SPOTS[spot].dialogueLines) { return }
+                if not wait for self.playTrack(spot) { return }
                 recordings[spot] = 2
                 save()
                 play("click", 0.35, { tempo: 1.1 })
@@ -308,33 +300,20 @@ const TapeRecorder = {
                 "#cfd6dc",
                 "#4c6b8a"
             ])
-            wait 1.6
-            if isInterrupted() { return }
-            wait for actOut(Talks.tapeRecorder.grandpaTape.recordingStart)
-            if isInterrupted() { return }
-            play("drzwi_deska", 0.14)
-            wait 1.2
-            for i in 0..3 {
-                play("breath", 0.32, { tempo: 1.35, fadeInTime: i * 1.5 })
-            }
-            wait for actOut(Talks.tapeRecorder.grandpaTape.breathOnTape)
-            if isInterrupted() { return }
-            for i in 0..2 { play("breath", 0.3, { tempo: 1.35, fadeInTime: i * 1.5 }) }
-            wait for actOut(Talks.tapeRecorder.grandpaTape.sharedBreath)
-            if isInterrupted() { return }
-            wait for actOut(Talks.tapeRecorder.grandpaTape.grandpaWillSit)
-            if isInterrupted() { return }
-            play("skrzyp_drewno", 0.4)
-            wait 1.4
-            Breath.fear = Math.max(Breath.fear, 0.6)
-            wait for actOut(Talks.tapeRecorder.grandpaTape.chairCreaks)
-            if isInterrupted() { return }
-            cassette.targetSpeed = 0
-            play("click", 0.6, { tempo: 0.7 })
-            wait 2.2
-            if isInterrupted() { return }
-            wait for actOut(Talks.tapeRecorder.grandpaTape.cassetteStands)
-            if isInterrupted() { return }
+            // data/sequences/tapeRecorder-grandpaTape.json
+            let talks = Talks.tapeRecorder.grandpaTape
+            let ran = wait for Sequences.playWhile("tapeRecorder-grandpaTape", () => not isInterrupted(), {
+                cast: { cassette },
+                calls: {
+                    recordingStart: () => actOut(talks.recordingStart),
+                    breathOnTape: () => actOut(talks.breathOnTape),
+                    sharedBreath: () => actOut(talks.sharedBreath),
+                    grandpaWillSit: () => actOut(talks.grandpaWillSit),
+                    chairCreaks: () => actOut(talks.chairCreaks),
+                    cassetteStands: () => actOut(talks.cassetteStands),
+                },
+            })
+            if not ran { return }
             State.flags.heardGrandpaTape = 1
             save()
         } finally {
@@ -392,7 +371,7 @@ appendToScene("house", (scene) => {
 afterLoad(() => {
     wrap story(dt) {
         next(dt)
-        TapeRecorder.everyStairwell(dt)
+        TapeRecorder.everyStairwell()
     }
     wrap task Morning.mum(..args) {
         return actOut(Talks.tapeRecorder.mumAfterTape, {

@@ -182,15 +182,11 @@ function lightWatchmansCigarette(scene) {
             return State.flags.metSiteWatchman ? 0 : 267.2
         },
         prop y {
-            return (
-                State.flags.metSiteWatchman
-                    ? -9
-                    : 1.0 + 0.42 * ColoniaC.smoothOut((Math.sin(Game.time * 0.55) + 0.2) * 2.4)
-            )
+            return State.flags.metSiteWatchman ? -9 : Sequence.pose("station-watchmanSmokes", Game.time).height.value
         },
         z: 21.4,
         prop sizing {
-            return 0.16 + 0.16 * ColoniaC.smoothOut(Math.sin(Game.time * 0.55) * 3 - 1.6)
+            return Sequence.pose("station-watchmanSmokes", Game.time).size.value
         },
         color: [1.1, 0.28, 0.06],
         rhythm: "cigaretteDrag",
@@ -257,30 +253,20 @@ function decorateGardenTree(scene) {
 /// Hands on both sides of the clock. The minute hand tries to jump to the eighth minute and keeps changing its mind.
 function addPlatformClockHands(scene) {
     ColoniaC.clockMinute = 7
-    /// A hand on one side of the clock; the angle is computed by the function passed in.
-    let addHand = (length, halfSpan, handAngle, whichSide) => scene.propItem(
-        (geometry) => geometry.box(-halfSpan, -0.05, 0, halfSpan, length, 0.008, "shoes", {
-            color: [0.2, 0.2, 0.2],
-            pieceSide: 9,
-        }),
-        {
-            x: 243 + whichSide * 0.125,
-            y: 3.87,
-            z: 130.7,
-            ry: (whichSide * PI) / 2,
-            refresh: (clockHand) => {
-                clockHand.rz = -handAngle()
-            },
+    /// A hand of the clock turns; the angle is computed by the function passed in.
+    let turnHand = (id, handAngle) => {
+        scene.movables[id].refresh = (clockHand) => {
+            clockHand.rz = -handAngle()
         }
-    )
+    }
     /// Every few seconds the minute hand twitches forward and goes back, until the train arrives.
     let minuteHandAngle = () => {
         let hesitation = ColoniaC.handHesitation()
         return ((ColoniaC.clockMinute + (ColoniaC.clockJumped ? 0 : hesitation)) / 60) * FULL_TURN
     }
-    for whichSide in [1, -1] {
-        addHand(0.34, 0.014, minuteHandAngle, whichSide)
-        addHand(0.22, 0.02, () => ((4 + ColoniaC.clockMinute / 60) / 12) * FULL_TURN, whichSide)
+    for side in ["East", "West"] {
+        turnHand("platformMinuteHand${side}", minuteHandAngle)
+        turnHand("platformHourHand${side}", () => ((4 + ColoniaC.clockMinute / 60) / 12) * FULL_TURN)
     }
 }
 
@@ -302,9 +288,7 @@ function furnishColoniaCYard(scene, place, onGround) {
     onGround(140.5, 24.6, 0, (geometry) => Props.bench(geometry))
     onGround(171.5, 24.6, 0, (geometry) => Props.bench(geometry))
     onGround(208, 24.6, 0, (geometry) => Props.bench(geometry))
-    for whichSide in [-0.75, 0.75] {
-        Swings.placeSwing(scene, 228 + whichSide * Math.cos(0.2), 2.2, 38 - whichSide * Math.sin(0.2), 0.2)
-    }
+    for id in ["swingStation1", "swingStation2"] { Swings.placeSwing(scene, id) }
     for [x, z, rotation, model, color, isSnowedOver] in [
         [134, 28.9, PI / 2, "maluch", [0.75, 0.55, 0.3], 1],
         [138.6, 29, PI / 2, "fiat", [0.9, 0.87, 0.78], 1],
@@ -481,12 +465,11 @@ function lightFreightHeadlights(scene, freightTrain) {
 /// Semaphores: red for everyone, green only for someone who is really going.
 function placeSemaphores(scene) {
     ColoniaC.greenForPassenger = 0
-    for [x, z, rotation] in [[300.6, 133.9, PI / 2], [184.6, 144.4, -PI / 2]] {
-        let groundHeight = ColoniaC.embankmentHeight(x)
+    for [name, rotation] in [["East", PI / 2], ["West", -PI / 2]] {
         let beforePole = rotation > 0 ? 0.19 : -0.19
-        for [y, color, isShining] in [
+        for [kind, color, isShining] in [
             [
-                5.15,
+                "Green",
                 [0.3, 1.5, 0.6],
                 () => (
                     (rotation > 0 and ColoniaC.greenForPassenger) or
@@ -494,7 +477,7 @@ function placeSemaphores(scene) {
                 )
             ],
             [
-                4.5,
+                "Red",
                 [1.7, 0.2, 0.12],
                 () => not (
                     (rotation > 0 and ColoniaC.greenForPassenger) or
@@ -502,18 +485,12 @@ function placeSemaphores(scene) {
                 )
             ]
         ] {
-            scene.propItem(model("placeSemaphores"), {
-                x: x + beforePole,
-                y: groundHeight + y,
-                z,
-                ry: rotation,
-                large: 1,
-                glowing: () => isShining() and Game.electricity > 0.3 ? color : [0.06, 0.06, 0.06],
-            })
+            let lens = scene.movables["semaphore${kind}${name}"]
+            lens.glowing = () => isShining() and Game.electricity > 0.3 ? color : [0.06, 0.06, 0.06]
             scene.halos.push({
-                x: x + beforePole * 1.6,
-                y: groundHeight + y,
-                z,
+                x: lens.x + beforePole * 0.6,
+                y: lens.y,
+                z: lens.z,
                 sizing: 1.5,
                 alwaysOn: 1,
                 color: color.map((component) => component * 0.5),
@@ -743,71 +720,18 @@ function placeTravellers(scene) {
         ry,
         condition: () => State.stage < 3,
     })
-    placeLuggage(
-        (geometry) => {
-            geometry.lathe(
-                [
-                    { y: 0, rx: 0.2, rz: 0.16 },
-                    { y: 0.3, rx: 0.22, rz: 0.17 },
-                    { y: 0.56, rx: 0.12, rz: 0.1 },
-                    { y: 0.64, radius: 0.03 }
-                ],
-                9,
-                "tarpaulin",
-                { lid: true, color: [1.1, 1.05, 0.8] }
-            )
-        },
-        255.2,
-        0.48,
-        131.2,
-        0.5
-    )
     scene.person("manBackFromAbroad", {
         condition: () => State.stage < 3,
         action: inTurn(Talks.coloniaC.coloniaCPeople.manBackFromAbroad),
     })
-    placeLuggage(
-        (geometry) => {
-            geometry.box(-0.42, 0, -0.32, 0.42, 0.74, 0.32, "carton", { meters: 1.1, pieceSide: 9 })
-            geometry.box(-0.425, 0.3, -0.325, 0.425, 0.36, 0.325, "whiteness", {
-                color: [0.8, 0.6, 0.25],
-                pieceSide: 9,
-            })
-            faceSide(geometry, -0.25, 0.42, 0.25, 0.64, 0.326, "screenView", {
-                pieceSide: 9,
-                color: [0.8, 0.8, 0.9],
-            })
-            geometry.tube([-0.2, 0.74, 0], [0, 0.82, 0], 0.008, "rod", { sides: 3 })
-            geometry.tube([0, 0.82, 0], [0.2, 0.74, 0], 0.008, "rod", { sides: 3 })
-        },
-        227.7,
-        0,
-        107.4,
-        0.3
-    )
-    placeLuggage(
-        (geometry) => {
-            Furnishings.suitcase(geometry, [0.45, 0.5, 0.7], 0.7, 0.5)
-            geometry.at(
-                0,
-                0.5,
-                0,
-                0.2,
-                (geometry) => geometry.box(-0.24, 0, -0.14, 0.24, 0.26, 0.14, "carton", {
-                    color: [1.1, 0.4, 0.35],
-                    meters: 0.6,
-                })
-            )
-        },
-        225.4,
-        0,
-        107.3,
-        -0.2
-    )
     scene.person("grannyWithEggs", {
         condition: () => State.stage < 3,
         action: inTurn(Talks.coloniaC.coloniaCPeople.grannyWithEggs),
     })
+    // the bag, the television and the suitcase stand in data/scenes/railStation.json
+    for id in ["travellerBagBy", "travellerTelevisionBy", "travellerSuitcaseBy"] {
+        scene.movables[id].condition = () => State.stage < 3
+    }
     placeLuggage(
         (geometry) => {
             Furnishings.basket(geometry, [1, 1, 1], 0)

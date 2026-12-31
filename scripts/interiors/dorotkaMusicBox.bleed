@@ -20,7 +20,7 @@ const DorotkaMusicBox = {
             isFirstTime: not self.windCount,
             winds: () => {
                 Arms.gesture("reachFor", 0.5, { x: 0.05, y: -0.1, z: -0.46 })
-                for i in 0..3 { play("key", 0.16, { moment: Sound.timeNow + i * 0.4, tempo: 1.5 }) }
+                Sequence.cue("dorotkaMusicBox-windUp")
                 self.windCount += 1
                 // it turns without sound too
                 if Sound.on {
@@ -40,6 +40,7 @@ const DorotkaMusicBox = {
         }
         self.wound = false
         let afterWinding = moment + 1.6
+        // without a recording: the start of Mrs Halinka's waltz, computed on the spot
         let length =
             Recordings.doesHave("m_musicBox", 0)
                 ? SoundPlayer.playSound("m_musicBox", {
@@ -48,19 +49,10 @@ const DorotkaMusicBox = {
                     variant: 0,
                     volume: 0.8,
                 })
-                : self.playWaltz(afterWinding)
+                : Sequence.cue("dorotkaMusicBox-waltz", { moment: afterWinding })
         self.playsUntil = Game.time + 1.6 + length
         Sound.silenceMusic(length)
         return length + 2
-    },
-    /// Without a recording: the start of Mrs Halinka's waltz, computed on the spot.
-    function playWaltz(moment) {
-        let spot = 0
-        for [note, length] in SoundSources.WALTZ.slice(0, 14) {
-            Sound.musicBox(moment + spot, 72 + note, length * 0.34, 0.07)
-            spot += length * 0.34
-        }
-        return spot
     },
     /// Spins the ballerina, and when nothing plays, brings her round to the door.
     function spinBallerina(ballerina) {
@@ -88,13 +80,8 @@ const DorotkaMusicBox = {
 TriggerChecks.isMusicBoxOut = () => Cabinet.stage() > 1
 
 appendToScene("houseMove", (scene) => {
-    let { x, y, z } = DorotkaMusicBox.SPOT
     let condition = () => Cabinet.stage() > 1
-    scene.propItem(model("buildBallerina"), {
-        x,
-        y: y + 0.058,
-        z,
-        ry: DorotkaMusicBox.TO_DOOR,
+    Object.assign(scene.movables.musicBoxBallerina, {
         condition,
         refresh: (ballerina) => DorotkaMusicBox.spinBallerina(ballerina),
     })

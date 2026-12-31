@@ -90,21 +90,13 @@ SCENES.adamName = {
         }
         mrAdam.tiltIt = 0.05
         if tookCheesecake { mrAdam.animation = none }
-        Humor.game("dog_m", door.point(0, -1.5)[0], 0.4, door.point(0, -1.5)[1], 0.7, { tempo: 1.25 }, 12)
-        self.speaks(
-            "Żona pana Adama",
-            Texts.mood.mrAdamNameDay.wifeCalls,
-            door.point(0, -2)[0],
-            1.5,
-            door.point(0, -2)[1],
-            232,
-            8
-        )
-        mrAdam.yaw = (mrAdam.home = door.direction + 2.6)
-        yield ..self.pause(1.3)
-        Humor.door("n3", 0)
-        yield ..self.pause(1.2)
-        mrAdam.visible = (cheesecake.visible = 0)
+        let [dogX, dogZ] = door.point(0, -1.5)
+        let [wifeX, wifeZ] = door.point(0, -2)
+        yield ..playedWithScene(skit, "jokesAndReturns-adamGoesIn", none, {
+            points: { dog: [dogX, 0.4, dogZ], wife: [wifeX, 1.5, wifeZ], away: [(door.direction + 2.6) * 180 / PI] },
+            texts: { wife: () => Texts.mood.mrAdamNameDay.wifeCalls },
+            cast: { mrAdam, cheesecake },
+        })
     },
 }
 /// The neighbour sets out slippers for guests. They stand on the stairwell until Christmas Eve, six pairs, and a spare seventh is behind the door.
@@ -186,60 +178,26 @@ SCENES.slippers = {
         )
         Humor.raisedSlipper = -1
         if didTalk {
-            yield ..self.pause(0.4)
-            if Sound.on {
-                self.dz(
-                    3,
-                    8,
-                    5.4,
-                    (moment, exit, sources) => sources.playBack("dzwonek_drzwi", moment, exit, 0.5, {
-                        length: 0.9,
-                    }),
-                    20
-                )
-            }
-            yield ..self.pause(0.9)
-            neighborWoman.pose = "crouches"
-            neighborWoman.tiltIt = none
-            neighborWoman.animation = "person-gathersSlippers"
-            yield ..self.pause(0.6)
-            Humor.slippersPutOut = 0
-            Humor.game("ubranie", neighborWoman.x, door.y + 0.5, neighborWoman.z, 0.7, { tempo: 1.2 }, 8)
-            neighborWoman.pose = "standing"
-            neighborWoman.animation = "person-straightensWithSlippers"
-            yield ..self.pause(0.5)
+            yield ..playedWithScene(skit, "jokesAndReturns-slippersGather", none, {
+                points: {
+                    bell: [3, 8, 5.4],
+                    cloth: () => [neighborWoman.x, door.y + 0.5, neighborWoman.z],
+                },
+                cast: { neighbour: neighborWoman },
+            })
         }
-        neighborWoman.pose = "standing"
-        neighborWoman.animation = none
-        neighborWoman.yaw = (neighborWoman.home = door.direction + PI)
-        neighborWoman.tiltIt = 0.05
-        for let progress = 0; progress < 1; progress += ((yield)) * 1.8 {
-            let [x, z] = door.point(lerp(0.3, 0, progress), lerp(0.5, 0.16, progress))
-            neighborWoman.x = x
-            neighborWoman.z = z
-        }
-        Humor.door("n10", 0)
-        yield ..self.pause(0.9)
+        let [fromX, fromZ] = door.point(0.3, 0.5)
+        let [doorX, doorZ] = door.point(0, 0.16)
+        yield ..playedWithScene(skit, "jokesAndReturns-slippersGoIn", none, {
+            cast: { neighbour: neighborWoman },
+            points: {
+                from: () => [fromX, neighborWoman.y, fromZ],
+                door: () => [doorX, neighborWoman.y, doorZ],
+                inward: [(door.direction + PI) * 180 / PI],
+            },
+        })
     },
 }
-/// The man carries a tree out of the lift.
-generator manExitsWithTree(pan, placeTree) {
-    for [x, z] in [[41.95, 5.2], [39.4, 4.4], [37, 4.4]] {
-        while not stride(pan, x, z, 1.2, yield, 6) { placeTree() }
-        if x < 40 { break }
-    }
-}
-
-/// Tomek and the man turn to the lift door.
-function turnAllToDoor(player, pan, atStart, turnToDoor, progress, dt) {
-    player.yaw = atStart.yaw + turnToDoor * smoothStep(0, 1, progress)
-    player.pitch = Math.approach(player.pitch, 0, 3.7, dt)
-    pan.yaw = lerp(0, PI, progress)
-    pan.home = pan.yaw
-    player.x = Math.approach(player.x, 1.5, 6.3, dt)
-    player.z = Math.approach(player.z, 6.98, 6.3, dt)
-}
-
 /// Returns a function that opens (1) or closes (0) the lift door.
 function liftDoorSwitch(lift) {
     return (areOpen) => {
@@ -257,32 +215,6 @@ function occupyLift(skit, scene, lift) {
         Humor.floorNo = 0
         scene.lampBrightness = 1
     })
-}
-
-/// The man steps into the car, and Tomek backs against the wall.
-generator manEntersWithTree(player, pan, placeTree) {
-    for [x, z] in [[1.95, 5.3], [2.28, 6.6]] {
-        let dt = 0
-        while not stride(pan, x, z, 1.25, (dt = yield), 7) {
-            player.x = Math.approach(player.x, 1.5, 2.45, dt)
-            player.z = Math.approach(player.z, 6.98, 2.45, dt)
-            placeTree()
-        }
-    }
-}
-
-/// Returns the ride scene: lift noise and a slight shaking of the picture, stronger when starting and stopping.
-function prepareLiftRide() {
-    let drive = generator (seconds) {
-        SoundSources.hit("lift", "drives", seconds)
-        let time = 0
-        while time < seconds {
-            let dt = yield
-            time += dt
-            Camera.shaking("liftRide", time < 0.4 or time > seconds - 0.4 ? 4.5 : 1)
-        }
-    }
-    return drive
 }
 
 /// The man with the tree in the lift that stops at the empty fourth floor. The dispatcher doesn't draw it, a button starts it.
@@ -309,82 +241,22 @@ SCENES.lift = {
         })
         let christmasTree = skit.thing("choinkaN", model("carriedChristmasTree"))
         occupyLift(skit, scene, lift)
-        Sequence.cue("click")
-        let atStart = { x: player.x, z: player.z, yaw: player.yaw }
-        let turnToDoor = shortWay(atStart.yaw, 0)
-        let setDoor = liftDoorSwitch(lift)
-        let isTreeStanding = 0
-        let placeTree = () => {
-            if not isTreeStanding {
-                Object.assign(pan, { tree: christmasTree, animation: "person-holdsChristmasTree" })
-            } else {
-                Object.assign(christmasTree, {
-                    x: pan.x - 0.42,
-                    y: 0.34,
-                    z: pan.z + 0.22,
-                    rx: 0,
-                    rz: 0.05,
-                    ry: 0,
-                })
+        Object.assign(pan, { tree: christmasTree, animation: "person-holdsChristmasTree" })
+        let ride = { shake: 0 }
+        let given = { cast: { man: pan, tree: christmasTree, ride } }
+        // The man gets in; Tomek steps aside from wherever he stands, then both face the door.
+        yield ..playedWithScene(skit, "jokesAndReturns-liftManGetsIn", (dt) => {
+            if pan.z < 6.6 {
+                player.x = Math.approach(player.x, 1.5, 2.45, dt)
+                player.z = Math.approach(player.z, 6.98, 2.45, dt)
             }
-        }
-        // The man gets in. Tomek stands facing the door, and the tree facing him.
-        yield ..manEntersWithTree(player, pan, placeTree)
-        pan.pose = "standing"
-        for let progress = 0, dt = 0; progress < 1; progress += (dt = yield) * 1.1 {
-            turnAllToDoor(player, pan, atStart, turnToDoor, progress, dt)
-            if progress > 0.5 { isTreeStanding = 1 }
-            placeTree()
-        }
-        pan.yaw = (pan.home = PI)
-        pan.animation = "person-reachesToButtons"
-        placeTree()
-        setDoor(0)
-        yield ..self.pause(1.3)
-        let drive = prepareLiftRide()
-        subtitle(Texts.mood.lift.twoButtons, 4.5)
-        pan.animation = "person-pressesButton"
-        yield ..self.pause(0.7)
-        pan.animation = "person-standsStill"
-        yield ..drive(4.6)
-        for rider in [player, pan, christmasTree] { rider.x += 40 }
-        lift.where = 1
-        Humor.floorNo = 4
-        scene.lampBrightness = 0.85
-        yield ..self.pause(0.4)
-        setDoor(1)
-        // Fourth floor. Nobody. We wait politely.
-        yield ..self.pause(2.2)
-        pan.targetHeadTurn = 0
-        pan.animation = "person-peeksOut"
-        yield ..self.pause(1.25)
-        pan.animation = "person-standsStill"
-        yield ..self.pause(1.8)
-        setDoor(0)
-        yield ..self.pause(1.7)
-        scene.lampBrightness = 1
-        SoundSources.hit("lift", "drives", 7)
-        yield ..self.pause(1.1)
-        yield ..waitForTalk(Talks.mood.lift.someoneGotOff)
-        yield ..self.pause(0.9)
-        Humor.floorNo = 6
-        setDoor(1)
-        yield ..self.pause(0.9)
-        isTreeStanding = 0
-        yield ..manExitsWithTree(pan, placeTree)
-        State.flags.treeNeedles = 1
-        setDoor(0)
-        yield ..self.pause(1.2)
-        pan.visible = (christmasTree.visible = 0)
-        Humor.trace("lift")
-        yield ..drive(3.4)
-        Humor.floorNo = 0
-        yield ..self.pause(0.3)
-        setDoor(1)
+        }, given)
+        yield ..playedWithScene(skit, "jokesAndReturns-liftRide", () => {
+            if ride.shake { Camera.shaking("liftRide", ride.shake) }
+        }, given)
         lift.untilClose = 6
         lift.dolly = 0
         slowDown()
-        subtitle(Texts.mood.lift.needlesLeft, 4)
         save()
     },
 }
@@ -395,13 +267,6 @@ function nextPointAfterGame(aroundCarpetFrame, routeStage, x, z, i) {
 }
 
 /// Someone taps Tomek on the back.
-function slapOnBack(player) {
-    Sequence.cue("slapOnBack")
-    player.pitch -= 0.07
-    Breath.fear = Math.max(Breath.fear, 0.4)
-    subtitle(Texts.mood.croneLooks.pat, 3)
-}
-
 /// Gruby froze on one leg and wobbles.
 generator fattyCannotStandStill(fatOne) {
     let time = 0
@@ -581,10 +446,14 @@ SCENES.oldWoman = {
         yield ..countToThree(3.2, 19.1, null)
         yield ..strangeStepsBehind(player)
         kids.forEach(straighten)
-        slapOnBack(player)
-        yield ..self.pause(0.55)
-        yield ..turnTomek(FULL_TURN, 0.32)
-        yield ..self.pause(2.4)
+        let since = 0
+        let heldWhileTurning = (dt) => {
+            since += dt
+            if since > 0.55 and since < 0.87 + dt { holdTomek(dt) }
+        }
+        yield ..playedWithScene(skit, "jokesAndReturns-slapOnBack", heldWhileTurning, {
+            texts: { pat: () => Texts.mood.croneLooks.pat },
+        })
         yield ..waitForTalk(Talks.mood.croneLooks.whoTapped)
         Humor.trace("oldWoman")
         slowDown()
@@ -665,13 +534,8 @@ SCENES.p_beating = {
         let distanceTo = distance(Game.player.x - 8, Game.player.z - 22)
         return Game.scene.id == "yard" and distanceTo > 9 and distanceTo < 30 and not Humor.hide
     },
-    generator course() {
-        for i in 0..3 {
-            Humor.game("trzepak_echo", 7.4, 1.3, 22.1, 1.5, { tempo: 0.84 }, 46)
-            yield ..self.pause(0.62)
-        }
-        Breath.fear = Math.max(Breath.fear, 0.6)
-        yield ..self.pause(2)
+    generator course(skit) {
+        yield ..playedWithScene(skit, "jokesAndReturns-beating", none, { points: { frame: [7.4, 1.3, 22.1] } })
     },
 }
 /// The light goes out again and someone whispers, closer and closer. Nobody owns up.
@@ -685,12 +549,15 @@ SCENES.p_blackBlock = {
         let scene = skit.scene
         let player = Game.player
         scene.time = Math.min(scene.time, 0.9)
-        for [howLow, seconds] in [[4.4, 5.2], [2.8, 4.8], [1.5, 3]] {
-            Humor.game("whisper", 0.95, player.y - howLow + 0.4, 2, 1, { tempo: 0.9 }, 16)
-            for let time = 0; time < seconds; time += (yield) { scene.time = Math.min(scene.time, 0.9) }
+        let below = (howLow) => () => [0.95, player.y - howLow + 0.4, 2]
+        let time = 0
+        let stayDark = (dt) => {
+            time += dt
+            if time < 13 { scene.time = Math.min(scene.time, 0.9) }
         }
-        Breath.fear = 0.9
-        yield ..self.pause(3)
+        yield ..playedWithScene(skit, "jokesAndReturns-blackBlock", stayDark, {
+            points: { whisper0: below(4.4), whisper1: below(2.8), whisper2: below(1.5) },
+        })
     },
 }
 /// The same voice behind the door, and the answer comes from the bottom of the stairwell.
@@ -705,17 +572,13 @@ SCENES.p_englishLanguage = {
             Humor.flatDoors.n7.goal == 0
         )
     },
-    generator course() {
+    generator course(skit) {
         let door = Humor.flatDoors.n7
         let [x, z] = door.point(0, -0.7)
         let player = Game.player
-        for i in 0..2 {
-            Humor.isChattering(x, door.y + 1.3, z, 66, 7, 1.1, 13)
-            yield ..self.pause(5.4)
-        }
-        Humor.isChattering(1.3, player.y - 4, 3.4, 108, 7, 1, 14)
-        Breath.fear = 0.9
-        yield ..self.pause(4)
+        yield ..playedWithScene(skit, "jokesAndReturns-englishLanguage", none, {
+            points: { door: [x, door.y + 1.3, z], below: [1.3, player.y - 4, 3.4] },
+        })
     },
 }
 /// The jacket hangs on that balcony again and sways without any wind.
@@ -839,53 +702,42 @@ SCENES.p_lift = {
             if ourCamera and Game.camera == ourCamera { Game.camera = null }
         })
         let ourCamera = null
-        Sequence.cue("click")
-        let setDoor = liftDoorSwitch(lift)
-        setDoor(0)
-        yield ..self.pause(1.3)
-        SoundSources.hit("lift", "drives", 4.4)
-        yield ..self.pause(4.4)
-        player.x += 40
-        lift.where = 1
-        Humor.floorNo = 4
-        scene.lampBrightness = 0.5
-        yield ..self.pause(0.4)
-        setDoor(1)
-        yield ..self.pause(3.6)
-        // by a centimetre
-        if not Game.camera {
-            ourCamera = (
-                Game.camera = {
-                    x: player.x,
-                    y: player.y + 1.22,
-                    z: player.z,
-                    yaw: player.yaw,
-                    pitch: player.pitch,
-                    fov: 1.1,
+        let calls = {
+            settle: () => {
+                // by a centimetre
+                if not Game.camera {
+                    ourCamera = (
+                        Game.camera = {
+                            x: player.x,
+                            y: player.y + 1.22,
+                            z: player.z,
+                            yaw: player.yaw,
+                            pitch: player.pitch,
+                            fov: 1.1,
+                        }
+                    )
                 }
-            )
+                if ourCamera {
+                    skit.afterScene.push(() => {
+                        Sequence.stop("dread-liftSettles")
+                    })
+                    Sequence.play("dread-liftSettles", { skippable: false })
+                }
+            },
+            lightBack: () => {
+                if ourCamera {
+                    Game.camera = null
+                    ourCamera = null
+                }
+            },
         }
-        if Sound.on { play("lift_flap", 0.7, { tempo: 0.8 }) }
-        Humor.game("skrzyp_metal", player.x, 2, player.z, 0.8, { tempo: 0.5 }, 8)
-        if ourCamera {
-            skit.afterScene.push(() => {
-                Sequence.stop("dread-liftSettles")
-            })
-            Sequence.play("dread-liftSettles", { skippable: false })
-            yield ..self.pause(1.4)
-        }
-        yield ..self.pause(1.6)
-        setDoor(0)
-        yield ..self.pause(1.4)
-        if ourCamera {
-            Game.camera = null
-            ourCamera = null
-        }
-        scene.lampBrightness = 1
-        SoundSources.hit("lift", "drives", 5)
-        yield ..self.pause(5)
-        Humor.floorNo = 0
-        setDoor(1)
+        yield ..playedWithScene(skit, "jokesAndReturns-liftStops", none, { calls, cast: { lift } })
+        yield ..playedWithScene(skit, "jokesAndReturns-liftSettles", none, {
+            calls,
+            points: { tomek: () => [player.x, 2, player.z] },
+        })
+        if ourCamera { yield ..self.pause(1.4) }
+        yield ..playedWithScene(skit, "jokesAndReturns-liftGoesDown", none, { calls, cast: { lift } })
         lift.untilClose = 6
         lift.dolly = 0
         slowDown()

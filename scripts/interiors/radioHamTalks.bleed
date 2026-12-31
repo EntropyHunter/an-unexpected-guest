@@ -104,10 +104,7 @@ Object.assign(RadioHam, {
             self.warmth = 0
             save()
             // the warmth descends floor by floor: four quieter and quieter gurgles
-            for i in 0..4 {
-                self.pauseFor(i * 900, () => play("rury_bulgot", 0.62 - i * 0.11, { tempo: 1.05 - i * 0.07 }))
-            }
-            play("radiator", 0.6)
+            Sequence.cue("valveWarmth")
             Game.camera = {
                 x: -2.5,
                 y: 1.3,
@@ -154,20 +151,27 @@ Object.assign(RadioHam, {
         self.isSupperOn = 1
         Game.lock += 1
         try {
-            wait for fadeOut(1, 0.4)
-            scene.setState("table")
             let [x, z] = scene.table
-            Game.camera = {
-                x: x + 0.12,
-                y: 1.2,
-                z: z + 0.86,
-                yaw: -0.08,
-                pitch: -0.1,
-                fov: 0.98,
-                handheld: 1,
-            }
-            Object.assign(player, { x: x + 0.9, z: z + 0.95 })
-            wait for fadeOut(0, 0.5)
+            wait for Sequence.play("radioHam-toTable", {
+                skippable: false,
+                given: {
+                    calls: {
+                        radioAtTable: () => {
+                            scene.setState("table")
+                            Game.camera = {
+                                x: x + 0.12,
+                                y: 1.2,
+                                z: z + 0.86,
+                                yaw: -0.08,
+                                pitch: -0.1,
+                                fov: 0.98,
+                                handheld: 1,
+                            }
+                            Object.assign(player, { x: x + 0.9, z: z + 0.95 })
+                        },
+                    },
+                },
+            })
             wait for dialog(
                 augustyn(Texts.radioHam.supper.secondSetting),
                 ..Texts.radioHam.supper.oplatekWafer,
@@ -203,10 +207,17 @@ Object.assign(RadioHam, {
                 augustyn(Texts.radioHam.supper.whatDoesGreenMean)
             )
             wait for actOut(Talks.radioHam.sitsDown.greenLampBadge)
-            wait for fadeOut(1, 0.4)
-            Game.camera = null
-            Object.assign(player, { x: x + 1.0, z: z + 0.95, yaw: -0.5, pitch: 0 })
-            wait for fadeOut(0, 0.5)
+            wait for Sequence.play("radioHam-fromTable", {
+                skippable: false,
+                given: {
+                    calls: {
+                        radioUpFromTable: () => {
+                            Game.camera = null
+                            Object.assign(player, { x: x + 1.0, z: z + 0.95, yaw: -0.5, pitch: 0 })
+                        },
+                    },
+                },
+            })
         } finally {
             self.isSupperOn = 0
             Game.brightness = 1
@@ -214,18 +225,6 @@ Object.assign(RadioHam, {
             Game.camera = null
             Director.changePhase("breath", 60)
         }
-    },
-    /// Blinking the lamp in the north window: whichLamp 'sw' is Mr Augustyn's lamp, 'okS' is Mrs Stefania's candle
-    /// on the eighth floor.
-    task blinks(signal, whichLamp, dotLength = 0.15) {
-        let duration = self.debt(signal, dotLength)
-        for let moment = 0; moment < duration; moment += 0.05 {
-            let isOn = self.isSignOngoing(signal, moment, dotLength)
-            if whichLamp == "sw" and isOn and not self.sw { play("click", 0.4, { tempo: 0.8 }) }
-            self[whichLamp] = isOn
-            wait 0.05
-        }
-        self[whichLamp] = 0
     },
     /// Mr Augustyn meets Mrs Stefania: he blinks to Colonia B with the lamp in the window, and from the eighth floor someone answers
     /// with a candle.
@@ -235,6 +234,8 @@ Object.assign(RadioHam, {
         let tomek = (line) => [Texts.radioHam.stefania.tomek, line]
         let previousCamera = Game.camera
         Game.lock += 1
+        // property tracks light the lamp and the candle by this name
+        Sequences.owners.RadioHam = RadioHam
         try {
             wait for dialog(
                 tomek(Texts.radioHam.stefania.iKnowMrsStefania),
@@ -248,7 +249,7 @@ Object.assign(RadioHam, {
             wait for fadeOut(1, 0.35)
             scene.setState("windowPane")
             wait for actOut(Talks.radioHam.stefania.lampInPane)
-            wait for self.blinks("-.-. --.- -.-", "sw")
+            wait for Sequence.play("radioHam-lampCalls", { skippable: false })
             wait for actOut(Talks.radioHam.stefania.noReply)
             self.okS = -1
             wait 0.9
@@ -263,16 +264,16 @@ Object.assign(RadioHam, {
             })
             if not replied {
                 wait for actOut(Talks.radioHam.stefania.augustynBlinksBackForTomek)
-                wait for self.blinks("...", "sw")
+                wait for Sequence.play("radioHam-lampAnswers", { skippable: false })
             }
             wait 0.6
-            wait for self.blinks("... .-- .-. --.. ---", "okS", 0.13)
+            wait for Sequence.play("radioHam-candleReplies", { skippable: false })
             self.okS = 0
             wait for dialog(
                 augustyn(Texts.radioHam.stefania.asksWho),
                 augustyn(Texts.radioHam.stefania.writesBriefly)
             )
-            wait for self.blinks("... .-.. -.-- ... --.. .", "sw", 0.12)
+            wait for Sequence.play("radioHam-lampHears", { skippable: false })
             wait for dialog(
                 tomek(Texts.radioHam.stefania.whatHeWrote),
                 augustyn(Texts.radioHam.stefania.wroteThatHears),
@@ -280,10 +281,17 @@ Object.assign(RadioHam, {
             )
             flags.stefaniaOverRadio = 1
             save()
-            wait for fadeOut(1, 0.35)
-            scene.setState("table")
-            Game.camera = previousCamera
-            wait for fadeOut(0, 0.45)
+            wait for Sequence.play("radioHam-backFromPane", {
+                skippable: false,
+                given: {
+                    calls: {
+                        radioBackAtTable: () => {
+                            scene.setState("table")
+                            Game.camera = previousCamera
+                        },
+                    },
+                },
+            })
         } finally {
             self.sw = (self.okS = 0)
             Game.lock -= 1
@@ -295,9 +303,10 @@ Object.assign(RadioHam, {
 
 /// The kitchen window at the very top: greenish and still before, afterwards every now and then it blinks “now you, I'm listening”.
 function lightRadioHamPaneFromYard(scene) {
+    // once the radio is done the pane blinks "-.-" every seven seconds: data/sequences/radioHam-paneSign.json
     let paneBrightness = () => (
         State.flags.radioCompleted and State.stage < 6
-            ? 0.25 + 0.95 * RadioHam.isSignOngoing("-.-", Game.time % 7, 0.26)
+            ? 0.25 + 0.95 * (Sequence.pose("radioHam-paneSign", Game.time % 7)?.["RadioHam.paneSign"]?.lit or 0)
             : 0.62
     )
     Object.assign(scene.movables.kitchenPaneRef, {
@@ -389,24 +398,12 @@ appendToScene("yard", (scene, geometry) => {
     let tappingFromAbove = (source, volume) => ({
         condition: () => isCold() and (State.flags.pipeTappingStage or 0) < 4,
         function what(moment, exit, transmitter) {
-            let signTime = moment
-            for sign in RadioHam.pipeSignals[(State.flags.pipeTappingStage or 0) % 3] {
-                transmitter.playBack("pipe_tapping", signTime, exit.exit, volume, {
-                    variant: 0,
-                    length: 0.3,
-                    decaying: 0.12,
-                    tempo: sign == "." ? 1 : 0.94,
-                })
-                if sign == "-" {
-                    transmitter.playBack("skrobanie", signTime + 0.05, exit.exit, volume * 0.4, {
-                        variant: 1,
-                        length: 0.4,
-                        tempo: 1.5,
-                    })
-                }
-                signTime += sign == "." ? 0.33 : 0.66
-            }
-            return signTime - moment + Sound.randomly(9, 17)
+            let signal = ["pipeSignalK", "pipeSignalC", "pipeSignalQ"][(State.flags.pipeTappingStage or 0) % 3]
+            return Sequence.cue(signal, {
+                moment,
+                output: exit.exit,
+                volume: volume / (transmitter.power[Game.scene.id] or 2),
+            }) + Sound.randomly(9, 17)
         },
         ..source,
     })
@@ -493,27 +490,7 @@ appendToScene("yard", (scene, geometry) => {
         placed("radioHam", "receiver", {
             condition: () => not Game.lock,
             function what(moment, exit) {
-                let signTime = moment
-                let signal = ["-.-.", "--.-", "...", "-. ---", ".-."][Sound.rng("rwR", 5)]
-                for sign in signal {
-                    if sign != " " and Sound.on {
-                        let context = Sound.context
-                        let toneColor = context.createOscillator()
-                        let volume = context.createGain()
-                        let length = sign == "." ? 0.07 : 0.21
-                        toneColor.frequency.value = 620
-                        volume.gain.setValueAtTime(0, signTime)
-                        volume.gain.linearRampToValueAtTime(0.05, signTime + 0.008)
-                        volume.gain.setValueAtTime(0.05, signTime + length)
-                        volume.gain.linearRampToValueAtTime(0, signTime + length + 0.012)
-                        toneColor.connect(volume)
-                        volume.connect(exit.exit)
-                        toneColor.start(signTime)
-                        toneColor.stop(signTime + length + 0.03)
-                    }
-                    signTime += sign == "." ? 0.14 : sign == "-" ? 0.28 : 0.2
-                }
-                return signTime - moment + Sound.randomly(5, 14)
+                return Sequence.cue("receiverMorse", { moment, output: exit.exit }) + Sound.randomly(5, 14)
             },
         }),
         placed("radioHam", "rury_bulgot", {

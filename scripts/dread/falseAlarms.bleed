@@ -456,25 +456,24 @@ SCENES.blackBlock = {
         })
         setFlame()
         setGlow()
-        Humor.game("matchstick", stairsX, stairsY + 0.9, stairsZ + 0.4, 1.2, {}, 20)
-        Humor.brightOnes("blackBlock")
-        if not Game.lock {
-            subtitle(Texts.mood.theBlackBlock.socksPair, 5)
-            if not AdultVoices.speak("Gruby", Texts.mood.theBlackBlock.socksPair) {
-                Humor.isChattering(stairsX, stairsY + 1, stairsZ, 265, 16, 1, 20)
-            }
-        }
-        fatOne.talk = 3.8
-        yield ..self.pause(0.6)
-        Humor.game(
-            "dzieci_smiech",
-            stairsX + 0.6,
-            stairsY + 1,
-            stairsZ,
-            0.5,
-            { length: 1.4, decaying: 0.5 },
-            16
-        )
+        yield ..playedWithScene(skit, "falseAlarms-matchOnStairs", none, {
+            cast: { fatOne },
+            points: {
+                match: [stairsX, stairsY + 0.9, stairsZ + 0.4],
+                laugh: [stairsX + 0.6, stairsY + 1, stairsZ],
+            },
+            calls: {
+                matchLights: () => {
+                    Humor.brightOnes("blackBlock")
+                    if not Game.lock {
+                        subtitle(Texts.mood.theBlackBlock.socksPair, 5)
+                        if not AdultVoices.speak("Gruby", Texts.mood.theBlackBlock.socksPair) {
+                            Humor.isChattering(stairsX, stairsY + 1, stairsZ, 265, 16, 1, 20)
+                        }
+                    }
+                },
+            },
+        })
         yield ..Humor.talkRec(
             fatOne,
             () => actOut(Talks.mood.theBlackBlock.explanation),
@@ -513,28 +512,8 @@ SCENES.englishLanguage = {
         let door = Humor.flatDoors.n7
         let [voiceX, voiceZ] = door.point(0, -0.7)
         let voiceY = door.y + 1.3
-        let speaksBehindWall = (voicePitch, text, syllableCount, volume = 1) => {
-            if not text or not self.speaksRecording("Lektor z kasety", text, voiceX, voiceZ) {
-                Humor.isChattering(voiceX, voiceY, voiceZ, voicePitch, syllableCount, volume, 13)
-            }
-            if text and not Game.lock { subtitle(text, 3.6) }
-        }
-        yield ..self.pause(0.8)
-        speaksBehindWall(66, Texts.mood.englishLesson.whoIsThere, 7, 1.2)
-        Breath.fear = 0.8
-        yield ..self.pause(2.8)
-        speaksBehindWall(134, "", 7, 0.55)
-        yield ..self.pause(3.4)
-        speaksBehindWall(66, Texts.mood.englishLesson.brotherIsOut, 9, 1.2)
-        Breath.fear = 0.95
-        yield ..self.pause(3)
-        speaksBehindWall(134, "", 9, 0.55)
-        yield ..self.pause(2.6)
-        Humor.game("click", voiceX, voiceY, voiceZ, 1.1, {}, 13)
-        yield ..self.pause(0.5)
-        speaksBehindWall(66, Texts.mood.englishLesson.voiceOverReader, 15, 1.1)
-        Humor.brightOnes("englishLanguage")
-        yield ..self.pause(2.2)
+        let points = { voice: [voiceX, voiceY, voiceZ] }
+        yield ..playedWithScene(skit, "falseAlarms-englishBehindDoor", none, { points })
         let neighbor = Humor.onDoorstep(skit, "winMan", door, {
             beforeDoor: 0.26,
             personOptions: { title: Texts.mood.englishLesson.title },
@@ -553,28 +532,18 @@ SCENES.englishLanguage = {
                 what: () => 0,
             }
         )
-        yield ..self.pause(0.5)
-        Humor.door("n7", 0)
-        yield ..self.pause(1.2)
-        neighbor.visible = 0
-        notebook.visible = 0
-        for i in 0..3 {
-            yield ..self.pause(2)
-            speaksBehindWall(66, "", 7, 0.5)
-            yield ..self.pause(2.6)
-            speaksBehindWall(134, "", 7, 0.4)
-        }
+        yield ..playedWithScene(skit, "falseAlarms-englishDoorShuts", none, { points, cast: { neighbor, notebook } })
     },
 }
 /// One blow: the door shudders but doesn't open.
 /// Plays keyframes of a false alarm and calls `everyFrame` until they are over; leaving the scene ends them.
-generator playedWithScene(skit, name, everyFrame) {
+generator playedWithScene(skit, name, everyFrame, given = {}) {
     let over = false
     skit.afterScene.push(() => Sequence.stop(name))
-    Sequence.play(name, { skippable: false }).then(() => over = true)
+    Sequences.playWhile(name, () => true, given).then(() => over = true)
     while not over {
-        yield
-        everyFrame?.()
+        let dt = yield
+        everyFrame?.(dt)
     }
 }
 
@@ -644,10 +613,13 @@ SCENES.washingMachine = {
         }
         Humor.door("n5", 1.75)
         Humor.brightOnes("washingMachine")
-        washerNoise({ sound: "spinDryer2", inward: 0.3, volume: 0.8,
-            options: { tempo: 0.6, length: 1.6, fadeInTime: 0.1, decaying: 1.2 } })
-        yield ..self.pause(0.5)
-        yield ..playedWithScene(skit, "falseAlarms-washerComesOut", placeWasher)
+        let behindDoor = (inward) => () => {
+            let [x, z] = door.point(0, -inward)
+            return [x, door.y + 0.5, z]
+        }
+        yield ..playedWithScene(skit, "falseAlarms-washerComesOut", placeWasher, {
+            points: { inFlat: behindDoor(0.3) },
+        })
         if not Game.lock { neighbor.looksAtPlayer = 2 }
         yield ..Humor.talkRec(
             neighbor,
@@ -663,21 +635,12 @@ SCENES.washingMachine = {
             }
         )
         yield ..self.pause(0.4)
-        yield ..playedWithScene(skit, "falseAlarms-washerGoesBack", placeWasher)
-        Humor.door("n5", 0)
-        yield ..self.pause(1)
-        washingMachine.visible = (hose.visible = (neighbor.visible = 0))
-        washerNoise({ sound: "laughter_wall", inward: 1.5, volume: 1, options: { length: 3, decaying: 0.8 } })
-        yield ..self.pause(1)
+        yield ..playedWithScene(skit, "falseAlarms-washerGoesBack", placeWasher, {
+            points: { deepInFlat: behindDoor(1.5) },
+            cast: { washingMachine, hose, neighbor },
+        })
     },
 }
-/// The jacket slides off the hanger.
-generator ladyTakesDownJacket(incidents, balcony, balconyPoint, blazer) {
-    let point = balconyPoint(0.1, 0.26, 1.9)
-    glide(blazer, { x: point[0], y: point[1], z: point[2], ry: balcony.rotation + 0.5 }, 0.62, "line")
-    yield ..incidents.pause(0.62)
-}
-
 /// The lady stands on the balcony in the light from the room.
 function ladyStepsOntoBalcony(skit, balcony, balconyY, balconyPoint) {
     let [nx, _pomin, nz] = balconyPoint(-0.42, 0.16, 0)
@@ -707,15 +670,6 @@ function jacketCloseUp(player, x, y, z) {
             },
         })
     }
-}
-
-/// The lady steps back into the room with the jacket.
-generator ladyReturnsWithJacket(incidents, balconyPoint, blazer, lady) {
-    lady.pose = "isWalking"
-    let inside = balconyPoint(-0.42, -0.5, 0)
-    for thing in [lady, blazer] { glide(thing, { x: inside[0], z: inside[2] }, 0.83, "line") }
-    yield ..incidents.pause(0.83)
-    blazer.visible = (lady.visible = 0)
 }
 
 /// A light comes on in the room behind the balcony.
@@ -761,7 +715,6 @@ SCENES.blazer = {
             balconyZ - sine * sideways + cosine * forward
         ]
         let [x, y, z] = balconyPoint(0.25, 0.22, 2.12)
-        let lightInPane = 0
         let visibility = 0
         let rotation = balcony.rotation
         let goalRotation = balcony.rotation
@@ -774,12 +727,13 @@ SCENES.blazer = {
             motion: HANGING_JACKET,
             idle: 1,
             haunted: 0,
+            lit: 0,
             glowing: () => {
-                let brightness = lerp(0.34, 2.6, lightInPane) * visibility
+                let brightness = lerp(0.34, 2.6, blazer.lit) * visibility
                 return [
                     brightness,
-                    brightness * lerp(1.04, 0.9, lightInPane),
-                    brightness * lerp(1.25, 0.74, lightInPane)
+                    brightness * lerp(1.04, 0.9, blazer.lit),
+                    brightness * lerp(1.25, 0.74, blazer.lit)
                 ]
             },
         })
@@ -815,20 +769,10 @@ SCENES.blazer = {
         }
         // a close-up, and a light in it
         jacketCloseUp(player, x, y, z)
-        Breath.fear = 1
-        for let time = 0; time < 2.1; time += (yield) { visibility = 1 }
+        // the lady, the light behind her and the hanger wait unseen
+        visibility = 1
         let { windowPane, afterglow } = lightBehindBalcony(skit, balcony, balconyY, balconyPoint)
-        Humor.game("click", x, y, z, 1, {}, 34)
-        lightInPane = 1
-        yield ..self.pause(1.5)
-        Humor.brightOnes("blazer")
-        if not Game.lock or Shots.z { subtitle(Texts.mood.blazer.thought, 5) }
         let lady = ladyStepsOntoBalcony(skit, balcony, balconyY, balconyPoint)
-        Humor.game("drzwi_deska", x, y, z, 0.7, { tempo: 1.15 }, 34)
-        yield ..self.pause(0.7)
-        lady.animation = "person-reachesForJacket"
-        yield ..self.pause(0.8)
-        // takes it down and shakes it
         let coatRack = skit.thing("hm_wiesz", model("coatHanger"), {
             x,
             y,
@@ -836,11 +780,22 @@ SCENES.blazer = {
             ry: balcony.rotation,
             scaling: 1.12,
         })
-        yield ..ladyTakesDownJacket(self, balcony, balconyPoint, blazer)
-        lady.animation = "person-holdsJacket"
-        lady.animation = "person-shakesJacket"
-        blazer.idle = 0
+        windowPane.visible = (afterglow.visible = (lady.visible = (coatRack.visible = 0)))
         Game.scene.blazerOnLine = blazer
+        yield ..playedWithScene(skit, "falseAlarms-jacketLady", none, {
+            cast: { blazer, lady, rack: coatRack, pane: windowPane, glow: afterglow },
+            points: {
+                hook: [x, y, z],
+                offHook: balconyPoint(0.1, 0.26, 1.9),
+                offHookTurn: [(balcony.rotation + 0.5) * 180 / PI],
+            },
+            calls: {
+                ladyOut: () => {
+                    Humor.brightOnes("blazer")
+                    if not Game.lock or Shots.z { subtitle(Texts.mood.blazer.thought, 5) }
+                },
+            },
+        })
         yield ..playedWithScene(skit, "falseAlarms-jacketBrushed")
         lady.animation = "person-holdsJacket"
         lady.yaw = (lady.home = Math.atan2(player.x - lady.x, player.z - lady.z))
@@ -853,16 +808,23 @@ SCENES.blazer = {
                 count: 0.1,
             }
         )
-        lady.talk = 3
-        self.speaks("Pani z balkonu", Texts.mood.blazer.ladySays, lady.x, balconyY + 1.5, lady.z, 216, 22)
-        yield ..self.pause(4.4)
-        yield ..ladyReturnsWithJacket(self, balconyPoint, blazer, lady)
-        Humor.game("drzwi_zam", x, y, z, 0.6, { tempo: 1.15 }, 34)
-        yield ..self.pause(1.6)
-        windowPane.visible = (afterglow.visible = (coatRack.visible = 0))
-        State.flags.suitOnBalcony = [x, y, z, balcony.rotation]
-        save()
-        yield ..self.pause(0.5)
+        let inside = balconyPoint(-0.42, -0.5, 0)
+        yield ..playedWithScene(skit, "falseAlarms-jacketTakenIn", none, {
+            cast: { lady, blazer, rack: coatRack, pane: windowPane, glow: afterglow },
+            points: {
+                hook: [x, y, z],
+                ladyInside: () => [inside[0], lady.y, inside[2]],
+                jacketInside: () => [inside[0], blazer.y, inside[2]],
+            },
+            calls: {
+                ladySays: () => {
+                    lady.talk = 3
+                    self.speaks(
+                        "Pani z balkonu", Texts.mood.blazer.ladySays, lady.x, balconyY + 1.5, lady.z, 216, 22
+                    )
+                },
+            },
+        })
     },
 }
 /// The best balcony for the jacket: a low floor, nine to twenty-six metres, facing Tomek.
@@ -1020,32 +982,6 @@ generator catPurrsInBag(player, mediumBag, cat) {
     }
 }
 
-/// Returns a scene in which the next, smaller bag slides out of the bag.
-function prepareBagSliding(skit, bag, bagNoise, lightOnBag, directionX, directionZ) {
-    let slideOutBag = generator (howFar, sizing) {
-        let newBag = skit.thing("hm_torba", model("shoppingBag"), {
-            x: bag.x,
-            y: 0.52 * sizing,
-            z: bag.z,
-            ry: Math.random() * 3,
-            scaling: 0.1,
-            sx: 0,
-            breathing: 0,
-            glowing: lightOnBag,
-        })
-        bagNoise("foil_wind", 0.9, { length: 0.5, tempo: 1.3, decaying: 0.2 })
-        for let progress = 0; progress < 1; {
-            progress = Math.min(1, progress + (yield) * 2)
-            newBag.scaling = sizing * progress
-            newBag.x = bag.x + directionX * howFar * progress
-            newBag.z = bag.z + directionZ * howFar * progress
-            newBag.y = 0.52 * newBag.scaling + Math.sin(progress * PI) * 0.12
-        }
-        return newBag
-    }
-    return slideOutBag
-}
-
 /// A bag on a hook breathes, falls and crawls by itself. Inside are bags and a cat.
 SCENES.bags = {
     sceneId: "basement",
@@ -1138,15 +1074,27 @@ SCENES.bags = {
         }
         // from a bag a bag, from the bag a cat
         let { toTomekX, toTomekZ, directionX, directionZ } = computeBagDirection(player, sine, cosine, bag)
-        let slideOutBag = prepareBagSliding(skit, bag, bagNoise, lightOnBag, directionX, directionZ)
         bag.rx = 0
         bag.rz = 1.25
         bag.y = 0.26
         bag.sx = (bag.sy = 1)
-        let mediumBag = yield ..slideOutBag(0.5, 0.66)
-        yield ..self.pause(0.25)
-        let smallBag = yield ..slideOutBag(0.92, 0.42)
-        yield ..self.pause(0.35)
+        let [mediumBag, smallBag] = [0, 1].map(() => skit.thing("hm_torba", model("shoppingBag"), {
+            x: bag.x,
+            z: bag.z,
+            ry: Math.random() * 3,
+            scaling: 0.001,
+            sx: 0,
+            breathing: 0,
+            visible: 0,
+            glowing: lightOnBag,
+        }))
+        yield ..playedWithScene(skit, "falseAlarms-bagsSlideOut", none, {
+            cast: { medium: mediumBag, small: smallBag },
+            points: {
+                slide: { x: bag.x, y: 0, z: bag.z, yaw: Math.atan2(directionX, directionZ) },
+                bag: [bag.x, bag.y - 0.2, bag.z],
+            },
+        })
         let cat = letCatOutOfBag(skit, scene, toTomekX, toTomekZ, smallBag)
         bagNoise("kot_miau", 0.9, {})
         Humor.brightOnes("bags")

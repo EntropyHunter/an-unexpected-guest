@@ -20,7 +20,6 @@
     /// Lighter floorboards in the corridor that creak.
     let CREAKY_BOARDS = KindergartenData.creakyBoards
     /// Toys on the floor one can step on („grzech” is a rattle).
-    let TOYS = KindergartenData.toys
     /// Route of the round; at „liczy” and „drzwi” the lady stops.
     let ROUNDS_ROUTE = KindergartenData.roundRoute
 
@@ -28,27 +27,18 @@
     let CHAIR_TINTS = [[1, 0.5, 0.4], [0.5, 0.8, 0.55], [0.5, 0.65, 1], [1, 0.85, 0.4]]
     /// Through a half-open eye one sees that under every blanket someone lies.
     task peekFromUnderEyelids(scene, lady, hidingPlace) {
-        scene.humps = 1
-        lady.visible = 1
-        Object.assign(lady, {
-            x: hidingPlace.x < 5 ? hidingPlace.x + 3 : hidingPlace.x - 3,
-            z: 1.94,
-            pose: "crouches",
+        let beside = hidingPlace.x < 5 ? hidingPlace.x + 3 : hidingPlace.x - 3
+        let whichSide = beside > hidingPlace.x ? 1 : -1
+        let episode = Game.playthroughNo
+        wait for Sequences.playWhile("kindergarten-peek", () => episode == Game.playthroughNo and Game.scene == scene, {
+            cast: { lady, scene },
+            points: {
+                beside: [beside, 0, 1.94],
+                eye: [hidingPlace.x + whichSide * 0.1, 0.46, 1.0],
+                eyeTurn: [whichSide * (PI / 2 + 0.32) * 180 / PI],
+                eyeRoll: [whichSide * 0.16 * 180 / PI],
+            },
         })
-        lady.yaw = (lady.home = PI)
-        let whichSide = lady.x > hidingPlace.x ? 1 : -1
-        Game.camera = {
-            x: hidingPlace.x + whichSide * 0.1,
-            y: 0.46,
-            z: 1.0,
-            yaw: whichSide * (PI / 2 + 0.32),
-            pitch: 0.02,
-            fov: 1.15,
-            roll: whichSide * 0.16,
-        }
-        wait for fadeOut(0, 0.7)
-        wait 3.4
-        wait for fadeOut(1, 0.25)
         Game.camera = null
         scene.humps = 0
     }
@@ -140,6 +130,7 @@
                     lasts: 0,
                     playthroughNo: Game.playthroughNo,
                     goal: null,
+                    searching: null,
                 })
                 self.seatAtDesktop()
                 lady.visible = none
@@ -586,21 +577,26 @@
                     self.time = 0
                 }
             },
-            /// Searches for five seconds, once looks behind her and returns to what she was doing.
-            function looksAround(person, turnHead) {
-                person.pose = "standing"
-                turnHead(Math.sin(self.time * 1.5) * 1.15)
-                if self.time > 1 and not self.isTurned {
-                    self.isTurned = 1
-                    person.home = person.yaw
-                }
-                if self.time > 2.6 and self.isTurned == 1 {
-                    self.isTurned = 2
-                    person.yaw += 2.4
-                    person.home = person.yaw
-                }
-                if self.time > 5.2 {
-                    self.isTurned = 0
+            /// Searches for five seconds, once looks behind her and returns to what she was doing
+            /// (data/sequences/kindergarten-ladySearches.json). A new noise, a catch or a knock breaks it off.
+            function looksAround(person) {
+                if self.searching { return }
+                let search = {}
+                self.searching = search
+                let scene = self.scene
+                let episode = Game.playthroughNo
+                Sequences.playWhile(
+                    "kindergarten-ladySearches",
+                    () => self.searching == search and self.situation == "szuka" and not self.lasts and
+                        Game.scene == scene and episode == Game.playthroughNo,
+                    {
+                        cast: { lady: person, sneaking: self },
+                        holds: { gameBusy: () => Game.lock > 0 },
+                    }
+                ).then((ran) => {
+                    if self.searching != search { return }
+                    self.searching = null
+                    if not ran { return }
                     self.goal = null
                     if self.willReturnTo == "obchod" {
                         self.situation = "obchod"
@@ -610,7 +606,7 @@
                         self.goTo(..DESKTOP)
                     }
                     self.time = 0
-                }
+                })
             },
             /// Cuts and looks at the hall in turns, and now and then gets up for a round.
             function sitsAndCuts(dt, person, turnHead) {
@@ -623,19 +619,7 @@
                 }
                 if self.cutsPaper {
                     turnHead(0)
-                    self.toScissors = (self.toScissors or 0) - dt
-                    if self.toScissors <= 0 {
-                        self.toScissors = Sound.randomly(0.42, 0.7)
-                        Incidents.dz(
-                            person.x,
-                            0.9,
-                            person.z + 0.4,
-                            (moment, exit, recordings) => recordings.playBack("nozyczki", moment, exit, 0.8, {
-                                tempo: Sound.randomly(0.92, 1.1),
-                            }),
-                            17
-                        )
-                    }
+                    self.soundScissors()
                 } else {
                     turnHead(Math.sin(self.time * 1.3) * 0.75 * (self.gazeSide or 1), 3)
                 }
@@ -659,6 +643,29 @@
                         subtitle(Texts.kindergarten.sneaking.firstRound, 4)
                     }
                 }
+            },
+            /// The scissors are heard while she cuts.
+            function soundScissors() {
+                if Sequences.watched.some((one) => one.name == "kindergarten-ladyCuts") { return }
+                let scene = self.scene
+                Sequences.playWhile(
+                    "kindergarten-ladyCuts",
+                    () => self.situation == "sits" and self.cutsPaper and not self.lasts and not Game.lock and
+                        Game.scene == scene,
+                    {
+                        calls: {
+                            snip: () => Incidents.dz(
+                                self.lady.x,
+                                0.9,
+                                self.lady.z + 0.4,
+                                (moment, exit, recordings) => recordings.playBack("nozyczki", moment, exit, 0.8, {
+                                    tempo: Sound.randomly(0.92, 1.1),
+                                }),
+                                17
+                            ),
+                        },
+                    }
+                )
             },
             // ---------- brain ----------
             /// What the lady is doing right now and when she moves on to the next activity.
@@ -716,7 +723,7 @@
                         person.pose = "standing"
                     }
                 } else if situation == "szuka" {
-                    self.looksAround(person, turnHead)
+                    self.looksAround(person)
                 } else if situation == "isReturning" {
                     turnHead(Math.sin(self.time) * 0.3)
                     if self.walkRoute(0.85, dt) { self.returnBehindDesktop() }
@@ -1000,32 +1007,41 @@
                     self.hidingPlace = null
                     let player = Game.player
                     let toLady = Math.atan2(person.x - player.x, -(person.z - player.z))
-                    player.yaw = toLady
-                    player.pitch = -0.02
-                    person.pose = "standing"
-                    person.yaw = (person.home = Math.atan2(player.x - person.x, player.z - person.z))
-                    self.headTurn = 0
-                    play("inhalation", 0.4)
-                    wait 0.5
+                    let toPlayer = Math.atan2(player.x - person.x, player.z - person.z)
                     let whichTime = (flags.timesCaught = (flags.timesCaught or 0) + 1)
-                    if wasHitByBlock { wait for actOut(Talks.kindergarten.sneaking.blockHitsLady) }
-                    wait for actOut(Talks.kindergarten.sneaking.caught, {
-                        firstTime: whichTime == 1,
-                        secondTime: whichTime == 2,
-                        oddTime: whichTime % 2,
-                    })
-                    wait for fadeOut(1, 0.5)
-                    Object.assign(player, { x: 21.1, y: 0, z: 8.3, yaw: -0.95, pitch: 0 })
-                    if flags.kindergartenStage == 2 {
-                        flags.kindergartenStage = 1
-                        self.hasBunny = 0
-                    }
-                    self.returnBehindDesktop()
-                    self.alertness = (self.shadowNoticed = 0)
-                    self.untilRounds = 40
-                    save()
-                    wait 0.3
-                    wait for fadeOut(0, 0.6)
+                    let scene = self.scene
+                    let episode = Game.playthroughNo
+                    wait for Sequences.playWhile(
+                        "kindergarten-caught",
+                        () => episode == Game.playthroughNo and Game.scene == scene,
+                        {
+                            cast: { lady: person, sneaking: self },
+                            points: { toLady: [toLady * 180 / PI], toPlayer: [toPlayer * 180 / PI] },
+                            calls: {
+                                talks: task () => {
+                                    if wasHitByBlock {
+                                        wait for actOut(Talks.kindergarten.sneaking.blockHitsLady)
+                                    }
+                                    wait for actOut(Talks.kindergarten.sneaking.caught, {
+                                        firstTime: whichTime == 1,
+                                        secondTime: whichTime == 2,
+                                        oddTime: whichTime % 2,
+                                    })
+                                },
+                                backToStart: () => {
+                                    player.y = 0
+                                    if flags.kindergartenStage == 2 {
+                                        flags.kindergartenStage = 1
+                                        self.hasBunny = 0
+                                    }
+                                    self.returnBehindDesktop()
+                                    self.alertness = (self.shadowNoticed = 0)
+                                    self.untilRounds = 40
+                                    save()
+                                },
+                            },
+                        }
+                    )
                     if whichTime == 1 { wait for actOut(Talks.kindergarten.sneaking.firstTimeCaught) }
                 } finally {
                     self.lasts = 0
@@ -1066,15 +1082,6 @@
                 let scene = self.scene
                 let lady = self.lady
                 let hidingPlace = self.hidingPlace
-                let breathNearby = (volume, x) => Incidents.dz(
-                    x,
-                    0.4,
-                    1.5,
-                    (moment, exit, recordings) => recordings.playBack("breath_stranger", moment, exit, volume, {
-                        tempo: Sound.randomly(1.15, 1.45),
-                    }),
-                    12
-                )
 
                 Game.lock += 1
                 let previousState = self.situation
@@ -1082,22 +1089,24 @@
                 try {
                     wait for fadeOut(1, 0.5)
                     let countingInProgress = 1
-                    (
-                        task () => {
-                            while countingInProgress and episode == Game.playthroughNo {
-                                breathNearby(0.5, Sound.randomly(1, 8))
-                                wait Sound.randomly(0.5, 1.1)
-                            }
-                        }
-                    )()
-                    (
-                        task () => {
-                            while countingInProgress and episode == Game.playthroughNo {
-                                self.slipper(0.7)
-                                wait Sound.randomly(0.7, 1)
-                            }
-                        }
-                    )()
+                    let counting = () => countingInProgress and episode == Game.playthroughNo and Game.scene == scene
+                    // data/sequences/kindergarten-breathsNearby.json, slippersNearby.json say how often
+                    Sequences.playWhile("kindergarten-breathsNearby", counting, {
+                        calls: {
+                            breathe: () => Incidents.dz(
+                                Sound.randomly(1, 8),
+                                0.4,
+                                1.5,
+                                (moment, exit, recordings) => recordings.playBack("breath_stranger", moment, exit, 0.5, {
+                                    tempo: Sound.randomly(1.15, 1.45),
+                                }),
+                                12
+                            ),
+                        },
+                    })
+                    Sequences.playWhile("kindergarten-slippersNearby", counting, {
+                        calls: { shuffle: () => self.slipper(0.7) },
+                    })
                     try {
                         wait for actOut(Talks.kindergarten.sneaking.pretendsToSleep)
                         if wait for ask(Talks.kindergarten.sneaking.openEyeQuestion) == 1 {
@@ -1159,21 +1168,8 @@
                 self.timeInCloakroom = (self.timeInCloakroom or 0) + dt
                 if self.timeInCloakroom < 1.2 { return }
                 self.timeInCloakroom = 0
-                let stepOnStair = () => Incidents.dz(
-                    10.5,
-                    0.2,
-                    -0.9,
-                    (moment, output) => Sequence.cue("stepOnStair", { moment, output }),
-                    22
-                )
-                (
-                    task () => {
-                        for i in 0..6 {
-                            stepOnStair()
-                            wait i == 3 ? 0.9 : 0.42
-                        }
-                    }
-                )()
+                let scene = self.scene
+                Sequences.playWhile("kindergarten-stepsOnStair", () => Game.scene == scene)
                 self.situation = "toDoor"
                 self.lady.pose = "standing"
                 self.goTo(11.15, 1.0)
@@ -1196,35 +1192,24 @@
                 // finale in silence: only the key in the lock is heard
                 if self.backdrop { self.backdrop.stop(1.5) }
                 try {
-                    let aimCamera = (x, y, z, targetX, targetY, goalZ, fov = 1) => {
-                        Game.camera = {
-                            x,
-                            y,
-                            z,
-                            yaw: Math.atan2(targetX - x, -(goalZ - z)),
-                            pitch: Math.atan2(targetY - y, distance(targetX - x, goalZ - z)),
-                            fov,
-                        }
-                    }
                     wait for fadeOut(1, 0.3)
                     self.hidingPlace = null
-                    Object.assign(player, { x: 9.75, z: 3.55 })
-                    Object.assign(lady, { x: 11.3, z: 0.75, yaw: PI + 0.5, home: PI + 0.5, pose: "standing" })
-                    self.headTurn = 0
-                    self.areShoesAtDoor = 1
-                    aimCamera(9.5, 0.98, 3.75, 10.55, 1.2, 0)
-                    wait for fadeOut(0, 0.5)
-                    if not sitsUnderSleds { wait for actOut(Talks.kindergarten.sneaking.sitsDownUnderSleds) }
-                    wait 0.7
-                    Sequence.cue("keyAndDoor")
-                    wait 0.7
-                    glide(scene.door, { ry: -1.75 }, 1.2, "line")
-                    wait 1.3
-                    wait for actOut(Talks.kindergarten.sneaking.ladyOpensDoor)
-                    // close and low: shoes in the middle of the picture, above the talk box
-                    aimCamera(10.22, 0.66, 1.62, 10.43, -0.06, 0.72, 0.9)
-                    wait for actOut(Talks.kindergarten.sneaking.shoesOnDoormat)
-                    wait for fadeOut(1, 0.6)
+                    // data/sequences/kindergarten-handedOver.json: the door, the key and the shoes
+                    wait for Sequences.playWhile(
+                        "kindergarten-handedOver",
+                        () => episode == Game.playthroughNo and Game.scene == scene,
+                        {
+                            cast: { lady, door: scene.door, sneaking: self },
+                            calls: {
+                                sitsDown: () => sitsUnderSleds
+                                    ? none
+                                    : actOut(Talks.kindergarten.sneaking.sitsDownUnderSleds),
+                                opensDoor: () => actOut(Talks.kindergarten.sneaking.ladyOpensDoor),
+                                // close and low: shoes in the middle of the picture, above the talk box
+                                shoes: () => actOut(Talks.kindergarten.sneaking.shoesOnDoormat),
+                            },
+                        }
+                    )
                     flags.kindergartenStage = 4
                     flags.pickedUpFromKindergarten = 1
                     self.hasBunny = 0
@@ -1340,8 +1325,6 @@
                 if not self.dominikBeforeScene { return }
                 let { boy, mum, ..howItWas } = self.dominikBeforeScene
                 self.dominikBeforeScene = null
-                Glides.stop(boy)
-                Glides.stop(mum)
                 mum.exists = 0
                 Object.assign(boy, howItWas)
             },
@@ -1369,31 +1352,17 @@
                     pose: boy.pose,
                     look: boy.look,
                 }
-                Object.assign(mum, { x: -82.5, z: 52.6, exists: 1, pose: "isWalking" })
-                self.walkTo(mum, boy.x + 0.75, boy.z - 0.35, 1.25).then((hasArrived) => {
-                    if hasArrived { mum.pose = "standing" }
-                })
+                mum.exists = 1
+                // she comes, and they walk off together: data/sequences/kindergarten-condition.json
                 wait for Sequences.shot("kindergarten-condition", {
                     points: {
                         boy: () => [boy.x, 0, boy.z],
                     },
                     calls: {
-                        step1: () => {
-                            boy.look = false
-                            boy.pose = "isWalking"
-                            self.walkTo(mum, -72, 49.5, 1.0)
-                            self.walkTo(boy, -72.4, 50.3, 1.0)
-                        },
+                        boyStopsLooking: () => boy.look = false,
                     },
                 })
                 self.cleanUpVignette()
-            },
-            /// Turns a person the way they go and leads them straight there at an even pace (metres a second).
-            function walkTo(person, x, z, speed) {
-                person.pose = "isWalking"
-                let heading = Math.atan2(x - person.x, z - person.z)
-                glide(person, { yaw: heading, home: person.yaw + shortWay(person.yaw, heading) }, 0.3)
-                return glide(person, { x, z }, distance(x - person.x, z - person.z) / speed, "line")
             },
             /// Door from the kitchen outside; with the bunny it is on the hasp.
             function exitThroughKitchen() {
@@ -1486,18 +1455,11 @@
             previousUpdate.call(person, dt, player)
             person.headTurn = clamp(Sneaking.headTurn, -1.15, 1.15)
             let looksAtPaper = Sneaking.situation == "sits" and Sneaking.cutsPaper
-            person.headTilt += ((looksAtPaper ? 0.42 : 0) - person.headTilt) * Math.min(1, dt * 5)
-            let scissorsMotion = Math.sin(Game.time * 9) * 0.06
-            person.armPair =
+            // data/sequences/person-*.json: what her arms do
+            person.animation =
                 person.pose == "sits"
-                    ? looksAtPaper
-                        ? [[-0.75 + scissorsMotion, -1.15, 0.22], [-0.75 - scissorsMotion, -1.15, 0.22]]
-                        : [[-0.62, -1.0, 0.1], [-0.62, -1.0, 0.1]]
-                    : Sneaking.hasTorch()
-                        ? [[-0.95, -0.75, 0], none]
-                        : none
-            if person.armPair and
-                not person.armPair[1] { person.armPair[1] = [Math.sin(person.time) * 0.25, -0.15] }
+                    ? looksAtPaper ? "person-cutsPaper" : "person-restsAtDesk"
+                    : Sneaking.hasTorch() ? "person-holdsTorchLow" : none
         }
     }
 
@@ -1576,15 +1538,9 @@
 
     /// Boxes of blocks and six blocks Tomek throws.
     function placeKindergartenBlocks(scene) {
-        [[15.6, 6.72], [6.2, 8.5], [23.0, 3.0], [14.45, 3.4], [3.5, 5.0]].forEach(([x, z], i) => {
+        for let i = 0; i < 5; i += 1 {
+            let { x, z } = scene.movables["blockBox${i + 1}"]
             let pile = { x, z, count: 4 }
-            scene.propItem(
-                (geometry) => {
-                    geometry.box(-0.17, 0, -0.12, 0.17, 0.11, 0.12, "carton", { meters: 1, skip: "py" })
-                    geometry.at(0, 0.07, 0, i, (geometry) => Furnishings.toyBlocks(geometry, 9))
-                },
-                { x, y: 0.002, z, ry: i * 0.7 }
-            )
             scene.addInteraction(
                 x,
                 0.15,
@@ -1600,22 +1556,12 @@
                     ),
                 }
             )
-        })
+        }
         scene.throwingBlocks = Array.from(
             { length: 6 },
             (_, i) => {
-                let toyBlock = scene.propItem(
-                    (geometry) => geometry.box(-0.024, -0.024, -0.024, 0.024, 0.024, 0.024, "whiteness", {
-                        color: CHAIR_TINTS[i % 4],
-                        pieceSide: 9,
-                    }),
-                    {
-                        x: 0,
-                        y: -9,
-                        z: 0,
-                        condition: () => toyBlock.thrown,
-                    }
-                )
+                let toyBlock = scene.movables["throwingBlock${i + 1}"]
+                toyBlock.condition = () => toyBlock.thrown
                 return toyBlock
             }
         )
@@ -1639,14 +1585,8 @@
 
     /// Ducks, rattles and blocks lying on the floor.
     function placeKindergartenToys(scene) {
-        scene.toys = TOYS.map(
-            ({ x, z, kind }, i) => scene.propItem(
-                kind == "kaczka" ? model("toyDuck") :
-                    kind == "grzech" ? model("toyRattle") :
-                    (geometry) => Furnishings.toyBlocks(geometry, 5 + i),
-                { x, y: 0.002, z, ry: i * 1.3, type: kind, vx: 0, vz: 0 }
-            )
-        )
+        // what they are and where they lie: data/scenes/kindergarten.json
+        scene.toys = Array.from({ length: 8 }, (_, i) => scene.movables["floorToy${i + 1}"])
     }
 
     /// Beam of torchlight.
@@ -1925,3 +1865,5 @@
         return rows
     }
 }
+
+afterLoad(() => Sequences.extras.dominiksMum = () => Game.scene.dominiksMum)

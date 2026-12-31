@@ -67,20 +67,14 @@ function hangServicesNeon(scene, geometry, pavilionX, pavilionZ) {
         }
         if i == 2 or i == 5 { return }
         let isBlinking = i == 1
-        scene.propItem(
-            (b) => roofLetter(b, "neonJ", { glowing: 1 }),
-            {
-                add: 1,
-                x: pavilionX + 8 + i * 1.38,
-                z: pavilionZ,
-                glowing: {
-                    rhythm: isBlinking ? "restlessContact" : "neonLetter",
-                    number: isBlinking ? 4 : i,
-                    tint: [1, 1, 1],
-                    power: () => Game.electricity,
-                },
-            }
-        )
+        Object.assign(scene.movables["neonServices${i}"], {
+            glowing: {
+                rhythm: isBlinking ? "restlessContact" : "neonLetter",
+                number: isBlinking ? 4 : i,
+                tint: [1, 1, 1],
+                power: () => Game.electricity,
+            },
+        })
     })
 }
 
@@ -432,21 +426,12 @@ appendToScene("yard", (scene, geometry) => {
 // ---------- bottle buy-back ----------
 /// Spots of empty bottles (x, z); for each the buy-back pays three hundred zloty. The order matters, because the flag
 /// names come from it.
-const BOTTLES_WEST = [
-    [-99.8, 24.4],
-    [-76.9, 34.9],
-    [-102.6, 70.8],
-    [-84.2, 87.4],
-    [-61.8, 41],
-    [-103.6, 100.6]
-]
 appendToScene("yard", (scene) => {
-    BOTTLES_WEST.forEach(([x, z], i) => {
+    // where the six bottles lie: data/scenes/yard.json
+    for let i = 0; i < 6; i += 1 {
         let flag = "bootShape" + i
         let exists = () => not State.flags[flag]
-        scene.propItem(model(
-            "pavilionKindergartenAndPen"
-        ), { x, y: 0.02, z, ry: i * 1.3, condition: exists, highlight: 0.4 })
+        let { x, z } = scene.movables["westBottle${i + 1}"]
         scene.addInteraction(
             x,
             0.15,
@@ -470,7 +455,7 @@ appendToScene("yard", (scene) => {
             },
             { range: 1.7, condition: exists }
         )
-    })
+    }
 })
 /// The man at the buy-back pays 300 zł a bottle; when Tomek has nothing, he just chatters.
 Actions.bottles = task () => {
@@ -482,7 +467,7 @@ Actions.bottles = task () => {
         wait for actOut(Talks.estateWest.sellsBottles.buybackManPays, {
             isJustOne: count == 1,
             payment: count * 300,
-            hasCollectedAll: soldTotal >= BOTTLES_WEST.length,
+            hasCollectedAll: soldTotal >= 6,
         })
         badge(insert(Texts.estateWest.bottleBuyback.buybackEarnings, { x: count * 300 }))
         refreshSheet()

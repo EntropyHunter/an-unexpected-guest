@@ -188,23 +188,16 @@ StefaniaBlock.flatInteractions = (scene) => {
         tableZ - 0.18,
         Texts.mrsStefaniaBlock.flatInteractions.telegraphKey,
         task () => {
-            let LETTER_J = [0.09, 0.3, 0.3, 0.3]
             let whichTime = (scene.timesTapped = (scene.timesTapped or 0) + 1)
             wait for whileTomekIsHeld(task () => {
-                scene.domeRemoved = true
-                wait 0.35
-                for tapLength in whichTime % 2 ? [0.09, 0.09, 0.09] : LETTER_J {
-                    scene.pressTime = tapLength
-                    if Pr.recipes.telegraph {
-                        play("telegraph", 0.5, { length: Math.max(0.12, tapLength + 0.06) })
-                    } else {
-                        Sequence.cue("click")
-                    }
-                    if Sound.on { Sound.tone(Sound.context.currentTime + 0.01, tapLength, 720, 0.05, "sine") }
-                    wait tapLength + 0.13
-                }
-                wait 0.3
-                scene.domeRemoved = false
+                wait for Sequence.play(whichTime % 2 ? "mrsStefaniaFlat-tapS" : "mrsStefaniaFlat-tapJ", {
+                    skippable: false,
+                    given: {
+                        cast: { scene },
+                        // a build without the recording of the key clicks instead
+                        calls: { noRecording: () => { if not Pr.recipes.telegraph { Sequence.cue("click") } } },
+                    },
+                })
             })
             wait for say(
                 "",
@@ -307,25 +300,9 @@ Object.assign(HOUSEHOLD, {
         return lasts
     },
     /// The accordion tries a carol, mostly breaks off after a few notes with a wrong one and starts again.
-    function bk_accordion(moment, source, sources) {
-        let melody = sources.SILENT_NIGHT
+    function bk_accordion(moment, source) {
         let noteCount = [5, 5, 6, 9, 5][(source.attemptNo = ((source.attemptNo or 0) + 1) % 5)]
-        let lasts = sources.playMelody(
-            moment,
-            source.exit,
-            melody.slice(0, noteCount),
-            0.58,
-            60,
-            0.5,
-            "harm",
-            [0, -1]
-        )
-        if noteCount < 9 {
-            SoundPlayer.note("harm", moment +
-                lasts, 63, 0.26, 0.5, source.exit, { fadeInTime: 0.03, decaying: 0.07 })
-            lasts += 0.5
-        }
-        return lasts + Sound.randomly(1.2, 2.6)
+        return Sequence.cue("accordionCarol${noteCount}", { moment, output: source.exit }) + Sound.randomly(1.2, 2.6)
     },
 })
 {
@@ -337,30 +314,22 @@ Object.assign(HOUSEHOLD, {
             livePosition: (listener) => [offset(listener) + 1.7, 1.4, 7.7],
             /// Lift noises on a signal from the game: door, clap, floor threshold, stopping and riding for the given number of seconds.
             function whenHit(moment, source, sources, noise, seconds = 3) {
+                let at = { moment, output: source.exit }
                 let playSound = (recording, options) => SoundPlayer.playSound(recording, {
                     moment,
                     exit: source.exit,
                     ..options,
                 })
                 if noise == "door" {
-                    playSound("doorHandle", { volume: 0.6, tempo: 0.7 })
-                    playSound("drzwi_otw", { moment: moment + 0.1, volume: 0.5, tempo: 0.72 })
+                    Sequence.cue("liftDoor", at)
                 } else if noise == "klap" {
                     playSound(Pr.recipes.lift_flap ? "lift_flap" : "drzwi_zam", { volume: 0.9, tempo: 0.9 })
                 } else if noise == "prg" {
                     playSound("stuk_metal", { volume: 0.16, tempo: Sound.randomly(0.55, 0.7) })
                 } else if noise == "staje" {
-                    playSound("winda_staje", { volume: 0.9 })
-                    playSound("skrzyp_metal", { moment: moment + 0.25, volume: 0.5, tempo: 0.6 })
+                    Sequence.cue("liftStops", at)
                 } else {
-                    playSound("winda_rusza", { volume: 0.85 })
-                    playSound("winda_jazda", {
-                        moment: moment + 0.6,
-                        volume: 0.7,
-                        length: Math.max(1, seconds - 1.2),
-                        fadeInTime: 0.5,
-                        decaying: 0.4,
-                    })
+                    Sequence.cue("liftRide", { ..at, length: Math.max(1, seconds - 1.2) })
                     if noise == "drives" and seconds < 6 {
                         playSound("winda_staje", { moment: moment + seconds - 0.5, volume: 0.8 })
                     }
@@ -382,7 +351,7 @@ Object.assign(HOUSEHOLD, {
         placed("stairwellK", "radio_szum", {
             function what(moment, source, sources) {
                 return (
-                    sources.playMelody(moment, source.exit, sources.WALTZ, 0.5, 60, 0.3, "fort") +
+                    Sequence.cue("walczakWaltz", { moment, output: source.exit }) +
                     Sound.randomly(5, 12)
                 )
             },
@@ -400,25 +369,10 @@ Object.assign(HOUSEHOLD, {
                     return sources.isChattering(moment, source.exit, 118, 14, 0.35) + Sound.randomly(1, 3)
                 }
                 if broadcast == 3 {
-                    let lasts = 0
-                    for tapLength in [0.1, 0.3, 0.3, 0.3] {
-                        Sound.tone(moment + lasts, tapLength, 690, 0.018, "sine", source.exit)
-                        lasts += tapLength + 0.12
-                    }
-                    return lasts + Sound.randomly(4, 9)
+                    return Sequence.cue("mrsStefaniaFlat-radioKey", { moment, output: source.exit }) + Sound.randomly(4, 9)
                 }
                 return (
-                    sources.playMelody(
-                        moment,
-                        source.exit,
-                        broadcast ? sources.WALTZ : sources.SILENT_NIGHT,
-                        0.52,
-                        60,
-                        0.26,
-                        "fort",
-                        [0, -1]
-                    ) +
-                    Sound.randomly(2, 6)
+                    Sequence.cue(broadcast ? "stefaniaRadioWaltz" : "stefaniaRadioSilentNight", { moment, output: source.exit }) + Sound.randomly(2, 6)
                 )
             },
         }),

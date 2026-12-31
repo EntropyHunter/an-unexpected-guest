@@ -150,10 +150,7 @@ function furnishTadeksMushroomFarm(scene, geometry, isDaytime, southGarage, inGa
 function furnishBandGarage(scene, geometry, isDaytime, northGarage) {
     let spot = northGarage(5)
     scene.streetBand = { x: spot[0] + 1.47, z: spot[1] }
-    scene.propItem(model("furnishBandGarage"), {
-        add: 1,
-        x: spot[0] + 1.5,
-        z: spot[1],
+    Object.assign(scene.movables.bandGarageCrack, {
         condition: isDaytime,
         glowing: { rhythm: "crackLight", tint: [1, 0.62, 0.3], power: () => Game.electricity },
     })
@@ -308,12 +305,11 @@ function furnishCardPlayersGarage(scene, geometry, isDaytime, northGarage) {
 /// Bluish glow of the arc on the ground and wall, and sparks.
 function addWeldingLightAndSparks(scene, spot, weldX, weldY, weldZ, arcBrightness, isDaytime) {
     scene.halo(weldX, weldY + 0.1, weldZ, 2.6, [0.42, 0.55, 0.95], () => arcBrightness() > 0.35, 1)
-    scene.propItem(model("addWeldingLightAndSparks"), {
-        add: 1,
-        glowing: { rhythm: "welding", tint: [0.28, 0.42, 0.8], power: () => isDaytime() ? Game.electricity : 0 },
-        x: weldX,
-        z: weldZ,
-    })
+    scene.movables.welderArcGlow.glowing = {
+        rhythm: "welding",
+        tint: [0.28, 0.42, 0.8],
+        power: () => isDaytime() ? Game.electricity : 0,
+    }
     // sparks fly while the arc burns bright
     scene.sources = [
         ..(scene.sources or []),
@@ -376,36 +372,14 @@ function setUpJumpStart(scene, geometry, isDaytime) {
 
 /// South garage 8: TV repair.
 function furnishTvRepair(scene, geometry, isDaytime, pickRandom, inGarage, spot) {
-    for [x, y] in [[1.6, 0.63], [1.05, 1.25]] {
-        scene.propItem(
-            (structure) => structure.at(
-                ..inGarage(spot, x, y, -4.4 + (y > 1 ? -0.02 : 0)),
-                PI,
-                (geometry) => geometry.quad(
-                    [-0.25, 0.11, 0.285],
-                    [0.11, 0.11, 0.285],
-                    [0.11, 0.47, 0.285],
-                    [-0.25, 0.47, 0.285],
-                    "oknoTV",
-                    {
-                        glowing: 1,
-                        pieceSide: 9,
-                    }
-                )
-            ),
-            {
-                add: 1,
-                x: spot[0] - x,
-                z: spot[1] + 4.4,
-                // the upper TV shows snow with no cable, so with no power either
-                glowing: {
-                    rhythm: "snowOnScreen",
-                    number: x,
-                    tint: [0.75, 0.88, 1],
-                    power: () => y > 1 ? 1 : Game.electricity,
-                },
-            }
-        )
+    // the screens stand in data/scenes/yard.json; the upper TV shows snow with no cable, so with no power either
+    for [id, number, needsPower] in [["garageTvLowerScreen", 1.6, 1], ["garageTvUpperScreen", 1.05, 0]] {
+        scene.movables[id].glowing = {
+            rhythm: "snowOnScreen",
+            number,
+            tint: [0.75, 0.88, 1],
+            power: () => needsPower ? Game.electricity : 1,
+        }
     }
     let tvRepairer = scene.addCharacter("telly", ..inGarage(spot, 1.35, 0.01, -2.3), PI - 0.9, {
         name: "Pan od telewizorów",
@@ -551,7 +525,7 @@ wrap glimpseSomewhere(kind) {
             1.1,
             padlock.z - 0.3,
             (start, exit, sounds) => {
-                for lag in [0, 0.5, 1] { sounds.playBack("padlock", start + lag, exit, 0.8) }
+                sounds.cueBack("padlockRattles", start, exit)
             },
             18
         )

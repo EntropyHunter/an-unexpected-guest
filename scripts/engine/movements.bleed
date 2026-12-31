@@ -15,6 +15,8 @@
 //       turned: (one, open) => ...,  // optional: it was just sent towards its end (`open`) or back; what this gives
 //                                    // back, unless nothing, is what `press()` gives back
 //       person: (name) => ...,       // for entries with `who`: the person, with x and z; their `animation` is written
+//       line: (person, who, text, seconds) => ..., // optional: a line of such a movement is due; a sound of its
+//                                    // tracks goes to `sound` with the person as the third thing
 //       holds: (person) => [...],    // optional: what they have in their hands now; put away while they move
 //   })
 //   moving.step(dt, player)          // every frame, after Glides.step(dt); `player` has x and z
@@ -281,6 +283,11 @@ class PersonMovement {
         self.walker = walk?.target
         self.walked = 0
         self.from = none
+        let clips = (kinds) => (data.tracks or []).filter((track) => kinds.includes(track.kind)).flatMap((track) => track.clips or [])
+        self.sounds = clips(["sound"])
+        self.lines = clips(["voice", "subtitle"]).filter((clip) => clip.text and not clip.talk)
+        /// Up to where its sounds and lines have been heard.
+        self.heard = 0
     }
 
     function caption() { return self.label }
@@ -295,6 +302,7 @@ class PersonMovement {
         Movements.began(self)
         self.on = true
         self.left = self.length
+        self.heard = 0
         if self.walker and not self.from { self.from = { x: self.thing.x, z: self.thing.z, yaw: self.thing.yaw } }
         self.thing.animation = self.playing
         self.thing.animationFrom = 0
@@ -344,10 +352,32 @@ class PersonMovement {
         }
         if not self.on { return }
         self.left -= dt
+        self.hear(self.length - self.left)
         self.walk(self.length - self.left)
         // Over, or the game gave them something else to do.
         let other = self.thing.animation and self.thing.animation != self.playing
-        if other or (not self.loops and self.left <= 0) { self.stop() }
+        if other or (not self.loops and self.left <= 0) {
+            self.stop()
+            // "All the time": again at once, so that what they hold does not come back for a frame.
+            if self.starts == "always" and not other { self.go(true) }
+        }
+    }
+
+    /// The sounds and lines whose moment has come since the last time; a movement that goes round hears them again.
+    function hear(time) {
+        let round = self.loops and self.length > 0
+        // A line or a sound put at the very end is due on the last step.
+        let to = round ? time % self.length : (time >= self.length ? Infinity : time)
+        let from = self.heard
+        self.heard = to
+        let due = (clip) => {
+            let start = clip.start or 0
+            return to >= from ? start >= from and start < to : start >= from or start < to
+        }
+        for clip in self.sounds.filter(due) {
+            self.how.sound?.(Array.isArray(clip.sound) ? clip.sound[0] : clip.sound, clip.volume, self.thing)
+        }
+        for clip in self.lines.filter(due) { self.how.line?.(self.thing, clip.who or "", clip.text, clip.length or 2) }
     }
 
     /// Takes them along their way, counted from where they stood when it first began and turned as they stood; where

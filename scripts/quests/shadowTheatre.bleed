@@ -16,19 +16,6 @@ task praiseTomekShadow(mistakes, animal) {
     )
 }
 
-/// A hand's shadow smooths down the shadow of Tomek's hair three times.
-task strokesShadowHair(headShadow, handShadow) {
-    for i in 0..3 {
-        handShadow.verticalSpeed = 5
-        handShadow.targetY = 105
-        headShadow.smoothing = Math.min(1, headShadow.smoothing + 0.34)
-        if Sound.on { play("ubranie", 0.14, { tempo: 0.8, length: 0.4 }) }
-        wait 0.42
-        handShadow.targetY = 96
-        wait 0.5
-    }
-}
-
 /// The wallpaper on which the shadows fall; drawn once per show.
 function drawTheatreWallpaper(show, width, height, atNight) {
     if not show.background {
@@ -304,7 +291,7 @@ const ShadowTheatre = {
         let layer = show.layer
         let shadowCanvas = layer.getContext("2d")
         let atNight = show.atNight
-        let shimmer = 1 + Math.sin(show.time * 11) * 0.012 + Math.sin(show.time * 4.7) * 0.02
+        let shimmer = World.brightness({ rhythm: "shadowCandle" }, show.time)
         drawTheatreWallpaper(show, width, height, atNight)
         canvasSurface.globalAlpha = 1
         canvasSurface.drawImage(show.background, 0, 0)
@@ -372,7 +359,6 @@ const ShadowTheatre = {
             scaling: 0.82,
             opening: 0,
             visibility: 0,
-            visibilityTarget: 1,
             phase: 0,
         }
         // mum's shadow, and at night a goose with a notch
@@ -383,7 +369,6 @@ const ShadowTheatre = {
             scaling: 1,
             opening: 0,
             visibility: 0,
-            visibilityTarget: 0,
             phase: 3,
             mirrored: 1,
         }
@@ -401,22 +386,10 @@ const ShadowTheatre = {
             previousMoment = timeNow
             if Game.paused { return }
             show.time += dt
-            for shadow in show.shadows {
-                shadow.visibility +=
-                    (shadow.visibilityTarget - shadow.visibility) *
-                    Math.min(1, dt * (shadow.changeSpeed or 6))
-                if shadow.goalX != none { shadow.x += (shadow.goalX - shadow.x) * Math.min(1, dt * 2) }
-                if shadow.targetY !=
-                    none {
-                    shadow.y += (shadow.targetY - shadow.y) * Math.min(1, dt * (shadow.verticalSpeed or 2))
-                }
-                shadow.snapTime = Math.max(0, (shadow.snapTime or 0) - dt)
-                let openTarget = shadow.snapTime > 0 ? Math.abs(Math.sin(shadow.snapTime * 9)) : 0
-                shadow.opening += (openTarget - shadow.opening) * Math.min(1, dt * 18)
-            }
             self.drawShow(show)
         }
         requestAnimationFrame(frame)
+        self.appear(show.tomekShadow)
         return show
     },
     /// Removes key handling and hides the wall.
@@ -427,9 +400,8 @@ const ShadowTheatre = {
             element("shadows").className = ""
         }
     },
-    /// The shadow snaps its beak or mouth that many times.
-    function snap(shadow, timesCount = 1) {
-        shadow.snapTime = timesCount * 0.35
+    /// The sound of the shadow's beak, mouth or wings.
+    function snapSound(shadow) {
         if Sound.on {
             play(shadow.shape == "bird" ? "golab_skrzydla" : "ubranie", 0.16, {
                 tempo: shadow.shape == "dog" ? 0.8 : 1.25,
@@ -437,22 +409,43 @@ const ShadowTheatre = {
             })
         }
     },
-    /// Hides the shadow and shows it as another animal.
+    /// Plays a sequence of one shadow anew; each shadow of each name has a playing of its own.
+    function playOn(name, shadow, calls) {
+        let key = "${name} ${shadow.phase}"
+        Sequence.stop(key)
+        return Sequence.play(name, { as: key, skippable: false, given: { cast: { shadow }, calls } })
+    },
+    function appear(shadow) {
+        self.playOn("shadowTheatre-shadowAppears", shadow)
+    },
+    /// The shadow snaps its beak or mouth, once or twice.
+    function snap(shadow, timesCount = 1) {
+        self.playOn(timesCount == 1 ? "shadowTheatre-snapOnce" : "shadowTheatre-snapTwice", shadow, {
+            snapSound: () => self.snapSound(shadow),
+        })
+    },
+    /// Hides the shadow and shows it as another animal. A choice made again while the hands are still away only
+    /// changes what comes back, at the moment already set.
     function changeAnimal(shadow, animal) {
         if (shadow.newShape or shadow.shape) == animal { return }
+        let isOnItsWay = not not shadow.newShape
         shadow.newShape = animal
-        shadow.visibilityTarget = 0
-        let episode = Game.playthroughNo
-        setTimeout(
-            () => {
-                if episode != Game.playthroughNo or not shadow.newShape { return }
+        Sequence.play("shadowTheatre-sleeveRustles", { as: "sleeve ${shadow.phase}", skippable: false })
+        if isOnItsWay { return }
+        self.playOn("shadowTheatre-changeShadow", shadow, {
+            takesShape: () => {
                 shadow.shape = shadow.newShape
                 shadow.newShape = null
-                shadow.visibilityTarget = 1
             },
-            220
-        )
-        if Sound.on { play("ubranie", 0.12, { tempo: 1.5, length: 0.25 }) }
+        })
+    },
+    /// Whatever still changes a shadow is dropped, so that it goes out for good.
+    function stopChanges(show) {
+        for shadow in show.shadows { Sequence.stop("shadowTheatre-changeShadow ${shadow.phase}") }
+    },
+    /// A sequence of the whole wall, stopped when the show is taken down.
+    function onWall(show, name, given) {
+        return Sequences.playWhile(name, () => self.show == show, given)
     },
     /// Choosing an animal and snapping. The function afterChange(animal, whether it snapped) is called on every change; true ends
     /// the play. `final` is the label of the button with which one can end it oneself.
@@ -559,9 +552,9 @@ const ShadowTheatre = {
 
     // ---------- by the candle ----------
     task mumShowsGoose(show) {
-        show.tomekShadow.visibilityTarget = 0
-        show.secondShadow.visibilityTarget = 1
-        wait 0.9
+        wait for self.onWall(show, "shadowTheatre-mumShowsGoose", {
+            cast: { tomek: show.tomekShadow, mum: show.secondShadow },
+        })
         self.snap(show.secondShadow, 2)
         wait for actOut(Talks.shadowTheatre.candleLesson.showsGoose)
     },
@@ -573,9 +566,9 @@ const ShadowTheatre = {
         }
     },
     task mumRecallsGrandpaGoose(show) {
-        self.changeAnimal(show.secondShadow, "goose")
-        self.changeAnimal(show.tomekShadow, "goose")
-        wait 0.7
+        wait for self.onWall(show, "shadowTheatre-twoGeese", {
+            cast: { tomek: show.tomekShadow, mum: show.secondShadow },
+        })
         self.snap(show.secondShadow, 2)
         wait for actOut(Talks.shadowTheatre.candleLesson.grandpaGoose)
     },
@@ -594,9 +587,9 @@ const ShadowTheatre = {
             show = self.openShow(0)
             wait for self.mumShowsGoose(show)
             if isInterrupted() { return }
-            show.tomekShadow.visibilityTarget = 1
             show.chosenAnimal = "hare"
             show.tomekShadow.shape = "hare"
+            self.appear(show.tomekShadow)
             let remarks = Texts.shadowTheatre.lesson.remarksOnBadShadows
             let mistakes = 0
             let haresAtGooseCount = 0
@@ -617,9 +610,10 @@ const ShadowTheatre = {
                     if isInterrupted() { return }
                     show.chosenAnimal = shown
                     if shown == animal {
-                        wait 0.35
-                        self.snap(show.secondShadow, 2)
-                        wait 0.6
+                        wait for self.onWall(show, "shadowTheatre-mumAnswers", {
+                            cast: { mum: show.secondShadow },
+                            calls: { snapSound: () => self.snapSound(show.secondShadow) },
+                        })
                         break
                     }
                     let warning = remarks[shown]
@@ -665,8 +659,10 @@ const ShadowTheatre = {
                 Texts.shadowTheatre.lesson.enough
             )
             if isInterrupted() { return }
-            show.secondShadow.visibilityTarget = 0
-            show.tomekShadow.visibilityTarget = 0
+            self.stopChanges(show)
+            self.onWall(show, "shadowTheatre-bothShadowsGo", {
+                cast: { tomek: show.tomekShadow, mum: show.secondShadow },
+            })
             wait for actOut(Talks.shadowTheatre.candleLesson.lessonEnd)
         } finally {
             if show { self.closeShow(show) }
@@ -677,22 +673,15 @@ const ShadowTheatre = {
 
     // ---------- at night, by torch ----------
     task notchedGooseEnters(show) {
-        wait 1
-        Breath.fear = Math.max(Breath.fear, 0.5)
-        self.changeAnimal(show.tomekShadow, "hare")
-        show.secondShadow.changeSpeed = 1.3
-        show.secondShadow.visibilityTarget = 1
-        show.secondShadow.goalX = 232
-        wait 2.6
+        wait for self.onWall(show, "shadowTheatre-gooseEnters", {
+            cast: { goose: show.secondShadow },
+            calls: { tomekTurnsHare: () => self.changeAnimal(show.tomekShadow, "hare") },
+        })
     },
     task goosesBeakToBeak(show) {
-        self.changeAnimal(show.tomekShadow, "goose")
-        wait 0.8
-        self.snap(show.tomekShadow, 1)
-        wait 0.8
-        self.snap(show.secondShadow, 1)
-        show.secondShadow.goalX = 224
-        show.tomekShadow.goalX = 100
+        let cast = { tomek: show.tomekShadow, goose: show.secondShadow }
+        wait for self.onWall(show, "shadowTheatre-gooseAnswers", { cast })
+        self.onWall(show, "shadowTheatre-beaksMeet", { cast })
         wait for actOut(Talks.shadowTheatre.torchShadows.beakToBeak)
     },
     /// Tomek shines alone: after three snaps the goose with a notch comes in from the right and one can answer it or switch off
@@ -739,25 +728,18 @@ const ShadowTheatre = {
                 flags.gooseWithNotch = 2
                 play("torch", 0.6)
                 show.glowing = 0
-                show.tomekShadow.visibility = (
-                    show.secondShadow.visibility = (
-                        show.tomekShadow.visibilityTarget = (show.secondShadow.visibilityTarget = 0)
-                    )
-                )
+                self.stopChanges(show)
+                show.tomekShadow.visibility = (show.secondShadow.visibility = 0)
                 wait for actOut(Talks.shadowTheatre.torchShadows.switchedTorchOff)
                 return
             }
             wait for self.goosesBeakToBeak(show)
             if isInterrupted() { return }
-            self.snap(show.secondShadow, 1)
-            wait 0.9
-            show.secondShadow.changeSpeed = 2
-            show.secondShadow.visibilityTarget = 0
-            show.secondShadow.goalX = 300
+            wait for self.onWall(show, "shadowTheatre-gooseSnaps", { cast: { goose: show.secondShadow } })
+            self.onWall(show, "shadowTheatre-gooseLeaves", { cast: { goose: show.secondShadow } })
             wait for actOut(Talks.shadowTheatre.torchShadows.gooseLeaves)
             if isInterrupted() { return }
-            show.tomekShadow.visibilityTarget = 0
-            wait 0.7
+            wait for self.onWall(show, "shadowTheatre-tomeksShadowGoes", { cast: { tomek: show.tomekShadow } })
             let headShadow = {
                 shape: "headPart",
                 x: 160,
@@ -765,10 +747,8 @@ const ShadowTheatre = {
                 scaling: 0.92,
                 opening: 0,
                 visibility: 0,
-                visibilityTarget: 1,
                 phase: 1,
                 smoothing: 0,
-                changeSpeed: 2.4,
             }
             let handShadow = {
                 shape: "palm",
@@ -777,23 +757,22 @@ const ShadowTheatre = {
                 scaling: 0.95,
                 opening: 0,
                 visibility: 1,
-                visibilityTarget: 1,
                 phase: 2,
-                verticalSpeed: 1.1,
             }
             show.shadows.push(headShadow, handShadow)
+            self.onWall(show, "shadowTheatre-headAppears", { cast: { headShadow } })
             wait for actOut(Talks.shadowTheatre.torchShadows.tomekShadow)
             if isInterrupted() { return }
-            handShadow.targetY = 97
-            wait 3.1
+            wait for self.onWall(show, "shadowTheatre-handComesDown", { cast: { handShadow } })
             if isInterrupted() { return }
-            Breath.fear = Math.max(Breath.fear, 0.75)
-            wait for strokesShadowHair(headShadow, handShadow)
+            // data/sequences/shadowTheatre-strokesShadowHair.json: the hand strokes the hair three times
+            wait for Sequences.playWhile("shadowTheatre-strokesShadowHair", () => not isInterrupted(), {
+                cast: { headShadow, handShadow },
+            })
             if isInterrupted() { return }
             wait for actOut(Talks.shadowTheatre.torchShadows.handOnHead)
             if isInterrupted() { return }
-            handShadow.verticalSpeed = 1.2
-            handShadow.targetY = -90
+            self.onWall(show, "shadowTheatre-handRises", { cast: { handShadow } })
             wait for actOut(Talks.shadowTheatre.torchShadows.emptyRoom)
         } finally {
             if show { self.closeShow(show) }

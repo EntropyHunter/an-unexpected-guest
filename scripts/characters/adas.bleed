@@ -119,39 +119,33 @@ const AdasAndMum = {
         )
     },
     /// After pasterka: dark in the window, and nobody downstairs.
-    generator nightCalling(scene, mumWindow, mumCalls, moveLips) {
+    generator nightCalling(scene, mumWindow) {
         yield ..self.waitForRecordings(["wo_ada", 6], ["wo_ada", 7])
         State.flags.adasCalledAtNight = 1
         let mum = self.openWindow(scene, mumWindow, "mumA", { darkAround: 1, count: 15, ending: "odchodzi" })
-        yield ..Incidents.pause(2.6)
-        moveLips(mum)
-        mumCalls(6, Texts.adas.mumCalling.atNightAdam, 0.85)
-        yield ..Incidents.pause(6.5)
-        moveLips(mum)
-        mumCalls(7, Texts.adas.mumCalling.atNightFiveMinutes, 0.85)
-        yield ..Incidents.pause(5)
-        if not Game.lock { subtitle(Texts.adas.mumCalling.loneSnowman, 4.5) }
+        yield ..self.called(scene, "adas-night", mumWindow, {
+            cast: { mum },
+            texts: { lone: () => Texts.adas.mumCalling.loneSnowman },
+        })
+    },
+    /// Plays a timeline of the calling from the window and waits for it; it ends with the calling or the scene.
+    generator called(scene, name, mumWindow, given) {
+        let over = false
+        let points = { window: [mumWindow.x, mumWindow.y + 0.5, mumWindow.z + 0.4], ..given.points }
+        Sequences.playWhile(name, () => self.callingInProgress and Game.scene == scene, { ..given, points })
+            .then(() => over = true)
+        while not over { yield }
     },
     /// Adaś was found at the neighbours': mum and the man from the next window call to each other.
-    generator callingFromNeighbours(scene, mumWindow, neighbourWindow, mumCalls, manCalls, moveLips) {
+    generator callingFromNeighbours(scene, mumWindow, neighbourWindow) {
         yield ..self.waitForRecordings(["wo_ada", 4], ["wo_pan", 1], ["wo_ada", 5], ["wo_pan", 2])
         State.flags.adasCallingStage = 5
-        let mum = self.openWindow(scene, mumWindow, "mumA", { count: 17 })
-        yield ..Incidents.pause(2.4)
-        moveLips(mum)
-        mumCalls(4, Texts.adas.mumCalling.mumTellsTo)
-        yield ..Incidents.pause(self.recordingLength("wo_ada", 4) + 0.8)
-        let neighbor = self.openWindow(scene, neighbourWindow, "manA", { count: 10 })
-        yield ..Incidents.pause(0.9)
-        moveLips(neighbor)
-        manCalls(1, Texts.adas.mumCalling.neighbourAtOurs, neighbourWindow)
-        yield ..Incidents.pause(self.recordingLength("wo_pan", 1) + 0.7)
-        moveLips(mum)
-        mumCalls(5, Texts.adas.mumCalling.mumAboutBarszcz)
-        yield ..Incidents.pause(self.recordingLength("wo_ada", 5) + 0.9)
-        moveLips(neighbor)
-        manCalls(2, Texts.adas.mumCalling.neighbourAboutPlates, neighbourWindow)
-        yield ..Incidents.pause(3)
+        let cast = { mum: self.openWindow(scene, mumWindow, "mumA", { count: 17 }) }
+        yield ..self.called(scene, "adas-neighbours", mumWindow, {
+            cast,
+            points: { next: [neighbourWindow.x, neighbourWindow.y + 0.5, neighbourWindow.z + 0.4] },
+            calls: { adasOpens: ({ type, count }) => cast.neighbor = self.openWindow(scene, neighbourWindow, type, { count }) },
+        })
     },
     /// One call from mum, a different one at each stage; at night, after pasterka, yet another.
     generator mumCalling(scene, isNight) {
@@ -160,83 +154,29 @@ const AdasAndMum = {
         let mumWindow = self.findWindow(scene, 22, 3)
         let neighbourWindow = self.findWindow(scene, 33, 2)
         if not mumWindow or not neighbourWindow { return }
-        let mumCalls = (number, caption, strength) => self.callOut(
-            "wo_ada",
-            number,
-            caption,
-            mumWindow.x,
-            mumWindow.y + 0.5,
-            mumWindow.z + 0.4,
-            strength
-        )
-        let manCalls = (number, caption, windowPane) => self.callOut(
-            "wo_pan",
-            number,
-            caption,
-            windowPane.x,
-            windowPane.y + 0.5,
-            windowPane.z + 0.4
-        )
-        let moveLips = (whoInWindow) => {
-            if whoInWindow and whoInWindow.person { whoInWindow.person.talk = 1.8 }
-        }
-        let lookUp = () => {
-            adas.pose = "standing"
-            adas.home = Math.atan2(mumWindow.x - adas.x, mumWindow.z - adas.z)
-            adas.topPart = 1
-        }
-        let returnToSnowman = () => {
-            adas.pose = "crouches"
-            adas.home = (adas.yaw = self.towardsSnowman)
-            adas.topPart = 0
-        }
+        let lookAtMum = Math.atan2(mumWindow.x - adas.x, mumWindow.z - adas.z)
         if isNight {
-            yield ..self.nightCalling(scene, mumWindow, mumCalls, moveLips)
+            yield ..self.nightCalling(scene, mumWindow)
             return
         }
         if stage == 4 {
-            yield ..self.callingFromNeighbours(
-                scene,
-                mumWindow,
-                neighbourWindow,
-                mumCalls,
-                manCalls,
-                moveLips
-            )
+            yield ..self.callingFromNeighbours(scene, mumWindow, neighbourWindow)
             return
         }
         yield ..self.waitForRecordings(["wo_ada", stage], ..stage == 2 ? [["wo_pan", 0]] : [])
         State.flags.adasCallingStage = stage + 1
         let mum = self.openWindow(scene, mumWindow, "mumA")
-        yield ..Incidents.pause(2.2)
-        moveLips(mum)
-        mumCalls(stage, Texts.adas.mumCalling.mumCalls[stage])
-        yield ..Incidents.pause(0.7)
-        lookUp()
-        yield ..Incidents.pause(self.recordingLength("wo_ada", stage) - 0.1)
-        if stage == 0 {
-            self.shoutBack(Texts.adas.mumCalling.adasFiveMinutes)
-            yield ..Incidents.pause(2.4)
-            returnToSnowman()
-        } else if stage == 1 {
-            self.shoutBack(Texts.adas.mumCalling.adasAboutBarszcz)
-            yield ..Incidents.pause(2.4)
-            returnToSnowman()
-        } else if stage == 2 {
-            yield ..Incidents.pause(0.5)
-            let fatherWindow = self.findWindow(scene, mumWindow.x + 3.2, 3)
-            manCalls(
-                0,
-                Texts.adas.mumCalling.fatherHeard,
-                fatherWindow and fatherWindow != mumWindow ? fatherWindow : mumWindow
-            )
-            yield ..Incidents.pause(3.2)
-            self.shoutBack(Texts.adas.mumCalling.adasHeard)
-            yield ..Incidents.pause(2.6)
-            returnToSnowman()
-        } else {
-            self.shoutBack(Texts.adas.mumCalling.adasCounts)
-            yield ..Incidents.pause(1.8)
+        let fatherWindow = self.findWindow(scene, mumWindow.x + 3.2, 3)
+        let father = fatherWindow and fatherWindow != mumWindow ? fatherWindow : mumWindow
+        yield ..self.called(scene, "adas-mumStage${Math.min(stage, 3)}", mumWindow, {
+            cast: { mum, adas },
+            points: {
+                father: [father.x, father.y + 0.5, father.z + 0.4],
+                toMum: [lookAtMum],
+                snowman: [self.towardsSnowman],
+            },
+        })
+        if stage >= 3 {
             self.goesToNeighbours = 1
             adas.topPart = 0
             adas.animation = none
@@ -366,17 +306,10 @@ SCENES.calling = {
     generator course(skit) {
         let windowPane = FlatWindows.pickWindow(skit.scene, { min: 7, max: 30 })
         if not windowPane { return }
-        // recording, its number, the call, the reply and the number of the man's recorded reply (without it a child shouts back)
-        let calls = [
-            ["wo_pani", 0, Texts.adas.windowCalls.sourCream, Texts.adas.windowCalls.sourCreamReply, 4],
-            ["wo_pani", 3, Texts.adas.windowCalls.marcin, Texts.adas.windowCalls.marcinReply],
-            ["wo_pani", 1, Texts.adas.windowCalls.carpet, Texts.adas.windowCalls.rugReply, 5],
-            ["wo_pani", 2, Texts.adas.windowCalls.scarf, Texts.adas.windowCalls.scarfReply],
-            ["wo_pan", 3, Texts.adas.windowCalls.marcinFather, Texts.adas.windowCalls.marcinFatherReply],
-            ["wo_pani", 5, Texts.adas.windowCalls.carp, Texts.adas.windowCalls.carpReply],
-            ["wo_pani", 4, Texts.adas.windowCalls.hat, Texts.adas.windowCalls.capReply]
-        ]
-        let [recording, number, calling, reply, manNumber] = calls[State.flags.windowCallCount or 0]
+        // the recording of each call and the number of the man's recorded answer (without it a child shouts back)
+        let calls = [["wo_pani", 0, 4], ["wo_pani", 3], ["wo_pani", 1, 5], ["wo_pani", 2], ["wo_pan", 3], ["wo_pani", 5], ["wo_pani", 4]]
+        let which = State.flags.windowCallCount or 0
+        let [recording, number, manNumber] = calls[which]
         let personInWindow = FlatWindows.startSkit(skit.scene, windowPane, recording == "wo_pan"
             ? "manA"
             : "womanA", {
@@ -384,32 +317,36 @@ SCENES.calling = {
             ending: "occludes",
         })
         if not personInWindow { return }
-        State.flags.windowCallCount = (State.flags.windowCallCount or 0) + 1
+        State.flags.windowCallCount = which + 1
         yield ..AdasAndMum.waitForRecordings([recording, number], ..manNumber ? [["wo_pan", manNumber]] : [])
-        yield ..self.pause(1.8)
-        if personInWindow.person { personInWindow.person.talk = 2 }
-        AdasAndMum.callOut(
-            recording,
-            number,
-            calling,
-            windowPane.x + Math.sin(windowPane.rotation) * 0.4,
-            windowPane.y + 0.5,
-            windowPane.z + Math.cos(windowPane.rotation) * 0.4
-        )
-        yield ..self.pause(AdasAndMum.recordingLength(recording, number) + 0.6)
-        let replyX =
-            windowPane.x +
-            Math.cos(windowPane.rotation) * Sound.randomly(-12, 12) +
-            Math.sin(windowPane.rotation) * 20
-        let replyZ =
-            windowPane.z +
-            Math.cos(windowPane.rotation) * 20 -
-            Math.sin(windowPane.rotation) * Sound.randomly(-12, 12)
-        if manNumber {
-            AdasAndMum.callOut("wo_pan", manNumber, reply, replyX, 4.5, replyZ)
-        } else {
-            self.speaks("Z podwórka", reply, replyX, 1.3, replyZ, 300, 7)
-        }
-        yield ..self.pause(3)
+        let rotation = windowPane.rotation
+        let aside = Sound.randomly(-12, 12)
+        yield ..playedWithScene(skit, "adas-window${which}", none, {
+            cast: { inWindow: personInWindow },
+            points: {
+                window: [
+                    windowPane.x + Math.sin(rotation) * 0.4,
+                    windowPane.y + 0.5,
+                    windowPane.z + Math.cos(rotation) * 0.4,
+                ],
+                yard: [
+                    windowPane.x + Math.cos(rotation) * aside + Math.sin(rotation) * 20,
+                    manNumber ? 4.5 : 1.3,
+                    windowPane.z + Math.cos(rotation) * 20 - Math.sin(rotation) * aside,
+                ],
+            },
+        })
     },
 }
+
+afterLoad(() => {
+    Sequences.calls.adasCall = ({ recording, number, text, at, strength = 1 }) => {
+        let [x, y, z] = Sequences.spot(at)
+        AdasAndMum.callOut(recording, number, Sequences.words(text), x, y, z, strength)
+    }
+    Sequences.calls.yardShouts = ({ text, at }) => {
+        let [x, y, z] = Sequences.spot(at)
+        Incidents.speaks("Z podwórka", Sequences.words(text), x, y, z, 300, 7)
+    }
+    Sequences.calls.adasShouts = ({ text }) => AdasAndMum.shoutBack(Sequences.words(text))
+})

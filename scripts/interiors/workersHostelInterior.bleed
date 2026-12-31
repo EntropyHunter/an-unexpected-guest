@@ -42,30 +42,18 @@ TriggerChecks.areIgnacyBootsOut = () => Hotel.stage() == 5 and not not Hotel.ign
 
 /// Beds stood on end at the end of the corridor, boots by the door and slippers for a guest.
 function placeBootsAndBedsInCorridor(scene, geometry) {
-    // The boots are separate things, as in the endless corridor: otherwise they would change colour at the transition.
-    for [number, x, z, rotation] in [
-        [102, 3.72, 28.0, PI / 2],
-        [103, 4.68, 28.0, -PI / 2],
-        [104, 3.72, 31.0, PI / 2],
-        [105, 4.68, 31.0, -PI / 2],
-        [106, 3.72, 34.0, PI / 2],
-        [109, 4.68, 37.0, -PI / 2],
-        [111, 4.68, 40.0, -PI / 2]
-    ] {
-        scene.propItem(
-            (geometry) => Furnishings.shoes(geometry, Hotel.tenantBoots(number)),
-            { x, y: 0.018, z, ry: -rotation }
-        )
-    }
+    // The boots by the doors (data/scenes/hotel.json) are separate things, as in the endless corridor: otherwise they would
+    // change colour at the transition.
 }
 
 /// A notebook with a pen on a string and a black phone; the receiver lies on the cradle, beside it or at Mr Ignacy's ear.
 function layPhoneOnCounter(scene) {
     // Receiver. Hostel.whoHasReceiver: 1 = Tomek holds it (it isn't visible), 2 = Mr Ignacy.
     Object.assign(scene.movables.receiver, {
-        isRinging: () => Hotel.isRinging and Hotel.whoHasReceiver == 0 ? 1 : 0,
-        // it trembles on the cradle while the phone rings
-        motion: [{ kind: "burst", field: "y", by: 0.004, speed: 60, every: 5, lasts: 2.2, strength: "isRinging" }],
+        // 1 for the 2.2 s after each ring (the phone rings every 4.6 s, workersHostelFlow)
+        isRinging: () => Hotel.isRinging and Hotel.whoHasReceiver == 0 and (Hotel.untilRing or 0) > 2.4 ? 1 : 0,
+        // it trembles on the cradle with the ring
+        motion: [{ kind: "burst", field: "y", by: 0.004, speed: 60, every: 1, lasts: 1, strength: "isRinging" }],
         refresh: (thing) => {
             let lifted = Hotel.stage() == 1
             thing.x = lifted ? 4.84 : 4.98
@@ -86,7 +74,7 @@ function layPhoneOnCounter(scene) {
 }
 
 // the lamp of the switchboard (glow in the scene file) is lit while someone is waiting on the line
-TriggerChecks.isSwitchboardLit = () => Hotel.stage() == 1 or (Hotel.isRinging and Game.time % 1 < 0.5)
+TriggerChecks.isSwitchboardLit = () => Hotel.stage() == 1 or (Hotel.isRinging and World.brightness({ rhythm: "switchboardCall" }, Game.time) > 0.5)
 
 // the light from room 108 falls into the corridor once the door is ajar
 TriggerChecks.isLightUnderDoor108 = () => Hotel.door108Angle < -0.26
@@ -111,14 +99,7 @@ function hangRoom108Door(scene, geometry) {
         },
     })
     // Light from under the door, visible from far off.
-    scene.propItem(model("hangRoom108Door-2"), {
-        x: 3.46,
-        y: 0.008,
-        z: 37.05,
-        transparentOnes: 1,
-        transparency: 0.5,
-        condition: () => Hotel.stage() < 2 and Hotel.door108Angle > -0.1,
-    })
+    scene.movables.lightUnderDoor108.condition = () => Hotel.stage() < 2 and Hotel.door108Angle > -0.1
 }
 
 /// The same four pairs of doors over and over; the boots in front of them stand differently with each lap, and you can knock only on the nearest.
@@ -126,35 +107,25 @@ function placeEndlessCorridor(scene, geometry, offset) {
     for let k = -4; k < 5; k += 1 {
         if k < 4 { Hotel.lightButton(scene, geometry, offset + 4.94, 35.58 + k * 6) }
     }
-    // Boots: the three nearest repeats; the lap number places them.
-    for [number, x, z, rotation] in [
-        [102, 3.72, 28.0, -PI / 2],
-        [103, 4.68, 28.0, PI / 2],
-        [104, 3.72, 31.0, -PI / 2],
-        [105, 4.68, 31.0, PI / 2]
-    ] {
+    // Boots (data/scenes/hotel.json): the three nearest repeats; the lap number places them.
+    for [number, rotation] in [[102, -PI / 2], [103, PI / 2], [104, -PI / 2], [105, PI / 2]] {
         for let j = -1; j < 3; j += 1 {
-            scene.propItem(
-                (geometry) => Furnishings.shoes(geometry, Hotel.tenantBoots(number)),
-                {
-                    x: offset + x,
-                    y: 0.018,
-                    z,
-                    ry: rotation,
-                    condition: () => Hotel.phase == "D",
-                    refresh: (thing) => {
-                        thing.z = z + j * 6
-                        thing.ry =
-                            Hotel.bootArrangement == 0
-                                ? rotation
-                                : Hotel.bootArrangement == 1
-                                    ? rotation + PI
-                                    : number % 2
-                                        ? 0.12
-                                        : -0.1
-                    },
-                }
-            )
+            let boots = scene.movables["endlessBoots${number}_${j + 2}"]
+            let z = boots.z
+            Object.assign(boots, {
+                condition: () => Hotel.phase == "D",
+                refresh: (thing) => {
+                    thing.z = z + j * 6
+                    thing.ry =
+                        Hotel.bootArrangement == 0
+                            ? rotation
+                            : Hotel.bootArrangement == 1
+                                ? rotation + PI
+                                : number % 2
+                                    ? 0.12
+                                    : -0.1
+                },
+            })
         }
     }
     for let k = -1; k < 2; k += 1 {

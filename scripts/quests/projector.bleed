@@ -43,21 +43,11 @@ const Projector = {
             ["my", Texts.projector.nightTale.asPair]
         ]
     },
-    /// The fan hum every 1,4 seconds. An interrupted game does not reach `finally` in playTale, but it turns off the projector, and then
-    /// the hum stops by itself.
+    /// The fan hums while the lamp shines: data/sequences/projector-fanHum.json.
     function turnOnFan() {
-        clearInterval(self.fanClock)
-        if not Sound.on { return }
-        self.fanClock = setInterval(
-            () => {
-                if self.shines {
-                    play("wind", 0.12, { tempo: 1.9, length: 1.6, fadeInTime: 0.3, decaying: 0.4 })
-                } else {
-                    clearInterval(self.fanClock)
-                }
-            },
-            1400
-        )
+        Sequence.stop("projector-fanHum")
+        let episode = Game.playthroughNo
+        Sequences.playWhile("projector-fanHum", () => self.shines and episode == Game.playthroughNo)
     },
     /// Darkens the screen while the frame changes, shows the next picture and reads its caption.
     task showSlide(picture, line) {
@@ -74,25 +64,18 @@ const Projector = {
     },
     /// The room where Tomek is sitting right now, first without grandpa, then with grandpa; at the end a bulb is lit.
     task lastNightSlides(frameBorders) {
-        self.picture = null
-        wait 0.5
-        self.picture = "my"
-        if Sound.on { play("stuk_tepy", 0.3, { tempo: 2 }) }
-        wait for actOut(Talks.projector.projectorAnimation.ourRoom)
-        self.picture = null
-        wait 0.35
-        self.picture = "my2"
-        Sequence.cue("projectorFright")
-        Breath.fear = 1
-        wait 2.2
-        wait for say("", frameBorders[frameBorders.length - 1][1])
-        wait 0.8
-        State.flags.projectorBulbBurnt = 1
-        State.flags.projectorCompleted = 1
-        if Sound.on { play("click", 0.8, { tempo: 0.8 }) }
-        self.picture = null
-        self.shines = 0.5
-        wait 1.8
+        let episode = Game.playthroughNo
+        wait for Sequences.playWhile("projector-lastNight", () => episode == Game.playthroughNo, {
+            cast: { projector: self },
+            calls: {
+                ourRoom: () => actOut(Talks.projector.projectorAnimation.ourRoom),
+                lastLine: () => say("", frameBorders[frameBorders.length - 1][1]),
+                burnt: () => {
+                    State.flags.projectorBulbBurnt = 1
+                    State.flags.projectorCompleted = 1
+                },
+            },
+        })
     },
     /// Tomek turns on the projector; what he sees then depends on the time of day.
     task playTale() {
@@ -116,21 +99,27 @@ const Projector = {
         if choice { return }
         Game.lock += 1
         try {
-            wait for fadeOut(1, 0.5)
-            self.shines = 1
-            Game.camera = {
-                x: 6.62,
-                y: 1.18,
-                z: 5.3,
-                yaw: -PI / 2 - 0.02,
-                pitch: 0.1,
-                fov: 0.86,
-                handheld: 1,
-            }
-            self.turnOnFan()
+            let episode = Game.playthroughNo
+            let isSameGame = () => episode == Game.playthroughNo
+            let isLit = wait for Sequences.playWhile("projector-lampOn", isSameGame, {
+                calls: {
+                    lit: () => {
+                        self.shines = 1
+                        Game.camera = {
+                            x: 6.62,
+                            y: 1.18,
+                            z: 5.3,
+                            yaw: -PI / 2 - 0.02,
+                            pitch: 0.1,
+                            fov: 0.86,
+                            handheld: 1,
+                        }
+                        self.turnOnFan()
+                    },
+                },
+            })
+            if not isLit { return }
             try {
-                wait for fadeOut(0, 0.6)
-                wait 0.4
                 if not atNight {
                     for [picture, line] in self.DAY_TALE { wait for self.showSlide(picture, line) }
                     wait for actOut(Talks.projector.projectorAnimation.afterDayTale)
@@ -148,19 +137,23 @@ const Projector = {
                     wait for self.lastNightSlides(frameBorders)
                 }
             } finally {
-                clearInterval(self.fanClock)
+                Sequence.stop("projector-fanHum")
             }
-            wait for fadeOut(1, 0.4)
-            self.shines = 0
-            self.picture = null
-            Object.assign(player, {
-                x: 5.95,
-                z: 5.2,
-                yaw: atNight ? -1.1 : -PI / 2,
-                pitch: atNight ? -0.35 : 0,
+            wait for Sequences.playWhile("projector-lampOff", isSameGame, {
+                calls: {
+                    dark: () => {
+                        self.shines = 0
+                        self.picture = null
+                        Object.assign(player, {
+                            x: 5.95,
+                            z: 5.2,
+                            yaw: atNight ? -1.1 : -PI / 2,
+                            pitch: atNight ? -0.35 : 0,
+                        })
+                        Game.camera = null
+                    },
+                },
             })
-            Game.camera = null
-            wait for fadeOut(0, 0.8)
             if atNight { wait for actOut(Talks.projector.projectorAnimation.warmBlanket) }
         } finally {
             self.shines = 0
@@ -366,21 +359,8 @@ appendToScene("house", (scene) => {
     TriggerChecks.isProjectorShining = () => Projector.shines
     TriggerChecks.isSlideShowing = () => Projector.shines == 1
     TriggerChecks.isScreenEmpty = () => Projector.shines == 1 and not Projector.picture
-    let onWall = { x: Projector.screenPosX, y: Projector.screenPosY, z: Projector.screenZ, ry: PI / 2 }
     for title in slideNames {
-        scene.propItem(
-            (geometry) => geometry.quad(
-                [-0.68, -0.52, 0],
-                [0.68, -0.52, 0],
-                [0.68, 0.52, 0],
-                [-0.68, 0.52, 0],
-                "rz_" + title,
-                {
-                    glowing: 1.15,
-                }
-            ),
-            { ..onWall, condition: () => Projector.shines == 1 and Projector.picture == title }
-        )
+        scene.movables["slide_${title}"].condition = () => Projector.shines == 1 and Projector.picture == title
     }
     let isOnStool = () => Projector.shines or (State.stage >= 5.5 and State.stage < 7)
     scene.spot(
@@ -401,11 +381,11 @@ afterLoad(() => {
     wrap ambience(scene) {
         let surroundings = next(scene)
         if scene.id != "house" or not Projector.shines { return surroundings }
-        let brightness =
-            Projector.shines == 1
-                ? 0.16 +
-                    (Projector.picture ? 0.03 * Math.sin(Game.time * 17) * Math.sin(Game.time * 5) : 0.06)
-                : 0.03
+        // with a slide on the sheet the light wavers: "projectorFlicker" in data/lampRhythms.json
+        let brightness = 0.03
+        if Projector.shines == 1 {
+            brightness = Projector.picture ? World.brightness({ rhythm: "projectorFlicker" }, Game.time) : 0.22
+        }
         surroundings.surroundTint = [brightness * 1.5, brightness * 1.3, brightness]
         surroundings.lampsTint = [brightness * 0.5, brightness * 0.4, brightness * 0.3]
         return surroundings

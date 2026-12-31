@@ -10,9 +10,7 @@ function decorateLiftCabin(scene, offset, floorNo) {
 
 /// Door leaf with a pane that glows with whatever is on the other side, and the glow from the corridor.
 function hangLiftDoors(scene, offset, floorNo, lift) {
-    scene.propItem(model("hangLiftDoors"), {
-        x: offset + 2.1,
-        z: 6.972,
+    Object.assign(scene.movables["liftDoorFloor${floorNo}"], {
         glowing: () => {
             let brightness =
                 Game.player.z > 7.02
@@ -44,7 +42,7 @@ StefaniaBlock.buildCabin = (scene, geometry, offset, floorNo) => geometry.at(off
 /// How brightly the cabin lamp shines seen from a given floor: apart from that floor and the ride it is dark.
 StefaniaBlock.cabinBrightness = (scene, floorNo, t) => {
     let lift = scene.lift
-    return lift.where == floorNo or lift.riding ? lift.light * (0.94 + 0.06 * Math.sin(t * 31)) : 0
+    return lift.where == floorNo or lift.riding ? lift.light * World.brightness({ rhythm: "liftCabinLamp" }, t) : 0
 }
 
 /// Stairwell II in block 11: ground floor and floor VIII with the lift between them.
@@ -278,26 +276,25 @@ StefaniaBlock.rideLift = (scene, floorNo) => (task () => {
     if firstRide {
         wait for Sequence.play("stefania-liftToChalk", { skippable: false })
         SoundSources.hit("lift", "staje")
-        motionStart = Game.time
-        if Pr.recipes.lift_chain { play("lift_chain", 0.5) }
         // the cabin bounces, the lamp can't make up its mind and the eyes go to the drawing on the wall
         Object.assign(camera, { x: offset + 1.68, y: StefaniaBlock.EYE_HEIGHT, z: 8.18, roll: 0, pitch: 0 })
-        Sequence.play("stefania-liftStops", { skippable: false })
-        wait 0.3
-        Breath.fear = Math.max(Breath.fear, 0.7)
-        wait 1.9
-        wait for actOut(Talks.mrsStefaniaBlock.rideLift.chalkDrawing)
-        wait Math.max(0, 5.6 - (Game.time - motionStart))
+        let chalkSeen = none
+        wait for Sequence.play("stefania-liftStops", {
+            skippable: false,
+            given: {
+                calls: {
+                    seesChalk: () => {
+                        chalkSeen = actOut(Talks.mrsStefaniaBlock.rideLift.chalkDrawing)
+                    },
+                },
+            },
+        })
+        wait for chalkSeen
         State.flags.rodeBlock11Lift = 1
-        motionStart = Game.time
         SoundSources.hit("lift", "moves", 3)
         if Pr.recipes.lift_flap { play("lift_flap", 0.6) }
         Camera.shake("liftSlam")
-        Sequence.play("stefania-liftMovesOn", { skippable: false })
-        while (progress = Game.time - motionStart) < 0.35 {
-            camera.y = StefaniaBlock.EYE_HEIGHT
-            wait 0.016
-        }
+        wait for Sequence.play("stefania-liftMovesOn", { skippable: false })
     }
     let rest = firstRide ? "stefania-liftFromChalk" : floorNo ? "stefania-liftUp" : "stefania-liftDown"
     wait for Sequence.play(rest, { skippable: false })

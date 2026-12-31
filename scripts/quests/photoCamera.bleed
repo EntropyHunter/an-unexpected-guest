@@ -365,39 +365,39 @@ const FilmCamera = {
         self.windingSeconds = 1.5
         let viewfinder = self.viewfinder()
         viewfinder.className = "on crack"
-        setTimeout(
-            () => {
-                viewfinder.classList.remove("crack")
-            },
-            70
-        )
-        // the shutter, then the winding lever on the sprocket
-        Sequence.cue("shutter")
+        // the shutter, then the winding lever on the sprocket, and what follows (data/sequences/photoCamera-takePhoto.json)
+        let comment = none
         if inCenter and inCenter.person and inCenter.distanceTo < 5.5 {
             let { person } = inCenter
             let flag = "ap_" + idWithoutCostume(person.id)
             if not State.flags[flag] and not self.NO_COMMENT.includes(person.id) {
                 State.flags[flag] = 1
                 person.looksAtPlayer = 2.5
-                setTimeout(
-                    () => {
-                        if not Game.lock and Game.scene == scene { self.commentOnPhoto(person) }
-                    },
-                    650
-                )
+                comment = person
             }
         }
-        if number == self.FRAME_COUNT {
-            setTimeout(
-                () => {
-                    self.raise_it(0)
-                    subtitle(Texts.photoCamera.photo.lastFrame, 4)
+        Sequence.play("photoCamera-takePhoto", {
+            skippable: false,
+            given: {
+                calls: {
+                    flashOver: () => viewfinder.classList.remove("crack"),
+                    comment: () => {
+                        if comment and not Game.lock and Game.scene == scene { self.commentOnPhoto(comment) }
+                    },
+                    windingSkips: () => {
+                        if number == 1 and not (inCenter and inCenter.person) {
+                            subtitle(Texts.photoCamera.photo.windingSkips, 4)
+                        }
+                    },
+                    lastFrame: () => {
+                        if number == self.FRAME_COUNT {
+                            self.raise_it(0)
+                            subtitle(Texts.photoCamera.photo.lastFrame, 4)
+                        }
+                    },
                 },
-                1300
-            )
-        } else if number == 1 and not (inCenter and inCenter.person) {
-            setTimeout(() => subtitle(Texts.photoCamera.photo.windingSkips, 4), 900)
-        }
+            },
+        })
     },
     /// Grandpa's three frames: last winter. They are drawn quietly, at the first opportunity.
     function grandpaPhotos() {
@@ -572,23 +572,32 @@ const FilmCamera = {
             wait for actOut(Talks.photoCamera.album.dadDevelopsFilm)
             for photo in photos {
                 if playthroughNo != Game.playthroughNo { return }
-                album.className = ""
-                image.style.transition = "none"
-                image.src = self.pictures[photo.id]
-                image.style.transformOrigin =
-                    photo.sx != none ? "${photo.sx * 100}% ${photo.sy * 100}%" : "50% 50%"
-                album.style.setProperty("--k", (((order(photo) * 37) % 7) - 3) * 0.5 + "deg")
-                description.textContent = ""
-                album.className = "on"
-                image.offsetWidth // the read forces a style recalculation, so that the transition starts over
-                image.style.transition = ""
-                play("splash", 0.22, { tempo: 1.5 })
-                wait 0.15
                 let isLonger = photo.sx != none or photo.who == "n"
-                album.className = photo.sx != none ? "on wyw flashFade" : "on wyw"
-                play("droplet", 0.5, { length: 1.2 })
                 let [firstRow, secondRow] = self.caption(photo)
-                description.innerHTML = ""
+                // data/sequences/photoCamera-albumSheet.json
+                wait for Sequence.play("photoCamera-albumSheet", {
+                    skippable: false,
+                    given: {
+                        calls: {
+                            laid: () => {
+                                album.className = ""
+                                image.style.transition = "none"
+                                image.src = self.pictures[photo.id]
+                                image.style.transformOrigin =
+                                    photo.sx != none ? "${photo.sx * 100}% ${photo.sy * 100}%" : "50% 50%"
+                                album.style.setProperty("--k", (((order(photo) * 37) % 7) - 3) * 0.5 + "deg")
+                                description.textContent = ""
+                                album.className = "on"
+                                image.offsetWidth // the read forces a style recalculation, so that the transition starts over
+                                image.style.transition = ""
+                            },
+                            develops: () => {
+                                album.className = photo.sx != none ? "on wyw flashFade" : "on wyw"
+                                description.innerHTML = ""
+                            },
+                        },
+                    },
+                })
                 wait for self.waitOrClick(isLonger ? 1.4 : 0.7)
                 if playthroughNo != Game.playthroughNo { return }
                 for row in [firstRow, secondRow] {

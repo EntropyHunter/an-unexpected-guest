@@ -229,28 +229,9 @@ function drawPolesAndWires(canvasSurface, poleX) {
     }
 }
 
-/// Click of a relay on the line: three contacts, one after another, each weaker.
-function clickRelay(context, exit, strength) {
-    let moment = context.currentTime + 0.01
-    for [lag, attenuation] in [[0, 1], [0.028, 0.6], [0.075, 0.35]] {
-        Sound.noise(
-            moment + lag,
-            0.018,
-            2300 * Sound.randomly(0.85, 1.15),
-            2.4,
-            0.22 * strength * attenuation,
-            "bandpass",
-            exit
-        )
-        Sound.tone(
-            moment + lag,
-            0.03,
-            420 * Sound.randomly(0.9, 1.1),
-            0.05 * strength * attenuation,
-            "square",
-            exit
-        )
-    }
+/// Click of a relay on the line: three contacts, one after another, each weaker (data/cues/relayClick.json).
+function clickRelay(exit, strength) {
+    Sequence.cue("relayClick", { output: exit, volume: strength })
 }
 
 /// The order in which the letters of the sentence are revealed in the minigame.
@@ -322,11 +303,6 @@ const LongDistanceGame = {
             return
         }
         if doorbell {
-            doorbell.untilRing -= dt
-            if doorbell.untilRing <= 0 {
-                doorbell.untilRing = 4.3
-                self.clinkTubes()
-            }
             if not Game.lock and not Game.camera {
                 doorbell.count -= dt
                 if doorbell.count <= 0 {
@@ -351,23 +327,14 @@ const LongDistanceGame = {
             if self.time > 7 { self.bell("inMorning") }
         }
     },
-    /// One ring of the phone in the hallway.
-    function clinkTubes() {
-        Incidents.dz(
-            ..self.phonePlace,
-            (moment, exit, recordings) => recordings.playBack(
-                "telefon_dzwon",
-                moment,
-                exit,
-                State.stage == 6 ? 0.75 : 0.95
-            ),
-            17
-        )
-    },
     /// Starts ringing: the song boy, the son of the lady from six, the night call or the exchange in the morning.
     function bell(kind) {
         self.time = 0
-        self.doorbell = { kind, untilRing: 0, count: { night: 42, inMorning: 24, lad: 20, son: 15 }[kind] }
+        let doorbell = (self.doorbell = { kind, count: { night: 42, inMorning: 24, lad: 20, son: 15 }[kind] })
+        // the ring, every 4.3 s until somebody answers: data/sequences/longDistanceCall-phoneRings*.json
+        let rings = State.stage == 6 ? "longDistanceCall-phoneRingsAtNight" : "longDistanceCall-phoneRings"
+        Sequence.stop(rings)
+        Sequences.playWhile(rings, () => self.doorbell == doorbell)
         if kind != "night" {
             subtitle(Texts.longDistanceCall.bell.phone, 3)
         } else {
@@ -535,32 +502,19 @@ const LongDistanceGame = {
     function exists() {
         return State.stage == 5 and not not State.flags.bookedCall and not (State.flags.longDistanceStage > 1)
     },
-    /// The phone rings a floor above; the lady from six gets up and sits down again.
+    /// The phone rings a floor above; the lady from six gets up and sits down again:
+    /// data/sequences/longDistanceCall-ringUpstairs.json.
     task topPart() {
-        let person = self.ladyFromSix
-        for y in [0, 1] {
-            Incidents.dz(
-                6.4,
-                3.5,
-                2.2,
-                (moment, exit, recordings) => recordings.playBack("telefon_dzwon", moment, exit, 0.8, {
-                    tempo: 0.97,
-                }),
-                13
-            )
-            if not y {
-                wait 0.7
-                if self.lasts { return }
-                person.pose = "standing"
-                person.z = 2.2
-                wait for actOut(Talks.longDistanceCall.floorAbove.ringsUpstairs)
-            }
-            wait 3.4
-        }
-        if not self.lasts {
-            self.sit()
-            play("skrzyp_drewno", 0.16)
-        }
+        let episode = Game.playthroughNo
+        wait for Sequences.playWhile("longDistanceCall-ringUpstairs", () => episode == Game.playthroughNo, {
+            cast: { lady: self.ladyFromSix },
+            calls: {
+                unlessCalled: () => {
+                    if self.lasts { Sequence.stop("longDistanceCall-ringUpstairs") }
+                },
+                ringsUpstairs: () => actOut(Talks.longDistanceCall.floorAbove.ringsUpstairs),
+            },
+        })
     },
     /// Spoken to, the lady from six says something different each time.
     task lady() {
@@ -741,7 +695,7 @@ const LongDistanceGame = {
                 }
                 textLine.volume(recording ? volume : 0)
             },
-            slam: (strength = 1) => clickRelay(context, exit, strength),
+            slam: (strength = 1) => clickRelay(exit, strength),
             stop: () => {
                 if ended { return }
                 ended = 1
@@ -936,8 +890,7 @@ const LongDistanceGame = {
         let overlay = self.prepareOverlay("night", viewWidth, 118)
         let canvasSurface = overlay.querySelector("canvas").getContext("2d")
         let caption = overlay.querySelector("output")
-        let situation = { cityNumber: -1, timeAtCity: 0, time: 0, lastingTime: 1.1 }
-        let towns = self.CITIES
+        let situation = { cityNumber: -1, timeAtCity: 0, time: 0 }
         textLine.noiseFill(0.35)
         overlay.querySelector(
             "p"
@@ -945,37 +898,63 @@ const LongDistanceGame = {
             forTouch
                 ? Texts.longDistanceCall.connecting.continueByTouch
                 : Texts.longDistanceCall.connecting.continueByKey
-        return self.showOverlay(
+        let shown = self.showOverlay(
             overlay,
             (dt) => {
                 situation.time += dt
-                situation.timeAtCity += dt
-                if situation.cityNumber >= 0 and situation.timeAtCity > 0.5 and not situation.alreadyHeard {
-                    situation.alreadyHeard = 1
-                    let city = towns[situation.cityNumber]
-                    textLine.slam(1)
-                    textLine.voice(city[1], city[0] ? 0.34 : 0, city[2])
-                    textLine.noiseFill(city[0] ? 0.3 + (situation.cityNumber % 3) * 0.12 : 0.55, 0.3)
-                    caption.textContent = city[3]
-                }
-                if situation.timeAtCity > situation.lastingTime or
-                    (situation.further and situation.timeAtCity > 0.8) {
-                    if situation.cityNumber == towns.length - 1 {
-                        textLine.voice("")
-                        return 1
-                    }
-                    situation.cityNumber += 1
-                    situation.timeAtCity = (situation.alreadyHeard = (situation.further = 0))
-                    situation.lastingTime = 1.7 + towns[situation.cityNumber][3].length * 0.048
-                    textLine.voice("")
-                    textLine.slam(0.6)
-                }
+                if situation.isOver { return 1 }
                 self.poles(canvasSurface, situation, viewWidth)
             },
             () => {
                 if situation.alreadyHeard { situation.further = 1 }
             }
         )
+        self.wayNorth(textLine, caption, situation)
+        return shown
+    },
+    /// City after city, data/sequences/longDistanceCall-city.json: the current runs there, then a call is heard; the
+    /// player's press only ends it early.
+    task wayNorth(textLine, caption, situation) {
+        let episode = Game.playthroughNo
+        let towns = self.CITIES
+        let given = {
+            cast: { situation },
+            calls: {
+                heard: () => {
+                    let number = situation.cityNumber
+                    if number < 0 { return }
+                    let city = towns[number]
+                    situation.alreadyHeard = 1
+                    textLine.slam(1)
+                    textLine.voice(city[1], city[0] ? 0.34 : 0, city[2])
+                    textLine.noiseFill(city[0] ? 0.3 + (number % 3) * 0.12 : 0.55, 0.3)
+                    caption.textContent = city[3]
+                },
+            },
+        }
+        while true {
+            let number = situation.cityNumber
+            // how long the current stays at a city goes by the length of its caption
+            let lasting = number < 0 ? 1.1 : 1.7 + towns[number][3].length * 0.048
+            wait for Sequences.playWhile(
+                "longDistanceCall-city",
+                () => (
+                    episode == Game.playthroughNo and
+                    situation.timeAtCity < lasting and
+                    not (situation.further and situation.timeAtCity > 0.8)
+                ),
+                given
+            )
+            if episode != Game.playthroughNo { return }
+            textLine.voice("")
+            if number == towns.length - 1 {
+                situation.isOver = 1
+                return
+            }
+            situation.cityNumber += 1
+            situation.timeAtCity = (situation.alreadyHeard = (situation.further = 0))
+            textLine.slam(0.6)
+        }
     },
     /// Night phone: Tomek walks up in the dark, the exchange connects, and on the other end is Irek from 1978.
     task night() {
@@ -991,8 +970,20 @@ const LongDistanceGame = {
         self.handset = { playthroughNo: Game.playthroughNo, raise: 0, isPutDown: 0, knocking: 0 }
         let atPhone = { x: 6.72, z: 2.32, yaw: -PI / 2 - 0.1 }
         Game.camera = { ..Shots.atEyes(player), fov: 1.15 }
-        glide(self.handset, { raise: 1 }, 0.83)
-        wait for glide(Game.camera, { ..atPhone, pitch: -0.05 }, 0.83)
+        let episode = Game.playthroughNo
+        let isSameGame = () => episode == Game.playthroughNo
+        // the course of the night: data/sequences/longDistanceCall-night*.json
+        let turn = atPhone.yaw - Game.camera.yaw
+        let answered = wait for Sequences.playWhile("longDistanceCall-nightAnswers", isSameGame, {
+            cast: { handset: self.handset },
+            points: {
+                phonex: [atPhone.x],
+                phonez: [atPhone.z],
+                phoneyaw: [Game.camera.yaw + Math.atan2(Math.sin(turn), Math.cos(turn))],
+                phonepitch: [-0.05],
+            },
+        })
+        if not answered { return }
         Object.assign(player, { ..atPhone, pitch: 0 })
         textLine = self.textLine()
         textLine.noiseFill(0.2)
@@ -1012,19 +1003,17 @@ const LongDistanceGame = {
             narration(Texts.longDistanceCall.night.onlySwitches)
         )
         wait for self.switchOver(textLine)
-        textLine.noiseFill(0.28)
-        Breath.fear = Math.max(Breath.fear, 0.35)
-        play("breath", 0.35, { tempo: 1.35 })
-        wait 0.9
+        wait for Sequences.playWhile("longDistanceCall-nightBreathing", isSameGame, {
+            calls: { hiss: () => textLine.noiseFill(0.28) },
+        })
         let choice = wait for ask(Talks.longDistanceCall.night.someoneBreathes)
         if choice == 2 {
             flags.nightPhone = 3
             save()
-            self.handset.isPutDown = 1
-            wait 0.3
-            disconnect()
-            Sequence.cue("click")
-            play("stuk_metal", 0.2)
+            wait for Sequences.playWhile("longDistanceCall-nightHangsUp", isSameGame, {
+                cast: { handset: self.handset or {} },
+                calls: { disconnect },
+            })
             self.handset = null
             wait for dialog(narration(Texts.longDistanceCall.night.puttingItBack))
             wait for actOut(Talks.longDistanceCall.night.chimedAfterHangUp)
@@ -1033,9 +1022,10 @@ const LongDistanceGame = {
         } else {
             wait for self.silence(textLine, irek, tomek, narration)
         }
-        disconnect()
-        if self.handset { self.handset.isPutDown = 1 }
-        wait 0.45
+        wait for Sequences.playWhile("longDistanceCall-nightPutsDown", isSameGame, {
+            cast: { handset: self.handset or {} },
+            calls: { disconnect },
+        })
         self.handset = null
         Game.camera = null
         save()
