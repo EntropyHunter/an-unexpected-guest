@@ -37,19 +37,15 @@ function placeWatchmanByBrazier(scene, structure) {
 
 /// The jar with a candle that stands at the Sikoras', and its flame.
 function placeJarWithCandle(scene, structure) {
-    scene.propItem(model("buildJar"), {
-        large: 1,
+    Object.assign(scene.movables.buildJar, {
         refresh: (thing) => Object.assign(thing, structure.jar),
         condition: () => (
             (structure.areResidents() and not (State.flags.buildStage == 1) and not structure.flame) or
             (State.flags.siteCompleted and State.stage < 9)
         ),
     })
-    scene.propItem(model("placeJarWithCandle"), {
-        large: 1,
+    Object.assign(scene.movables.placeJarWithCandle2, {
         condition: () => structure.candleBrightness > 0.1,
-        sx: 1.35,
-        sy: 1.2,
         // the two waves of the height are 0.4 · sin 9t · sin 5.1t written as a sum
         motion: [
             { kind: "sway", field: "height", by: 0.2, speed: 3.9, phase: PI / 2 },
@@ -80,21 +76,10 @@ function hangBulbAtSikoras(scene, structure, tableX, tableZ) {
     })
 }
 
-/// The fire and light of the brazier and the glow of the neighbouring estate.
-function lightSiteBrazier(scene) {
-    scene.halos.push({
-        x: 276,
-        y: 6,
-        z: 3,
-        w: 1,
-        alwaysOn: 1,
-        sizing: 46,
-        prop color {
-            let k = 0.16 * clamp((Game.night - 0.3) * 1.8, 0.2, 1) * clamp((Game.player.z - 30) / 8, 0, 1)
-            return [k * 0.95, k * 0.72, k * 0.6]
-        },
-    })
-}
+// The glow of the brazier and of the neighbouring estate (data/scenes/railStation.json) grows with the night and as
+// Tomek walks up to the site.
+TriggerChecks.siteBrazierGlow =
+    () => clamp((Game.night - 0.3) * 1.8, 0.2, 1) * clamp((Game.player.z - 30) / 8, 0, 1)
 
 /// The estate plan by the gate and descriptions of what can be seen from the site.
 function describeSiteBoard(scene, geometry, describePlace, onMap, structure) {
@@ -322,8 +307,6 @@ Object.assign(Construction, {
         self.erectSiteGate(scene, geometry, structure)
         lightSite(scene, geometry, onMap)
 
-        lightSiteBrazier(scene)
-
         placeEstateModel(putOn, describePlace, pickRandom, onMap)
         describeSiteBoard(scene, geometry, describePlace, onMap, structure)
 
@@ -488,6 +471,7 @@ Object.assign(Construction, {
             }
         )
         self.watchmanOnFloor.small = 1
+        self.watchmanOnFloor.key = "watchmanOnThirdFloor"
     },
     /// A hard hat in one hand, a bulb on a cable in the other: the things hang in front of the watchman, and the hands follow the hat.
     function giveWatchmanHelmetAndBulb(scene, structure) {
@@ -603,11 +587,8 @@ Object.assign(Construction, {
             thing.y = point[1]
             thing.z = point[2]
         }
-        scene.propItem(model(
-            "buildJar"
-        ), { large: 1, condition: () => not not structure.flame, refresh: holdInFront })
-        scene.propItem(model("placeJarWithCandle"), {
-            large: 1,
+        Object.assign(scene.movables.jarInHands, { condition: () => not not structure.flame, refresh: holdInFront })
+        Object.assign(scene.movables.placeJarWithCandle, {
             condition: () => structure.flame and structure.flame.power > 0.03,
             refresh: (thing, moment) => {
                 holdInFront(thing)

@@ -27,20 +27,6 @@ SOURCES.dream = [
         ),
         noises: [(t, e, n) => n.choir(t, e.exit, n.NIGHT_SILENCE, 0.58, 57, 0.9, [0, 0, -1, -1])],
     }),
-    // grandpa's clock ticks behind the door that stands in the field
-    placed("dream", "zegar_tik", {
-        function what(moment, source) {
-            source.isTick = not source.isTick
-            SoundPlayer.playSound("zegar_tik", {
-                moment,
-                exit: source.exit,
-                volume: 0.5,
-                variant: source.isTick ? 0 : 1,
-                tempo: 0.92,
-            })
-            return 1
-        },
-    }),
     // the slab knocks back, though nobody knocked
     placed("dream", "stuk_tepy", {
         condition: () => Dream.stageNo() >= 7,
@@ -55,11 +41,6 @@ Dream.playFromSpot = (title, point, volume, range, options) => (
 
 /// Plays keyframes of the dream (data/sequences/dream-*.json).
 Dream.plays = (name) => Sequence.play(name, { skippable: false })
-/// Puts things where the keyframes begin, before the picture shows them.
-Dream.arrange = (name) => {
-    Sequence.play(name, { skippable: false })
-    Sequence.stop(name)
-}
 afterLoad(() => {
     Sequences.owners.Dream = Dream
     Sequences.calls.scrapesSlab = () => Dream.playInDream("skrobanie", 0.3, { tempo: 0.8 })
@@ -90,10 +71,10 @@ Dream.clearAll = () => {
         manWalksOff: 0,
         mumInWindow: 0,
         doorOpenAmount: 0,
-        manRoute: null,
         visibleTracks: 0,
         handVisible: 0,
     })
+    Sequence.stop("dream-manGoesToConcrete")
     let dreamScene = SceneList.dream
     if not dreamScene.built { return }
     for thing in ["frameCount", "forearm2", "leftPalm", "matchStick"] { dreamScene[thing].visible = 0 }
@@ -147,40 +128,6 @@ function hearConcreteMixing(pan) {
     }
 }
 
-/// Sends the man in the flat cap along a route; every step is heard and, when he walks off, leaves a track.
-function manSetsOff(scene, points, speed, later) {
-    Dream.manRoute = {
-        later,
-        course: walking(scene.pan, points, {
-            speed,
-            turnSpeed: 3,
-            floor: (pan) => {
-                let panel = scene.floorY(pan.x, pan.z, pan.y + 0.3)
-                return panel ? panel.y : 0
-            },
-            before: (pan, dt) => {
-                pan.mixes = 0
-                if Dream.manWalksOff { Dream.visibleTracks += (speed * dt) / 0.64 }
-                let stepNo = Math.floor(pan.time / PI)
-                if stepNo != pan.stepNo {
-                    pan.stepNo = stepNo
-                    Dream.playFromSpot("step_snow", [pan.x, 0.1, pan.z], 0.5, 16, { tempo: 0.82 })
-                }
-            },
-        }),
-    }
-}
-
-/// One frame of the man's walk.
-function walkManAlongRoute(dt) {
-    let route = Dream.manRoute
-    if not route { return }
-    if route.course.next(dt).done {
-        Dream.manRoute = null
-        if route.later { route.later() }
-    }
-}
-
 /// The dream has an edge: whoever walks straight ahead too far comes back out by the site.
 function turnBackToSite(scene) {
     if Game.lock { return }
@@ -225,7 +172,6 @@ Dream.step = (dt) => {
         let difference = Dream.goalBrightness[group] - Dream.lightsBrightness[group]
         Dream.lightsBrightness[group] += clamp(difference, -dt * 3, dt * (group == "coke" ? 0.45 : 2))
     }
-    walkManAlongRoute(dt)
     hearConcreteMixing(pan)
     pan.knocks = Math.max(0, (pan.knocks or 0) - dt * 2.6)
     scene.manShovel.scaling = 1
@@ -393,36 +339,9 @@ Dream.takeMatches = () => Dream.skit(task () => {
     })
 })
 
-/// A group of lights in the dream takes these levels one after another, each for the same time.
-task flicker(group, levels, seconds) {
-    for level in levels {
-        Dream.goalBrightness[group] = (Dream.lightsBrightness[group] = level)
-        wait seconds
-    }
-}
-
-/// From one brazier the whole site lights up in turn.
-task bulbsLightUp() {
-    wait for Dream.cut(
-        () => {
-            Dream.setCamera(1.9, 1.75, 27.4, -0.6, 3.1, 14, 1.18)
-        },
-        0.2,
-        0.3
-    )
-    wait 0.4
-    for [group, x, y, z] in [
-        ["square", 5.4, 3.8, 18.5],
-        ["enterStep", 2.1, 4.3, 11.6],
-        ["gateway", 2.7, 4.1, 27.7],
-        ["field1", 4.7, 4, 36],
-        ["field2", 7.2, 4, 45]
-    ] {
-        Dream.playFromSpot("zarowka_trzask", [x, y, z], 0.9, 40)
-        wait for flicker(group, [1, 0.15], 0.08)
-        Dream.goalBrightness[group] = (Dream.lightsBrightness[group] = 1)
-        wait group == "square" ? 0.75 : 0.42
-    }
+/// The man walks to his concrete while Tomek is already free.
+Dream.manGoesToConcrete = () => {
+    Dream.plays("dream-manGoesToConcrete").then(() => Dream.setMan(Dream.stageNo(), 1))
 }
 
 /// Talk about the block, and then the man goes to his concrete.
@@ -441,47 +360,18 @@ task talkAfterKindling(scene) {
         Dream.setMan(3)
         Object.assign(scene.pan, { x: -3.3, z: 20.2 })
     })
-    manSetsOff(scene, [[-2.6, 17], [-1.95, 14.15]], 1.25, () => {
-        Dream.setMan(Dream.stageNo(), 1)
-    })
+    Dream.manGoesToConcrete()
     Dream.goToStage(4)
 }
 
-/// One match, and then the whole site.
+/// One match, and then the whole site (data/sequences/dream-lightCoke.json).
 Dream.lightCoke = () => Dream.skit(task () => {
     let scene = Game.scene
-    let [brazierX, brazierZ] = Dream.brazierSpot
-    let matchstick = scene.matchStick
     wait for fadeOut(1, 0.25)
-    Dream.setCamera(brazierX + 0.34, 1.42, brazierZ + 0.82, brazierX, 0.93, brazierZ, 0.95)
-    Dream.arrange("dream-lightsCoke")
-    matchstick.visible = 1
-    Dream.handVisible = 1
     Dream.goalBrightness.matchstick = 0
-    wait for fadeOut(0, 0.3)
-    Dream.playInDream("matchstick", 0.8)
-    wait 0.45
-    Dream.goalBrightness.matchstick = 1
-    Dream.lightsBrightness.matchstick = 1
-    wait 0.9
-    Dream.goalBrightness.matchstick = (Dream.lightsBrightness.matchstick = 0.32)
-    wait for actOut(Talks.dream.lightCoke.flameDims)
-    Dream.goalBrightness.matchstick = 1
-    wait 0.5
-    wait for Dream.plays("dream-lightsCoke")
-    Dream.goalBrightness.coke = 1
-    Dream.playFromSpot("fire", [brazierX, 0.9, brazierZ], 0.7, 8, { length: 3, fadeInTime: 0.5, decaying: 1 })
-    wait 0.7
-    matchstick.visible = 0
-    Dream.handVisible = 0
-    Dream.goalBrightness.matchstick = (Dream.lightsBrightness.matchstick = 0)
-    for i in 0..10 {
-        Particles.release("brazierKindlingSmoke", brazierX + Sound.randomly(-0.1, 0.1), 1.1, brazierZ)
-    }
-    wait 1.6
-    Object.assign(scene.pan, { x: -3.75, z: 21.3, goalRotation: PI * 0.8 })
-    wait for bulbsLightUp()
-    wait 0.5
+    wait for Dream.plays("dream-lightCoke")
+    // the timeline has lit the bulbs; here is where they stay
+    Object.assign(Dream.goalBrightness, { square: 1, enterStep: 1, gateway: 1, field1: 1, field2: 1 })
     wait for talkAfterKindling(scene)
 })
 
@@ -495,13 +385,9 @@ Dream.takeLevel = () => Dream.skit(task () => {
     Dream.goalBrightness.windowPane = 0
     wait 0.5
     wait for Dream.talkWithMan([FROM_THIRD_FLOOR, Texts.dream.takeLevel.mumCallsToSupper])
-    Game.camera.x = 0.3
-    wait for Dream.cameraPushIn(0.35, 6.9, 9.35, -3, 11.15, 13.4, 1.5, 0.95)
-    wait for flicker("windowPane", [1, 0.1, 0.8, 0.2], 0.08)
-    Dream.playFromSpot("zarowka_trzask", [-3, 11, 13], 0.8, 30)
+    wait for Dream.plays("dream-windowOnHook")
+    // the timeline has lit the window; here is where it stays
     Dream.goalBrightness.windowPane = 1
-    Dream.mumInWindow = 1
-    wait 1.6
     wait for Dream.talkWithMan(
         Texts.dream.takeLevel.windowOnHook,
         Texts.dream.takeLevel.tomekInAMoment,
@@ -756,34 +642,9 @@ addEventListener("mousemove", (incident) => {
 /// Tomek signs the work: presses his hand into the wet patch, and the man makes three hollows under it.
 Dream.pressHandprint = () => Dream.skit(task () => {
     let scene = Game.scene
-    let [lathX, lathY, lathZ] = Dream.lathSpot
-    let palm = scene.leftPalm
     let pan = scene.pan
     wait for fadeOut(1, 0.25)
-    Dream.setCamera(lathX - 0.2, lathY + 0.2, lathZ + 0.74, lathX, lathY - 0.02, lathZ, 0.86)
-    Dream.arrange("dream-pressesHand")
-    palm.visible = 1
-    wait for actOut(Talks.dream.pressHandprint.takesOffGlove)
-    wait for Dream.plays("dream-pressesHand")
-    Dream.playInDream("splash", 0.18, { tempo: 0.6 })
-    Dream.handImprinted = 1
-    wait for actOut(Talks.dream.pressHandprint.armInConcrete)
-    wait for Dream.plays("dream-takesHandBack")
-    palm.visible = 0
-    wait for Dream.cameraPushIn(
-        lathX - 0.05,
-        lathY + 0.02,
-        lathZ + 0.5,
-        lathX,
-        lathY - 0.02,
-        lathZ,
-        0.9,
-        0.74
-    )
-    wait 0.7
-    scene.forearm2.visible = 1
-    wait for Dream.plays("dream-makesHollows")
-    scene.forearm2.visible = 0
+    wait for Dream.plays("dream-handprint")
     wait for Dream.talkWithMan(Texts.dream.pressHandprint.threeHollows, [
         MAN_IN_FLAT_CAP,
         Texts.dream.pressHandprint.slabAnswers
@@ -804,53 +665,14 @@ Dream.pressHandprint = () => Dream.skit(task () => {
     wait for Dream.manWalksIntoSnow()
 })
 
-/// The man walks off into the snow, and the bulbs go out behind him.
+/// The man walks off into the snow, and the bulbs go out behind him (data/sequences/dream-manLeaves.json).
 Dream.manWalksIntoSnow = task () => {
-    let scene = Game.scene
-    let pan = scene.pan
     wait for fadeOut(1, 0.5)
-    Dream.manWalksOff = 1
     Dream.mumInWindow = 0
-    Object.assign(Dream.lightsBrightness, { windowPane: 0, door: 0, gateway: 1, field1: 1, field2: 1 })
-    Object.assign(Dream.goalBrightness, { windowPane: 0, door: 0, gateway: 1, field1: 1, field2: 1 })
-    Object.assign(pan, { x: Dream.DEPARTURE_ROUTE[0][0], z: Dream.DEPARTURE_ROUTE[0][1], yaw: 0, mixes: 0 })
-    Dream.visibleTracks = 0
-    manSetsOff(scene, Dream.DEPARTURE_ROUTE.slice(1), 1.8)
-    Dream.setCamera(0.9, 1.5, 23.8, 4.4, 1.5, 36, 0.92)
-    Game.player.x = 0.9
-    Game.player.z = 23.8
-    wait for fadeOut(0, 0.8)
-    let turnOffBulb = task (group, spot) => {
-        Dream.playFromSpot("zarowka_trzask", spot, 0.7, 40)
-        wait for flicker(group, [0.2, 0.8], 0.065)
-        Dream.goalBrightness[group] = (Dream.lightsBrightness[group] = 0)
-    }
-    let waitUntilArrives = task (z) => {
-        let i = 0
-        while pan.z < z and i++ < 900 { wait 0.05 }
-    }
-    wait for waitUntilArrives(30.4)
-    Dream.cameraPushIn(1.1, 1.55, 25.6, 5.4, 1.45, 40, 9, 0.8)
-    wait for turnOffBulb("gateway", [2.7, 4, 27.7])
-    wait for waitUntilArrives(39)
-    wait for turnOffBulb("field1", [4.7, 4, 36])
-    wait for waitUntilArrives(46.6)
-    pan.waves = 1
-    wait 1
-    pan.waves = 0
-    wait 0.5
-    wait for turnOffBulb("field2", [7.2, 4, 45])
-    wait 1.6
-    Dream.manRoute = null
-    Dream.manWalksOff = 0
-    for i in 0..3 {
-        Dream.playFromSpot("puk_metal", [9, 2, 60], 0.8, 70, { tempo: 0.7, masonry: 2200 })
-        wait 0.62
-    }
-    wait for actOut(Talks.dream.manWalksIntoSnow.threeTapsOnPole)
-    wait for flicker("door", [1, 0.1, 0.9, 0.2, 1], 0.07)
-    wait for Dream.cameraPushIn(1.1, 1.5, 26.4, Dream.doorSpot[0], 1.2, Dream.doorSpot[2], 1.9, 0.85)
-    wait 0.4
+    // the timeline darkens these; here is where they stay afterwards
+    Object.assign(Dream.goalBrightness, { windowPane: 0, door: 1, gateway: 0, field1: 0, field2: 0 })
+    Object.assign(Game.player, { x: 0.9, z: 23.8 })
+    wait for Dream.plays("dream-manLeaves")
     wait for Dream.talkWithMan(Texts.dream.manWalksIntoSnow.mumCallsFromField)
     Dream.placeTomek(1.0, 26.6, Game.camera.yaw)
     Dream.goalBrightness = Dream.stageLights(9)
@@ -862,33 +684,9 @@ Dream.manWalksIntoSnow = task () => {
 Dream.goBackHome = () => {
     if Dream.sceneInRun == Game.playthroughNo { return }
     return Dream.skit(task () => {
-        let [doorX, doorY, doorZ, doorAngle] = Dream.doorSpot
-        let forward = [Math.sin(doorAngle), Math.cos(doorAngle)]
-        let side = [Math.cos(doorAngle), -Math.sin(doorAngle)]
-        let beforeDoor = (
-            aheadward,
-            y,
-            sideways = 0
-        ) => [
-            doorX + forward[0] * aheadward + side[0] * sideways,
-            doorY + y,
-            doorZ + forward[1] * aheadward + side[1] * sideways
-        ]
         Dream.goalBrightness.door = 1
         wait for fadeOut(1, 0.25)
-        Dream.setCamera(..beforeDoor(1.75, 1.5, 0.12), ..beforeDoor(0, 1.32), 0.95)
-        wait for actOut(Talks.dream.goBackHome.keyDoesntFit)
-        wait for Dream.cameraPushIn(..beforeDoor(0.95, 1.56, 0.04), ..beforeDoor(0, 1.42, 0.04), 0.8, 0.95)
-        Dream.handVisible = 1
-        wait for Dream.plays("dream-knocks")
-        Dream.handVisible = 0
-        wait for Dream.cameraPushIn(..beforeDoor(1.75, 1.5, 0.12), ..beforeDoor(0, 1.32), 1.1, 0.95)
-        wait for actOut(Talks.dream.goBackHome.clockBehindDoor)
-        Sequence.cue("bong")
-        Dream.playInDream("drzwi_otw", 0.5)
-        let [x, y, z] = beforeDoor(0.4, 1.4)
-        glide(Game.camera, { x, y, z }, 1.6, "in")
-        wait for Dream.plays("dream-doorOpens")
+        wait for Dream.plays("dream-goesHome")
         Dream.goalBrightness.door = (Dream.lightsBrightness.door = 1)
         Game.brightness = 0
         wait for Dream.wakeTomek()
@@ -930,8 +728,7 @@ appendToScene("house", (scene) => {
     scene.sleeveAfterWaking = scene.propItem(() => {}, { large: 1 })
     scene.sleeveAfterWaking.geometry = Arms.meshes().jacketSleeve
     scene.sleeveAfterWaking.condition = () => scene.handAfterWaking.visible
-    scene.specksOnHand = scene.propItem(model("dreamFlow"), {
-        large: 1,
+    scene.specksOnHand = Object.assign(scene.movables.dreamFlow, {
         refresh: (specks) => {
             let palm = scene.handAfterWaking
             Object.assign(specks, { x: palm.x, y: palm.y, z: palm.z, ry: palm.ry, rx: palm.rx })

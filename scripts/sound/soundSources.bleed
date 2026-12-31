@@ -13,8 +13,9 @@
 //   when – a condition as of a trigger of a scene; condition – a function of code;
 //   loops: [[name, volume, options]] – what plays nonstop; cycle: [[plays from, to], [silent from, to]] in seconds;
 //   noises: [name or [name, volume, { timesCount: [from, to], from: [gap from, to], tempo: [from, to] }] or
-//   { cue: name } – a chain of sounds (data/cues) – or a function];
+//   { cue: name, volume, tempo } – a chain of sounds (data/cues), louder or faster – or a function];
 //   what: [break from, to] or a function (moment, source, SoundSources) that plays and returns in how many seconds to ask again;
+//   fromStart: 1 – the break counts from the start of the noise, not from its end; first: [from, to] – a wait before the first;
 //   constant: 1 – own rhythm outside the queue (clock, TV); onlyFromAfar: 1 – always in the background;
 //   key and whenHit – the source sounds on a signal from the game (SoundSources.hit);
 //   plays: a program of code (SOURCE_PROGRAMS), lag: how late it runs; scripted: 1 – a script lists it (`placed`).
@@ -24,7 +25,7 @@ const SoundSources = {
     untilRefresh: 0,
     power: { house: 2.4, dryingRoom: 3.4, yard: 3.6, halina: 2.4 },
     OLD_SCALE: 3.3,
-    // until when Tomek holds his ear to the door; "earE" is the source he listens to
+    // until when Tomek holds his ear to the door; "listenedTo" is the source he listens to
     ear: 0,
     // gaps between incidents [from, to] in seconds: the further from people, the more silence
     PAUSE: {
@@ -49,6 +50,10 @@ const SoundSources = {
             volume: volume / (self.power[Game.scene.id] or 2),
             ..options,
         })
+    },
+    /// The same for a cue (data/cues) written in that scale.
+    function cueBack(name, moment, exit) {
+        return Sequence.cue(name, { moment, output: exit, volume: 1 / (self.power[Game.scene.id] or 2) })
     },
     // Wordless chatter: syllables, breaths, the sentence melody falls at the end. Volume in the new scale
     function isChattering(moment, exit, voicePitch, syllableCount, volume) {
@@ -358,7 +363,7 @@ const SoundSources = {
     },
     /// A sound played by hand takes the foreground, so the conductor doesn't talk over it.
     function occupy(end) {
-        let soundTrack = self.rails.nearTrack
+        let soundTrack = self.turns[0]
         if end > soundTrack.to {
             soundTrack.to = end
             soundTrack.nxt = end + 0.6
@@ -366,8 +371,11 @@ const SoundSources = {
         }
     },
 
-    // two sound planes: near and far. upTo – when what is playing ends; nxt – when the next one may start
-    rails: { nearTrack: { to: 0, nxt: 0, source: null }, distant: { to: 0, nxt: 0, source: null } },
+    // two sound planes, in each one source speaks at a time. to – when what is playing ends; nxt – when the next one may start
+    turns: [
+        { name: "near", to: 0, nxt: 0, source: null },
+        { name: "distant", to: 0, nxt: 0, source: null, pauseTimes: 1.5 }
+    ],
     someoneSpeaksUntil: 0,
     hushFactor: 1,
     /// Puts out the previous scene's sources and connects the new scene's sources. Working fields of a source: volumeNow, nextTime (when it may
@@ -385,9 +393,11 @@ const SoundSources = {
             self.disconnectLater(source.panorama, source.toReverb, 4000)
         }
         self.id = sceneId
-        for soundTrack in Object.values(self.rails) {
+        for soundTrack in self.turns {
             Object.assign(soundTrack, { to: 0, nxt: timeNow + Sound.randomly(1.5, 3.5), source: null })
         }
+        // on the stairwell the far plane waits for the near one
+        self.turns[1].after = sceneId == "stairwell" ? self.turns[0] : null
         self.someoneSpeaksUntil = 0
         self.ear = 0
         self.sources = (SOURCES[sceneId] or []).map((description) => {
@@ -395,7 +405,13 @@ const SoundSources = {
                 { nextTime: timeNow + Sound.randomly(0.3, 6), currentVolume: 0, noiseEnd: 0, hushedUntil: 0 },
                 description
             )
-            source.fresh = description.freshScale or description.loops or description.noises
+            if source.first { source.nextTime += Sound.randomly(..source.first) }
+            source.group = self.isDistant(source) ? "distant" : "near"
+            // the older scale of volume; a speaker of the skits counts its own
+            if not (description.freshScale or description.loops or description.noises) {
+                source.falloff = 2
+                if not source.slot { source.volume *= self.power[sceneId] or 2 }
+            }
             source.exit = context.createGain()
             source.exit.gain.value = 0
             source.lowPass = context.createBiquadFilter()
@@ -414,6 +430,10 @@ const SoundSources = {
             return source
         })
     },
+    /// What is heard from behind walls or from afar speaks in the background; neighbours behind their doors don't.
+    function isDistant(source) {
+        return source.onlyFromAfar or (source.masonry and not source.behindDoor) or source.range > 21
+    },
     /// Every moment the engine recomputes the volume, side and muffling of each source and minds which loops play.
     function renew(timeNow, scene, ear) {
         let electricity =
@@ -426,7 +446,6 @@ const SoundSources = {
                         : scene.lampBrightness
         Hearing.renew(self, timeNow, scene, ear, {
             electricity,
-            power: self.power[scene.id] or 2,
             atOnce: SoundPlayer.max > 3e7 ? 6 : 4,
             echo: scene.id == "church",
         })
@@ -465,7 +484,7 @@ const SoundSources = {
                 typeof(noise) == "function"
                     ? noise(moment, source, self)
                     : noise.cue
-                        ? Sequence.cue(noise.cue, { moment, output: source.exit })
+                        ? Sequence.cue(noise.cue, { moment, output: source.exit, volume: noise.volume, tempo: noise.tempo })
                         : self.burst(moment, source.exit, noise)
         }
         let end = Math.max(SoundPlayer.lastOneEnd, moment + 0.05)
@@ -473,7 +492,8 @@ const SoundSources = {
         source.nextTime =
             typeof(source.what) == "function"
                 ? moment + inHowLong
-                : Math.max(end, moment + inHowLong) + Sound.randomly(..source.what or [6, 16])
+                : (source.fromStart ? moment : Math.max(end, moment + inHowLong)) +
+                    Sound.randomly(..source.what or [6, 16])
         if not source.constant and
             typeof(source.what) == "function" and
             inHowLong < 1.3 and
@@ -489,12 +509,12 @@ const SoundSources = {
     },
     /// The engine gives the floor: one source speaks at a time near by and at most one far away (engine/sound/).
     function conduct(timeNow, scene) {
-        Hearing.conduct(self, timeNow, {
-            talking: Sound.speaks > timeNow,
-            window: typeof(nextLine) == "function",
-            pause: self.PAUSE[scene.id] or [2, 7],
-            stairwell: scene.id == "stairwell",
-        })
+        let [near, distant] = self.turns
+        distant.quiet = Sound.speaks > timeNow
+        near.quiet = distant.quiet or typeof(nextLine) == "function"
+        near.pause = self.PAUSE[scene.id] or [2, 7]
+        distant.pause = near.pause
+        Hearing.conduct(self, timeNow)
     },
     /// Called every frame: builds sources after a scene change, refreshes them and gives the floor to the conductor.
     function step(dt) {
@@ -561,6 +581,10 @@ const fromBehindDoor = (flat, options) => {
         ..options,
     }
 }
+/// Plays a cue (data/cues) behind a flat door and gives how long it lasts.
+const cueAt = (name, moment, source) => Sequence.cue(name, { moment, output: source.exit })
+/// A noise that is all in its cue, with a silence of `pause` seconds after it.
+const behindDoor = (name, pause = 0) => (moment, source) => cueAt(name, moment, source) + pause
 // What is heard behind the door. Each flat has its own programme and does various things in turn. The function plays and returns how long it
 // lasts. The noise name goes to source.noiseNow; by it Tomek tells what he heard (Texts.soundSources).
 const HOUSEHOLD = {
@@ -596,27 +620,7 @@ const HOUSEHOLD = {
         }
         return elapsed
     },
-    function quarrel(moment, source, sources) {
-        let elapsed = sources.burst(moment, source.exit, ["quarrel", 1, { timesCount: [1, 2] }])
-        if Math.random() < 0.35 {
-            elapsed +=
-                SoundPlayer.playSound("rozbicie", {
-                    moment: moment + elapsed,
-                    exit: source.exit,
-                    volume: 0.8,
-                }) +
-                0.4
-        } else if Math.random() < 0.5 {
-            elapsed +=
-                SoundPlayer.playSound("drzwi_zam", {
-                    moment: moment + elapsed,
-                    exit: source.exit,
-                    volume: 1,
-                }) +
-                0.3
-        }
-        return elapsed + 2
-    },
+    quarrel: behindDoor("flatQuarrel", 2),
     function laughter(moment, source) {
         let elapsed = SoundPlayer.playSound("laughter_wall", {
             moment: moment,
@@ -659,36 +663,13 @@ const HOUSEHOLD = {
         }
         return lastingTime
     },
-    onion: (moment, source, sources) => (
-        sources.burst(moment, source.exit, [
-            "noz",
-            0.8,
-            { timesCount: [9, 22], from: [0.13, 0.22], tempo: [0.85, 1.05] }
-        ]) +
-        (
-            Math.random() < 0.5
-                ? SoundPlayer.playSound("skrobanie", { moment: moment + 3.4, exit: source.exit, volume: 0.4 })
-                : 0
-        )
+    onion: (moment, source) => (
+        cueAt("flatOnion", moment, source) + cueAt("flatScrape", moment + 3.4, source)
     ),
-    porkLoin: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "tluczek",
-        1,
-        { timesCount: [7, 15], from: [0.28, 0.4] }
-    ]),
-    mortarBowl: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "mortarBowl",
-        0.8,
-        { timesCount: [4, 9], from: [1.02, 1.14] }
-    ]),
-    cookingPots: (moment, source, sources) => (
-        sources.burst(moment, source.exit, ["plates", 0.7, { timesCount: [1, 3], from: [0.35, 1] }]) +
-        sources.burst(moment + 2.2, source.exit, [
-            "stuk_metal",
-            0.45,
-            { timesCount: [1, 3], from: [0.3, 0.9], tempo: [0.7, 1] }
-        ]) +
-        0.6
+    porkLoin: behindDoor("flatPorkLoin"),
+    mortarBowl: behindDoor("flatMortar"),
+    cookingPots: (moment, source) => (
+        cueAt("flatPlates", moment, source) + cueAt("flatPans", moment + 2.2, source) + 0.6
     ),
     function tap(moment, source) {
         let lastingTime = Sound.randomly(3, 6)
@@ -702,38 +683,8 @@ const HOUSEHOLD = {
         })
         return lastingTime + 0.4
     },
-    steps: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "step_wood",
-        1.2,
-        { timesCount: [6, 13], from: [0.44, 0.56], tempo: [0.6, 0.72] }
-    ]),
-    function kids(moment, source, sources) {
-        let lastingTime = sources.burst(moment, source.exit, [
-            "step_wood",
-            1.1,
-            { timesCount: [12, 22], from: [0.14, 0.2], tempo: [0.75, 0.95] }
-        ])
-        SoundPlayer.playSound("dzieci_smiech", {
-            moment: moment + Sound.randomly(0.2, 1),
-            exit: source.exit,
-            volume: 0.6,
-        })
-        if Math.random() < 0.5 {
-            SoundPlayer.playSound("dzieci_krzyk", { moment: moment + 1.8, exit: source.exit, volume: 0.5 })
-        }
-        return (
-            lastingTime +
-            (
-                Math.random() < 0.4
-                    ? SoundPlayer.playSound("mebel_gora", {
-                        moment: moment + lastingTime,
-                        exit: source.exit,
-                        volume: 0.9,
-                    })
-                    : 0
-            )
-        )
-    },
+    steps: behindDoor("flatSteps"),
+    kids: behindDoor("flatKids"),
     /// A little one cries, then someone sings it a lullaby about two kittens.
     function baby(moment, source, sources) {
         let elapsed = sources.burst(moment, source.exit, [
@@ -756,31 +707,9 @@ const HOUSEHOLD = {
     },
     /// „Wlazł kotek na płotek”, always with a mistake.
     piano: (moment, source) => (
-        SoundPlayer.playSound("piano", { moment: moment, exit: source.exit, volume: 0.85 }) +
-        (
-            Math.random() < 0.5
-                ? SoundPlayer.playSound("piano", { moment: moment + 7, exit: source.exit, volume: 0.85 }) + 1
-                : 0
-        )
+        cueAt("flatPiano", moment, source) + cueAt("flatPianoAgain", moment + 7, source)
     ),
-    function sewing(moment, source, sources) {
-        let elapsed = 0
-        for let j = 0; j < 2 + Sound.randomly(0, 2); j += 1 {
-            elapsed +=
-                sources.burst(moment + elapsed, source.exit, [
-                    "zegar_tik",
-                    0.8,
-                    { timesCount: [14, 34], from: [0.066, 0.076], tempo: [0.8, 0.86] }
-                ]) +
-                Sound.randomly(0.5, 1.3)
-        }
-        return elapsed
-    },
-    drill: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "drill",
-        1.1,
-        { timesCount: [1, 2], from: [3, 4], tempo: [0.94, 1.04] }
-    ]),
+    drill: behindDoor("flatDrill"),
     /// Drives in a nail and sometimes hits a finger.
     hammer: (moment, source, sources) => {
         let elapsed = sources.burst(moment, source.exit, [
@@ -797,24 +726,10 @@ const HOUSEHOLD = {
             )
         )
     },
-    function phone(moment, source, sources) {
-        return sources.burst(moment, source.exit, [
-            "telefon_dzwon",
-            0.8,
-            { timesCount: [4, 7], from: [3, 3.1], tempo: [1, 1] }
-        ])
-    },
-    function cistern(moment, source, sources) {
-        SoundPlayer.playSound("woda_kran", {
-            moment: moment,
-            exit: source.exit,
-            volume: 1,
-            length: 3.6,
-            fadeInTime: 0.05,
-            decaying: 2.4,
-            tempo: 0.7,
-        })
-        return 3.4 + sources.burst(moment + 3.2, source.exit, ["rury_bulgot", 0.7, { timesCount: [1, 2] }])
+    phone: behindDoor("flatPhone"),
+    cistern: (moment, source) => {
+        cueAt("flatFlush", moment, source)
+        return 3.4 + cueAt("flatGurgle", moment + 3.2, source)
     },
     carol: (moment, source, sources) => sources.choir(moment, source.exit, sources.NIGHT_SILENCE, 0.52, 57, 0.9, [
         0,
@@ -876,47 +791,16 @@ const HOUSEHOLD = {
         ])
         return elapsed + sources.isChattering(moment + elapsed + 0.5, source.exit, 92, 6, 0.9) + 0.6
     },
-    dachshund: (moment, source, sources) => (
-        sources.burst(moment, source.exit, ["dog_m", 1, { timesCount: [1, 3], from: [1.2, 2] }]) +
-        (Math.random() < 0.5 ? sources.burst(moment + 3.6, source.exit, ["skrobanie", 0.5]) : 0)
+    dachshund: (moment, source) => (
+        cueAt("flatDachshund", moment, source) + cueAt("flatDachshundScratches", moment + 3.6, source)
     ),
-    bigDog: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "dog_d",
-        1.1,
-        { timesCount: [1, 2] }
-    ]),
-    basin: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "glassCup",
-        0.4,
-        { timesCount: [6, 10], from: [0.19, 0.24], tempo: [1.1, 1.2] }
-    ]),
-    cat: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "kot_miau",
-        0.8,
-        { timesCount: [1, 2], from: [1, 2] }
-    ]),
-    parquet: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "skrzyp_drewno",
-        0.5,
-        { timesCount: [1, 2], from: [0.8, 2] }
-    ]),
-    sweeping: (moment, source, sources) => sources.burst(moment, source.exit, [
-        "skrobanie",
-        0.6,
-        { timesCount: [5, 10], from: [0.6, 0.85], tempo: [1.1, 1.3] }
-    ]),
+    bigDog: behindDoor("flatBigDog"),
+    basin: behindDoor("flatBasin"),
+    cat: behindDoor("flatCat"),
+    parquet: behindDoor("flatParquet"),
+    sweeping: behindDoor("flatSweeping"),
     cough: (moment, source) => (
-        SoundPlayer.playSound("kaszel_m", { moment: moment, exit: source.exit, volume: 1 }) +
-        (
-            Math.random() < 0.4
-                ? SoundPlayer.playSound("kaszel_m", {
-                    moment: moment + 1.7,
-                    exit: source.exit,
-                    volume: 0.7,
-                }) +
-                    0.5
-                : 0
-        )
+        cueAt("flatCough", moment, source) + cueAt("flatCoughAgain", moment + 1.7, source)
     ),
     /// A cuckoo clock: two notes and the bellows, four times.
     function cuckoo(moment, source) {
@@ -1044,6 +928,7 @@ const apartment = (flat, more = {}) => fromBehindDoor(flat, {
 const appliance = (flat, more = {}) => fromBehindDoor(flat, {
     currentNoise: flat.machine,
     appliance: flat.machine,
+    noTurns: 1,
     constant: 1,
     game: MACHINES[flat.machine].game,
     loops: MACHINES[flat.machine].loops.map((looping) => looping.slice()),

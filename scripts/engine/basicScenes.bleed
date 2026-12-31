@@ -32,6 +32,7 @@ class Scene {
             fogTint: [0.03, 0.03, 0.04],
             surface: "concrete",
             built: false,
+            whenOpened: {},
         })
     }
     /// Puts up what the scene file holds: solids, lamps, and the things that sequences move, each with its own mesh.
@@ -52,6 +53,8 @@ class Scene {
                 { x: thing.x, y: thing.y, z: thing.z, rx: thing.rx, ry: thing.ry, rz: thing.rz, ..own,
                     ..conditionFrom(when) }
             )
+            // things that weaken the lights near them (Draw.glows and World.blinkLamps read this list)
+            if own.dimsFar { (self.dimmers or (self.dimmers = [])).push(self.movables[thing.id]) }
         }
     }
     /// The movements the scene file starts itself: when pressed, when Tomek comes near or all the time.
@@ -65,8 +68,14 @@ class Scene {
             spot: (one) => {
                 let { x = 0, y = 0, z = 0 } = one.thing or {}
                 [x, y, z] = one.at or [x, y + 0.5, z]
-                return self.addInteraction(x, y, z, one.caption(), () => one.press(),
-                    { range: one.reach or 1.9, condition: () => one.thing })
+                let options = { condition: () => one.thing }
+                if one.reach { options.range = one.reach }
+                return self.addInteraction(x, y, z, () => one.caption(), () => one.press(), options)
+            },
+            cue: (name) => Sequence.cue(name),
+            turned: (one, open) => {
+                if one.remembers { save() }
+                return (open and self.whenOpened[one.sequence]?.()) or true
             },
         })
     }
@@ -93,9 +102,10 @@ class Scene {
         if self.isOutdoors { builder.layerGap = 0.004 }
         self.loadDescription()
         self.buildFile(builder)
+        // before the scripts, so what they do to all places of a scene (no touching through walls) reaches these too
+        self.startMovements()
         self.buildIt(self, builder)
         self.loadPlaced()
-        self.startMovements()
         let later = Geo.scene(builder, self.id, "scripts")
         if later { for problem in later.problems { console.warn("${self.id}: ${problem}") } }
         self.finishLight(builder)

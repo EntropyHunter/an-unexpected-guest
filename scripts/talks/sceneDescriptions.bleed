@@ -130,7 +130,8 @@ Object.assign(Scene.prototype, {
     /// Everything that needs no code: mood, entrances, passages and items to look at.
     function loadDescription() {
         let { atmosphere = {}, entrances = {}, passages = [], things = [] } = sceneDescription(self)
-        let { light = {} } = sceneDescription(self)
+        let { light = {}, heightCounts } = sceneDescription(self)
+        if heightCounts { self.heightCounts = heightCounts }
         if atmosphere.tint { self.tint = [..atmosphere.tint] }
         if light.ambient != none { self.ambientStrength = light.ambient }
         if light.core { self.core = [..light.core] }
@@ -156,13 +157,21 @@ Object.assign(Scene.prototype, {
     },
     /// A glow of the file's `halos`: `follows` names lamps it shines with, `fadesNear` is [gone, full] in metres from
     /// the player, `ownPower` keeps it lit without the mains, `alwaysOn` also far away; `smoke` and `beam` give it their look.
+    /// `power` is how brightly it shines, 0 to 1: a number, `{ check }` with a function of `TriggerChecks` that counts it, or
+    /// `{ with, field, from, to }` for one that grows as a field of a thing of the scene goes from one value to the other.
     function addFileHalo(glow) {
-        let { at, size, tint, follows, fadesNear, rhythm, number, by, when, ownPower } = glow
+        let { at, size, tint, follows, fadesNear, rhythm, number, by, when, ownPower, power } = glow
         let lamps = typeof(follows) == "string" ? [follows] : follows
         let extra = conditionFrom(when)
         if lamps { extra.follows = lamps.map((name) => self.lamp(name)) }
         if fadesNear { extra.fadesNear = fadesNear }
+        if power != none {
+            extra.power = power.with ? { ..power, with: self.movables[power.with] } :
+                power.check ? () => TriggerChecks[power.check]() : power
+        }
         if rhythm { Object.assign(extra, { rhythm, number: number or 0 }) }
+        // a number of its own for every place, so that candles of one model don't flicker together
+        if number == "byPlace" { extra.number = Math.abs(Math.sin(at[0] * 12.9898 + at[2] * 78.233)) }
         if by != none { extra.by = by }
         for key in ["alwaysOn", "motion", "smoke", "beam"] {
             if glow[key] != none { extra[key] = glow[key] }
@@ -173,6 +182,8 @@ Object.assign(Scene.prototype, {
     function finishLight(builder) {
         let { halos = [], shafts = [], lampChanges = [] } = sceneDescription(self)
         for glow in halos { self.addFileHalo(glow) }
+        // glows that models carry with them (a candle and its glow are one piece)
+        for glow in builder.glows or [] { self.addFileHalo(glow) }
         for shaft in shafts {
             let [x, y, z] = shaft.at
             self.radius(x, y, z, shaft.width, shaft.height, shaft.direction, shaft.tint,

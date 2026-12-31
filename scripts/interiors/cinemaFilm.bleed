@@ -1018,16 +1018,18 @@ const Projection = {
     },
 
     // ---------- course ----------
-    /// Plays a film: the list is pairs [skit, seconds], the events are pairs [second, action]. The promise resolves with
-    /// the last frame.
-    function launch(listing, incidents = [], options = {}) {
+    /// Plays a film from its timeline (data/sequences/cinema-*.json), by the film's own seconds, so that a pause stops
+    /// picture and voices together. `also` names timelines laid over it. The promise resolves with the last frame.
+    function launch(name, options = {}) {
         self.playerAngles = []
+        self.filmCalls()
+        Sequences.owners.Projection = Projection
         return new Promise((finish) => {
             self.film = {
-                scenes: listing,
-                filmMoments: incidents.slice().sort((a, b) => a[0] - b[0]),
+                timelines: [name, ..options.also or []],
+                length: Sequences.lengths[name],
                 time: 0,
-                length: listing.reduce((sum, [_pomin, seconds]) => sum + seconds, 0),
+                posed: -1,
                 finish,
                 options,
             }
@@ -1048,35 +1050,27 @@ const Projection = {
         self.sinceLastFrame += dt
         if film {
             film.time += dt
-            while film.filmMoments.length and film.filmMoments[0][0] <= film.time {
-                try {
-                    film.filmMoments.shift()[1]()
-                } catch failure {
-                    console.error(failure)
-                }
+            for timeline in film.timelines {
+                let posed = Sequence.pose(timeline, film.time, { since: film.posed })
+                for [path, track] in Object.entries(posed) { Sequences.apply("property", path, track) }
+                Sequences.sayBetween(timeline, film.posed, film.time)
             }
-            if film.time >= film.length {
-                if film.options.looping {
-                    film.time %= film.length
-                } else {
-                    self.film = null
-                    self.sinceLastFrame = 9
-                    film.finish()
-                }
+            film.posed = film.time
+            // a looping film (its timeline has a "loop") goes on until something stops it
+            if film.time >= film.length and not film.options.looping {
+                self.film = null
+                self.sinceLastFrame = 9
+                film.finish()
             }
             if self.film == film and self.sinceLastFrame >= 0.08 {
                 self.sinceLastFrame = 0
                 self.playerAngles.push(Game.player.yaw)
                 if self.playerAngles.length > 40 { self.playerAngles.shift() }
-                let moment = film.time
-                let i = 0
-                while i < film.scenes.length - 1 and
-                    moment >= film.scenes[i][1] { moment -= film.scenes[i++][1] }
                 let slideDown =
                     film.options.breaksOff and film.time > film.length - 1.1
                         ? (film.time - film.length + 1.1) / 1.1
                         : 0
-                film.brightness = self.drawFrame(film.scenes[i][0], moment, {
+                film.brightness = self.drawFrame(film.skit, film.second, {
                     blurAmount:
                         self.game and self.game.type == "ostr"
                             ? Math.abs(self.game.deviation)

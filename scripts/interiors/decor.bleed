@@ -308,417 +308,68 @@ function kiosk(geometry) {
 
 // ---------- stairwell entrance ----------
 
-// ---------- openable cupboards. Only the player moves them ----------
-/// One door leaf, flap or drawer. Opens slowly when its flag is set: sz_<title>, or the
-/// one named in spec.flag.
-/// furniture: { x, y, z, ry }. spec: { x, y, z, width, height } of the leaf relative to the furniture, frontTexture and uv,
-/// side (material of the sides), thickness, angle (how far it opens), rate, extras (what is on the leaf) and type: L left,
-/// P right, D lowered down, S drawer pulled out by pullOut (with fields depth and bottom).
-function wing(scene, title, furniturePiece, description) {
-    let thickness = description.thickness or 0.022
-    let [mapX, mapZ] = toWorld(furniturePiece, description.x, description.z)
-    let sideMaterial = description.side or "gloss"
-    let width = description.width
-    let height = description.height
-    let flag = description.flag or "sz_" + title
-    return scene.propItem(
-        (geometry) => {
-            let [
-                x0,
-                x1
-            ] =
-                description.type == "L"
-                    ? [0, width]
-                    : description.type == "P"
-                        ? [-width, 0]
-                        : [-width / 2, width / 2]
-            geometry.box(x0, 0, -thickness, x1, height, 0, sideMaterial, { meters: 0.8, skip: "pz" })
-            geometry.quad(
-                [x0, 0, 0],
-                [x1, 0, 0],
-                [x1, height, 0],
-                [x0, height, 0],
-                description.frontTexture,
-                {
-                    uv: description.uv or [0, 0, 1, 1],
-                }
-            )
-            if description.type == "S" {
-                let depth = description.depth
-                geometry.quad(
-                    [x0 + 0.01, 0.02, 0],
-                    [x1 - 0.01, 0.02, 0],
-                    [x1 - 0.01, 0.02, -depth],
-                    [x0 + 0.01, 0.02, -depth],
-                    description.bottom or "wood"
-                )
-                for x in [x0 + 0.004, x1 - 0.012] {
-                    geometry.box(x, 0.01, -depth, x +
-                        0.008, height * 0.8, 0, "wood", { meters: 0.5, color: [1.3, 1.2, 1] })
-                }
-                geometry.box(-0.05, height *
-                    0.42, 0, 0.05, height * 0.56, 0.025, "metal", { color: [1.2, 0.95, 0.45] })
-            }
-            if description.extras { description.extras(geometry) }
-        },
-        {
-            x: mapX,
-            y: furniturePiece.y + description.y,
-            z: mapZ,
-            ry: furniturePiece.ry,
-            refresh: (wing, moment, dt) => {
-                let openTarget = State.flags[flag] ? 1 : 0
-                // A wing at rest stays where it is.
-                if wing.ajar == openTarget and wing.gameState == State { return }
-                if wing.ajar == none or wing.gameState != State {
-                    wing.ajar = openTarget
-                    wing.gameState = State
-                }
-                wing.ajar += (openTarget - wing.ajar) * Math.min(1, dt * (description.rate or 5.5))
-                if Math.abs(openTarget - wing.ajar) < 0.001 { wing.ajar = openTarget }
-                let swing = wing.ajar * (description.angle or 1.6)
-                if description.type == "L" {
-                    wing.ry = furniturePiece.ry - swing
-                } else if description.type == "P" {
-                    wing.ry = furniturePiece.ry + swing
-                } else if description.type == "D" {
-                    wing.rx = swing
-                } else {
-                    let [
-                        x,
-                        z
-                    ] = toWorld(
-                        furniturePiece,
-                        description.x,
-                        description.z + wing.ajar * description.pullOut
-                    )
-                    wing.x = x
-                    wing.z = z
-                }
-            },
-        }
-    )
-}
+// ---------- openable cupboards ----------
+// Their doors, flaps and drawers, how they move and what starts them are in the scene files ("movements").
 
-/// A pair of doors with an interior: back, shelf and a picture of the contents. The furniture body must have the front removed.
-/// spec: side (door material), back (interior material), backZ (where the back wall is).
-function insertDoorPair(
-    geometry,
-    scene,
-    title,
-    furniturePiece,
-    x0,
-    x1,
-    y0,
-    y1,
-    frontZ,
-    frontTexture,
-    interiorTexture,
-    description = {}
-) {
-    let width = (x1 - x0) / 2
-    let height = y1 - y0
-    let shared = {
-        y: y0 + 0.004,
-        z: frontZ,
-        height: height - 0.008,
-        width: width - 0.004,
-        frontTexture,
-        side: description.side,
-    }
-    wing(scene, title, furniturePiece, { ..shared, x: x0, type: "L", uv: [0, 0, 0.495, 1] })
-    wing(scene, title, furniturePiece, { ..shared, x: x1, type: "P", uv: [0.495, 0, 1, 1] })
-}
-
-/// A place where the cupboard of the given name is opened and closed. After opening someone says the next of the lines; a line is
-/// text or [who, text], and lines can be a function.
-function cache(scene, title, x, y, z, label, lines, options = {}) {
-    let flag = "sz_" + title
+/// What is said when the player has opened the furniture moved by this sequence: after a moment, the next of the lines.
+/// A line is text or [who, text], and lines can be a function.
+function sayWhenOpened(scene, movement, lines) {
     let whichOpening = 0
-    return scene.addInteraction(
-        x,
-        y,
-        z,
-        () => State.flags[flag] ? Texts.decor.openableCabinets.closeIt : label,
-        task () => {
-            if State.flags[flag] {
-                State.flags[flag] = 0
-                Sound.cupboard(options.sound or "drzwiczki", 0)
-                save()
-                return
-            }
-            State.flags[flag] = 1
-            Sound.cupboard(options.sound or "drzwiczki", 1)
-            save()
-            wait for whileTomekIsHeld(task () => {
-                wait 0.6
-            })
-            let texts = typeof(lines) == "function" ? lines() : lines
-            let text = texts[whichOpening++ % texts.length]
-            wait for say(..Array.isArray(text) ? text : ["", text])
-        },
-        options
-    )
+    scene.whenOpened[movement] = task () => {
+        wait for whileTomekIsHeld(task () => {
+            wait 0.6
+        })
+        let texts = typeof(lines) == "function" ? lines() : lines
+        let text = texts[whichOpening++ % texts.length]
+        wait for say(..Array.isArray(text) ? text : ["", text])
+    }
 }
 
 // =================== FLAT ===================
 
-/// Cupboard in Tomek's room.
-function insertTomekCabinet(scene, geometry) {
-    let tomekCabinet = { x: 7.1, y: 0, z: 3.45, ry: 0 }
-    insertDoorPair(
-        geometry,
-        scene,
-        "tomek",
-        tomekCabinet,
-        -0.4,
-        0.4,
-        0,
-        0.8,
-        0,
-        "mebl",
-        "w_klocki",
-        { backZ: -0.37 }
-    )
-    cache(
-        scene,
-        "tomek",
-        7.1,
-        0.5,
-        3.47,
-        Texts.decor.tomekFlat.myCabinet,
-        Texts.decor.tomekFlat.myCabinetDescription,
-        { range: 1.7 }
-    )
-}
-
-/// Sideboard in the kitchen: pots at the bottom, supplies at the top.
-function insertKitchenCabinets(scene, geometry) {
-    let sideboard = { x: 0.34, y: 0, z: 2.42, ry: PI / 2 }
-    let whiteSides = { side: "enamel", back: "enamel" }
-    insertDoorPair(
-        geometry,
-        scene,
-        "pots",
-        sideboard,
-        -0.46,
-        0.46,
-        0,
-        0.85,
-        0.24,
-        "sideboard",
-        "w_garnki",
-        {
-            ..whiteSides,
-            backZ: -0.26,
-        }
-    )
-    cache(
-        scene,
-        "pots",
-        0.62,
-        0.45,
-        2.42,
-        Texts.decor.tomekFlat.potCabinet,
-        Texts.decor.tomekFlat.potsDescription,
-        { range: 1.6 }
-    )
-    insertDoorPair(
-        geometry,
-        scene,
-        "zapasy",
-        sideboard,
-        -0.46,
-        0.46,
-        1.35,
-        2.05,
-        0.04,
-        "sideboard",
-        "w_zapasy",
-        {
-            ..whiteSides,
-            backZ: -0.26,
-        }
-    )
-    cache(
-        scene,
-        "zapasy",
-        0.42,
-        1.62,
-        2.42,
-        Texts.decor.tomekFlat.sideboard,
-        Texts.decor.tomekFlat.sideboardDescription,
-        { range: 1.7, sound: "sideboard" }
-    )
-}
-
-/// A fridge with a lit interior and a bottle shelf in the door.
-function insertFridge(scene, geometry) {
-    let fridge = { x: 2.22, y: 0, z: 0.42, ry: -PI / 2 }
-    wing(scene, "fridge", fridge, {
-        x: -0.3,
-        y: 0,
-        z: 0.3,
-        width: 0.6,
-        height: 1.45,
-        type: "L",
-        frontTexture: "fridge",
-        side: "enamel",
-        thickness: 0.05,
-        angle: 1.52,
-        extras: (geometry) => {
-            for y in [0.3, 0.8] { geometry.box(0.05, y, -0.13, 0.55, y + 0.1, -0.05, "enamel", { meters: 1 }) }
-            geometry.at(0.16, 0.82, -0.09, 0, (bottleMesh) => Props.bottle(bottleMesh, [0.85, 0.88, 0.88]))
-            geometry.at(0.3, 0.82, -0.09, 0, (bottleMesh) => Props.bottle(bottleMesh, [0.35, 0.55, 0.35]))
-        },
-    })
-    cache(
-        scene,
-        "fridge",
-        2.0,
-        1.1,
-        0.42,
-        Texts.decor.tomekFlat.fridge,
-        () => [
-            State.stage < 5 ? Texts.decor.tomekFlat.mumAboutFridge : Texts.decor.tomekFlat.fridgeLight,
-            Texts.decor.tomekFlat.fridgeDescription
-        ],
-        { range: 1.7, sound: "fridge" }
-    )
-}
-
-/// The top drawer slides out with its contents; the torch shows only once it is half out.
-function insertGrandpaDrawer(scene) {
-    let grandpaCupboard = { x: 5.1, y: 0, z: 4.335, ry: PI / 2 }
-    let drawerDescription = {
-        // the talk of the cupboard sets it
-        flag: "grandpaCupboardOpen",
-        x: 0,
-        y: 0.39,
-        z: 0,
-        width: 0.425,
-        height: 0.126,
-        type: "S",
-        depth: 0.3,
-        pullOut: 0.25,
-        frontTexture: "szuflady",
-        uv: [0, 0, 1, 0.25],
-        bottom: "w_szuflada",
-        rate: 5,
-    }
-    let drawer = wing(scene, "grandpa", grandpaCupboard, drawerDescription)
-    scene.propItem(model("insertGrandpaDrawer"), {
-        x: 5,
-        y: 0.415,
-        z: 4.24,
-        ry: 0.5,
-        highlight: 0.16,
-        condition: () => not State.stuff.torch and State.stage >= 1 and drawer.ajar > 0.5,
+/// The torch lies in grandpa's drawer, which the talk of the cupboard opens; it shows only once the drawer is half out.
+function insertTorchInDrawer(scene) {
+    let drawer = scene.movables.grandpaDrawer
+    let closedAt = drawer.x
+    Object.assign(scene.movables.insertGrandpaDrawer, {
+        condition: () => not State.stuff.torch and State.stage >= 1 and drawer.x - closedAt > 0.125,
         refresh: (thing) => {
             thing.x = drawer.x - 0.13
         },
     })
 }
 
-/// Two bottom cupboards and a drinks cabinet with a mirror in which the bottles appear double.
-function openWallUnitCabinets(scene, geometry) {
-    let wallUnitPlacement = { x: 0.08, y: 0, z: 6.3, ry: PI / 2 }
-    insertDoorPair(geometry, scene, "papers", wallUnitPlacement, 0.8, 1.6, 0, 0.78, 0.5, "mebl", "w_papiery")
-    cache(
+/// What comes to mind at the open cupboards of Tomek's flat.
+function sayAtFlatCupboards(scene) {
+    let texts = Texts.decor.tomekFlat
+    sayWhenOpened(scene, "tomek-cupboard", texts.myCabinetDescription)
+    sayWhenOpened(scene, "pot-cupboard", texts.potsDescription)
+    sayWhenOpened(scene, "supply-cupboard", texts.sideboardDescription)
+    sayWhenOpened(
         scene,
-        "papers",
-        0.6,
-        0.45,
-        5.1,
-        Texts.decor.tomekFlat.paperCabinet,
-        Texts.decor.tomekFlat.papersDescription,
-        { range: 1.7 }
+        "fridge",
+        () => [State.stage < 5 ? texts.mumAboutFridge : texts.fridgeLight, texts.fridgeDescription]
     )
-    insertDoorPair(geometry, scene, "bedding", wallUnitPlacement, 1.6, 2.4, 0, 0.78, 0.5, "mebl", "w_posciel")
-    cache(
-        scene,
-        "bedding",
-        0.6,
-        0.45,
-        4.3,
-        Texts.decor.tomekFlat.beddingCabinet,
-        Texts.decor.tomekFlat.beddingDescription,
-        { range: 1.7 }
-    )
-    wing(scene, "drinksCabinet", wallUnitPlacement, {
-        x: 2,
-        y: 0.784,
-        z: 0.362,
-        width: 0.79,
-        height: 0.826,
-        type: "D",
-        angle: PI / 2,
-        frontTexture: "gloss",
-        rate: 4,
-        extras: (geometry) => geometry.box(-0.05, 0.74, 0, 0.05, 0.76, 0.02, "metal", {
-            color: [1.2, 0.95, 0.45],
-        }),
-    })
-    cache(
-        scene,
-        "drinksCabinet",
-        0.5,
-        1.25,
-        4.3,
-        Texts.decor.tomekFlat.drinksCabinet,
-        Texts.decor.tomekFlat.minibarDescription,
-        { range: 1.8, sound: "drinksCabinet" }
-    )
+    sayWhenOpened(scene, "paper-cupboard", texts.papersDescription)
+    sayWhenOpened(scene, "bedding-cupboard", texts.beddingDescription)
+    sayWhenOpened(scene, "drinks-cabinet", texts.minibarDescription)
 }
 
 /// Furniture in Tomek's flat that can be opened, and the key rack in the hallway.
 appendToScene("house", (scene, geometry) => {
-    // grandpa's cupboard: the top drawer slides out with its contents
-    insertGrandpaDrawer(scene, geometry)
-
-    // wall unit: two bottom cupboards and a drinks cabinet with a mirror
-    openWallUnitCabinets(scene, geometry)
-    // kitchen: sideboard and fridge
-    insertKitchenCabinets(scene, geometry)
-    insertFridge(scene, geometry)
-    // Tomek's cupboard
-    insertTomekCabinet(scene, geometry)
+    insertTorchInDrawer(scene)
+    sayAtFlatCupboards(scene)
     // key rack: a light board, hooks and a big key with a red tag
 })
 
 // =================== MRS HALINKA ===================
 /// A cupboard with herbs and medicines.
 appendToScene("halina", (scene, geometry) => {
-    let halinkaCabinet = { x: 4.1, y: 0, z: 3.6, ry: -PI / 2 }
-    insertDoorPair(
-        geometry,
+    let texts = Texts.decor.mrsHalinkaFlat
+    sayWhenOpened(
         scene,
-        "ziola",
-        halinkaCabinet,
-        -0.5,
-        0.5,
-        0,
-        0.78,
-        0.3,
-        "mebl",
-        "w_ziola",
-        {
-            backZ: -0.18,
-        }
-    )
-    cache(
-        scene,
-        "ziola",
-        3.8,
-        0.5,
-        3.6,
-        Texts.decor.mrsHalinkaFlat.mrsHalinkaCabinet,
-        () => (
-            State.stuff.poppySeed
-                ? Texts.decor.mrsHalinkaFlat.halinkaWhenIHavePoppySeed
-                : Texts.decor.mrsHalinkaFlat.halinkaAboutMedicines
-        ),
-        { range: 1.8 }
+        "herb-cupboard",
+        () => State.stuff.poppySeed ? texts.halinkaWhenIHavePoppySeed : texts.halinkaAboutMedicines
     )
 })
 
@@ -734,30 +385,11 @@ const posterOnWall = (scene, geometry, x, y, z, direction, textureName, label, d
 }
 
 /// Letterbox no. 11 opens; inside lies a Christmas card to grandpa.
-function insertMailbox(scene) {
-    let mailbox = { x: 2.414, y: 0, z: 5.25, ry: -PI / 2 }
-    wing(scene, "mail", mailbox, {
-        x: -0.133,
-        y: -0.197,
-        z: 0.018,
-        width: 0.266,
-        height: 0.127,
-        type: "L",
-        frontTexture: "crates",
-        uv: [0.352, 0.617, 0.648, 0.781],
-        side: "metal",
-        thickness: 0.006,
-        angle: 1.9,
-    })
-    cache(
+function sayAtMailbox(scene) {
+    sayWhenOpened(
         scene,
-        "mail",
-        2.38,
-        -0.13,
-        5.25,
-        Texts.decor.staircase.mailboxNo11,
-        () => Texts.decor.staircase[State.stage >= 7 ? "opisSkrzynkiRano" : "opisSkrzynki"],
-        { range: 1.6, sound: "crate" }
+        "mailbox",
+        () => Texts.decor.staircase[State.stage >= 7 ? "opisSkrzynkiRano" : "opisSkrzynki"]
     )
 }
 
@@ -890,7 +522,7 @@ appendToScene("stairwell", (scene, geometry) => {
     // writings
     scratchStairwellWriting(onFloor, wallWriting)
     // letterbox no. 11 opens
-    insertMailbox(scene, geometry)
+    sayAtMailbox(scene)
 })
 
 // =================== BASEMENT ===================

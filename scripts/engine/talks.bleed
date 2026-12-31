@@ -1,0 +1,169 @@
+// Playing the talks that data files hold (docs/SCENES.md, "Talks"): lines side by side as one talk, questions, ways by
+// condition, lines in turn, waits, values in texts. What a step does in the world is the business of the game, so the
+// game gives its deeds in one table:
+//
+//   const { actOut, ask, inTurn, runSteps, fulfilled, chooseVariant } = talkPlayer({
+//       facts: () => State,              // what conditions ask about and steps with `changes` write into
+//       kinds: TalkSteps,                // data/steps.json: the game's own kinds of steps
+//       line: (who, text) => ...,        // one line on its own (a task)
+//       lines: (all) => ...,             // several as one talk, each [who, text, important] (a task)
+//       question: (who, text, answers) => ...,   // gives the number of the chosen answer (a task)
+//       changed: (step) => ...,          // after a step that only changed facts
+//       deeds: { sound: (step, values) => ..., ... },   // what the other steps do, by their field
+//   })
+//
+// A step of data/steps.json with `changes` needs no deed: the player changes the facts and calls `changed`. A deed of
+// the game comes before that. Conditions (`when`) are those of `Conditions.describe`; `values` are what the code that
+// plays a talk gives to its `{name}` places and to `check`.
+
+/// Puts values into the {name} places of a text.
+const insert = (text, values = {}) => text.replace(regex(r"\{(\w+)\}", "g"), (entire, title) => {
+    if not (has(values, title)) { return entire }
+    return typeof(values[title]) == "function" ? values[title]() : values[title]
+})
+
+/// A sign that the talk ended before the last step; "result" is the value for the code that played it.
+class TalkEnd {
+    function new(result) {
+        self.result = result
+    }
+}
+
+const isLine = (step) => ["text", "narration", "inTurn", "texts"].some((field) => has(step, field))
+
+/// What a step changes in the facts, as `changes` of its kind says.
+function changeFacts(facts, changes, value) {
+    for [how, of] in Object.entries(changes) {
+        if how == "add" { facts[of] += value }
+        else if how == "put" { facts[of][value] = 1 }
+        else if how == "take" { facts[of][value] = 0 }
+        else if typeof(value) == "object" { Object.assign(facts[of], value) }
+        else { facts[of] = value }
+    }
+}
+
+/// Which visit at a given entry this is, so successive texts go in order.
+const talkVisits = new WeakMap()
+
+function inOrder(listing, entry) {
+    let number = talkVisits.get(entry) or 0
+    talkVisits.set(entry, number + 1)
+    return listing[number % listing.length]
+}
+
+function talkPlayer(game) {
+    const kinds = game.kinds or {}
+
+    /// Whether the condition is met now; no condition means "always".
+    const fulfilled = (condition, values) => Conditions.holds(condition, game.facts(), values)
+
+    /// The first way whose condition is met (or null).
+    const chooseVariant = (variants, values) => variants.find((variant) => fulfilled(variant.when, values)) or null
+
+    /// From several texts the first that fits; lines in turn count their visits for each entry.
+    function chosenText({ texts }, values) {
+        let chosen = chooseVariant(texts, values)
+        return chosen.inTurn ? { text: inOrder(chosen.inTurn, chosen) } : { text: chosen.text }
+    }
+
+    /// A line as [who, what they say, whether important]. Narration has an empty "who".
+    function said(step, values) {
+        if step.texts { return said({ who: step.who, important: step.important, ..chosenText(step, values) }, values) }
+        let text = step.inTurn ? inOrder(step.inTurn, step) : step.narration or step.text
+        return [step.who or "", insert(text, values), step.important]
+    }
+
+    /// Lines standing side by side are one talk, so that the camera sees it whole.
+    task utterance(steps, values) {
+        let spoken = steps.filter((step) => fulfilled(step.when, values)).map((step) => said(step, values))
+        if spoken.length == 1 and not spoken[0][2] { wait for game.line(spoken[0][0], spoken[0][1]) }
+        else if spoken.length { wait for game.lines(spoken) }
+    }
+
+    /// Asks a question of the data, without its branches: the number of the answer.
+    function choose(question, values) {
+        let answers = question.answers.map((reply) => reply.text)
+        return game.question(question.who or "", insert(question.question, values), answers)
+    }
+
+    /// A question that a script asks by itself goes on in code by the number of the answer; a branch written under an
+    /// answer is played first.
+    task ask(question, values = {}) {
+        let version = Array.isArray(question) ? chooseVariant(question, values) : question
+        let choice = wait for choose(version, values or {})
+        let steps = version.answers[choice].steps
+        if steps { wait for runSteps(steps, values) }
+        return choice
+    }
+
+    /// The deed of each kind of step, by the field the step is known by.
+    const deeds = {
+        question: task (step, values) => {
+            let choice = wait for choose(step, values)
+            return runSteps(step.answers[choice].steps or [], values)
+        },
+        variants: (step, values) => {
+            let variant = chooseVariant(step.variants, values)
+            return variant ? runSteps(variant.steps, values) : none
+        },
+    }
+    // The game's own kinds come first: a step of theirs may also carry a general field.
+    for [field, kind] in Object.entries(kinds) {
+        let changes = kind.changes
+        deeds[field] = game.deeds[field] or ((step) => {
+            if changes {
+                changeFacts(game.facts(), changes, step[field])
+                game.changed(step)
+            }
+        })
+    }
+    for [field, deed] in Object.entries(game.deeds) { deeds[field] = deed }
+    deeds.remember = deeds.remember or ((step) => {
+        Object.assign(game.facts().flags, step.remember)
+        game.changed(step)
+    })
+    deeds.end = (step) => new TalkEnd(step.result)
+    const fields = Object.keys(deeds)
+
+    task runSteps(steps, values = {}) {
+        for let i = 0; i < steps.length; i += 1 {
+            if isLine(steps[i]) {
+                let start = i
+                while i + 1 < steps.length and isLine(steps[i + 1]) { i += 1 }
+                wait for utterance(steps.slice(start, i + 1), values)
+                continue
+            }
+            if not fulfilled(steps[i].when, values) { continue }
+            let field = fields.find((name) => has(steps[i], name))
+            if not field { throw new Error("Unknown step of a talk: ${JSON.stringify(steps[i])}") }
+            let result = wait for deeds[field](steps[i], values)
+            if result is TalkEnd { return result }
+            if steps[i].end { return new TalkEnd(result) }
+        }
+        return none
+    }
+
+    /// Plays a talk: a list of steps, { steps } or { variants: [{ when, steps }] }, of which the first that fits.
+    task actOut(talk, values) {
+        let end =
+            Array.isArray(talk)
+                ? wait for runSteps(talk, values)
+                : talk.steps
+                    ? wait for runSteps(talk.steps, values)
+                    : wait for deeds.variants(talk, values)
+        return end is TalkEnd ? end.result : none
+    }
+
+    /// A person who says something different each time; with `once` they keep to the last talk after it.
+    function inTurn({ nextTalks }, { once: onlyOnce = false } = {}) {
+        let number = 0
+        return () => {
+            let talk = nextTalks[Math.min(number, nextTalks.length - 1)]
+            let lastOne = number + 1 >= nextTalks.length
+            number = not lastOne ? number + 1 : onlyOnce ? nextTalks.length - 1 : 0
+            return runSteps(talk)
+        }
+    }
+
+    return { actOut, ask, inTurn, runSteps, fulfilled, chooseVariant }
+}

@@ -23,7 +23,7 @@ function matches(value, pattern) {
 /** Changes the state so that a condition of the story is met. */
 function fulfil(condition, state) {
   if (!condition) return;
-  for (const thing of condition.has ?? []) state.things[thing] ||= 1;
+  for (const thing of condition.has ?? []) state.stuff[thing] ||= 1;
   for (const incident of condition.was ?? []) state.flags[incident] ||= 1;
   for (const [flag, pattern] of Object.entries(condition.flags ?? {})) {
     if (matches(state.flags[flag], pattern)) continue;
@@ -37,7 +37,7 @@ function situations(story) {
   const open = story.stages.filter((stage) => !stage.when);
   const order = (stage) => stage.stage * 100 + (chapterOf(story.stages, stage) || 0);
   const stages = open.sort((a, b) => order(a) - order(b));
-  const settled = { flags: {}, things: {} };
+  const settled = { flags: {}, stuff: {} };
   return stages.map((stage) => {
     const chapter = chapterOf(story.stages, stage);
     const state = { stage: stage.stage, ...(chapter !== undefined && { chapter }), scene: 'house', ...structuredClone(settled) };

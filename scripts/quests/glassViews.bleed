@@ -358,7 +358,7 @@ const GlassViews = {
     dugUpCount: () => (State.flags and State.flags.dugUpGlassViews) or 0,
     /// Snow height; the scene may not have a snowdrift mesh yet.
     function snowHeight(scene, x, z) {
-        return scene.dpt ? Snowdrifts.depth(x, z, scene) : 0
+        return scene.snowDepths ? Snowdrifts.depth(x, z, scene) : 0
     },
     /// Whether Tomek can raise the glass to his eye now.
     function canLook() {
@@ -406,17 +406,16 @@ const GlassViews = {
     /// Adds a thing visible only through the glass. It fades between options.seenFromAfar and options.vanishesUpClose metres,
     /// and options.once is the “already vanished” flag.
     function onlyThroughGlass(scene, construct, options = {}) {
-        let condition = options.condition
-        let thing = scene.propItem(construct, {
-            large: 1,
-            ..options,
-            transparency: 0,
-            condition: () => (
-                GlassViews.greenness > 0.03 and
-                (not condition or condition()) and
-                GlassViews.isVisible(thing, options.vanishesUpClose, options.seenFromAfar)
-            ),
-        })
+        return self.seenThroughGlass(scene.propItem(construct, { large: 1, ..options }), options)
+    },
+    /// The same for a thing that already stands in the scene (its file says `once`).
+    function seenThroughGlass(thing, { condition, vanishesUpClose, seenFromAfar }) {
+        thing.transparency = 0
+        thing.condition = () => (
+            GlassViews.greenness > 0.03 and
+            (not condition or condition()) and
+            GlassViews.isVisible(thing, vanishesUpClose, seenFromAfar)
+        )
         thing.transparentOnes = (thing.phantom = 1)
         return thing
     },
@@ -822,19 +821,7 @@ const GlassViews = {
         let scene = Game.scene
         if scene.id != "yard" and scene.id != "beyondTracks" { return }
         let [x, z] = self.HOUSE
-        Incidents.dz(
-            x,
-            1,
-            z,
-            (moment, exit, sounds) => sounds.playBack(
-                randomFrom(["dzieci_smiech", "hen", "dog_d", "hustawka", "wola_mama", "golab_grucha"]),
-                moment,
-                exit,
-                0.5,
-                { tempo: 0.92 }
-            ),
-            70
-        )
+        Incidents.dzCue("soundsOfOldTimes", x, 1, z, 70)
     },
 }
 
@@ -1015,24 +1002,15 @@ function addHaniaGlow(scene, hania) {
 
 /// Grandpa's sign, a triangle and an S in chalk, at places he bricked himself; recognized by whoever has his notebook.
 function addGrandpaSigns(scene) {
-    [
-        [-37.2, 0.75, 0.06],
-        [36.9, 0.7, 0.06],
-        [-38.6, 0.8, 69.05],
-        [38.4, 0.75, 69.05],
-        [104.4, 0.8, 0.06]
-    ].forEach(([x, y, z], i) => {
-        let knowsSign = () => not not State.flags.hasGrandpaNotebook and State.stage < 6
-        scene.propItem(model("addGrandpaSigns"), {
-            x,
-            y,
-            z: z + 0.012,
-            condition: knowsSign,
-        })
+    let knowsSign = () => not not State.flags.hasGrandpaNotebook and State.stage < 6
+    // where the signs are: data/scenes/yard.json
+    for i in 0..5 {
+        let sign = scene.movables["grandpaSign${i + 1}"]
+        sign.condition = knowsSign
         scene.look(
-            x,
-            y,
-            z + 0.1,
+            sign.x,
+            sign.y,
+            sign.z + 0.088,
             Texts.glassViews.scene_yard.chalkSign,
             Texts.glassViews.scene_yard.signDescs[i],
             {
@@ -1040,7 +1018,7 @@ function addGrandpaSigns(scene) {
                 condition: knowsSign,
             }
         )
-    })
+    }
 }
 
 /// Captions by the holes. The first is always visible, the next ones must be seen through the glass; after that they stay.

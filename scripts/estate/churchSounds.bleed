@@ -135,14 +135,6 @@ const ORGAN_PIPES = new Map([
         )
     ]
 ])
-/// One stroke of the bell in the tower.
-const churchBell = (moment, exit, volume) => SoundPlayer.playSound("bell", {
-    moment: moment,
-    exit: exit,
-    volume: volume,
-    tempo: 0.66,
-    variant: 0,
-})
 /// A shout in the empty nave: „ko!” from a child's throat, and then three echoes, each farther and darker.
 const Display = {
     function hop(startPoint, timesCount) {
@@ -224,9 +216,6 @@ const BELFRY = {
     function rosary(moment, exit) {
         return Sequence.cue("rosary", { moment, output: exit })
     },
-    function keyRing(moment, exit) {
-        return SoundPlayer.playSound("key", { moment: moment, exit: exit, volume: 0.35 })
-    },
     function bird(moment, exit) {
         return (
             SoundPlayer.playSound("golab_skrzydla", { moment: moment, exit: exit, volume: 0.6 }) +
@@ -305,67 +294,15 @@ SOURCES.church = [
             )
         },
     }),
-    // from the tower, through the wall
+    // the rope pulls the bell in the tower
     placed("church", "dzwonK", {
-        condition: () => State.stage < 4,
-        function whenHit(moment, source, tools, count = 2) {
-            for i in 0..count { churchBell(moment + i * 2.3, source.exit, 1) }
-        },
-        function what(moment, source) {
-            if not source.once {
-                source.once = 1
-                return Sound.randomly(60, 140)
-            }
-            let strikeCount = 1 + Sound.rng("dzwW", 3)
-            for i in 0..strikeCount { churchBell(moment + i * 2.6, source.exit, 0.7) }
-            return Sound.randomly(170, 340)
-        },
-    }),
-    // the confessional snores, sometimes knocks back in its sleep
-    placed("church", "kot_mrucz", {
-        function what(moment, source) {
-            if Math.random() < 0.07 {
-                BELFRY.tapNow(moment, source.exit)
-                return 3
-            }
-            SoundPlayer.playSound("kot_mrucz", {
-                moment: moment,
-                exit: source.exit,
-                volume: 0.28,
-                tempo: 0.55,
-                length: 1.3,
-                fadeInTime: 0.6,
-                decaying: 0.4,
-            })
-            SoundPlayer.playSound("breath", {
-                moment: moment + 1.8,
-                exit: source.exit,
-                volume: 0.6,
-                tempo: 0.7,
-            })
-            return Sound.randomly(5, 8)
-        },
+        function whenHit(moment, source) { Sequence.cue("bellRope", { moment, output: source.exit }) },
     }),
     // wicks
     placed("church", "candle", {
         function what(moment, source) {
             SoundPlayer.playSound("candle", { moment: moment, exit: source.exit, volume: 0.4 })
             return Sound.randomly(1.5, 6)
-        },
-    }),
-    // a turntable made from a washing machine
-    placed("church", "fridge", {
-        function what(moment, source) {
-            SoundPlayer.playSound("zegar_tik", { moment: moment, exit: source.exit, volume: 0.3, tempo: 0.6 })
-            if Math.random() < 0.2 {
-                SoundPlayer.playSound("skrzyp_metal", {
-                    moment: moment + 0.1,
-                    exit: source.exit,
-                    volume: 0.15,
-                    tempo: 1.3,
-                })
-            }
-            return 0.92
         },
     }),
     // a cough, a pew, a kneeler, a nose, a coin, a whisper
@@ -387,15 +324,7 @@ SOURCES.church = [
     // heels on stone
     placed("church", "kroczki", {
         livePosition: fromChurch("sacristan"),
-        function whenHit(moment, source) {
-            SoundPlayer.playSound("step_stoneFloor", {
-                moment: moment,
-                exit: source.exit,
-                volume: 0.65,
-                tempo: Sound.randomly(0.9, 1.06),
-            })
-            if Math.random() < 0.08 { BELFRY.keyRing(moment + 0.05, source.exit) }
-        },
+        function whenHit(moment, source) { Sequence.cue("sacristanStep", { moment, output: source.exit }) },
     }),
     placed("church", "altarBoy", {
         livePosition: fromChurch("altarBoy"),
@@ -426,31 +355,6 @@ SOURCES.church = [
             return Sound.randomly(160, 320)
         },
     }),
-    // the sacristy door
-    placed("church", "drzwi_deska", {
-        function what(moment, source) {
-            if not source.once {
-                source.once = 1
-                return Sound.randomly(20, 60)
-            }
-            if Sound.rng("zakr", 2) {
-                SoundPlayer.playSound("drzwi_deska", {
-                    moment: moment,
-                    exit: source.exit,
-                    volume: 0.9,
-                    tempo: 0.8,
-                })
-            } else {
-                SoundPlayer.playSound("skrzyp_drewno", {
-                    moment: moment,
-                    exit: source.exit,
-                    volume: 0.7,
-                    tempo: 0.65,
-                })
-            }
-            return Sound.randomly(45, 120)
-        },
-    }),
 ]
 SOURCES.yard.push(
     placed("yard", "organFromChurch", {
@@ -459,17 +363,6 @@ SOURCES.yard.push(
             return length + Sound.randomly(14, 35)
         },
     }),
-    placed("yard", "dzwonK", {
-        condition: () => State.stage < 4 or (State.stage >= 5 and State.stage < 6),
-        function what(moment, source) {
-            if not source.once {
-                source.once = 1
-                return Sound.randomly(40, 110)
-            }
-            SoundPlayer.playSound("dzwon_daleki", { moment: moment, exit: source.exit, volume: 1 })
-            return Sound.randomly(210, 420)
-        },
-    })
 )
 
 // ---------- the pink opłatek for the carp ----------

@@ -57,23 +57,12 @@ function buildDentistOffice(geometry, ceilingHeight, floorLevel, wallOptions, wa
     )
 }
 
-/// Numbered electric lamps and two ordinary ones in class I a.
-function hangSchoolLamps(scene, geometry, ceilingHeight) {
-    let lamps = [
-        [12.5, 2.5, -7.5],
-        [18, 2.5, -4.6],
-        [25.6, 2.5, -7.5],
-        [34.4, 5.7, -4.4],
-        [4.5, 5.7, -4.5],
-        [29, 5.7, -7.5],
-        [21, 5.7, -7.5],
-        [12.5, 5.7, -7.5]
-    ]
-    lamps.forEach(([x, y, z], number) => {
-        scene.lamp("schoolLamp${number + 1}").power = (moment) => School.lampPower(number + 1, moment)
-        School.globeLamp(geometry, scene, x, y > 4 ? 6.25 : ceilingHeight, z, number + 1)
-    })
-    for x in [11.6, 15.6] { School.globeLamp(geometry, scene, x, 6.25, -3.2, 0) }
+/// The numbered electric lamps: what each one gives, and when its globe glows (data/scenes/school.json).
+function hangSchoolLamps(scene) {
+    for number in 1..9 {
+        scene.lamp("schoolLamp${number}").power = (moment) => School.lampPower(number, moment)
+        TriggerChecks["isSchoolLamp${number}Lit"] = () => School.lampBrightness[number] > 0.4
+    }
 }
 
 /// The hall with the door outside, the passage to the corridor and the wall newspaper.
@@ -136,23 +125,15 @@ function buildSchoolPorterDesk(geometry, ceilingHeight, floorLevel, wallOptions,
 
 /// The door of class I a, the doors of neighbouring rooms ajar, ferns and the wall newspaper.
 function furnishUpperCorridor(scene, geometry, floorLevel) {
-    scene.classroomDoor = scene.propItem(model(
-        "furnishUpperCorridor"
-    ), { x: 16.99, y: floorLevel + 0.01, z: -6.2, ry: PI, large: 1 })
+    scene.classroomDoor = scene.movables.classroomDoor
     geometry.solid(16.1, -6.26, 17, -6.14, floorLevel, floorLevel + 2.04)
     scene.doorObstacles = geometry.obstacles[geometry.obstacles.length - 1]
 }
 
 /// The right leaf of the entrance door and the snow visible behind it.
 function movingEntranceLeaf(scene) {
-    scene.propItem(model(
-        "movingEntranceLeaf"
-    ), { x: 18.02, y: 0.01, z: -0.21, condition: () => School.doorAjarness > 0.02 })
-    scene.propItem(model("movingEntranceLeaf-2"), {
-        x: 19.07,
-        y: 0.01,
-        z: -0.25,
-        ry: PI,
+    scene.movables.entranceLeafRight.condition = () => School.doorAjarness > 0.02
+    Object.assign(scene.movables.movingEntranceLeaf2, {
         condition: () => School.doorAjarness > 0.02,
         refresh: (wing) => {
             wing.ry = PI - School.doorAjarness * 1.5
@@ -280,13 +261,7 @@ function placeSchoolPeople(scene, floorLevel) {
         scaling: 0.86,
         condition: () => School.stage() == 5 and School.slipperInPlay and School.slipperInPlay.phase != "not",
     })
-    scene.bellInHand = scene.propItem(model("hangJanitorKeys"), {
-        x: 0,
-        y: 1,
-        z: 0,
-        scaling: 0.8,
-        condition: () => not not School.carriesBell and not Game.camera,
-    })
+    scene.bellInHand = Object.assign(scene.movables.hangJanitorKeys, { condition: () => not not School.carriesBell and not Game.camera })
 }
 
 /// Tracks of a single slipper, always the right one, different at each stage.
@@ -368,7 +343,6 @@ function placeBiologySkeleton(scene) {
 
 /// Two mesh cubicles on each side of the passage; in the last one on the right hang class I a and Tomek's bag.
 function buildCloakroomCubicles(scene, geometry, ceilingHeight) {
-    School.globeLamp(geometry, scene, 24, ceilingHeight, -3.3, 0)
     // Tomek's bag
 }
 
@@ -383,7 +357,7 @@ scene("school", (scene, geometry) => {
     geometry.finenessFactor = 0.78
     scene.spawnPoints.outdoors = [18, 0, -1.2, 0]
     scene.spawnPoints.topPart = [28, floorLevel, -7.5, -PI / 2]
-    hangSchoolLamps(scene, geometry, ceilingHeight)
+    hangSchoolLamps(scene)
 
     School.masonry(geometry, "x", -8.85, 9, 36, 0, floorLevel, wainscot, null, [], wallOptions)
     School.masonry(geometry, "z", 36, -8.85, -0.1, 0, 6.4, null, wainscot, [], wallOptions)

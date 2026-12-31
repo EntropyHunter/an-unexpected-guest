@@ -12,19 +12,40 @@ const Sequences = {
     /// What sounds now: the handle of a playback -> its sources.
     voices: {},
     /// Script functions that events may call, by name.
-    calls: {},
+    calls: {
+        /// A sound of the game at a place of the scene, muffled by walls like any other.
+        heardAt: ({ sound, at, volume, range, tempo }) => Director.game(
+            sound, at[0], at[1], at[2], volume, tempo ? { tempo } : {}, range
+        ),
+        fear: ({ value }) => Breath.fear = value,
+        /// A sound heard from a point, with the options of SoundSources.where.
+        soundAt: ({ sound, at, volume, range, options }) => Sound.on and SoundSources.where(
+            sound, at, volume, range, options
+        ),
+        cue: ({ name, options }) => Sequence.cue(name, options),
+        /// Particles let go at a point, each up to `across` metres to either side of it.
+        release: ({ name, at, count, across }) => {
+            for i in 0..count { Particles.release(name, at[0] + Sound.randomly(-across, across), at[1], at[2]) }
+        },
+    },
     /// What animations of people may call, by name: each gets the person and what the event gives.
     deeds: {},
     /// People whose head a sequence turns.
     stared: [],
     /// People a track is walking, with the pose they had before.
     walkers: new Map(),
+    /// Voices that are heard their own way, by the "who" of a voice clip: each is given the words.
+    speakers: {},
+    /// The voice and subtitle clips of each file, for the sequences that are posed.
+    spoken: {},
     /// The name of the function that says a sequence is over before its end, by sequence.
     endWhen: {},
     /// What each sequence was given by its script: points, calls and talk options.
     given: {},
     /// The sequences whose files have been read.
     loaded: {},
+    /// How long each of them plays, in seconds.
+    lengths: {},
     /// The playbacks that wait for a talk or a task of the game.
     busy: {},
     /// The camera of the track as it was last set.
@@ -45,7 +66,10 @@ const Sequences = {
         Sequences.loaded[name] = true
         Sequences.options[name] = data.shot
         Sequences.endWhen[name] = data.endWhen
-        Sequence.load(name, data)
+        Sequences.lengths[name] = Sequence.load(name, data)
+        Sequences.spoken[name] = (data.tracks or []).filter(
+            (track) => (track.kind == "voice" or track.kind == "subtitle") and not track.mute
+        )
         Sequences.decodeAll(data)
     },
     /// Decodes every recording of the file ahead of time, so that its sounds start on time.
@@ -92,31 +116,52 @@ const Sequences = {
     /// it would be by then.
     function sound(handle, what) {
         if not Sound.on or not Sound.context { return }
-        let entry = Sequences.buffer(what.name)
+        // a wave of a note has no recording
+        let entry = what.wave ? null : Sequences.buffer(what.name)
         let list = Sequences.voices[handle] or (Sequences.voices[handle] = [])
         let voice = { source: null, gain: null, stopped: false }
         list.push(voice)
         let start = Sound.context.currentTime + what.delay
         let begin = () => {
-            if voice.stopped or not entry.sound { return }
+            if voice.stopped or (not what.wave and not entry.sound) { return }
             let context = Sound.context
             let late = Math.max(0, context.currentTime - start)
             if late >= what.length { return }
-            let source = context.createBufferSource()
-            source.buffer = entry.sound
-            source.playbackRate.value = what.speed
-            source.loop = what.loop
+            let source = what.wave ? context.createOscillator() : context.createBufferSource()
             let offset = what.offset + late * what.speed
-            if what.loop {
-                source.loopStart = what.offset
-                source.loopEnd = entry.sound.duration
+            let rate = null
+            let pace = what.speed
+            if what.wave {
+                source.type = what.wave
+                rate = source.frequency
+                pace = what.frequency * what.speed
+            } else {
+                source.buffer = entry.sound
+                rate = source.playbackRate
+                source.loop = what.loop
+                if what.loop {
+                    source.loopStart = what.offset
+                    source.loopEnd = entry.sound.duration
+                }
             }
+            rate.value = pace
+            if what.speeds { Sequences.shape(rate, what.speeds, start, late, pace) }
+            // one that comes from a place is heard from where the listener stands now
+            let heard = Sequences.heardFrom(what)
             let gain = context.createGain()
-            Sequences.shape(gain.gain, what.envelope, start, late)
-            let last = source.connect(gain)
-            if what.side {
+            Sequences.shape(gain.gain, what.envelope, start, late, heard.volume)
+            let last = source
+            if what.lowpass or heard.brightness {
+                let filter = context.createBiquadFilter()
+                filter.type = "lowpass"
+                if what.lowpass { Sequences.shape(filter.frequency, what.lowpass, start, late) }
+                else { filter.frequency.value = heard.brightness }
+                last = last.connect(filter)
+            }
+            last.connect(gain)
+            if heard.side {
                 let panner = context.createStereoPanner()
-                panner.pan.value = what.side
+                panner.pan.value = heard.side
                 gain.connect(panner)
                 panner.connect(Sequences.output(what.kind))
             } else {
@@ -126,12 +171,27 @@ const Sequences = {
                 list.splice(list.indexOf(voice), 1)
                 if not list.length and Sequences.voices[handle] == list { delete Sequences.voices[handle] }
             }
-            source.start(start + late, offset)
+            source.start(start + late, what.wave ? none : offset)
             source.stop(start + what.length)
             voice.source = source
             voice.gain = gain
         }
-        if entry.sound { begin() } else if entry.coming { entry.coming.then(begin) }
+        if what.wave or entry.sound { begin() } else if entry.coming { entry.coming.then(begin) }
+    },
+    /// The point a sound comes from: `at`, or where the thing or person it stays `near` is now; none for neither.
+    function spotOf(what) {
+        if what.near {
+            let named = Sequences.thing(what.near)
+            if named { return [named.x, named.y, named.z] }
+        }
+        return what.at
+    },
+    /// How loud, how bright and from which side a sound of a sequence is heard now.
+    function heardFrom(what) {
+        let spot = Sequences.spotOf(what)
+        if not spot or not Game.scene { return { volume: 1, brightness: 0, side: what.side } }
+        let [volume, brightness, side] = SoundSources.whereFrom(spot[0], spot[1], spot[2], 14, SoundSources.listener(), Game.scene)
+        return { volume, brightness, side: clamp(side + (what.side or 0), -1, 1) }
     },
     /// One sound of a cue, `what.delay` seconds from its start; gives back how long it lasts. A name is a sound of the
     /// game (the names `play` takes) or an entry of the packs. Options of the call: volume and tempo (multiplied in),
@@ -142,12 +202,16 @@ const Sequences = {
         let moment = (options.moment or Sound.context.currentTime + 0.005) + what.delay
         let volume = what.volume * (options.volume == none ? 1 : options.volume)
         let tempo = what.speed * (options.tempo or 1)
-        if not Pr.recipes[what.name] {
+        let spot = options.at ? (Array.isArray(options.at) ? options.at : [options.at.x, options.at.y, options.at.z]) : Sequences.spotOf(what)
+        if what.wave or not Pr.recipes[what.name] {
             let length = what.length or 60
+            let envelope = what.envelope ? what.envelope.map((point) => [point[0], point[1] * (options.volume == none ? 1 : options.volume)]) : [[0, volume], [length, volume]]
             Sequences.sound("cue", {
                 name: what.name, kind: "sound", delay: moment - Sound.context.currentTime, offset: what.offset or 0,
-                length, speed: tempo, side: what.side, loop: what.loop, envelope: [[0, volume], [length, volume]],
+                length, speed: tempo, side: what.side, loop: what.loop, envelope, at: spot,
+                wave: what.wave, frequency: what.frequency, speeds: what.speeds, lowpass: what.lowpass,
             })
+            if what.wave { return length }
             let entry = Sequences.buffer(what.name)
             return what.length or (entry.sound ? entry.sound.duration / tempo : 0)
         }
@@ -155,25 +219,23 @@ const Sequences = {
             moment, volume, tempo, pan: what.side, from: what.offset, length: what.length, fadeInTime: what.fadeIn,
             decaying: what.fadeOut, variant: what.variant, exit: options.output,
         }
-        let at = options.at
-        if not at { return SoundPlayer.playSound(what.name, played) }
-        let spot = Array.isArray(at) ? at : [at.x, at.y, at.z]
+        if not spot { return SoundPlayer.playSound(what.name, played) }
         let { exit, ..heard } = played
         return SoundSources.where(what.name, spot, volume, options.range, {
             ..heard, masonry: options.masonry, reverbStrength: options.reverbStrength,
         })
     },
     /// The volume line of a sound: points (seconds from its start, volume).
-    function shape(volume, envelope, start, late) {
+    function shape(volume, envelope, start, late, factor = 1) {
         let first = true
         for point in envelope {
             let moment = start + point[0]
             if point[0] < late { continue }
             if first {
-                volume.setValueAtTime(point[1], start + late)
+                volume.setValueAtTime(point[1] * factor, start + late)
                 first = false
             }
-            volume.linearRampToValueAtTime(point[1], moment)
+            volume.linearRampToValueAtTime(point[1] * factor, moment)
         }
     },
     function silence(handle, fade) {
@@ -196,8 +258,26 @@ const Sequences = {
     },
 
     // ---------- words ----------
+    /// What a clip says: the text of the data its path leads to ("cinema.emptyHall.oneTaken"), else the words as written.
+    function words(written) {
+        let found = Texts
+        for step in written.split(".") { found = found?.[step] }
+        return typeof(found) == "string" ? found : written
+    },
+    /// A pose plays nothing by itself: the lines of the file that start after `from`, up to and at `to`, are said here.
+    function sayBetween(name, from, to) {
+        for track in Sequences.spoken[name] or [] {
+            for clip in track.clips {
+                if clip.start <= from or clip.start > to or not clip.text { continue }
+                if track.kind == "voice" { Sequences.line(clip.who, clip.text, clip.length) }
+                else { Sequences.subtitle(clip.who, clip.text, clip.length) }
+            }
+        }
+    },
     /// A spoken line: the bubble and the voice at once; it closes by itself when its clip ends.
-    function line(who, content, seconds) {
+    function line(who, written, seconds) {
+        let content = Sequences.words(written)
+        if Sequences.speakers[who] { return Sequences.speakers[who](content) }
         say(who, content)
         let mine = say.finishUp
         Sequences.openLine = () => {
@@ -205,8 +285,8 @@ const Sequences = {
         }
         delay(seconds).then(Sequences.openLine)
     },
-    function subtitle(who, content, seconds) {
-        showLabel(content, seconds)
+    function subtitle(who, written, seconds) {
+        subtitle(Sequences.words(written), seconds)
     },
 
     // ---------- picture ----------
@@ -228,6 +308,8 @@ const Sequences = {
         if Sequences.yielded { return }
         Sequences.wrote = [view.x, view.z]
         let seen = { ..view, fov: view.fov or 1.02 }
+        // "handheld" in the file: the camera sways barely visibly, as if held
+        if Sequences.taken?.handheld { seen.handheld = 1 }
         // a shot keeps its camera object, which may follow something (the Volga)
         if Shots.z and Game.camera { Object.assign(Game.camera, seen) } else { Game.camera = seen }
     },
@@ -298,10 +380,12 @@ const Sequences = {
         pitchBefore: () => [(Tumble.ongoingFall ? Tumble.ongoingFall.pitchBefore : Game.player.pitch) * 180 / PI],
         rightHandStart: () => Arms.rightHandStart([0.34, -0.42, -0.3]),
     },
+    /// People of the game that are in no scene's list, by the name sequences know them: each is asked for.
+    extras: {},
     /// By the name the scene file gives them, else by their character.
     function personNamed(target) {
         let people = Game.scene.characters
-        return people.find((someone) => someone.key == target) or people.find((someone) => someone.id == target)
+        return people.find((someone) => someone.key == target) or people.find((someone) => someone.id == target) or (Sequences.extras[target] and Sequences.extras[target]())
     },
     function movePerson(person, values) {
         if values.at and not values.pose { Sequences.stepping(person, values.at) }
@@ -310,7 +394,8 @@ const Sequences = {
             person.y = values.at[1]
             person.z = values.at[2]
         }
-        if values.turn != none { person.yaw = person.home = values.turn }
+        // a key without a number leaves the way they face to the game
+        if typeof(values.turn) == "number" { person.yaw = person.home = values.turn }
         if values.pose { person.pose = values.pose }
         if values.visible != none { person.visible = values.visible }
         if values.lookAt { Sequences.lookAt(person, values.lookAt) }
@@ -391,8 +476,25 @@ const Sequences = {
     },
 
     // ---------- the game ----------
+    /// Who can stand in the way of the thing or person `target` of a track that yields: Tomek and the others.
+    function others(target) {
+        let moved = Sequences.personNamed(target)
+        let points = [[Game.player.x, Game.player.y, Game.player.z]]
+        for person in Game.scene?.characters or [] {
+            if person == moved or person.key == target or person.id == target or (person.condition and not person.condition()) { continue }
+            points.push([person.x, person.y ?? 0, person.z])
+        }
+        return points
+    },
+    /// Whether the person a track moves is busy talking or looking at Tomek.
+    function engaged(target) {
+        let person = Sequences.personNamed(target)
+        return not not (person and (person.talk or person.looksAtPlayer > 0))
+    },
     /// A place of a key that only the game knows, as numbers: {of: a name, add}, {first: [places], sees: place};
-    /// {of: "now", add} is how the thing of the track is when the move starts.
+    /// {of: "now", add} is how the thing of the track is when the move starts. With `part: "head"` it is the head of a
+    /// person; with `turns` the offset turns with them: then the place and the way it faces are given, [x, y, z, turn],
+    /// and the engine adds `add` in that frame.
     function place(spot, kind, target, channel) {
         if Array.isArray(spot) { return spot }
         if spot.of == "now" {
@@ -407,6 +509,11 @@ const Sequences = {
         let camera = Game.camera
         if spot.of == "fov" { return [camera.fov * 180 / PI] }
         let base = null
+        // which way the anchor faces, degrees, counted as a person's `turn`; the camera and Tomek count the other way
+        let facing = null
+        if spot.of == "eyes" or spot.of == "camera" or spot.of == "player" {
+            facing = 180 - (spot.of == "camera" ? camera.yaw : player.yaw) * 180 / PI
+        }
         if spot.of == "eyes" { base = [player.x, player.y + 1.22, player.z] }
         else if spot.of == "camera" { base = [camera.x, camera.y, camera.z] }
         else if spot.of == "ahead" {
@@ -420,8 +527,21 @@ const Sequences = {
             if typeof(named) == "function" { named = named() }
             if not named { return none }
             base = Array.isArray(named) ? named : [named.x, named.y, named.z]
+            let yaw = named.ry ?? named.yaw
+            if facing == none and yaw != none { facing = yaw * 180 / PI }
         }
-        let found = spot.add ? base.map((value, i) => value + spot.add[i]) : base
+        if spot.part {
+            // a part nobody here knows of: the key stays where the file shows it
+            if spot.part != "head" { return none }
+            let person = Sequences.personNamed(spot.of)
+            if person { base = [person.x, person.y + person.headHeight(), person.z] }
+            else if spot.of == "player" { base = [player.x, player.y + 1.22, player.z] }
+            else { return none }
+        }
+        if spot.turns and facing != none {
+            return [base[0], spot.height ?? base[1], base[2], facing]
+        }
+        let found = spot.add ? base.map((value, i) => value + (spot.add[i] ?? 0)) : base
         if spot.height != none { found = [found[0], spot.height, found[2]] }
         return found
     },
@@ -446,7 +566,8 @@ const Sequences = {
     function waiting(handle) {
         return not not Sequences.busy[handle]
     },
-    function call(name, given, handle, waits) {
+    /// `on`: which set the sequence is played on, the mapping of names it was started with.
+    function call(name, given, handle, waits, on) {
         if name == "sound" {
             if Sound.on { play(given.name, given.volume, given.options) }
             return
@@ -454,7 +575,7 @@ const Sequences = {
         if name == "subtitle" { return subtitle(given.text(), given.seconds) }
         let deed = (Sequences.current.calls or {})[name] or Sequences.calls[name]
         if not deed { return console.warn("Sekwencja woła nieznaną funkcję: " + name) }
-        let done = deed(given)
+        let done = deed(given, on)
         if waits { Sequences.waitFor(handle, done) }
     },
     /// An event of a person's animation.
@@ -484,6 +605,15 @@ const Sequences = {
             wait for Sequence.play(name)
         }, { ..Sequences.options[name], ..given.options })
     },
+    /// Plays a sequence without a shot, stopped as soon as `holds` says no more. Resolves with true when it ran to the end.
+    function playWhile(name, holds, given = {}) {
+        Sequences.current = given
+        Sequences.still = null
+        Sequences.wrote = null
+        Sequences.watched = { name, holds }
+        return Sequence.play(name, { skippable: false })
+    },
+    watched: null,
     /// The sequence a shot is running, and that shot.
     inShot: null,
     /// The shot options of each sequence file.
@@ -501,13 +631,22 @@ const Sequences = {
     },
     function began(name, about) {
         if name == Sequences.motion { return }
+        // a camera track that comes in later must write even where an earlier sequence stood
+        if not about.camera and not Shots.z and not Sequences.taken {
+            Sequences.still = (Sequences.wrote = null)
+            Sequences.yielded = false
+        }
         if about.camera and not Shots.z {
             // the same sequence may have ended with the camera where this one begins
             Sequences.still = (Sequences.wrote = null)
             Sequences.yielded = false
             // "ownEyes" in the file: seen by Tomek himself, so without the bars of a film
             let ownEyes = Sequences.options[name]?.ownEyes
-            Sequences.taken = { camera: Game.camera, brightness: Game.brightness, yaw: Game.player.yaw, pitch: Game.player.pitch, ownEyes }
+            let { handheld, keeps } = Sequences.options[name] or {}
+            Sequences.taken = {
+                camera: Game.camera, brightness: Game.brightness, yaw: Game.player.yaw, pitch: Game.player.pitch,
+                ownEyes, handheld, keeps,
+            }
             Game.lock += 1
             if not ownEyes { document.body.classList.add("kadr") }
         }
@@ -529,13 +668,20 @@ const Sequences = {
         for person in Sequences.stared { person.look = true }
         Sequences.stared = []
         if Shots.z { Sequences.current = {} }
+        if Sequences.watched?.name == name {
+            Sequences.watched = null
+            Sequences.current = {}
+        }
         if not about.camera or not Sequences.taken { return }
         let taken = Sequences.taken
         Sequences.taken = null
-        Game.camera = taken.camera
-        Game.brightness = taken.brightness
-        Game.player.yaw = taken.yaw
-        Game.player.pitch = taken.pitch
+        // "keeps" in the file: the script goes on from where the sequence leaves the picture
+        if not taken.keeps {
+            Game.camera = taken.camera
+            Game.brightness = taken.brightness
+            Game.player.yaw = taken.yaw
+            Game.player.pitch = taken.pitch
+        }
         Game.lock = Math.max(0, Game.lock - 1)
         document.body.classList.remove("kadr")
     },
@@ -557,6 +703,7 @@ const Sequences = {
             Sequence.stop(name)
         }
         if Sequences.inShot { Sequences.askOver(Sequences.inShot.name) }
+        if Sequences.watched and not Sequences.watched.holds() { Sequence.stop(Sequences.watched.name) }
         let shot = Shots.z
         // a shot offers skipping only after a moment, and never while a talk holds the sequence
         if Sequences.skippable and not nextLine and not Object.keys(Sequences.busy).length and (not shot or shot.time > 0.5) {

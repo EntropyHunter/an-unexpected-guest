@@ -98,9 +98,9 @@ const Weather = {
     requests: {},
     blizzardWave: { time: 0, isOngoing: 0 },
     maps: {},
-    /// Where Tomek stands, each number 0…1: open spot, roof overhead, street between blocks, passage (gap),
+    /// Where Tomek stands, each number 0…1: open spot, roof overhead, street between blocks (street), passage (gap),
     /// interior. The field “now_” is the opening without smoothing.
-    cover: { opening: 1, roof: 0, blockOfFlats: 0, gap: 0, interior: 0 },
+    cover: { opening: 1, roof: 0, street: 0, gap: 0, interior: 0 },
     frost: 0,
     drops: 0,
     snowOnClothes: 0,
@@ -113,6 +113,48 @@ const Weather = {
     phases: Array.from({ length: 9 }, () => Math.random() * FULL_TURN),
     currentStage: 0,
     timeInStage: 0,
+    /// What the traits aim for now: the menu's own weather, one chosen in the editor, a blizzard and its breaks, a passage
+    /// from one to another as it gets dark, or the weather of the chapter.
+    function goalNow(waves) {
+        let goals = self.GOALS
+        let stage = State.stage
+        if Game.menu { return { goal: goals.menu } }
+        if self.isForced { return { goal: goals[self.isForced] } }
+        if waves { return { goal: goals[waves.goals[self.blizzardWave.isOngoing ? 0 : 1]] } }
+        for [from, below, first, second, nightAtStart, nightItTakes] in self.MIXED_GOALS {
+            if stage < from or stage >= below { continue }
+            let progress = clamp((Game.night - nightAtStart) / nightItTakes, 0, 1)
+            return { goal: goals[first], second: goals[second], progress }
+        }
+        return { goal: goals[self.STAGE_GOALS[stage]] or goals.day }
+    },
+    /// A frame of the traits: the blizzard comes in waves, the rest builds up through the chapter. After the start and after
+    /// leaving the menu everything is there at once.
+    function approachGoal(dt) {
+        let stage = State.stage
+        let waves = self.WAVES[stage]
+        let blizzard = self.blizzardWave
+        if waves {
+            if self.currentStage != stage { blizzard.time = waves.first }
+            Winter.wave(blizzard, waves, dt)
+        } else { blizzard.time = (blizzard.isOngoing = 0) }
+        if self.currentStage != stage {
+            self.currentStage = stage
+            self.timeInStage = 0
+        }
+        self.timeInStage += dt
+        let aim = self.goalNow(waves)
+        aim.jump = self.firstFrame or self.wasMenu != Game.menu
+        aim.seconds = self.timeInStage
+        if not Game.menu and not self.isForced { aim.buildup = self.BUILDUP[stage] }
+        if waves {
+            aim.swells = waves.traits
+            aim.strength = blizzard.isOngoing ? blizzard.strength or 1 : 1
+        }
+        Winter.approach(self, aim, dt)
+        self.wasMenu = Game.menu
+        self.firstFrame = 0
+    },
     /// A momentary request from outside: the dread director hushes the wind, a scene thickens the fog
     function request(options) {
         let untilWhen = self.moment + (options.count or 6)
@@ -129,14 +171,17 @@ const Weather = {
         let dt = clamp(Game.time - self.previousTime, 0, 0.1)
         let scene = Game.scene
         self.previousTime = Game.time
-        if not scene or Game.paused { return }
-        self.moment += dt
+        if not scene { return }
+        // also while paused: the scene may have changed to one without weather
         self.isRunning =
             Horizon.isVisible(scene) and State.stage < 7 and not Morning.on and not not self.sceneMap(scene)
                 ? 1
                 : 0
+        if Game.paused { return }
+        self.moment += dt
         // the traits drift towards the chapter's goal, the blizzard comes in waves, gusts blow and the wind turns
-        Winter.blow(self, Game, dt, State.stage, Graphics.snowTempo)
+        self.approachGoal(dt)
+        Winter.blow(self, dt, Graphics.snowTempo)
         // whether Tomek stands in the wind, around a corner, between blocks or in a passage
         Winter.probeSpot(self, scene, Game.player, Morning.on, dt)
         for activity in self.onEveryFrame { activity(dt, scene) }
@@ -163,7 +208,7 @@ const Weather = {
         let roofs = Field.overhead(grate, structure.vertices, ground, 0.9, 1.1)
         let opening = computeShelter(grate, roofs, ground, wind)
         let withSnow = scene.deepSnow
-            ? Field.sum(ground, Field.resample(scene.dpt, Snowdrifts.nodeSquares(scene.deepSnow), grate))
+            ? Field.sum(ground, Field.resample(scene.snowDepths, Snowdrifts.nodeSquares(scene.deepSnow), grate))
             : ground
         // for the graphics card: roof, ground with snow, whether snow lies, how much it blows
         let forGpu = Field.weave([roofs, withSnow, Field.masked(snowCovered, roofs), opening])

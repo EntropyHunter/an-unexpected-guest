@@ -54,11 +54,6 @@ const placeOf = (thing) => [rounded(thing.x), rounded(thing.y), rounded(thing.z)
 /// The state the editor asked for, over a new game.
 function withState(base, state) {
     let situation = Object.assign(base, JSON.parse(JSON.stringify(state or {})))
-    if state and state.money != none { situation.zlotys = state.money }
-    // the editor calls them things, the saved game calls them stuff
-    if state and state.things { situation.stuff = situation.things }
-    delete situation.money
-    delete situation.things
     for key in ["hour", "weather", "fear", "light", "tension"] { delete situation[key] }
     return situation
 }
@@ -213,15 +208,15 @@ function readState() {
     return {
         stage: State.stage,
         chapter: State.chapter or null,
-        money: State.zlotys,
+        zlotys: State.zlotys,
         scene: Game.scene.id,
         flags: State.flags,
-        things: State.stuff,
+        stuff: State.stuff,
         answers: State.answers or {},
         hour: chosenHour == null ? storyHour() : chosenHour,
         weather: Weather.isForced or null,
         weatherNow: Weather.situation,
-        weathers: ["day", "dusk", "blizzard", "intermission", "quietly", "star", "christmasEve", "pasterka", "night"],
+        weathers: Object.keys(Weather.GOALS).filter((name) => name != "menu"),
         fear: rounded(Darkness.fear),
         light: { night: rounded(Game.night), power: rounded(Game.electricity), torch: not not Game.flash },
     }
@@ -229,9 +224,9 @@ function readState() {
 
 /// Whether the new state differs in what people, doors and goals are built from.
 function changesWorld(state) {
-    for key in ["stage", "chapter", "scene", "flags", "things", "answers"] {
+    for key in ["stage", "chapter", "scene", "flags", "stuff", "answers"] {
         if not has(state, key) { continue }
-        let now = key == "scene" ? Game.scene.id : State[key == "things" ? "stuff" : key]
+        let now = key == "scene" ? Game.scene.id : State[key]
         if JSON.stringify(state[key]) != JSON.stringify(now or (key == "chapter" ? null : {})) { return true }
     }
     return false
@@ -251,7 +246,7 @@ task changeState(state) {
     if has(state, "stage") or has(state, "chapter") {
         checkStage(withState(JSON.parse(JSON.stringify(State)), state))
     }
-    if state.money != none { State.zlotys = state.money }
+    if state.zlotys != none { State.zlotys = state.zlotys }
     if changesWorld(state) {
         let { x, y, z, yaw, pitch } = Game.player
         let oldScene = Game.scene.id
@@ -410,60 +405,51 @@ function whatShadowDoes({ isVisible, holdsLamp, light, strength, goal }) {
 }
 
 /// The director of fear: what he is doing and what may show up here.
-function director() {
+function fearLines() {
     let scene = Game.scene
     let habits = Director.habits()
-    return {
-        phase: Director.phase,
-        phaseTime: rounded(Director.phaseTime),
-        phaseLength: rounded(Director.count),
-        tension: rounded(Director.tension),
-        ceiling: rounded(Director.ceiling()),
-        thread: Director.thread,
-        secondThread: Director.secondThread,
-        allowedHere: not not Director.WHERE[scene.id],
-        threads: Object.keys(THREADS).map((title) => ({
-            name: title,
-            here: not not THREADS[title].where(scene),
-            weight: THREADS[title].where(scene) ? rounded(THREADS[title].weight(habits, scene)) : 0,
-            times: (habits.count and habits.count[title]) or 0,
-        })),
-        apparitions: APPARITION_SPOTS[scene.id] or [],
-        visions: ["shadow", "walker", "wave"],
-    }
+    let whole = (number) => Math.floor(number or 0)
+    let short = (number) => Math.round((number or 0) * 100) / 100
+    return [
+        "phase: ${Director.phase} (${whole(Director.phaseTime)} / ${whole(Director.count)} s)",
+        "tension: ${short(Director.tension)} of ${short(Director.ceiling())}",
+        { text: "allowed here: ${Director.WHERE[scene.id] ? "yes" : "no"}", dim: true },
+        ..Object.keys(THREADS).map((title) => {
+            let isHere = not not THREADS[title].where(scene)
+            let weight = isHere ? short(THREADS[title].weight(habits, scene)) : 0
+            return { text: "${title} – weight ${weight}, times ${(habits.count and habits.count[title]) or 0}", dim: not isHere }
+        })
+    ]
 }
 
 let nextFright = 0
 
-/// Shows one fright now: a thread of the director, an apparition of this scene, or a vision (shadow in the dark,
-/// walker in the blizzard, the wave that bends the walls).
-function scare(order) {
-    if order.thread and THREADS[order.thread] and THREADS[order.thread].where(Game.scene) {
+/// Shows one fright now and gives back its name, or null when none is possible here: a thread of the director, an
+/// apparition of this scene, or a vision (shadow in the dark, walker in the blizzard, the wave that bends the walls).
+const FRIGHTS = {
+    function thread() {
+        let habits = Director.habits()
+        let possible = Object.keys(THREADS).filter((title) => THREADS[title].where(Game.scene))
+        if possible.length == 0 { return null }
+        let weigh = (title) => THREADS[title].weight(habits, Game.scene)
+        let title = possible.reduce((best, other) => weigh(other) > weigh(best) ? other : best)
         Director.abandon()
-        Director.startNow(order.thread)
-        return { shown: order.thread }
-    }
-    // The editor's two buttons ask for any of its kind; a name asks for that one.
-    let spots = APPARITION_SPOTS[Game.scene.id] or []
-    if order.apparition == true and spots.length > 0 {
+        Director.startNow(title)
+        return title
+    },
+    function apparition() {
+        let spots = APPARITION_SPOTS[Game.scene.id] or []
+        if spots.length == 0 { return null }
         nextFright += 1
         glimpseSomewhere(spots[nextFright % spots.length])
-        return { shown: spots[nextFright % spots.length] }
-    }
-    if order.apparition and spots.includes(order.apparition) {
-        glimpseSomewhere(order.apparition)
-        return { shown: order.apparition }
-    }
-    let any = order.vision == true
-    if (any or order.vision == "shadow") and ShadowsInDark.show() { return { shown: "shadow" } }
-    if (any or order.vision == "walker") and WalkerInBlizzard.isSnowing() and WalkerInBlizzard.startNow() {
-        return { shown: "walker" }
-    }
-    if any or order.vision == "wave" {
+        return spots[nextFright % spots.length]
+    },
+    function vision() {
+        if ShadowsInDark.show() { return "shadow" }
+        if WalkerInBlizzard.isSnowing() and WalkerInBlizzard.startNow() { return "walker" }
         Visions.waveEndsIn = 8
-        return { shown: "wave" }
-    }
-    return { shown: null }
+        return "wave"
+    },
 }
 
 // ---------- the green glass ----------
@@ -473,9 +459,30 @@ let glassForced = false
 const askedToLook = GlassViews.canLook
 GlassViews.canLook = function () { return glassForced or askedToLook.call(self) }
 
-function glass(isOn) {
-    glassForced = isOn
-    GlassViews.putToEye(isOn ? 1 : 0)
+function turnGlass() {
+    glassForced = not glassForced
+    GlassViews.putToEye(glassForced ? 1 : 0)
+    return { on: glassForced }
+}
+
+// ---------- the game's own buttons and tabs in the editor ----------
+
+const OWN_TABS = [
+    {
+        id: "fear",
+        label: "Fear",
+        buttons: [
+            { id: "thread", label: "Show thread" },
+            { id: "apparition", label: "Apparition" },
+            { id: "vision", label: "Vision" }
+        ],
+    }
+]
+
+function press(button) {
+    if button == "glass" { return turnGlass() }
+    let shown = FRIGHTS[button]()
+    return shown ? { text: "Showing: ${shown}" } : { text: "That cannot be shown here.", failed: true }
 }
 
 // ---------- ways of looking at the scene ----------
@@ -486,7 +493,7 @@ let marked = null
 /// A look of the engine (see Draw.look), edges of triangles over it, and outlines of what the game doesn't draw.
 function showAs(look, wires, marks) {
     Draw.look(look, wires)
-    marked = marks.length ? Object.fromEntries(marks.map((kind) => [kind, true])) : null
+    marked = marks.length ? { eyes: 1.22, ..Object.fromEntries(marks.map((kind) => [kind, true])) } : null
 }
 
 // ---------- profile ----------
@@ -664,9 +671,10 @@ editorPlay.offer({
     people: people,
     sounds: sounds,
     light: light,
-    director: director,
-    scare: scare,
-    glass: glass,
+    buttons: () => [{ id: "glass", label: "Magnifier", icon: "search" }],
+    tabs: () => OWN_TABS,
+    tab: fearLines,
+    press: press,
     lamps: (isOn) => LampRings.turnOn(isOn),
     look: showAs,
     measure: (isOn) => (isMeasured = isOn),

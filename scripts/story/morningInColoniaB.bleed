@@ -192,77 +192,16 @@ const ColoniaBMorning = {
         Game.player.x = 47.75
         Game.player.z = -56.3
         self.seatFolding = 0
-        wait for ((sunshine, eyes, targetInSun, walkStart) => Sequences.shot("morningInColoniaB-chairs", {
-            points: {
-                eyesPoint: () => eyes,
-                targetInSun: () => [targetInSun[0], targetInSun[1], targetInSun[2]],
-            },
-            calls: {
-                step1: () => {
-                    sunshine = Morning.sunDirection
-                    eyes = [47.75, 1.25, -56.3]
-                    targetInSun = [
-                                        eyes[0] + sunshine[0] * 20,
-                                        eyes[1] + sunshine[1] * 20,
-                                        eyes[2] + sunshine[2] * 20
-                                    ]
-                    self.framesUnderSun.visible = 1
-                    self.framesUnderSun.whichFrame = 0
-                },
-                step2: () => {
-                    self.framesUnderSun.whichFrame = 1
-                },
-                step3: () => {
-                    self.framesUnderSun.visible = 0
-                },
-                step4: () => {
-                    Object.assign(person, {
-                                        x: chairX,
-                                        z: chairZ,
-                                        yaw: self.SHADOW_SPOT[2],
-                                        home: self.SHADOW_SPOT[2],
-                                        pose: "sits",
-                                        visible: 1,
-                                        animation: "person-sitsHandsInLap",
-                                    })
-                },
-                step5: () => {
-                    person.pose = "standing"
-                },
-                step6: () => {
-                    person.x -= 0.3
-                },
-                step7: () => {
-                    person.animation = none
-                    flags.thirdChairEmpty = 1
-                    self.foldSeat(0.02)
-                },
-                step8: () => {
-                    person.animation = "person-raisesHand"
-                },
-                step9: () => {
-                    person.animation = none
-                },
-                step10: () => {
-                    walkStart = Game.time
-                    self.shadowTarget = [45.2, -61.4]
-                },
-                step11: task () => {
-                    while self.shadowTarget and
-                                        isOngoing() and
-                                        not Shots.cameraMoves.skipped and
-                                        Game.time - walkStart < 9 { wait 0.05 }
-                    self.shadowTarget = null
-                },
-                step12: () => {
-                    person.visible = 0
-                },
-                over: () => not isOngoing(),
-            },
-        }))()
+        let sun = Morning.sunDirection
+        let eyes = [47.75, 1.25, -56.3]
+        let inSun = [eyes[0] + sun[0] * 20, eyes[1] + sun[1] * 20, eyes[2] + sun[2] * 20]
+        // the frames, the shadow getting up and walking off: data/sequences/morningInColoniaB-chairs.json
+        wait for Sequences.shot("morningInColoniaB-chairs", {
+            points: { eyesPoint: () => eyes, targetInSun: () => inSun.slice() },
+            calls: { over: () => not isOngoing() },
+        })
         self.framesUnderSun.visible = 0
         person.visible = 0
-        self.shadowTarget = null
         if not isOngoing() { return }
         flags.thirdChairEmpty = 1
         self.foldSeat(1)
@@ -276,17 +215,12 @@ const ColoniaBMorning = {
         }
         if stair == 1 { self.seatFolding = 1 }
     },
-    /// Every frame: folds the seat and leads the shadow to the block's shadow.
+    /// Every frame: folds the seat.
     function everyStairwell(dt) {
         let person = self.cinemaViewer
         if not person or not self.isMorning() { return }
         if self.seatFolding and self.seatFolding < 1 {
             self.seatFolding = Math.min(1, self.seatFolding + dt * 5)
-        }
-        if self.shadowTarget and
-            person.visible and
-            stride(person, self.shadowTarget[0], self.shadowTarget[1], 1.05, dt) {
-            self.shadowTarget = null
         }
         if not State.flags.thirdChairEmpty {
             self.seatFolding = 0
@@ -295,6 +229,15 @@ const ColoniaBMorning = {
         if animationFrames.visible and not Shots.z { animationFrames.visible = 0 }
     },
 }
+
+afterLoad(() => {
+    Sequences.owners.ColoniaBMorning = ColoniaBMorning
+    Sequences.extras.shadowFromTheThirdChair = () => ColoniaBMorning.cinemaViewer
+    Sequences.calls.foldThirdSeat = () => {
+        State.flags.thirdChairEmpty = 1
+        ColoniaBMorning.foldSeat(0.02)
+    }
+})
 
 TriggerChecks.isColoniaBMorning = () => ColoniaBMorning.isMorning()
 

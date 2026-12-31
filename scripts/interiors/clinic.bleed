@@ -323,22 +323,9 @@ const Clinic = {
     },
 }
 
-/// A backlit chart in two versions (for both eyes and for the right one) and peeling plaster above it.
-function hangEyeChart(scene, geometry) {
-    for [chart, whichEye] in [["eyeChartFirst", 0], ["eyeChartSecond", 1]] {
-        scene.propItem(
-            model(chart),
-            {
-                x: 10.872,
-                y: 1.5,
-                z: 2.1,
-                large: 1,
-                glowing: [1, 1, 1],
-                condition: () => Clinic.readsWithRightEye == whichEye,
-            }
-        )
-    }
-}
+// the backlit eye chart has two versions, for both eyes and for the right one (data/scenes/clinic.json)
+TriggerChecks.isEyeChartFirstShown = () => Clinic.readsWithRightEye == 0
+TriggerChecks.isEyeChartSecondShown = () => Clinic.readsWithRightEye == 1
 
 /// Two flickering fluorescent tubes in the waiting room and lamps in reception and the office.
 function hangClinicLights(scene, ceilingHeight) {
@@ -354,13 +341,7 @@ function hangClinicLights(scene, ceilingHeight) {
 
 /// The office door on a hinge; while closed, a separate obstacle blocks it.
 function buildOfficeDoor(scene, geometry) {
-    scene.officeDoor = scene.propItem(model("buildOfficeDoor"), {
-        x: 7,
-        y: 0,
-        z: 1.11,
-        large: 1,
-        ry: 0,
-    })
+    scene.officeDoor = scene.movables.buildOfficeDoor
     geometry.solid(6.92, 1.1, 7.08, 2.05, 0, 2.1)
     scene.officeDoorObstacle = geometry.obstacles[geometry.obstacles.length - 1]
     scene.spot(
@@ -384,16 +365,13 @@ function seatClinicPeople(scene) {
         condition: () => (State.flags.clinicStage | 0) >= 2 or Clinic.officeOpen > 0,
     })
     /// The spot [x, z] of the chair on which the doctor sits down beside Tomek.
-    scene.doctorChair = [10.05, 1.3]
-    scene.propItem(model("furnishTomekAndGrandpaRoom"), {
-        x: scene.doctorChair[0],
-        z: scene.doctorChair[1],
-        ry: -0.75,
-        condition: () => not not Clinic.doctorSitsBeside,
-    })
+    let chair = scene.movables.doctorChair
+    scene.doctorChair = [chair.x, chair.z]
+    chair.condition = () => not not Clinic.doctorSitsBeside
 }
 
 // the newspaper on the taken seat of the waiting room, and then a ticket (scene file)
+TriggerChecks.isClinicOpen = () => Clinic.openToday()
 TriggerChecks.isNewspaperGone = () => not not Clinic.newspaperVanished
 
 /// Building the interior: waiting room, reception window, office and eye chart.
@@ -405,7 +383,6 @@ scene("clinic", (scene, geometry) => {
 
     hangClinicLights(scene, ceilingHeight)
     buildOfficeDoor(scene, geometry)
-    hangEyeChart(scene, geometry, enamelOptions)
     seatClinicPeople(scene)
     // to move and to look at
     scene.spot(
@@ -430,17 +407,10 @@ scene("clinic", (scene, geometry) => {
 appendToScene("yard", (scene, geometry) => {
     let entranceX = -96
     scene.spawnPoints.clinicShort = [entranceX, 0.05, 1.9, PI]
-    scene.propItem(model("clinic"), {
-        x: entranceX + 1.2,
-        y: 2.72,
-        z: 0.28,
-        large: 1,
-        glowing: () => {
-            let brightness = Clinic.openToday() ? 1 : 0.22
-            return [brightness, brightness, brightness]
-        },
-    })
-    scene.halo(entranceX + 1.2, 2.72, 0.5, 1.5, [0.5, 0.26, 0.24], () => Clinic.openToday())
+    scene.movables.clinicSign.glowing = () => {
+        let brightness = Clinic.openToday() ? 1 : 0.22
+        return [brightness, brightness, brightness]
+    }
     scene.spot(
         "clinic",
         () => actOut(Talks.clinic.entranceFromArcade, { isClinicOpen: () => Clinic.openToday() }),
@@ -449,19 +419,6 @@ appendToScene("yard", (scene, geometry) => {
 })
 /// Clinic sounds: a clock that sticks, fluorescent tubes, a radio from behind the window, steps in the office.
 SOURCES.clinic = [
-    placed("clinic", "zegar_tik", {
-        function what(moment, source) {
-            source.isTick = not source.isTick
-            SoundPlayer.playSound("zegar_tik", {
-                moment,
-                exit: source.exit,
-                volume: 0.4,
-                variant: source.isTick ? 0 : 3,
-                tempo: 0.9,
-            })
-            return 1
-        },
-    }),
     placed("clinic", "fluorescentTube", {
         loops: [["fluorescentTube", () => 0.3 * Clinic.tubeBrightness]],
     }),

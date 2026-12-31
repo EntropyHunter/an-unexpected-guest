@@ -317,20 +317,14 @@ Object.assign(Construction, {
     function mrSikoraRound(dt, player, areResidents, onTable) {
         if areResidents and not State.flags.buildStage and not self.isVisitOn {
             let person = self.dad
-            let roundMoment = Game.time % 30
-            let dadGoal =
-                player.y > 7 or roundMoment < 13
-                    ? [16.8, 13.7]
-                    : roundMoment < 19
-                        ? [20.6, 13.4]
-                        : roundMoment < 24
-                            ? [14.6, 14.6]
-                            : [16.8, 13.7]
-            if stride(person, ..self.onMap(..dadGoal), 0.85, dt) {
+            // where he goes, when he carries the jar: data/sequences/site-sikorasRound.json
+            let round = Sequence.pose("site-sikorasRound", Game.time)
+            let dadGoal = player.y > 7 ? [262.8, 21.7] : round.goal.value
+            if stride(person, ..dadGoal, 0.85, dt) {
                 person.pose = "standing"
-                person.home = dadGoal[0] == 14.6 ? 0 : PI
+                person.home = (player.y > 7 ? 180 : round.faces.value) * PI / 180
             }
-            let isWalking = player.y <= 7 and roundMoment >= 13 and roundMoment < 27
+            let isWalking = player.y <= 7 and round.carriesJar.value == 1
             person.animation = isWalking ? "person-carriesJar" : none
             let jarSpot =
                 isWalking
@@ -382,17 +376,6 @@ Object.assign(Construction, {
         } else if self.wind.situation { self.wind.situation = 0 }
     },
 })
-
-/// Tomek adds to the drawing on the plank a Christmas tree (0), a dog (1) or a window onto the sea (2).
-task addChalkOnPlank(setCamera, choice) {
-    setCamera(19.7, 13.6, PI, -0.06, 10.05, 1.0)
-    for i in 0..4 {
-        if Sound.on { play("chalk", 0.7, { moment: Sound.timeNow }) }
-        wait 0.55
-    }
-    State.flags.drawingAtSikoras = choice + 1
-    wait 0.7
-}
 
 /// Each drawing has its own three comments.
 task commentOnTomekDrawing(watchmanFirstName, mumFirstName, dadFirstName, olaFirstName, choice) {
@@ -488,34 +471,16 @@ Object.assign(Construction, {
             try {
                 self.isVisitOn = 1
                 self.targetCandle = 1
-                let [x, z] = self.onMap(10.3, 13.25)
-                let setCamera = (yaw = PI / 2 - 0.05, pitch = -0.12, fov = 1) => {
-                    Game.camera = { x, y: 10.3, z, yaw, pitch, fov, handheld: 1 }
-                }
-                setCamera()
                 let wallPassCount = State.flags.wallPassCount or 0
-                let dad = self.dad
-                if distance(dad.x - self.onMap(16.8, 0)[0], 0) > 0.3 {
-                    wait for self.guideCharacter(dad, [[16.8, 13.7]], 1.6)
-                }
-                dad.home = -PI / 2
-                Game.player.x = self.onMap(11.5, 0)[0]
-                Game.player.z = z
-                let mum = self.mum
-                let mumTurn = mum.yaw
-                mum.yaw = (
-                    mum.home =
-                        mumTurn - 0.55 // turns towards the door
-                )
-                wait for actOut(Talks.unfinishedSite.ringFlat27.firstVisit, {
-                    passedSeveralTimes: wallPassCount > 1,
-                    timesInWords: Texts.unfinishedSite.ringFlat27.passCountFromTwo[Math.min(5, wallPassCount) - 2],
-                    passedOnce: not not wallPassCount,
+                wait for self.playOnSite("site-sikorasFirstVisit", {
+                    talks: {
+                        "unfinishedSite.ringFlat27.firstVisit": {
+                            passedSeveralTimes: wallPassCount > 1,
+                            timesInWords: Texts.unfinishedSite.ringFlat27.passCountFromTwo[Math.min(5, wallPassCount) - 2],
+                            passedOnce: not not wallPassCount,
+                        },
+                    },
                 })
-                self.soundFromFlat(12, 16, (start, exit) => Sequence.cue("windAtCandle", { moment: start, output: exit }))
-                wait 1
-                self.targetCandle = 0
-                wait for actOut(Talks.unfinishedSite.ringFlat27.lastMatchDies)
             } finally {
                 Game.camera = null
                 self.isVisitOn = 0
@@ -526,12 +491,6 @@ Object.assign(Construction, {
         } finally {
             self.isBellRinging = 0
         }
-    },
-    /// The scolded watchman backs out behind the chalk door to come in properly.
-    task moveWatchmanBehindDoor(watchman) {
-        watchman.home = PI / 2 + 0.3
-        wait for actOut(Talks.unfinishedSite.carryInFire.watchmanWalksThroughWall)
-        wait for self.guideCharacter(watchman, [[10.9, 14.7], [10.7, 13.3]], 1.3)
     },
     /// After the visit: the Sikoras vanish, the bulb stays and Tomek by the door.
     task endSikoraVisit() {
@@ -547,77 +506,49 @@ Object.assign(Construction, {
         Director.changePhase("breath", 60)
         wait for actOut(Talks.unfinishedSite.carryInFire.lightStays)
     },
-    /// The candle stands on the table again, Tomek sits down, and the hosts turn towards him.
-    task seatTomekAtTable(setCamera) {
-        self.flame = null
-        self.targetCandle = 1
-        Object.assign(self.jar, { x: self.onTable[0], y: self.onTable[1], z: self.onTable[2] })
-        self.dad.home = (self.dad.yaw = PI)
-        self.mum.yaw = (self.mum.home = 0)
-        setCamera(14.55, 12.35, PI / 2 + 0.06, -0.17, 10.05)
-        let [tomekX, tomekZ] = self.onMap(14.7, 12.35)
-        Game.player.x = tomekX
-        Game.player.z = tomekZ
-        if Sound.on { play("candle", 0.6, { moment: Sound.timeNow }) }
-        wait for actOut(Talks.unfinishedSite.carryInFire.atTable)
-    },
-    /// Heavy steps are heard, the light dims, and the watchman comes in through the chalk wall.
-    task bringWatchmanToThird(watchman, setCamera) {
-        self.soundFromFlat(
-            8,
-            9,
-            (start, exit) => Sequence.cue("watchmanOnStairs", { moment: start, output: exit }),
-            30
-        )
-        wait for actOut(Talks.unfinishedSite.carryInFire.someoneComing)
-        self.targetCandle = 0.3
-        wait for actOut(Talks.unfinishedSite.carryInFire.watchmanSteps)
-        self.watchmanUpstairs = 1
-        let [watchmanX, watchmanZ] = self.onMap(8, 13)
-        Object.assign(watchman, { x: watchmanX, z: watchmanZ, yaw: PI / 2, home: PI / 2 })
-        setCamera(16.6, 12.9, -PI / 2 + 0.02, -0.1, 10.25, 1.0)
-        self.targetCandle = 0.75
-        wait for self.guideCharacter(watchman, [[10.8, 14.7], [13.1, 14.75]])
-    },
-    /// The watchman shares the opłatek and hangs the bulb, and Ola "turns it on" with a drawn switch.
-    task hangAndTestBulb(watchman, setCamera) {
-        self.targetCandle = 1
-        watchman.home = PI / 2
-        wait for actOut(Talks.unfinishedSite.carryInFire.sharingOplatek)
-        self.bulbHangs = 1
-        Incidents.dz(
-            self.onTable[0],
-            11,
-            self.onTable[2],
-            (start, exit) => Sequence.cue("switchAndPower", { moment: start, output: exit }),
-            14
-        )
-        wait 0.75
-        self.bulb = 1
-        setCamera(14.4, 14.6, PI / 2 - 0.55, 0.12, 10.0, 1.15)
-        wait for actOut(Talks.unfinishedSite.carryInFire.bulbLightsUp)
-        self.targetCandle = 0.45
-        setCamera(17.3, 15.2, 0.33, -0.02, 10.1, 1.05)
-        wait for actOut(Talks.unfinishedSite.carryInFire.olaFlicksSwitch)
-        let flick = task (brightness) => {
-            play("click", 0.6, { moment: Sound.timeNow })
-            wait 0.12
-            self.bulb = brightness
-            wait 0.8
-        }
-        if Sound.on {
-            wait for flick(0)
-        } else {
-            self.bulb = 0
-            wait 0.8
-        }
-        wait for actOut(Talks.unfinishedSite.carryInFire.switchWorks)
-        if Sound.on {
-            wait for flick(1)
-        } else {
-            self.bulb = 1
-        }
-        wait for actOut(Talks.unfinishedSite.carryInFire.worksBothWays)
+    /// Plays one of the timelines of flat 27 (data/sequences/site-*.json) with what its events ask for. False when it was
+    /// cut short by a new game or another scene.
+    function playOnSite(name, given) {
+        let stateAtStart = State
+        let scene = self.coloniaScene
+        Sequences.owners.Construction = Construction
+        Object.assign(Sequences.calls, {
+            heardCue: ({ cue, at, range }) => Incidents.dz(
+                ..at,
+                (start, exit) => Sequence.cue(cue, { moment: start, output: exit }),
+                range
+            ),
+            darken: ({ seconds }) => fadeOut(1, seconds),
+            siteStep: ({ who }) => Incidents.dz(
+                self[who].x,
+                self[who].y + 0.1,
+                self[who].z,
+                (start, exit, sound) => sound.playBack("step_concrete", start, exit, 0.8, { tempo: 0.84 }),
+                16
+            ),
+            watchmanFaces: ({ angle }) => self.watchmanOnFloor.home = angle * PI / 180,
+            dadComesToTheTable: task () => {
+                if Math.abs(self.dad.x - self.onMap(16.8, 0)[0]) > 0.3 {
+                    wait for self.guideCharacter(self.dad, [[16.8, 13.7]], 1.6)
+                }
+            },
+            sikorasTurnToTheDoor: () => {
+                self.dad.home = -PI / 2
+                Object.assign(Game.player, { x: self.onMap(11.5, 0)[0], z: self.originZ + 13.25 })
+                self.mum.yaw = (self.mum.home = self.mum.yaw - 0.55) // turns towards the door
+            },
+            // the candle on the table again, Tomek sits down, the hosts turn towards him
+            sikorasSeatTheGuest: () => {
+                self.flame = null
+                Object.assign(self.jar, { x: self.onTable[0], y: self.onTable[1], z: self.onTable[2] })
+                self.dad.home = (self.dad.yaw = PI)
+                self.mum.yaw = (self.mum.home = 0)
+                let [tomekX, tomekZ] = self.onMap(14.7, 12.35)
+                Object.assign(Game.player, { x: tomekX, z: tomekZ })
+            },
+            dadTurnsToTheGuest: () => self.dad.home = -PI / 2,
+        })
+        return Sequences.playWhile(name, () => State == stateAtStart and Game.scene == scene, given)
     },
     /// Ending: Tomek brings in the fire, the watchman comes, the bulb lights up in flat 27 and Tomek draws in what is
     /// missing.
@@ -628,57 +559,30 @@ Object.assign(Construction, {
         let stateAtStart = State
         let scene = self.coloniaScene
         let isSameGameRunning = () => State == stateAtStart and Game.scene == scene
-        let watchman = self.watchmanOnFloor
         let watchmanFirstName = Texts.unfinishedSite.carryInFire.siteWatchman
         let mumFirstName = Texts.unfinishedSite.carryInFire.mrsSikora
         let dadFirstName = Texts.unfinishedSite.carryInFire.mrSikora
         let olaFirstName = Texts.unfinishedSite.carryInFire.olaSikora
         let carriedFlame = self.flame
-        let setCamera = (x, z, yaw, pitch = -0.1, y = 10.12, fov = 1.05) => {
-            let point = self.onMap(x, z)
-            Game.camera = { x: point[0], y, z: point[1], yaw, pitch, fov, handheld: 1 }
-        }
         try {
             Director.changePhase("breath", 120)
             self.isVisitOn = 1
-            self.targetCandle = 0
-            setCamera(10.5, 13.25, PI / 2 - 0.05, -0.12, 10.3)
-            wait for actOut(Talks.unfinishedSite.carryInFire.entryWithFire)
-            wait for fadeOut(1, 0.45)
-            if not isSameGameRunning() { return }
-            wait for self.seatTomekAtTable(setCamera)
-            wait for self.bringWatchmanToThird(watchman, setCamera)
-            if not isSameGameRunning() { return }
-            wait for self.moveWatchmanBehindDoor(watchman)
-            if not isSameGameRunning() { return }
-            watchman.home = PI / 2
-            wait 0.4
-            Incidents.dz(
-                watchman.x,
-                10.2,
-                watchman.z,
-                (start, exit) => Sequence.cue("watchmanKnocks", { moment: start, output: exit }),
-                14
-            )
-            wait for actOut(Talks.unfinishedSite.carryInFire.watchmanRings)
-            wait for self.guideCharacter(watchman, [[13.6, 13.25]])
-            if not isSameGameRunning() { return }
-            wait for self.hangAndTestBulb(watchman, setCamera)
+            if not wait for self.playOnSite("site-sikorasFinale", {}) { return }
             let choice = wait for ask(Talks.unfinishedSite.carryInFire.whatToAddToDrawing)
             if not isSameGameRunning() { return }
-            wait for addChalkOnPlank(setCamera, choice)
-            wait for commentOnTomekDrawing(
-                watchmanFirstName,
-                mumFirstName,
-                dadFirstName,
-                olaFirstName,
-                choice
-            )
-            setCamera(20.8, 15.2, -1.05, -0.16, 10.35, 1.15)
-            self.dad.home = -PI / 2
-            wait for actOut(Talks.unfinishedSite.carryInFire.farewell)
-            wait for fadeOut(1, 0.7)
-            if not isSameGameRunning() { return }
+            let drawn = wait for self.playOnSite("site-sikorasDrawing", {
+                calls: {
+                    chalkDrawn: () => State.flags.drawingAtSikoras = choice + 1,
+                    commentOnDrawing: () => commentOnTomekDrawing(
+                        watchmanFirstName,
+                        mumFirstName,
+                        dadFirstName,
+                        olaFirstName,
+                        choice
+                    ),
+                },
+            })
+            if not drawn { return }
             wait for self.endSikoraVisit()
         } finally {
             Game.camera = null
