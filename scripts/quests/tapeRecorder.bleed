@@ -30,7 +30,7 @@ const TapeRecorder = {
     /// The cassette now turning on the screen.
     cassette: null,
     /// The number of the playthrough in which listening is going on; -1 when it is not.
-    ongoingInPlaythrough: -1,
+    running: oneAtATime(),
     /// A recording in progress.
     recording: null,
     RECORDING_SECONDS: 9,
@@ -238,7 +238,6 @@ const TapeRecorder = {
     },
     /// Plays the successive sounds of the place together with what Tomek thinks about them; false when a new playthrough has started.
     task playTrack(filePath) {
-        let playthroughNo = Game.playthroughNo
         for [noises, description] in filePath {
             noises.forEach((noise, i) => {
                 if noise {
@@ -246,16 +245,14 @@ const TapeRecorder = {
                 }
             })
             wait Math.min(1.5, 0.3 + noises.length * 0.3)
-            if playthroughNo != Game.playthroughNo { return 0 }
             wait for say("", description)
-            if playthroughNo != Game.playthroughNo { return 0 }
         }
         return 1
     },
     /// Tomek puts down the tape recorder and listens to all new recordings; after the third he finds grandpa's cassette.
     task listenToRecordings() {
-        if self.ongoingInPlaythrough == Game.playthroughNo { return }
-        let playthroughNo = (self.ongoingInPlaythrough = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
         let flags = State.flags
         let recordings = flags.silenceRecordings or {}
         Game.lock += 1
@@ -268,10 +265,8 @@ const TapeRecorder = {
                 "#b8443a"
             ])
             wait 0.8
-            if playthroughNo != Game.playthroughNo { return }
             if not alreadyListenedCount {
                 wait for actOut(Talks.tapeRecorder.recordingPlayback.tapeStart)
-                if playthroughNo != Game.playthroughNo { return }
             }
             for spot in Object.keys(self.SPOTS ?? {}) {
                 if recordings[spot] != 1 { continue }
@@ -282,7 +277,6 @@ const TapeRecorder = {
                 save()
                 play("click", 0.35, { tempo: 1.1 })
                 wait 0.7
-                if playthroughNo != Game.playthroughNo { return }
             }
             let listenedCount = self.placeCount(2)
             let placeCount = Object.keys(self.SPOTS).length
@@ -291,23 +285,21 @@ const TapeRecorder = {
                 allPlaces: listenedCount == placeCount,
                 moreThanOne: listenedCount > 1,
             })
-            if playthroughNo != Game.playthroughNo { return }
             if listenedCount >= 3 and not flags.foundGrandpaTape {
                 wait for actOut(Talks.tapeRecorder.recordingPlayback.findsGrandpaTape)
             }
         } finally {
             if cassette { self.ejectCassette(cassette) }
-            self.ongoingInPlaythrough = -1
-            if playthroughNo == Game.playthroughNo {
-                Game.lock = Math.max(0, Game.lock - 1)
-                save()
-            }
+            self.running.end()
+            Game.lock = Math.max(0, Game.lock - 1)
+            save()
         }
     },
     /// Grandpa's cassette played to the end: grandpa watches over little Tomek's breathing.
     task grandpaTape() {
-        if self.ongoingInPlaythrough == Game.playthroughNo { return }
-        let playthroughNo = (self.ongoingInPlaythrough = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let playthroughNo = Game.playthroughNo
         let isInterrupted = () => playthroughNo != Game.playthroughNo
         Game.lock += 1
         let cassette
@@ -347,8 +339,8 @@ const TapeRecorder = {
             save()
         } finally {
             if cassette { self.ejectCassette(cassette) }
-            self.ongoingInPlaythrough = -1
-            if playthroughNo == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            self.running.end()
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
 }

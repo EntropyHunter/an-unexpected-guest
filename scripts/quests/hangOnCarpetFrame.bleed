@@ -37,7 +37,7 @@ const Dangle = {
     /// Height of the underside of the balcony on which the queue stands.
     CEILING: 4.09,
     /// The number of the playthrough in which a dangle is going on; does not allow starting a second one.
-    busyPlaythrough: -1,
+    running: oneAtATime(),
     /// Who stands at which dangle; hang_man keeps to the queue until he reaches the counter.
     WHO_STANDS: HangData.whoStands,
     /// How far from the center of the balcony the successive people stand.
@@ -46,13 +46,10 @@ const Dangle = {
     hangKey: (i) => i + ":" + Math.floor(State.stage),
     /// Dangle overlay: reddening edges, a seconds counter and a hint. Created at the first dangle.
     function prepareScreen() {
-        let screenView = element("droop")
-        if screenView { return screenView }
-        screenView = document.createElement("div")
-        screenView.id = "droop"
-        screenView.innerHTML = "<i></i><b></b><p></p>"
-        document.body.append(screenView)
-        return screenView
+        return overlayElement(
+            "droop",
+            "<i></i><b></b><p></p>"
+        )
     },
     /// A spot under the balcony: how many metres along the wall and how many out from it.
     function spotUnderBalcony(which, along, inward) {
@@ -188,20 +185,16 @@ const Dangle = {
             incident.preventDefault()
             if fingerPath < 12 { letGo() }
         }
-        let listeners = [
-            [document, "mousemove", mouseMotion],
-            [screenView, "mousedown", pressedMouse],
-            [screenView, "touchstart", touchStart],
-            [screenView, "touchmove", touchMotion],
-            [screenView, "touchend", touchEnd]
-        ]
-        addEventListener("keydown", pianoKey, true)
-        listeners.forEach(
-            (monitoring) => monitoring[0].addEventListener(monitoring[1], monitoring[2], { passive: false })
-        )
+        let stopListening = startListening([
+            [none, "keydown", pianoKey, true],
+            [document, "mousemove", mouseMotion, { passive: false }],
+            [screenView, "mousedown", pressedMouse, { passive: false }],
+            [screenView, "touchstart", touchStart, { passive: false }],
+            [screenView, "touchmove", touchMotion, { passive: false }],
+            [screenView, "touchend", touchEnd, { passive: false }]
+        ])
         self.detachControls = () => {
-            removeEventListener("keydown", pianoKey, true)
-            listeners.forEach((monitoring) => monitoring[0].removeEventListener(monitoring[1], monitoring[2]))
+            stopListening()
             screenView.className = ""
             self.detachControls = null
         }
@@ -210,8 +203,9 @@ const Dangle = {
     /// The whole dangle: from grabbing the pipe to standing on one's feet. “Nowa” means that Tomek has not hung
     /// at this place and time yet.
     task hang(which, freshOne) {
-        if self.busyPlaythrough == Game.playthroughNo or Game.lock { return }
-        let playthroughNo = (self.busyPlaythrough = Game.playthroughNo)
+        if self.running.isGoingOn() or Game.lock { return }
+        self.running.start()
+        let playthroughNo = Game.playthroughNo
         let flags = State.flags
         let carpetFrame = self.CARPET_FRAMES[which]
         let player = Game.player
@@ -223,9 +217,7 @@ const Dangle = {
         } = self.prepareHang(which, freshOne, playthroughNo, flags, carpetFrame, player)
         try {
             wait for actOut(Talks.hangOnCarpetFrame.droop.firstHang)
-            if playthroughNo != Game.playthroughNo { return }
             wait for self.turnUpsideDown(player, tubeX, tubeZ, droop)
-            if playthroughNo != Game.playthroughNo { return }
             play("stuk_metal", 0.3, { tempo: 0.8 })
             droop.stage = 1
             screenView.className = "on"
@@ -266,7 +258,7 @@ const Dangle = {
             if self.detachControls { self.detachControls() }
             if self.currentOne == droop { self.currentOne = null }
             if playthroughNo == Game.playthroughNo {
-                self.busyPlaythrough = -1
+                self.running.end()
                 if not Shots.z { Game.camera = null }
                 Game.lock = Math.max(0, Game.lock - 1)
                 save()
@@ -337,9 +329,7 @@ const Dangle = {
     task talkFromQueue(which, droop) {
         let flags = State.flags
         let whichTime = droop.whichHang
-        let playthroughNo = Game.playthroughNo
         wait 1.5
-        if playthroughNo != Game.playthroughNo { return }
         if whichTime == 1 {
             wait for actOut(Talks.hangOnCarpetFrame.queueUnderBalcony.firstTime)
             self.isManLooking = 1
@@ -462,7 +452,7 @@ const Dangle = {
     },
     /// Starts a dangle. It counts only after the talk, not after the dangle itself.
     function tryToHang(which) {
-        if Game.lock or self.busyPlaythrough == Game.playthroughNo { return }
+        if Game.lock or self.running.isGoingOn() { return }
         self.isManCapless = 0
         return self.hang(
             which,

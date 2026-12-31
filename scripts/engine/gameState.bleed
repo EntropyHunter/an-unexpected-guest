@@ -598,49 +598,49 @@ const Actions = {
             if choice == 2 { return }
             if choice == 1 { wait for actOut(Talks.gameState.end.coversEars) }
         }
-        Game.lock += 1
-        Sequence.cue("click")
-        Game.inBathroom = 1
-        wait for actOut(Talks.gameState.end.carpSwimsUp)
-        house.carpSpeaks = 1
-        wait 1.6
-        house.carpSpeaks = 0
-        wait for actOut(Talks.gameState.end.carpSpeaks)
-        house.carpSpeaks = 1
-        wait 1.1
-        house.carpSpeaks = 0
-        Sequence.cue("tapDrips")
-        wait 1.86
-        wait for actOut(Talks.gameState.end.tapDrips)
-        wait for fadeOut(1)
-        Game.camera = null
-        Game.inBathroom = 0
-        Sound.playSound("carol")
-        wait for card([
-            Texts.gameState.epilogue.mumAsksAboutKompot,
-            Texts.gameState.epilogue.dadDidNotDrink,
-            ..flags.cigarettesForGrandpa ? Texts.gameState.epilogue.missingCigarette : []
-        ])
-        let settled = Notebook.count()
-        if flags.hasGrandpaNotebook and settled {
+        wait for whileTomekIsHeld(task () => {
+            Sequence.cue("click")
+            Game.inBathroom = 1
+            wait for actOut(Talks.gameState.end.carpSwimsUp)
+            house.carpSpeaks = 1
+            wait 1.6
+            house.carpSpeaks = 0
+            wait for actOut(Talks.gameState.end.carpSpeaks)
+            house.carpSpeaks = 1
+            wait 1.1
+            house.carpSpeaks = 0
+            Sequence.cue("tapDrips")
+            wait 1.86
+            wait for actOut(Talks.gameState.end.tapDrips)
+            wait for fadeOut(1)
+            Game.camera = null
+            Game.inBathroom = 0
+            Sound.playSound("carol")
             wait for card([
-                settled == 5
-                    ? Texts.gameState.epilogue.notebookWhole
-                    : insert(Texts.gameState.epilogue.notebookPart, { n: settled }),
-                ..flags.sB ? Texts.gameState.epilogue.halinkaWaltzes : []
+                Texts.gameState.epilogue.mumAsksAboutKompot,
+                Texts.gameState.epilogue.dadDidNotDrink,
+                ..flags.cigarettesForGrandpa ? Texts.gameState.epilogue.missingCigarette : []
             ])
-        }
-        wait for actOut(Talks.gameState.end.epilogueChurch)
-        if flags.visitToWanda {
-            wait for card([
-                Texts.gameState.epilogue.glovesReturned,
-                flags.invitedWanda
-                    ? Texts.gameState.epilogue.gingerbreadAtWanda
-                    : Texts.gameState.epilogue.grubyAboutWoman
-            ])
-        }
-        wait for actOut(Talks.gameState.end.epilogueFigurine)
-        Game.lock -= 1
+            let settled = Notebook.count()
+            if flags.hasGrandpaNotebook and settled {
+                wait for card([
+                    settled == 5
+                        ? Texts.gameState.epilogue.notebookWhole
+                        : insert(Texts.gameState.epilogue.notebookPart, { n: settled }),
+                    ..flags.sB ? Texts.gameState.epilogue.halinkaWaltzes : []
+                ])
+            }
+            wait for actOut(Talks.gameState.end.epilogueChurch)
+            if flags.visitToWanda {
+                wait for card([
+                    Texts.gameState.epilogue.glovesReturned,
+                    flags.invitedWanda
+                        ? Texts.gameState.epilogue.gingerbreadAtWanda
+                        : Texts.gameState.epilogue.grubyAboutWoman
+                ])
+            }
+            wait for actOut(Talks.gameState.end.epilogueFigurine)
+        })
         endCredits()
     },
     /// Dad at home speaks only in skits: pressing E by him does nothing.
@@ -694,11 +694,9 @@ function watchStairwellLight(dt, scene) {
 
 /// The Volga turns round and leaves the estate (data/sequences/gameState-wolgaDrives.json).
 task driveVolgaAway(scene) {
-    let episode = Game.playthroughNo
     scene.drivingAway = 1
     wait for Sequence.play("gameState-wolgaDrives", { skippable: false })
     scene.drivingAway = 0
-    if episode != Game.playthroughNo { return }
     scene.wolga.visible = false
     State.flags.volgaHasLeft = 1
     save()
@@ -707,7 +705,6 @@ task driveVolgaAway(scene) {
 /// The Volga drives away when you approach it, comes back at dusk, and with the estate dark Tomek looks for the first star in the sky.
 function watchVolgaAndStar(dt, scene, player, flags) {
     if scene.id == "yard" and not Game.menu {
-        let wolga = scene.wolga
         if State.stage == 3 and not flags.volgaHasArrived and not Game.lock {
             scene.stage3Time = (scene.stage3Time or 0) + dt
             if player.z > 57 or player.x < -41 {

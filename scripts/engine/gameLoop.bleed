@@ -80,7 +80,11 @@ function loadGame() {
 
 // ---------- waiting, fading, captions ----------
 
-// Quitting to the menu bumps this number, so a scene cut off halfway won't speak any more.
+// Quitting to the menu (toMenu) bumps this number, so that a scene cut off halfway never goes on. The rule: whatever
+// waits for pause (every `wait 0.5`), say, card, glide, passage, Sequence.play, a camera move of a shot, or
+// promiseOfThisGame never goes on after quitting, and neither does a task all of whose waits are of this kind, so no
+// check is needed after them. Remember the number and compare it only in callbacks (timers, frames, listeners) and
+// after waiting for something else: a promise of one's own, a loaded file, a generator run by the game.
 Game.playthroughNo = 0
 /// Pause in a little scene. Stops with the game pause, and after quitting to the menu never ends.
 const pause = (seconds) => new Promise((readyOnes) => {
@@ -95,6 +99,24 @@ const pause = (seconds) => new Promise((readyOnes) => {
     }
     setTimeout(check, (seconds * 1000) / Game.tempo)
 })
+/// A promise with the rule of pause: an answer given after the return to the menu is thrown away, so whoever waits for
+/// it never goes on. `start` is called at once with the function that gives the answer.
+const promiseOfThisGame = (start) => new Promise((answer) => {
+    let episode = Game.playthroughNo
+    start((value) => {
+        if episode == Game.playthroughNo { answer(value) }
+    })
+})
+/// Plays a little scene during which Tomek can't walk or use things, and gives back what the scene gives.
+task whileTomekIsHeld(scene) {
+    let episode = Game.playthroughNo
+    Game.lock += 1
+    try {
+        return wait for scene()
+    } finally {
+        if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+    }
+}
 /// glide(thing, goal, seconds): takes the numbers of a camera, a person or a thing smoothly to those of `goal`.
 const glide = Glides.glide
 /// passage(seconds, each): calls each(share) every frame with a share growing softly from 0 to 1.
@@ -524,37 +546,37 @@ function entrance(scene) {
 }
 /// Goes to another scene: door sound, fade out, placing Tomek at the entry spot, save and fade in.
 task goToScene(sceneId, whereFrom, doorSound) {
-    Game.lock += 1
-    if doorSound {
-        if doorSound == "bigGate" {
-            Sequence.cue("bigGate")
-        } else {
-            Sound.door(Game.scene and Game.scene.id, sceneId)
+    wait for whileTomekIsHeld(task () => {
+        if doorSound {
+            if doorSound == "bigGate" {
+                Sequence.cue("bigGate")
+            } else {
+                Sound.door(Game.scene and Game.scene.id, sceneId)
+            }
         }
-    }
-    if Game.brightness > 0 { wait for fadeOut(1, 0.4) }
-    let scene = SceneList[sceneId]
-    scene.build()
-    if sceneId == "yard" or sceneId == "stairwell" { SceneList.stairwell.build() }
-    Game.scene = scene
-    let startPlace = scene.spawnPoints[whereFrom] or Object.values(scene.spawnPoints)[0]
-    Object.assign(Game.player, {
-        x: startPlace[0],
-        y: startPlace[1],
-        z: startPlace[2],
-        yaw: startPlace[3],
-        pitch: 0,
+        if Game.brightness > 0 { wait for fadeOut(1, 0.4) }
+        let scene = SceneList[sceneId]
+        scene.build()
+        if sceneId == "yard" or sceneId == "stairwell" { SceneList.stairwell.build() }
+        Game.scene = scene
+        let startPlace = scene.spawnPoints[whereFrom] or Object.values(scene.spawnPoints)[0]
+        Object.assign(Game.player, {
+            x: startPlace[0],
+            y: startPlace[1],
+            z: startPlace[2],
+            yaw: startPlace[3],
+            pitch: 0,
+        })
+        entrance(scene)
+        if doorSound == "bigGate" { Sequence.cue("bang") }
+        scene.characters.forEach((person) => {
+            person.headTurn = (person.headTilt = 0)
+        })
+        save()
+        refreshSheet()
+        wait 0.12
+        wait for fadeOut(0, 0.5)
     })
-    entrance(scene)
-    if doorSound == "bigGate" { Sequence.cue("bang") }
-    scene.characters.forEach((person) => {
-        person.headTurn = (person.headTilt = 0)
-    })
-    save()
-    refreshSheet()
-    wait 0.12
-    wait for fadeOut(0, 0.5)
-    Game.lock -= 1
 }
 
 // ---------- controls: keyboard, mouse, touch ----------
@@ -1496,11 +1518,11 @@ function clearAway() {
     Breath.isHeld = (Breath.isAutomatic = 0)
     RadioHam.beside = (RadioHam.isValveOpening = (RadioHam.isSupperOn = 0))
     Clinic.readsWithRightEye = 0
-    Dial.lasts = (
-        GrandpaRadio.inProgress = (
-            ShadowTheatre.ongoingInPlaythrough = (Binoculars.lasts = (TapeRecorder.ongoingInPlaythrough = -1))
-        )
-    )
+    Dial.running.end()
+    ShadowTheatre.running.end()
+    Binoculars.running.end()
+    TapeRecorder.running.end()
+    GrandpaRadio.inProgress = -1
     TapeRecorder.recording = null
     if TapeRecorder.cassette { TapeRecorder.ejectCassette(TapeRecorder.cassette) }
     if Binoculars.openView { Binoculars.closeIt(Binoculars.openView) }
@@ -1510,7 +1532,7 @@ function clearAway() {
     ColoniaC.passengerTrain.stage = 0
     if Dangle.detachControls { Dangle.detachControls() }
     Dangle.currentOne = null
-    Dangle.busyPlaythrough = -1
+    Dangle.running.end()
     Dangle.dizziness = (Dangle.isManLooking = (Dangle.isManCapless = (Dangle.wereThereIcicles = 0)))
     Procession.moment = none
     Director.abandon(0)

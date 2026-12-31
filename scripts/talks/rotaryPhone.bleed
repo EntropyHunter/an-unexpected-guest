@@ -21,20 +21,14 @@ function dialWithFinger(dialTurn, near, onClockFace, incident) {
     if i >= 0 { dialTurn(i) }
 }
 
-/// Hooks up keyboard, mouse and touch.
+/// Hooks up keyboard, mouse and touch, and gives back the function that unhooks them.
 function listenToDial(windowPane, onKey, onMouseMove, onFinger, onClick) {
-    addEventListener("keydown", onKey, true)
-    document.addEventListener("mousemove", onMouseMove)
-    windowPane.addEventListener("touchstart", onFinger, { passive: false })
-    windowPane.addEventListener("mousedown", onClick)
-}
-
-/// Unhooks keyboard, mouse and touch.
-function stopListeningToDial(windowPane, onKey, onMouseMove, onFinger, onClick) {
-    removeEventListener("keydown", onKey, true)
-    document.removeEventListener("mousemove", onMouseMove)
-    windowPane.removeEventListener("touchstart", onFinger)
-    windowPane.removeEventListener("mousedown", onClick)
+    return startListening([
+        [none, "keydown", onKey, true],
+        [document, "mousemove", onMouseMove],
+        [windowPane, "touchstart", onFinger, { passive: false }],
+        [windowPane, "mousedown", onClick]
+    ])
 }
 
 /// The disc follows the finger to the stop.
@@ -128,6 +122,7 @@ function dialHandling({ photoCamera, dialTurn, dialPointed, end, near, onClockFa
 
 /// The rotary phone: a window on the screen, dialling and all the talks.
 const Dial = {
+    running: oneAtATime(),
     photoCamera: null,
     SIZE: 220,
     RADIUS: 100,
@@ -339,7 +334,7 @@ const Dial = {
     },
     /// Opens the dial and waits for a number. Returns null when the receiver is hung up.
     function choose(isHomePhone) {
-        return new Promise((returnNumber) => {
+        return promiseOfThisGame((returnNumber) => {
             let windowPane = self.windowPane()
             let dial = windowPane.querySelector("canvas")
             let canvasSurface = dial.getContext("2d")
@@ -368,7 +363,7 @@ const Dial = {
             let end = (number) => {
                 if finished { return }
                 finished = 1
-                stopListeningToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
+                stopListening()
                 if nextLine == dialPointed { nextLine = null }
                 windowPane.className = ""
                 self.photoCamera = null
@@ -395,7 +390,7 @@ const Dial = {
                 near,
                 onClockFace,
             })
-            listenToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
+            let stopListening = listenToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
             nextLine = dialPointed
             windowPane.className = "on"
             if Sound.on { play("telefon_sygnal", 0.14, { length: 1.6 }) }
@@ -404,7 +399,7 @@ const Dial = {
                 if finished { return }
                 if episode != Game.playthroughNo {
                     finished = 1
-                    stopListeningToDial(windowPane, onKey, onMouseMove, onFinger, onClick)
+                    stopListening()
                     windowPane.className = ""
                     self.photoCamera = null
                     return
@@ -455,14 +450,15 @@ const Dial = {
     },
     /// The whole phone call: picking up the receiver, dialling the number and the talk.
     task startNow(isHomePhone) {
-        if self.lasts == Game.playthroughNo { return }
-        let episode = (self.lasts = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         Game.lock += 1
         try {
             wait for actOut(Talks.rotaryPhone.handsetLift.phoneNoPower)
             let number = wait for self.choose(isHomePhone)
-            if episode != Game.playthroughNo or number == null { return }
+            if number == null { return }
             let key = self.whoseNumber(number)
             if key == "sevenCount" and not self.isKnown(key) { key = "" }
             wait 0.5
@@ -494,7 +490,7 @@ const Dial = {
             }
             save()
         } finally {
-            self.lasts = -1
+            self.running.end()
             if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
         }
     },

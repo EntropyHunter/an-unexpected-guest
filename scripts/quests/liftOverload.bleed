@@ -86,16 +86,6 @@ const Lift = {
     function choc(count) {
         return self.performQuest(self.waitingQuest(count))
     },
-    /// Little scene during which the player can't walk.
-    task doorLock(skit) {
-        let episode = Game.playthroughNo
-        Game.lock += 1
-        try {
-            return wait for skit()
-        } finally {
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
-        }
-    },
     /// Sound at the given place.
     function dz(recording, x, y, z, volume = 0.6, options = {}, range = 12) {
         Director.game(recording, x, y, z, volume, options, range)
@@ -763,12 +753,11 @@ const Lift = {
     task hall() {
         let z = self.z
         if not z or z.phase != "hall" { return }
-        let episode = Game.playthroughNo
 
         if not z.didYieldToEachOther {
             z.didYieldToEachOther = 1
             wait for actOut(Talks.liftOverload.beforeLift.theyYieldToEachOther)
-            if episode != Game.playthroughNo or self.z != z { return }
+            if self.z != z { return }
         }
         if wait for ask(Talks.liftOverload.beforeLift.boardQuestion) == 0 and self.z == z {
             wait for self.start()
@@ -798,7 +787,7 @@ const Lift = {
         adventure.phase = "wsiada"
         adventure.holding = 1
         let isOngoing = () => episode == Game.playthroughNo and self.z == adventure
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             lift.dolly = 1
             if lift.where {
                 Sequence.cue("click")
@@ -922,7 +911,7 @@ const Lift = {
     NEIGHBOR_DESCRIPTIONS: Texts.liftOverload.neighborDescriptions.descriptions,
     /// The neighbour steps out into the corridor; the second time without description.
     task askOutOfCar(which, z, episode, neighbor) {
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             wait for actOut(Talks.liftOverload.talkWithNeighbor.getsOut, {
                 hasLeftBefore: () => neighbor.hasLeftBefore,
                 rememberExit: () => {
@@ -949,7 +938,7 @@ const Lift = {
     },
     /// The lady puts the carp out into the corridor, the man the rug; the second time takes it back.
     task carryOutOrReturn(which, z, neighbor, neighborItem) {
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             let person = neighbor.character
             wait for self.getOutOfTheWay()
             if neighbor.inCar {
@@ -1046,7 +1035,7 @@ const Lift = {
                             : self.NEIGHBOR_DESCRIPTIONS[which][whichDescription],
                 options.map((option) => option[0])
             )][1]
-        if episode != Game.playthroughNo or self.z != z or not choice { return }
+        if self.z != z or not choice { return }
         if choice == "weight" { return self.weight(which, neighbor) }
         if choice == "together" { return self.everyone() }
         if choice == "thing" {
@@ -1057,7 +1046,7 @@ const Lift = {
             wait for self.askOutOfCar(which, z, episode, neighbor)
             return self.afterMove()
         }
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             wait for self.getOutOfTheWay()
             wait for self.comeIn(neighbor)
         })
@@ -1119,7 +1108,7 @@ const Lift = {
     /// Everyone gets out into the corridor, and Tomek looks at the empty car.
     task everyone() {
         let z = self.z
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             if self.inCar() {
                 wait for self.performQuest(self.repositionTomek([[1.9, 5.9], [1.98, 3.1]]))
             } else {
@@ -1212,7 +1201,7 @@ const Lift = {
         let choice = wait for ask(Talks.liftOverload.emptyCar.questionWhatToDo)
         if not isOngoing() or choice == 2 { return }
         z.phase = "wysyla"
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             if choice == 0 {
                 wait for self.performQuest(self.repositionTomek([[1.9, 5.35]], [1.7, 0, 7]))
                 wait for actOut(Talks.liftOverload.emptyCar.tomekAsks)
@@ -1352,7 +1341,7 @@ const Lift = {
         self.showNote()
         z.silence = 1
         let RIDE_TIME = 8
-        wait for self.doorLock(task () => {
+        wait for whileTomekIsHeld(task () => {
             if tomekRides { wait for self.getOutOfTheWay() }
             lift.goal = 0
             SoundSources.hit("lift", "door")
@@ -1460,7 +1449,7 @@ const Lift = {
         wait for actOut(Talks.liftOverload.manInHatMorning, {
             isLiftMoving: () => lift.dolly,
             isLiftUpstairs: () => lift.where,
-            manSendsEmptyLift: task () => self.doorLock(task () => {
+            manSendsEmptyLift: task () => whileTomekIsHeld(task () => {
                 lift.dolly = 1
                 if lift.where {
                     self.move(0, 3)

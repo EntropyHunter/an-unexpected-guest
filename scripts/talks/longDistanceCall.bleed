@@ -403,18 +403,15 @@ const LongDistanceGame = {
     },
     /// Blocks the player for the duration of the call and always gives control back, unless another save was loaded meanwhile.
     task summon(activity) {
-        let episode = Game.playthroughNo
         if self.lasts { return }
         self.lasts = 1
         Game.lock += 1
         try {
             wait for activity.call(self)
         } finally {
-            if episode == Game.playthroughNo {
-                self.lasts = 0
-                self.handset = null
-                Game.lock = Math.max(0, Game.lock - 1)
-            }
+            self.lasts = 0
+            self.handset = null
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
     /// Tomek picks up the receiver; the kind of ring says what the call will be about.
@@ -790,13 +787,7 @@ const LongDistanceGame = {
     ),
     /// Full-screen overlay with a canvas and caption; the mode picks the style.
     function prepareOverlay(currentMode, width, height) {
-        let overlay = element("longDistance")
-        if not overlay {
-            overlay = document.createElement("div")
-            overlay.id = "longDistance"
-            overlay.innerHTML = "<canvas></canvas><output></output><p></p>"
-            document.body.append(overlay)
-        }
+        let overlay = overlayElement("longDistance", "<canvas></canvas><output></output><p></p>")
         let image = overlay.querySelector("canvas")
         if width {
             image.width = width
@@ -809,7 +800,7 @@ const LongDistanceGame = {
     },
     /// shared frame of the overlays: step(dt) returns something other than undefined when it's over
     function showOverlay(overlay, step, knock, move) {
-        return new Promise((finish) => {
+        return promiseOfThisGame((finish) => {
             let episode = Game.playthroughNo
             let tapOnce = () => {
                 if not Game.paused and knock { knock() }
@@ -838,17 +829,16 @@ const LongDistanceGame = {
             }
             let takeDown = () => {
                 takenDown = 1
-                overlay.removeEventListener("touchstart", tap)
-                overlay.removeEventListener("touchmove", offset)
-                overlay.removeEventListener("mousedown", click)
-                document.removeEventListener("mousemove", mouseMotion)
+                stopListening()
                 if nextLine == tapOnce { nextLine = null }
                 overlay.className = ""
             }
-            overlay.addEventListener("touchstart", tap, { passive: false })
-            overlay.addEventListener("touchmove", offset, { passive: false })
-            overlay.addEventListener("mousedown", click)
-            document.addEventListener("mousemove", mouseMotion)
+            let stopListening = startListening([
+                [overlay, "touchstart", tap, { passive: false }],
+                [overlay, "touchmove", offset, { passive: false }],
+                [overlay, "mousedown", click],
+                [document, "mousemove", mouseMotion]
+            ])
             nextLine = tapOnce
             let frame = (timeNow) => {
                 if takenDown { return }
@@ -1453,7 +1443,6 @@ const LongDistanceGame = {
 
 // ---------- Note, chair and the lady from six ----------
 
-texture("mz_kartka")
 appendToScene("house", (scene) => {
     let longDistance = LongDistanceGame
     let flags = () => State.flags

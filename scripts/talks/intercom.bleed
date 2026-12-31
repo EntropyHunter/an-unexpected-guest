@@ -102,8 +102,7 @@ const Intercom = {
                 isClosed = 1
                 self.isOpen = 0
                 self.lastChoice = [heading, i]
-                removeEventListener("keydown", onKey, true)
-                document.removeEventListener("mousemove", onMouseMove, true)
+                stopListening()
                 windowPane.className = ""
                 if episode != Game.playthroughNo { return }
                 nextLine = null
@@ -165,8 +164,10 @@ const Intercom = {
             windowPane.className = "on"
             highlight(chosen)
             setCursor()
-            addEventListener("keydown", onKey, true)
-            document.addEventListener("mousemove", onMouseMove, true)
+            let stopListening = startListening([
+                [none, "keydown", onKey, true],
+                [document, "mousemove", onMouseMove, true]
+            ])
             let openedAt = performance.now()
             nextLine = () => {
                 if performance.now() - openedAt > 200 { end(chosen) }
@@ -175,18 +176,18 @@ const Intercom = {
     },
     /// Rings the given number of times.
     doorbell: task (timesCount = 1) => {
-        Game.lock += 1
-        for i in 0..timesCount {
-            if Sound.on {
-                if Pr.recipes.intercom_ringing {
-                    play("intercom_ringing", 0.55)
-                } else {
-                    play("intercom", 0.6)
+        wait for whileTomekIsHeld(task () => {
+            for i in 0..timesCount {
+                if Sound.on {
+                    if Pr.recipes.intercom_ringing {
+                        play("intercom_ringing", 0.55)
+                    } else {
+                        play("intercom", 0.6)
+                    }
                 }
+                wait 1.5
             }
-            wait 1.5
-        }
-        Game.lock -= 1
+        })
     },
     /// Click of the handset being picked up or put down.
     function receiverClick() {
@@ -209,8 +210,8 @@ const Intercom = {
     /// The electric strike buzzes and the door gives.
     task openDoor() {
         if Sound.on { play(Pr.recipes.doorStrike ? "doorStrike" : "brama_blok", 0.7) }
-        Game.lock += 1
-        wait 1.1
-        Game.lock -= 1
+        wait for whileTomekIsHeld(task () => {
+            wait 1.1
+        })
     },
 }

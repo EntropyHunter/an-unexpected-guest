@@ -6,38 +6,6 @@
 // that worked (1 backward walk, 2 stranger's tracks, 4 path, 8 snowball, 16 own track, 32 jump, 64 branch),
 // hideAndSeekHints = mask of hints shown, someoneSweptTracks = 1 when someone swept a track in the third
 // round, needlesInHood, hideAndSeekPassed.
-personFace("gChoD", {
-    hairColor: "#7a4420",
-    isWoman: 1,
-    blush: 0.9,
-    freckles: 1,
-    fringe: 46,
-    eyes: 3.6,
-    irisColor: "#4a6a3a",
-    brows: "#5a3216",
-    browThickness: 4,
-})
-personFace("gChoN", { hairColor: "#b8924a", blush: 1, nose: 1, fringe: 42, eyes: 4 })
-personFace("gChoL", {
-    hairColor: "#1f1a18",
-    isWoman: 1,
-    blush: 0.5,
-    fringe: 52,
-    eyes: 4.6,
-    irisColor: "#2b2a2a",
-})
-personFace("gChoT", { hairColor: "#c9b07a", blush: 1, nose: 1, fringe: 48, eyes: 5 })
-overcoat("cho_d", "#4c5a38", { pocket: 1, buttonColor: "#c9b88a", collarColor: "#6a4a2a", scarf: "#a8402f" })
-overcoat("cho_n", "#8a4a24", { quilted: 1, stripes: [[58, 14, "#d8c9a0"]] })
-overcoat("cho_l", "#5a3a6a", { quilted: 1, scarf: "#d8d4c8" })
-overcoat("cho_t", "#2f6a8a", {
-    quilted: 1,
-    stripes: [[30, 10, "#d8a03a"], [78, 10, "#d8a03a"]],
-})
-/// The TV box stands upside down, so the writing does too.
-texture("cho_cardCount")
-/// Track of a dragged branch, scratches and a few needles. Covers swept footprints.
-texture("seek_shuffle")
 
 /// The direction in which the packed path stretches farthest, but not back.
 function choosePathSide(trailDirection, isPacked, pathCenter) {
@@ -152,13 +120,9 @@ function drawFootprint(canvasSurface, LIGHT, SHADOW, kind) {
     }
 }
 
-/// A* algorithm: for each cell it remembers from which neighbour it is cheapest to enter.
-function computeCheapestPaths(columns, rows, costs, start, finishLine) {
-    let pathCost = new Float32Array(columns * rows).fill(1e9)
-    let previousCell = new Int32Array(columns * rows).fill(-1)
+/// A queue that always gives the cheapest entry first: the rows of `mound` are [score, cell].
+function cheapestFirst() {
     let mound = []
-    let goalColumn = finishLine % columns
-    let goalRow = (finishLine / columns) | 0
     let pushToHeap = (cellArea, score) => {
         let i = mound.push([score, cellArea]) - 1
         while i {
@@ -186,6 +150,16 @@ function computeCheapestPaths(columns, rows, costs, start, finishLine) {
         }
         return bestOne
     }
+    return { mound, pushToHeap, popFromHeap }
+}
+
+/// A* algorithm: for each cell it remembers from which neighbour it is cheapest to enter.
+function computeCheapestPaths(columns, rows, costs, start, finishLine) {
+    let pathCost = new Float32Array(columns * rows).fill(1e9)
+    let previousCell = new Int32Array(columns * rows).fill(-1)
+    let goalColumn = finishLine % columns
+    let goalRow = (finishLine / columns) | 0
+    let { mound, pushToHeap, popFromHeap } = cheapestFirst()
     pathCost[start] = 0
     pushToHeap(start, 0)
     while mound.length {
@@ -221,6 +195,56 @@ function computeCheapestPaths(columns, rows, costs, start, finishLine) {
         }
     }
     return previousCell
+}
+
+/// Of a few directions close to the one walked, the one where the trodden path goes on furthest.
+function mostTroddenWay(person, walkAngle, isPacked) {
+    let bestAngle = null
+    let mostPacked = -1
+    for deviation in [0, 0.3, -0.3, 0.7, -0.7] {
+        let packedCount = 0
+        while packedCount < 7 and
+            isPacked(
+                person.x + Math.sin(walkAngle + deviation) * (packedCount + 1) * 0.4,
+                person.z - Math.cos(walkAngle + deviation) * (packedCount + 1) * 0.4
+            ) {
+            packedCount += 1
+        }
+        if packedCount > mostPacked {
+            mostPacked = packedCount
+            bestAngle = walkAngle + deviation
+        }
+    }
+    return { bestAngle, mostPacked }
+}
+
+/// What is said first after a round, by how it ended.
+function openingOfSummary(gameRun, lastHideout) {
+    if gameRun.result == "tomekZaklepany" { return Texts.hideAndSeek.summarizeRound.tomekWon }
+    if gameRun.result == "dankaSiePoddala" {
+        return [
+            Texts.hideAndSeek.summarizeRound.whereWereYou,
+            [
+                Texts.hideAndSeek.summarizeRound.tomekName,
+                lastHideout ? lastHideout + "." : Texts.hideAndSeek.summarizeRound.withoutHideout
+            ],
+            Texts.hideAndSeek.summarizeRound.dankaDidntFind
+        ]
+    }
+    return Texts.hideAndSeek.summarizeRound.howSheNoticed[gameRun.howNoticed] or
+        Texts.hideAndSeek.summarizeRound.simplyCaught
+}
+
+/// A trick of hiding used for the first time and not yet talked about, as [its bit, what is said], or null.
+function trickToDiscuss(gameRun, tricks, discussed) {
+    if tricks & 1 and gameRun.knowsBackwardWalk and not (discussed & 1) {
+        return [1, Texts.hideAndSeek.summarizeRound.trickBackwardWalk]
+    }
+    if tricks & 2 and not (discussed & 2) { return [2, Texts.hideAndSeek.summarizeRound.trickStrangerTracks] }
+    if tricks & 8 and gameRun.snowballCount and not (discussed & 8) {
+        return [8, Texts.hideAndSeek.summarizeRound.trickSnowball]
+    }
+    return null
 }
 
 /// The whole game. this.gameRun is the current round (null when nobody plays), this.characters are D, N, L and T.
@@ -547,35 +571,49 @@ const HideAndSeek = {
         if self.branchReserve > 0 and (Arms.speed or 0) < 3.3 {
             footprint.swept = 1
             footprint.isLegible = 0
-            if not footprint.isOnPacked {
-                self.layBranchTrack(
-                    scene,
-                    x - Math.sin(gameRun.motionDirection or angle) * 0.5,
-                    z + Math.cos(gameRun.motionDirection or angle) * 0.5,
-                    angle
-                )
-                Incidents.dz(
-                    x,
-                    0.1,
-                    z,
-                    (moment, exit, sounds) => sounds.playBack("skrobanie", moment, exit, 0.5, {
-                        tempo: 0.7,
-                        length: 0.4,
-                        decaying: 0.2,
-                    }),
-                    12
-                )
-                Particles.release("snowFromHidingPlace", x, 0.15, z)
-            }
-            self.branchReserve -= 0.46
-            if self.branchReserve <= 0 {
-                self.branchReserve = 0
-                play("pg_galezie", 0.4)
-                subtitle(Texts.hideAndSeek.recordTomekStep.bareBranch, 4)
-            }
+            self.sweepStepWithBranch(scene, gameRun, footprint)
             footprints.push(footprint)
             return 0
         }
+        self.markSteppedInto(footprint, footprints, gameRun)
+        let result = Winter.layFoot(scene, "seek", walker, x, z, angle, y, shoeKind, footNumber)
+        if result { footprint.print = result }
+        footprints.push(footprint)
+        return result
+    },
+    /// Tomek drags the branch: it wipes the step away and lays its own trace; in the end it is bare.
+    function sweepStepWithBranch(scene, gameRun, footprint) {
+        let { x, z, angle } = footprint
+        if not footprint.isOnPacked {
+            self.layBranchTrack(
+                scene,
+                x - Math.sin(gameRun.motionDirection or angle) * 0.5,
+                z + Math.cos(gameRun.motionDirection or angle) * 0.5,
+                angle
+            )
+            Incidents.dz(
+                x,
+                0.1,
+                z,
+                (moment, exit, sounds) => sounds.playBack("skrobanie", moment, exit, 0.5, {
+                    tempo: 0.7,
+                    length: 0.4,
+                    decaying: 0.2,
+                }),
+                12
+            )
+            Particles.release("snowFromHidingPlace", x, 0.15, z)
+        }
+        self.branchReserve -= 0.46
+        if self.branchReserve <= 0 {
+            self.branchReserve = 0
+            play("pg_galezie", 0.4)
+            subtitle(Texts.hideAndSeek.recordTomekStep.bareBranch, 4)
+        }
+    },
+    /// A step into his own footprint or into a child's one: it is marked, and some of these cannot be read.
+    function markSteppedInto(footprint, footprints, gameRun) {
+        let { x, z } = footprint
         if footprint.isLegible {
             for let i = footprints.length - 6; i >= 0; i -= 1 {
                 if footprints[i].isLegible and
@@ -603,10 +641,6 @@ const HideAndSeek = {
                 }
             }
         }
-        let result = Winter.layFoot(scene, "seek", walker, x, z, angle, y, shoeKind, footNumber)
-        if result { footprint.print = result }
-        footprints.push(footprint)
-        return result
     },
     /// Lays one tile of branch track on the snow.
     function layBranchTrack(scene, x, z, angle) {
@@ -689,6 +723,41 @@ const HideAndSeek = {
         let danka = self.characters.D
         let hidingPlace = self.hidingPlace
         if gameRun.phase != "szuka" { return }
+        self.glanceAtTomek(gameRun, danka, player, hidingPlace, dt)
+        let distanceFromDanka = distance(player.x - danka.x, player.z - danka.z)
+        let noticingSpeed = gameRun.tomekVisibility * (1.1 + (Arms.speed > 3.4 ? 0.5 : 0))
+        if noticingSpeed { gameRun.seesWithWhat = "eyes" }
+        if distanceFromDanka < 1.15 and
+            not isOccluded(
+                danka.x,
+                1.12,
+                danka.z,
+                player.x,
+                0.9,
+                player.z,
+                self.collectOccluders().filter((miss) => miss[4] > 1.2)
+            ) {
+            noticingSpeed = 6
+            if not gameRun.tomekVisibility { gameRun.seesWithWhat = "nose" }
+        }
+        if hidingPlace and not noticingSpeed and distanceFromDanka < 5 {
+            gameRun.steam = 1
+            if not Breath.isHeld {
+                noticingSpeed = 0.34 * (1.3 - distanceFromDanka / 6)
+                gameRun.seesWithWhat = "steam"
+            }
+        } else {
+            gameRun.steam = 0
+        }
+        if gameRun.followsTrack and
+            gameRun.seesWithWhat != "steam" and
+            distanceFromDanka < 5 { gameRun.seesWithWhat = "trace" }
+        gameRun.certainty = clamp(gameRun.certainty + (noticingSpeed ? noticingSpeed * dt : -0.3 * dt), 0, 1)
+        self.noticeShadow(gameRun, noticingSpeed, dt)
+        if gameRun.certainty >= 1 { self.noticeTomek() }
+    },
+    /// Ten times a second: how well lit and how visible Tomek is, and whether his shadow shows.
+    function glanceAtTomek(gameRun, danka, player, hidingPlace, dt) {
         if (gameRun.untilGlance -= dt) <= 0 {
             gameRun.untilGlance = 0.1
             gameRun.brightness = self.computeBrightness(player.x, player.z)
@@ -720,35 +789,9 @@ const HideAndSeek = {
                 gameRun.shadowVisibility = 0
             }
         }
-        let distanceFromDanka = distance(player.x - danka.x, player.z - danka.z)
-        let noticingSpeed = gameRun.tomekVisibility * (1.1 + (Arms.speed > 3.4 ? 0.5 : 0))
-        if noticingSpeed { gameRun.seesWithWhat = "eyes" }
-        if distanceFromDanka < 1.15 and
-            not isOccluded(
-                danka.x,
-                1.12,
-                danka.z,
-                player.x,
-                0.9,
-                player.z,
-                self.collectOccluders().filter((miss) => miss[4] > 1.2)
-            ) {
-            noticingSpeed = 6
-            if not gameRun.tomekVisibility { gameRun.seesWithWhat = "nose" }
-        }
-        if hidingPlace and not noticingSpeed and distanceFromDanka < 5 {
-            gameRun.steam = 1
-            if not Breath.isHeld {
-                noticingSpeed = 0.34 * (1.3 - distanceFromDanka / 6)
-                gameRun.seesWithWhat = "steam"
-            }
-        } else {
-            gameRun.steam = 0
-        }
-        if gameRun.followsTrack and
-            gameRun.seesWithWhat != "steam" and
-            distanceFromDanka < 5 { gameRun.seesWithWhat = "trace" }
-        gameRun.certainty = clamp(gameRun.certainty + (noticingSpeed ? noticingSpeed * dt : -0.3 * dt), 0, 1)
+    },
+    /// A shadow that shows for more than half a second draws Danka to it.
+    function noticeShadow(gameRun, noticingSpeed, dt) {
         if not noticingSpeed and gameRun.shadowVisibility > 0.22 and not self.cutscene {
             gameRun.shadowTime += dt
             if gameRun.shadowTime > 0.55 and Game.time > gameRun.shadowOnlyFrom {
@@ -759,7 +802,6 @@ const HideAndSeek = {
         } else {
             gameRun.shadowTime = Math.max(0, gameRun.shadowTime - dt)
         }
-        if gameRun.certainty >= 1 { self.noticeTomek() }
     },
     /// Danka sees Tomek: calls out where he is and runs to the carpet frame.
     function noticeTomek() {
@@ -1019,12 +1061,49 @@ const HideAndSeek = {
         let footprints = gameRun.tomekTrail
         let number = gameRun.footprintNumber
         gameRun.followsTrack = 0
+        number = yield ..self.findTrailStart(gameRun, footprints, number)
+        if number == none { return 0 }
+        let timeToLookAround = 5
+        gameRun.gazeDirection = "down"
+        for ;; {
+            if gameRun.time > self.SEARCH_LIMIT { return 0 }
+            let nextNumber = self.nextLegibleTrack(number)
+            let currentOne = footprints[number]
+            let nextOne = nextNumber < 0 ? null : footprints[nextNumber]
+            gameRun.followsTrack = 1
+            if nextOne and
+                distance(nextOne.x - currentOne.x, nextOne.z - currentOne.z) < 1.65 and
+                nextNumber - number < 4 {
+                if nextOne.back and
+                    not currentOne.back and
+                    (yield ..self.recognizeBackwardWalk(nextNumber)) { return 0 }
+                let whoseFootprint = nextOne.whose
+                if self.isStrangerTrail(gameRun, footprints, nextNumber, whoseFootprint) {
+                    yield ..self.checkStrangerTrack(gameRun, footprints, nextNumber, nextOne, whoseFootprint)
+                    return 0
+                }
+                timeToLookAround = yield ..self.stepToFootprint(danka, nextOne, timeToLookAround)
+                number = (gameRun.footprintNumber = nextNumber)
+                if timeToLookAround < 0 {
+                    timeToLookAround = 5.5
+                    yield ..self.lookAround(1.7, 1.05)
+                    gameRun.gazeDirection = "down"
+                }
+                continue
+            }
+            // the trail broke off: why?
+            number = yield ..self.searchBrokenTrail(gameRun, footprints, number)
+            if number == none { return 0 }
+        }
+    },
+    /// Danka comes to the first readable step, or back to the trail. Gives back the step to go on from, or `none` if she has nothing to follow.
+    generator findTrailStart(gameRun, footprints, number) {
         if number < 0 {
             let firstOne = self.nextLegibleTrack(-1)
             if firstOne < 0 {
                 self.sayAloud("D", Texts.hideAndSeek.goForTomek.noTracks)
                 yield ..self.lookAround(2.6)
-                return 0
+                return none
             }
             if footprints[firstOne].back and
                 not gameRun.knowsBackwardWalk and
@@ -1035,7 +1114,7 @@ const HideAndSeek = {
                 State.flags.hideAndSeekTricks |= 1
                 self.sayAloud("D", Texts.hideAndSeek.goForTomek.seesBackwardTracks)
                 yield ..self.lookAround(2.4)
-                return 0
+                return none
             }
             yield ..self.walkUpTo(footprints[firstOne].x, footprints[firstOne].z, 1.8, 0.5)
             self.sayAloud(
@@ -1052,82 +1131,59 @@ const HideAndSeek = {
             }
             self.sayAloud("D", takeText(Texts.hideAndSeek.goForTomek.returnsToTrail, "choWr"))
         }
-        let timeToLookAround = 5
-        gameRun.gazeDirection = "down"
-        for ;; {
-            if gameRun.time > self.SEARCH_LIMIT { return 0 }
-            let nextNumber = self.nextLegibleTrack(number)
-            let currentOne = footprints[number]
-            let nextOne = nextNumber < 0 ? null : footprints[nextNumber]
-            gameRun.followsTrack = 1
-            if nextOne and
-                distance(nextOne.x - currentOne.x, nextOne.z - currentOne.z) < 1.65 and
-                nextNumber - number < 4 {
-                if nextOne.back and
-                    not currentOne.back and
-                    (yield ..self.recognizeBackwardWalk(nextNumber)) { return 0 }
-                let whoseFootprint = nextOne.whose
-                if whoseFootprint and
-                    whoseFootprint != "D" and
-                    not gameRun.skipped[whoseFootprint] and
-                    [
-                        1,
-                        2
-                    ].every(
-                        (howMuchFurther) => (
-                            footprints[nextNumber + howMuchFurther] and
-                            footprints[nextNumber + howMuchFurther].whose == whoseFootprint
-                        )
-                    ) {
-                    yield ..self.checkStrangerTrack(gameRun, footprints, nextNumber, nextOne, whoseFootprint)
-                    return 0
-                }
-                let speed = 1.95
-                let arrivalTime = 0
-                while distance(danka.x - nextOne.x, danka.z - nextOne.z) > 0.22 and arrivalTime < 2.2 {
-                    let dt = yield
-                    arrivalTime += dt
-                    timeToLookAround -= dt
-                    self.followPath(danka, [[nextOne.x, nextOne.z]], speed, dt)
-                }
-                number = (gameRun.footprintNumber = nextNumber)
-                if timeToLookAround < 0 {
-                    timeToLookAround = 5.5
-                    yield ..self.lookAround(1.7, 1.05)
-                    gameRun.gazeDirection = "down"
-                }
-                continue
-            }
-            // the trail broke off: why?
-            let brokenOff = footprints[number + 1]
-            let cause =
-                not brokenOff
-                    ? "end"
-                    : brokenOff.swept
-                        ? "swept"
-                        : brokenOff.isOnPacked
-                            ? "filePath"
-                            : brokenOff.ownRut or brokenOff.whose == "D"
-                                ? "own"
-                                : "jump"
-            gameRun.followsTrack = 0
-            let recovered = yield ..self.searchFurtherTrack(number, cause)
-            if recovered >= 0 {
-                if footprints[recovered].back and
-                    not currentOne.back and
-                    (yield ..self.recognizeBackwardWalk(recovered)) { return 0 }
-                number = (gameRun.footprintNumber = recovered)
-                gameRun.followsTrack = 1
-                continue
-            }
-            if cause != "swept" {
-                self.sayAboutBrokenTrail(cause)
-                State.flags.hideAndSeekTricks |= { filePath: 4, own: 16, jump: 32, end: 0 }[cause]
-            }
-            yield ..self.hold(0.8)
-            gameRun.gazeDirection = "topPart"
-            return 0
+        return number
+    },
+    /// Do the next steps belong to one of the hiding children, not yet checked?
+    function isStrangerTrail(gameRun, footprints, nextNumber, whoseFootprint) {
+        if not whoseFootprint or whoseFootprint == "D" or gameRun.skipped[whoseFootprint] { return false }
+        return [1, 2].every((howMuchFurther) => {
+            let footprint = footprints[nextNumber + howMuchFurther]
+            return footprint and footprint.whose == whoseFootprint
+        })
+    },
+    /// Walks on to the next step; gives back how long until she looks around again.
+    generator stepToFootprint(danka, nextOne, timeToLookAround) {
+        let speed = 1.95
+        let arrivalTime = 0
+        while distance(danka.x - nextOne.x, danka.z - nextOne.z) > 0.22 and arrivalTime < 2.2 {
+            let dt = yield
+            arrivalTime += dt
+            timeToLookAround -= dt
+            self.followPath(danka, [[nextOne.x, nextOne.z]], speed, dt)
         }
+        return timeToLookAround
+    },
+    /// The trail broke off after step `number`. Gives back the step where Danka picks it up again, or `none` if she gives up.
+    generator searchBrokenTrail(gameRun, footprints, number) {
+        let currentOne = footprints[number]
+        let brokenOff = footprints[number + 1]
+        let cause =
+            not brokenOff
+                ? "end"
+                : brokenOff.swept
+                    ? "swept"
+                    : brokenOff.isOnPacked
+                        ? "filePath"
+                        : brokenOff.ownRut or brokenOff.whose == "D"
+                            ? "own"
+                            : "jump"
+        gameRun.followsTrack = 0
+        let recovered = yield ..self.searchFurtherTrack(number, cause)
+        if recovered >= 0 {
+            if footprints[recovered].back and
+                not currentOne.back and
+                (yield ..self.recognizeBackwardWalk(recovered)) { return none }
+            gameRun.footprintNumber = recovered
+            gameRun.followsTrack = 1
+            return recovered
+        }
+        if cause != "swept" {
+            self.sayAboutBrokenTrail(cause)
+            State.flags.hideAndSeekTricks |= { filePath: 4, own: 16, jump: 32, end: 0 }[cause]
+        }
+        yield ..self.hold(0.8)
+        gameRun.gazeDirection = "topPart"
+        return none
     },
     /// Realises the footprints lead heel first. Tomek manages this only once.
     generator recognizeBackwardWalk(footprintNumber) {
@@ -1169,55 +1225,7 @@ const HideAndSeek = {
             return floorPanel and floorPanel.surface == "packed" and self.cellCost(x, z)
         }
         if cause == "swept" {
-            let sweptNumber = footprintNumber + 1
-            gameRun.gazeDirection = "topPart"
-            yield ..self.hold(0.6)
-            self.sayAloud(
-                "D",
-                gameRun.spirit
-                    ? Texts.hideAndSeek.searchFurtherTrack.sweptNeatly
-                    : takeText(Texts.hideAndSeek.searchFurtherTrack.seesSwept, "choZa")
-            )
-            person.pose = "crouches"
-            let crouchTime = 2.6
-            while crouchTime > 0 { crouchTime -= yield }
-            person.pose = "standing"
-            State.flags.hideAndSeekTricks |= 64
-            gameRun.gazeDirection = "down"
-            // walks beside, so as not to trample
-            while footprints[sweptNumber] and footprints[sweptNumber].swept {
-                let sweptClean = footprints[sweptNumber]
-                let earlierFootprint = footprints[Math.max(footprintNumber, sweptNumber - 2)]
-                let trackDirection = Math.atan2(
-                    sweptClean.x - earlierFootprint.x,
-                    -(sweptClean.z - earlierFootprint.z)
-                )
-                let besideTrack =
-                    [1, -1].map((whichSide) => ({
-                        x: sweptClean.x + Math.cos(trackDirection) * 0.72 * whichSide,
-                        z: sweptClean.z + Math.sin(trackDirection) * 0.72 * whichSide,
-                    })).find((point) => self.cellCost(point.x, point.z)) or
-                    sweptClean
-                let arrivalTime = 0
-                while distance(person.x - besideTrack.x, person.z - besideTrack.z) > 0.25 and
-                    arrivalTime < 3 {
-                    let dt = yield
-                    arrivalTime += dt
-                    self.followPath(person, [[besideTrack.x, besideTrack.z]], 0.72, dt)
-                }
-                sweptNumber += 1
-                if gameRun.time > self.SEARCH_LIMIT { return -1 }
-            }
-            let lastSwept = footprints[sweptNumber - 1]
-            let pastSwept = self.findLegibleTrackNearby(sweptNumber, lastSwept.x, lastSwept.z, 2.4)
-            if pastSwept >= 0 { return pastSwept }
-            gameRun.footprintNumber = sweptNumber - 1
-            if (footprints[sweptNumber] and footprints[sweptNumber].isOnPacked) or lastSwept.isOnPacked {
-                return yield ..self.searchAlongPath(sweptNumber - 1, trailDirection, isPacked)
-            }
-            yield ..self.lookAround(2.6)
-            self.sayAloud("D", Texts.hideAndSeek.searchFurtherTrack.losesSwept)
-            return -1
+            return yield ..self.followSweptTrail(footprintNumber, trailDirection, isPacked)
         }
         if cause ==
             "filePath" { return yield ..self.searchAlongPath(footprintNumber, trailDirection, isPacked) }
@@ -1246,6 +1254,61 @@ const HideAndSeek = {
         }
         return -1
     },
+    /// The trail was wiped with a branch: Danka walks beside the sweeping to where steps show again.
+    generator followSweptTrail(footprintNumber, trailDirection, isPacked) {
+        let gameRun = self.gameRun
+        let person = self.characters.D
+        let footprints = gameRun.tomekTrail
+        let sweptNumber = footprintNumber + 1
+        gameRun.gazeDirection = "topPart"
+        yield ..self.hold(0.6)
+        self.sayAloud(
+            "D",
+            gameRun.spirit
+                ? Texts.hideAndSeek.searchFurtherTrack.sweptNeatly
+                : takeText(Texts.hideAndSeek.searchFurtherTrack.seesSwept, "choZa")
+        )
+        person.pose = "crouches"
+        let crouchTime = 2.6
+        while crouchTime > 0 { crouchTime -= yield }
+        person.pose = "standing"
+        State.flags.hideAndSeekTricks |= 64
+        gameRun.gazeDirection = "down"
+        // walks beside, so as not to trample
+        while footprints[sweptNumber] and footprints[sweptNumber].swept {
+            let sweptClean = footprints[sweptNumber]
+            let earlierFootprint = footprints[Math.max(footprintNumber, sweptNumber - 2)]
+            let trackDirection = Math.atan2(
+                sweptClean.x - earlierFootprint.x,
+                -(sweptClean.z - earlierFootprint.z)
+            )
+            let besideTrack =
+                [1, -1].map((whichSide) => ({
+                    x: sweptClean.x + Math.cos(trackDirection) * 0.72 * whichSide,
+                    z: sweptClean.z + Math.sin(trackDirection) * 0.72 * whichSide,
+                })).find((point) => self.cellCost(point.x, point.z)) or
+                sweptClean
+            let arrivalTime = 0
+            while distance(person.x - besideTrack.x, person.z - besideTrack.z) > 0.25 and
+                arrivalTime < 3 {
+                let dt = yield
+                arrivalTime += dt
+                self.followPath(person, [[besideTrack.x, besideTrack.z]], 0.72, dt)
+            }
+            sweptNumber += 1
+            if gameRun.time > self.SEARCH_LIMIT { return -1 }
+        }
+        let lastSwept = footprints[sweptNumber - 1]
+        let pastSwept = self.findLegibleTrackNearby(sweptNumber, lastSwept.x, lastSwept.z, 2.4)
+        if pastSwept >= 0 { return pastSwept }
+        gameRun.footprintNumber = sweptNumber - 1
+        if (footprints[sweptNumber] and footprints[sweptNumber].isOnPacked) or lastSwept.isOnPacked {
+            return yield ..self.searchAlongPath(sweptNumber - 1, trailDirection, isPacked)
+        }
+        yield ..self.lookAround(2.6)
+        self.sayAloud("D", Texts.hideAndSeek.searchFurtherTrack.losesSwept)
+        return -1
+    },
     /// The trail went onto a trodden path: first checks the other side, then goes along looking for the step off.
     generator searchAlongPath(footprintNumber, trailDirection, isPacked) {
         let gameRun = self.gameRun
@@ -1259,32 +1322,8 @@ const HideAndSeek = {
             radius
         )
         gameRun.gazeDirection = "down"
-        let x = lastOne.x
-        let z = lastOne.z
-        let pathCellCount = 0
-        let pathCenter = null
-        let distanceCovered = 0
         // first straight ahead, to the other side of the path
-        while distanceCovered < 6.4 {
-            let nx = x + Math.sin(trailDirection) * 0.4
-            let nz = z - Math.cos(trailDirection) * 0.4
-            if not self.cellCost(nx, nz) { break }
-            let onPath = isPacked(nx, nz)
-            if pathCellCount and not onPath {
-                x = nx
-                z = nz
-                break
-            }
-            if onPath {
-                pathCellCount += 1
-                if pathCellCount == 4 { pathCenter = [nx, nz] }
-            }
-            x = nx
-            z = nz
-            distanceCovered += 0.4
-            if not pathCellCount and distanceCovered > 1.6 { break }
-        }
-        pathCenter = pathCenter or [x, z]
+        let { x, z, pathCenter } = self.crossThePath(lastOne, trailDirection, isPacked)
         yield ..self.walkUpTo(x, z, 1.5, 0.25)
         let found = searchForStepOff(2.15)
         if found >= 0 {
@@ -1307,36 +1346,9 @@ const HideAndSeek = {
         let walkAngle = directionAndLength[0]
         let walked = 0
         while walked < directionAndLength[1] and gameRun.time < self.SEARCH_LIMIT + 6 {
-            let bestAngle = null
-            let mostPacked = -1
-            for deviation in [0, 0.3, -0.3, 0.7, -0.7] {
-                let packedCount = 0
-                while packedCount < 7 and
-                    isPacked(
-                        person.x + Math.sin(walkAngle + deviation) * (packedCount + 1) * 0.4,
-                        person.z - Math.cos(walkAngle + deviation) * (packedCount + 1) * 0.4
-                    ) {
-                    packedCount += 1
-                }
-                if packedCount > mostPacked {
-                    mostPacked = packedCount
-                    bestAngle = walkAngle + deviation
-                }
-            }
+            let { bestAngle, mostPacked } = mostTroddenWay(person, walkAngle, isPacked)
             if mostPacked < 2 { break }
-            let fromX = person.x
-            let fromZ = person.z
-            let stepTime = 0
-            while distance(person.x - fromX, person.z - fromZ) < 1.1 and stepTime < 1.6 {
-                let dt = yield
-                stepTime += dt
-                self.followPath(
-                    person,
-                    [[fromX + Math.sin(bestAngle) * 1.6, fromZ - Math.cos(bestAngle) * 1.6]],
-                    1.5,
-                    dt
-                )
-            }
+            yield ..self.walkOneStretch(person, bestAngle)
             walkAngle += shortWay(walkAngle, bestAngle) * 0.3
             walked += 1.1
             found = searchForStepOff(2.3)
@@ -1354,6 +1366,51 @@ const HideAndSeek = {
         person.pose = "standing"
         return -1
     },
+    /// Where the other side of the trodden path is, straight ahead from the last step, and the middle of the path.
+    function crossThePath(lastOne, trailDirection, isPacked) {
+        let x = lastOne.x
+        let z = lastOne.z
+        let pathCellCount = 0
+        let pathCenter = null
+        let distanceCovered = 0
+        while distanceCovered < 6.4 {
+            let nx = x + Math.sin(trailDirection) * 0.4
+            let nz = z - Math.cos(trailDirection) * 0.4
+            if not self.cellCost(nx, nz) { break }
+            let onPath = isPacked(nx, nz)
+            if pathCellCount and not onPath {
+                x = nx
+                z = nz
+                break
+            }
+            if onPath {
+                pathCellCount += 1
+                if pathCellCount == 4 { pathCenter = [nx, nz] }
+            }
+            x = nx
+            z = nz
+            distanceCovered += 0.4
+            if not pathCellCount and distanceCovered > 1.6 { break }
+        }
+        pathCenter = pathCenter or [x, z]
+        return { x, z, pathCenter }
+    },
+    /// About a metre along the path.
+    generator walkOneStretch(person, angle) {
+        let fromX = person.x
+        let fromZ = person.z
+        let stepTime = 0
+        while distance(person.x - fromX, person.z - fromZ) < 1.1 and stepTime < 1.6 {
+            let dt = yield
+            stepTime += dt
+            self.followPath(
+                person,
+                [[fromX + Math.sin(angle) * 1.6, fromZ - Math.cos(angle) * 1.6]],
+                1.5,
+                dt
+            )
+        }
+    },
 
     // ---------- after her own: a trail always leads there ----------
 
@@ -1369,16 +1426,7 @@ const HideAndSeek = {
         let child = self.characters[whose]
         let placeKind = child.hidingPlace ? child.hidingPlace.kind : ""
         if placeKind == "za" {
-            yield ..self.lookAround(2.4)
-            self.sayAloud("D", Texts.hideAndSeek.goForChild.searchesForLidka)
-            yield ..self.hold(1.9)
-            self.sayAloud("L", Texts.hideAndSeek.goForChild.lidkaSpeaksUp)
-            yield ..self.hold(1.0)
-            yield ..self.spinRound(Math.atan2(child.x - danka.x, child.z - danka.z), 0.4)
-            yield ..self.hold(0.9)
-            self.sayAloud("L", Texts.hideAndSeek.goForChild.lidkaExplains)
-            yield ..self.hold(2.2)
-            self.findChild("L")
+            yield ..self.findChildBehindBack(child, danka)
             return
         }
         let childTrail = gameRun.trails[whose] or []
@@ -1425,6 +1473,19 @@ const HideAndSeek = {
         yield ..self.spinRound(Math.atan2(child.x - danka.x, child.z - danka.z), 0.3)
         yield ..self.talkAtHideout(whose, placeKind)
         self.findChild(whose)
+    },
+    /// Lidka hides behind Danka, who searches everywhere until Lidka speaks up.
+    generator findChildBehindBack(child, danka) {
+        yield ..self.lookAround(2.4)
+        self.sayAloud("D", Texts.hideAndSeek.goForChild.searchesForLidka)
+        yield ..self.hold(1.9)
+        self.sayAloud("L", Texts.hideAndSeek.goForChild.lidkaSpeaksUp)
+        yield ..self.hold(1.0)
+        yield ..self.spinRound(Math.atan2(child.x - danka.x, child.z - danka.z), 0.4)
+        yield ..self.hold(0.9)
+        self.sayAloud("L", Texts.hideAndSeek.goForChild.lidkaExplains)
+        yield ..self.hold(2.2)
+        self.findChild("L")
     },
     /// Short exchange at the found hideout, depending on the place.
     generator talkAtHideout(whose, placeKind) {
@@ -1524,89 +1585,16 @@ const HideAndSeek = {
         for whose in ["N", "L", "T"] {
             let child = self.characters[whose]
             if child.alwaysOn == "isWalking" {
-                if child.countdown > 0 {
-                    child.countdown -= dt
-                    continue
-                }
-                if child.bootsStage == 2 and
-                    distance(child.x - self.BOOTS[0], child.z - self.BOOTS[1]) < 0.7 {
-                    child.bootsStage = 0
-                    child.id = "seek_norbs"
-                    child.countdown = 1.2
-                    child.pose = "crouches"
-                    if gameRun { gameRun.trailByBoots = (gameRun.trails.N or []).length }
-                    play("ubranie", 0.15)
-                    continue
-                }
-                if self.followPath(
-                    child,
-                    child.route,
-                    child.hidingPlace.kind == "fort" ? 3.1 : child.hidingPlace.kind == "bins" ? 2.7 : 2.35,
-                    dt
-                ) {
-                    let spot = child.hidingPlace
-                    child.alwaysOn = "kryty"
-                    child.pose = spot.posture
-                    child.yaw = (child.home = spot.yaw or 0)
-                    if spot.kind == "eyes" {
-                        child.animation = "person-coversEyes"
-                    }
-                    if spot.kind == "carton" {
-                        self.closeBox()
-                        child.visible = 0
-                        child.inBox = 1
-                        child.small = 1
-                        child.x = self.BOX[0]
-                        child.z = self.BOX[1]
-                        play("papier_stos", 0.2)
-                    }
-                }
+                self.walkToHidingPlace(child, gameRun, dt)
             } else if child.alwaysOn == "isReturning" {
-                if child.bootsStage == 1 and
-                    distance(child.x - self.BOOTS[0], child.z - self.BOOTS[1]) < 0.8 {
-                    child.bootsStage = 0
-                    child.id = "cho_norbert"
-                }
-                if self.followPath(child, child.route, 1.75, dt) {
-                    child.alwaysOn = "house"
-                    child.pose = "standing"
-                    child.home = self.PLACES_AT_CARPET_FRAME[whose][2]
-                    if whose == "N" { child.id = "cho_norbert" }
-                }
+                self.walkBackToCarpetFrame(child, whose, dt)
             } else if child.alwaysOn == "house" {
                 child.look = true
                 if not gameRun { child.home = self.PLACES_AT_CARPET_FRAME[whose][2] }
             } else if child.alwaysOn == "kryty" and child.hidingPlace.kind == "lamp" {
-                // Norbert keeps moving to the other side of the post
-                let [x, z] = self.LAMP
-                let angleFromDanka = Math.atan2(x - danka.x, z - danka.z)
-                let turnSpeed = Math.min(1, dt * 3)
-                let toX = x + Math.sin(angleFromDanka) * 0.36
-                let toZ = z + Math.cos(angleFromDanka) * 0.36
-                child.x += (toX - child.x) * turnSpeed
-                child.z += (toZ - child.z) * turnSpeed
-                child.yaw = (child.home = angleFromDanka + PI)
-                child.animation = "person-keepsArmsStraight"
+                self.keepBehindPost(child, danka, dt)
             } else if child.alwaysOn == "za" {
-                let route = gameRun.dankaRoute
-                let distanceToDanka = distance(child.x - danka.x, child.z - danka.z)
-                let pointNo = route.length - 1
-                while pointNo > 0 and
-                    distance(route[pointNo][0] - danka.x, route[pointNo][1] - danka.z) < 0.95 {
-                    pointNo -= 1
-                }
-                let point = route[Math.max(0, pointNo)]
-                if point and
-                    distanceToDanka > 1.12 and
-                    distance(point[0] - child.x, point[1] - child.z) > 0.08 {
-                    stride(child, point[0], point[1], Math.min(4, 1.2 + distanceToDanka * 1.1), dt, 9)
-                    child.animation = "person-creepsBehind"
-                } else {
-                    child.pose = "standing"
-                    child.home = (child.yaw = Math.atan2(danka.x - child.x, danka.z - child.z))
-                    child.animation = none
-                }
-                if route.length > 160 { route.splice(0, 80) }
+                self.creepBehindDanka(child, gameRun.dankaRoute, danka, dt)
             } else if child.alwaysOn == "kryty" and child.hidingPlace.kind == "eyes" {
                 child.headTilt = 0.26
             } else if child.alwaysOn == "kryty" and
@@ -1622,6 +1610,93 @@ const HideAndSeek = {
                 )
             }
         }
+    },
+    /// A child on the way to the hiding place; Norbert first swaps boots.
+    function walkToHidingPlace(child, gameRun, dt) {
+        if child.countdown > 0 {
+            child.countdown -= dt
+            return
+        }
+        if child.bootsStage == 2 and
+            distance(child.x - self.BOOTS[0], child.z - self.BOOTS[1]) < 0.7 {
+            child.bootsStage = 0
+            child.id = "seek_norbs"
+            child.countdown = 1.2
+            child.pose = "crouches"
+            if gameRun { gameRun.trailByBoots = (gameRun.trails.N or []).length }
+            play("ubranie", 0.15)
+            return
+        }
+        if self.followPath(
+            child,
+            child.route,
+            child.hidingPlace.kind == "fort" ? 3.1 : child.hidingPlace.kind == "bins" ? 2.7 : 2.35,
+            dt
+        ) {
+            let spot = child.hidingPlace
+            child.alwaysOn = "kryty"
+            child.pose = spot.posture
+            child.yaw = (child.home = spot.yaw or 0)
+            if spot.kind == "eyes" {
+                child.animation = "person-coversEyes"
+            }
+            if spot.kind == "carton" {
+                self.closeBox()
+                child.visible = 0
+                child.inBox = 1
+                child.small = 1
+                child.x = self.BOX[0]
+                child.z = self.BOX[1]
+                play("papier_stos", 0.2)
+            }
+        }
+    },
+    /// A found child walks back to the carpet frame.
+    function walkBackToCarpetFrame(child, whose, dt) {
+        if child.bootsStage == 1 and
+            distance(child.x - self.BOOTS[0], child.z - self.BOOTS[1]) < 0.8 {
+            child.bootsStage = 0
+            child.id = "cho_norbert"
+        }
+        if self.followPath(child, child.route, 1.75, dt) {
+            child.alwaysOn = "house"
+            child.pose = "standing"
+            child.home = self.PLACES_AT_CARPET_FRAME[whose][2]
+            if whose == "N" { child.id = "cho_norbert" }
+        }
+    },
+    /// Norbert keeps moving to the other side of the post.
+    function keepBehindPost(child, danka, dt) {
+        let [x, z] = self.LAMP
+        let angleFromDanka = Math.atan2(x - danka.x, z - danka.z)
+        let turnSpeed = Math.min(1, dt * 3)
+        let toX = x + Math.sin(angleFromDanka) * 0.36
+        let toZ = z + Math.cos(angleFromDanka) * 0.36
+        child.x += (toX - child.x) * turnSpeed
+        child.z += (toZ - child.z) * turnSpeed
+        child.yaw = (child.home = angleFromDanka + PI)
+        child.animation = "person-keepsArmsStraight"
+    },
+    /// Lidka walks in Danka's own footsteps, just behind.
+    function creepBehindDanka(child, route, danka, dt) {
+        let distanceToDanka = distance(child.x - danka.x, child.z - danka.z)
+        let pointNo = route.length - 1
+        while pointNo > 0 and
+            distance(route[pointNo][0] - danka.x, route[pointNo][1] - danka.z) < 0.95 {
+            pointNo -= 1
+        }
+        let point = route[Math.max(0, pointNo)]
+        if point and
+            distanceToDanka > 1.12 and
+            distance(point[0] - child.x, point[1] - child.z) > 0.08 {
+            stride(child, point[0], point[1], Math.min(4, 1.2 + distanceToDanka * 1.1), dt, 9)
+            child.animation = "person-creepsBehind"
+        } else {
+            child.pose = "standing"
+            child.home = (child.yaw = Math.atan2(danka.x - child.x, danka.z - child.z))
+            child.animation = none
+        }
+        if route.length > 160 { route.splice(0, 80) }
     },
     /// Tomek accosts a child: before the game he gets an invitation, during it one of the short lines.
     function accostChild(whose) {
@@ -1707,46 +1782,12 @@ const HideAndSeek = {
         gameRun.idleTime = (Arms.speed or 0) < 0.25 ? (gameRun.idleTime or 0) + dt : 0
         if gameRun.idleTime < 1.1 { return }
         if not gameRun.stripRange {
-            let stripEnd = footprints.length - 1
-            while stripEnd >= 0 and not footprints[stripEnd].isLegible { stripEnd -= 1 }
-            let stripStart = stripEnd
-            let footprintCount = 0
-            while stripStart > 0 and
-                footprints[stripStart - 1].isLegible and
-                footprintCount < 20 and
-                distance(
-                    footprints[stripStart - 1].x - footprints[stripStart].x,
-                    footprints[stripStart - 1].z - footprints[stripStart].z
-                ) <
-                    1.2 {
-                stripStart -= 1
-                footprintCount += 1
-            }
-            if footprintCount < 5 or gameRun.footprintNumber >= stripStart - 1 { return }
-            gameRun.stripRange = [stripStart, stripEnd]
-            gameRun.stripToSweep = 0.8
+            if not self.chooseStripToSweep(gameRun, footprints) { return }
         }
         if (gameRun.stripToSweep -= dt) > 0 { return }
         let [number, stripEnd] = gameRun.stripRange
         let footprint = footprints[number]
-        let lookDirection = Graphics.forward or [0, 0, -1]
-        let dx = footprint.x - player.x
-        let dz = footprint.z - player.z
-        let distanceFromTomek = distance(dx, dz)
-        if (
-            distanceFromTomek < 15 and
-                (dx * lookDirection[0] + dz * lookDirection[2]) / (distanceFromTomek or 1) > 0.42 and
-                not isOccluded(
-                    player.x,
-                    self.hidingPlace ? self.hidingPlace.y or 0.82 : 1.2,
-                    player.z,
-                    footprint.x,
-                    0.1,
-                    footprint.z,
-                    self.collectOccluders()
-                )
-        ) or
-            distance(footprint.x - danka.x, footprint.z - danka.z) < 4 {
+        if self.isFootprintWatched(footprint, player, danka) {
             gameRun.stripToSweep = 0.3
             return
         }
@@ -1771,6 +1812,48 @@ const HideAndSeek = {
         } else {
             gameRun.stripRange = [number + 1, stripEnd]
         }
+    },
+    /// Picks the last stretch of readable steps that Danka has not reached yet. False when there is none worth sweeping.
+    function chooseStripToSweep(gameRun, footprints) {
+        let stripEnd = footprints.length - 1
+        while stripEnd >= 0 and not footprints[stripEnd].isLegible { stripEnd -= 1 }
+        let stripStart = stripEnd
+        let footprintCount = 0
+        while stripStart > 0 and
+            footprints[stripStart - 1].isLegible and
+            footprintCount < 20 and
+            distance(
+                footprints[stripStart - 1].x - footprints[stripStart].x,
+                footprints[stripStart - 1].z - footprints[stripStart].z
+            ) <
+                1.2 {
+            stripStart -= 1
+            footprintCount += 1
+        }
+        if footprintCount < 5 or gameRun.footprintNumber >= stripStart - 1 { return false }
+        gameRun.stripRange = [stripStart, stripEnd]
+        gameRun.stripToSweep = 0.8
+        return true
+    },
+    /// Would somebody see the step vanish: Tomek looking at it, or Danka close by?
+    function isFootprintWatched(footprint, player, danka) {
+        let lookDirection = Graphics.forward or [0, 0, -1]
+        let dx = footprint.x - player.x
+        let dz = footprint.z - player.z
+        let distanceFromTomek = distance(dx, dz)
+        let isInTomeksView =
+            distanceFromTomek < 15 and
+                (dx * lookDirection[0] + dz * lookDirection[2]) / (distanceFromTomek or 1) > 0.42 and
+                not isOccluded(
+                    player.x,
+                    self.hidingPlace ? self.hidingPlace.y or 0.82 : 1.2,
+                    player.z,
+                    footprint.x,
+                    0.1,
+                    footprint.z,
+                    self.collectOccluders()
+                )
+        return isInTomeksView or distance(footprint.x - danka.x, footprint.z - danka.z) < 4
     },
 
     // ---------- Tomek: hideouts and jump ----------
@@ -1882,7 +1965,6 @@ const HideAndSeek = {
     },
     /// Getting up from a hideout with a movement key, and the crouching one's breath.
     function moveTomek(dt) {
-        let gameRun = self.gameRun
         let player = Game.player
         let hidingPlace = self.hidingPlace
         if not hidingPlace { return }
@@ -1969,7 +2051,25 @@ const HideAndSeek = {
         self.collectOccluders()
         self.removeTracks(scene)
         self.lastHideout = null
-        self.gameRun = {
+        self.gameRun = self.newGameRun(gameRound)
+        self.dankaBehavior = (self.cutscene = null)
+        self.branchReserve = 0
+        let layout = self.ROUNDS[gameRound]
+        self.sendChildrenToHide(layout)
+        let danka = characters.D
+        let [x, z, angle] = self.PLACES_AT_CARPET_FRAME.D
+        Object.assign(danka, { x, z, yaw: angle, home: angle, pose: "standing", look: false, route: null })
+        danka.animation = "person-countsAtPost"
+        self.toggleBar(1)
+        refreshSheet(true)
+        Shots.lastOneEnd = State.time or 0
+        Director.changePhase("breath", 60)
+        self.hintQueue = []
+        self.captionEnd = 0
+    },
+    /// What is remembered about one round while it is played.
+    function newGameRun(gameRound) {
+        return {
             gameRound,
             phase: "liczy",
             time: 0,
@@ -1995,9 +2095,10 @@ const HideAndSeek = {
             timeOffYard: 0,
             countingRhymeNumber: 0,
         }
-        self.dankaBehavior = (self.cutscene = null)
-        self.branchReserve = 0
-        let layout = self.ROUNDS[gameRound]
+    },
+    /// Each child gets the hiding place of this round and sets off to it.
+    function sendChildrenToHide(layout) {
+        let characters = self.characters
         for whose in ["N", "L", "T"] {
             let child = characters[whose]
             let spot = { ..layout[whose] }
@@ -2025,16 +2126,6 @@ const HideAndSeek = {
             }
             if spot.kind == "carton" { self.holdBoxOpen() }
         }
-        let danka = characters.D
-        let [x, z, angle] = self.PLACES_AT_CARPET_FRAME.D
-        Object.assign(danka, { x, z, yaw: angle, home: angle, pose: "standing", look: false, route: null })
-        danka.animation = "person-countsAtPost"
-        self.toggleBar(1)
-        refreshSheet(true)
-        Shots.lastOneEnd = State.time or 0
-        Director.changePhase("breath", 60)
-        self.hintQueue = []
-        self.captionEnd = 0
     },
     /// What Danka says while counting in each round: [second, line].
     COUNTDOWN: [
@@ -2156,6 +2247,20 @@ const HideAndSeek = {
         if Game.surface == "packed" and distanceFromCarpetFrame > 5 {
             self.addHint(2, Texts.hideAndSeek.refresh.trodden_hint)
         }
+        if self.hasRunFromGame(dt, gameRun, player, scene) { return }
+        self.showHint()
+        if gameRun.phase == "liczy" {
+            self.countAtCarpetFrame(dt, gameRun, danka)
+            return
+        }
+        self.pushDankaBehavior(dt)
+        if gameRun != self.gameRun or gameRun.phase == "end" { return }
+        if gameRun.gazeDirection == "down" and danka.pose != "crouches" { danka.headTilt = 0.42 }
+        self.sweepBehindBack(dt)
+        self.dankaLooks(dt)
+    },
+    /// Outside the yard the children call after Tomek; if he stays away or goes far, the game is over.
+    function hasRunFromGame(dt, gameRun, player, scene) {
         let [leftEdge, upperEdge, rightEdge, lowerEdge] = self.YARD_BOUNDS
         let isOffYard =
             player.x < leftEdge or player.z < upperEdge or player.x > rightEdge or player.z > lowerEdge
@@ -2169,21 +2274,12 @@ const HideAndSeek = {
                 self.endGame()
                 self.removeTracks(scene)
                 subtitle(Texts.hideAndSeek.refresh.ranFromGame, 4.5)
-                return
+                return true
             }
         } else {
             gameRun.timeOffYard = 0
         }
-        self.showHint()
-        if gameRun.phase == "liczy" {
-            self.countAtCarpetFrame(dt, gameRun, danka)
-            return
-        }
-        self.pushDankaBehavior(dt)
-        if gameRun != self.gameRun or gameRun.phase == "end" { return }
-        if gameRun.gazeDirection == "down" and danka.pose != "crouches" { danka.headTilt = 0.42 }
-        self.sweepBehindBack(dt)
-        self.dankaLooks(dt)
+        return false
     },
     /// Tomek touches the carpet frame.
     task tagOut() {
@@ -2348,9 +2444,7 @@ const HideAndSeek = {
         try {
             if not flags.metDanka {
                 wait for actOut(Talks.hideAndSeek.proposeGame.firstMeeting)
-                if episode != Game.playthroughNo { return }
                 let reply = wait for ask(Talks.hideAndSeek.proposeGame.askFirstGame)
-                if episode != Game.playthroughNo { return }
                 if reply {
                     wait for actOut(Talks.hideAndSeek.proposeGame.refusal)
                     return
@@ -2361,13 +2455,12 @@ const HideAndSeek = {
                     havePlayedAlready: not not playedRounds,
                     roundNo: playedRounds == 1 ? "secondOne" : "thirdOne",
                 })
-                if episode != Game.playthroughNo { return }
                 if reply {
                     wait for say("Danka", takeText(Texts.hideAndSeek.proposeGame.afterRefusal, "choNie"))
                     return
                 }
             }
-            if episode == Game.playthroughNo { self.startRound(playedRounds + 1) }
+            self.startRound(playedRounds + 1)
         } finally {
             if self.talkInProgress == episode { self.talkInProgress = -1 }
         }
@@ -2424,33 +2517,11 @@ const HideAndSeek = {
                 refreshSheet(true)
                 return
             }
-            let talkOpening =
-                gameRun.result == "tomekZaklepany"
-                    ? Texts.hideAndSeek.summarizeRound.tomekWon
-                    : gameRun.result == "dankaSiePoddala"
-                        ? [
-                            Texts.hideAndSeek.summarizeRound.whereWereYou,
-                            [
-                                Texts.hideAndSeek.summarizeRound.tomekName,
-                                lastHideout
-                                    ? lastHideout + "."
-                                    : Texts.hideAndSeek.summarizeRound.withoutHideout
-                            ],
-                            Texts.hideAndSeek.summarizeRound.dankaDidntFind
-                        ]
-                        : Texts.hideAndSeek.summarizeRound.howSheNoticed[gameRun.howNoticed] or
-                            Texts.hideAndSeek.summarizeRound.simplyCaught
+            let talkOpening = openingOfSummary(gameRun, lastHideout)
             wait for dialog(..talkOpening)
             if isNewSession() { return }
             let discussed = flags.discussedTricks or 0
-            let discussedTrick =
-                tricks & 1 and gameRun.knowsBackwardWalk and not (discussed & 1)
-                    ? [1, Texts.hideAndSeek.summarizeRound.trickBackwardWalk]
-                    : tricks & 2 and not (discussed & 2)
-                        ? [2, Texts.hideAndSeek.summarizeRound.trickStrangerTracks]
-                        : tricks & 8 and gameRun.snowballCount and not (discussed & 8)
-                            ? [8, Texts.hideAndSeek.summarizeRound.trickSnowball]
-                            : null
+            let discussedTrick = trickToDiscuss(gameRun, tricks, discussed)
             if discussedTrick {
                 flags.discussedTricks = discussed | discussedTrick[0]
                 wait for dialog(..discussedTrick[1])

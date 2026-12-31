@@ -278,7 +278,7 @@ const GrandpasCoupon = {
     /// State of the TV picture during the draw or null.
     screenView: null,
     /// The number of the playthrough in which something is happening with the coupon right now; −1 when nothing.
-    lasts: -1,
+    running: oneAtATime(),
     /// Who speaks in the captions when the announcer talks.
     ANNOUNCER_VOICE: "W telewizorze",
     /// The drawn numbers. They depend only on the crossed sixth, so after loading the game the same comes out.
@@ -824,37 +824,30 @@ const GrandpasCoupon = {
             }
         }
         let onMouseRelease = () => crossing.interruptCrossing()
+        let stopListening = null
         let attachHandlers = () => {
-            addEventListener("keydown", onKeyDown, true)
-            addEventListener("keyup", onKeyUp, true)
-            addEventListener("resize", view.fitSize)
-            document.addEventListener("mousemove", afterMouseMove)
-            addEventListener("mouseup", onMouseRelease, true)
-            addEventListener("mousedown", onCapturedClick, true)
-            overlay.addEventListener("mousedown", onClickDone)
-            overlay.addEventListener("touchstart", onTouch, { passive: false })
-            overlay.addEventListener("touchmove", onFingerMove, { passive: false })
-            overlay.addEventListener("touchend", onFingerRelease, { passive: false })
-            overlay.addEventListener("touchcancel", onFingerRelease, { passive: false })
+            stopListening = startListening([
+                [none, "keydown", onKeyDown, true],
+                [none, "keyup", onKeyUp, true],
+                [none, "resize", view.fitSize],
+                [document, "mousemove", afterMouseMove],
+                [none, "mouseup", onMouseRelease, true],
+                [none, "mousedown", onCapturedClick, true],
+                [overlay, "mousedown", onClickDone],
+                [overlay, "touchstart", onTouch, { passive: false }],
+                [overlay, "touchmove", onFingerMove, { passive: false }],
+                [overlay, "touchend", onFingerRelease, { passive: false }],
+                [overlay, "touchcancel", onFingerRelease, { passive: false }]
+            ])
         }
         let detachHandlers = () => {
-            removeEventListener("keydown", onKeyDown, true)
-            removeEventListener("keyup", onKeyUp, true)
-            removeEventListener("resize", view.fitSize)
-            document.removeEventListener("mousemove", afterMouseMove)
-            removeEventListener("mouseup", onMouseRelease, true)
-            removeEventListener("mousedown", onCapturedClick, true)
-            overlay.removeEventListener("mousedown", onClickDone)
-            overlay.removeEventListener("touchstart", onTouch)
-            overlay.removeEventListener("touchmove", onFingerMove)
-            overlay.removeEventListener("touchend", onFingerRelease)
-            overlay.removeEventListener("touchcancel", onFingerRelease)
+            if stopListening { stopListening() }
         }
         return { highlightButton, attachHandlers, detachHandlers }
     },
     /// Opens the coupon and handles the crossing. The promise gives 1 if the sixth has just been crossed out.
     function openCoupon(afterOpening) {
-        return new Promise((resolve) => {
+        return promiseOfThisGame((resolve) => {
             let overlay = self.overlay()
             let couponCanvas = overlay.querySelector("canvas")
             let canvasSurface = couponCanvas.getContext("2d")
@@ -1003,29 +996,28 @@ const GrandpasCoupon = {
 
     /// The slip behind the mirror frame: the first finding, and then each following opening of the coupon.
     task peekBehindMirror() {
-        if self.lasts == Game.playthroughNo { return }
-        let episode = (self.lasts = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         Game.lock += 1
         try {
             if not flags.foundCoupon {
                 wait for actOut(Talks.grandpasCoupon.peekBehindMirror.paperBehindFrame)
-                if episode != Game.playthroughNo { return }
                 flags.foundCoupon = 1
                 save()
                 refreshSheet()
                 let isCrossedOut = wait for self.openCoupon(
                     () => actOut(Talks.grandpasCoupon.peekBehindMirror.fiveNumbersNoSixth)
                 )
-                if episode != Game.playthroughNo { return }
                 wait for actOut(Talks.grandpasCoupon.peekBehindMirror.badge)
                 wait for self.afterCoupon(isCrossedOut)
             } else {
                 wait for self.afterCoupon(wait for self.openCoupon())
             }
         } finally {
-            if self.lasts == episode { self.lasts = -1 }
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            if episode == Game.playthroughNo { self.running.end() }
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
     /// After closing the coupon: a comment if the sixth has just been crossed, and where to submit it.
@@ -1045,8 +1037,9 @@ const GrandpasCoupon = {
 
     /// The lottery office at the kiosk: Mr Rysiek recognises Staszek's coupon and accepts it only with the sixth number.
     task lotteryShop() {
-        if self.lasts == Game.playthroughNo { return }
-        let episode = (self.lasts = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         Game.lock += 1
         try {
@@ -1058,18 +1051,15 @@ const GrandpasCoupon = {
             }
             if not flags.showedCouponToRysiek {
                 wait for actOut(Talks.grandpasCoupon.lotteryShop.showsCoupon)
-                if episode != Game.playthroughNo { return }
                 save()
             }
             if not flags.sixthNumber {
                 if not flags.fiveNumbersNotAccepted {
                     wait for actOut(Talks.grandpasCoupon.lotteryShop.wontAcceptFive)
-                    if episode != Game.playthroughNo { return }
                     save()
                     refreshSheet()
                 }
                 let choice = wait for ask(Talks.grandpasCoupon.lotteryShop.askCrossSixth)
-                if episode != Game.playthroughNo { return }
                 if choice != 0 {
                     flags.putOffSixthNumber = 1
                     save()
@@ -1078,18 +1068,16 @@ const GrandpasCoupon = {
                     return
                 }
                 wait for self.openCoupon()
-                if episode != Game.playthroughNo { return }
                 if not flags.sixthNumber {
                     refreshSheet()
                     return
                 }
             }
             wait for actOut(Talks.grandpasCoupon.lotteryShop.acceptsCoupon)
-            if episode != Game.playthroughNo { return }
             wait for actOut(Talks.grandpasCoupon.lotteryShop.rubberStamp)
         } finally {
-            if self.lasts == episode { self.lasts = -1 }
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            if episode == Game.playthroughNo { self.running.end() }
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
 
@@ -1347,8 +1335,9 @@ const GrandpasCoupon = {
     /// The draw on television. With a submitted six only it is drawn; without it grandpa's five numbers are drawn, and the sixth ball
     /// vanishes in the snow.
     task watchDraw() {
-        if self.lasts == Game.playthroughNo { return }
-        let episode = (self.lasts = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         let results = self.result()
         let isMySixth = results.length > 5
@@ -1424,7 +1413,7 @@ const GrandpasCoupon = {
             }
         } finally {
             if sounds.drum { sounds.drum.stop(0.3) }
-            if self.lasts == episode { self.lasts = -1 }
+            if episode == Game.playthroughNo { self.running.end() }
             if isOngoing() {
                 self.screenView = null
                 Game.camera = null
@@ -1522,8 +1511,9 @@ const GrandpasCoupon = {
     },
     /// In the morning at the kiosk: Tomek reads the results and can take the slip from under the shutter.
     task viewNoteInMorning() {
-        if self.lasts == Game.playthroughNo { return }
-        let episode = (self.lasts = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         let isMySixth = self.result().length > 5
         Game.lock += 1
@@ -1544,9 +1534,7 @@ const GrandpasCoupon = {
                     sixthNumber: flags.sixthNumber,
                 })
             }
-            if episode != Game.playthroughNo { return }
             let choice = wait for ask(Talks.grandpasCoupon.viewNoteInMorning.whatAboutSlip)
-            if episode != Game.playthroughNo { return }
             flags.sixthNumberSlip = choice == 1 ? 2 : 1
             play("paper", 0.45)
             save()
@@ -1557,8 +1545,8 @@ const GrandpasCoupon = {
                 4.5
             )
         } finally {
-            if self.lasts == episode { self.lasts = -1 }
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            if episode == Game.playthroughNo { self.running.end() }
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
     /// On going out to the menu closes the coupon and aborts the draw.
@@ -1569,19 +1557,12 @@ const GrandpasCoupon = {
         if self.drumSound { self.drumSound.stop(0.3) }
         self.drumSound = null
         self.screenView = null
-        self.lasts = -1
+        self.running.end()
         self.resultsOnNote = ""
         let overlay = element("lottery")
         if overlay { overlay.className = "" }
     },
 }
-
-
-// ---------- things in the world ----------
-texture("to_kupon")
-texture("itsNote")
-texture("to_szyld")
-texture("to_pud")
 
 /// At home: the corner of the coupon behind the mirror frame, a pencil on a thread and a television which at draw time switches on the draw.
 appendToScene("house", (scene) => {
@@ -1675,17 +1656,14 @@ wrap story(dt) {
 // you sit down to the table after the draw or without it
 wrap task Actions.finale() {
     if State.stage == 5 and State.flags.foundCoupon and not State.flags.drawAlreadyHeld {
-        let episode = Game.playthroughNo
         let choice = wait for ask(Talks.grandpasCoupon.beforeSupper.isDrawFirst, {
             stubOrCoupon:
                 State.flags.couponSubmitted
                     ? Texts.grandpasCoupon.beforeSupper.segment
                     : Texts.grandpasCoupon.beforeSupper.coupon,
         })
-        if episode != Game.playthroughNo { return }
         if choice == 0 {
             wait for GrandpasCoupon.watchDraw()
-            if episode != Game.playthroughNo { return }
         } else {
             State.flags.drawAlreadyHeld = 2
             save()

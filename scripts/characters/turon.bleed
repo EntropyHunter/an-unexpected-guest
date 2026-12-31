@@ -3,12 +3,11 @@
 // Bolek was supposed to be under the skin. Flags: turonStage 1 – rehearsal on, 2 – revived and empty; noteInTuronMouth – read
 // “S. 1947”; turonAfterPasterka – seen after pasterka.
 
-texture("tu_siersc")
 /// The turoń on the playground: its solids, dance and the whole show.
 const Turon = {
     spotX: 17,
     spotZ: 38.4,
-    currentPlaythroughNo: -1,
+    running: oneAtATime(),
     situation: null,
     isRehearsalOn: () => State.stage >= 2 and State.stage < 4,
     /// The turoń's state; mode: “tan” – dancing, “stoi”, “lezy” – fainted, “pusty” – only the skin is left. The fields pad, blank
@@ -454,47 +453,39 @@ const Turon = {
         return glide(self.situation, goal, time)
     },
     // ---------- the performance ----------
-    /// Runs the steps with the player stopped; releases them also when one of the steps falls over.
-    task withLock(steps) {
-        let episode = Game.playthroughNo
-        Game.lock += 1
-        try {
-            wait for steps()
-        } finally {
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
-        }
-    },
     /// The carolers' rehearsal: Herod says his part, the turoń snaps twice and faints.
     task attempt() {
-        if self.currentPlaythroughNo == Game.playthroughNo { return }
+        if self.running.isGoingOn() { return }
         let flags = State.flags
         let situation = self.situation
-        let episode = (self.currentPlaythroughNo = Game.playthroughNo)
+        self.running.start()
+        let episode = Game.playthroughNo
         try {
             wait for actOut(Talks.turon.carolersRehearsal.herodStarts)
             flags.turonStage = 1
             situation.currentMode = "standing"
-            wait for self.withLock(task () => {
+            wait for whileTomekIsHeld(task () => {
                 wait for Sequence.play("turon-faints", { skippable: false })
             })
             wait for actOut(Talks.turon.carolersRehearsal.turonFainted)
             situation.currentMode = "isLying"
             wait for actOut(Talks.turon.carolersRehearsal.hintSnow)
         } finally {
-            if episode == Game.playthroughNo { self.currentPlaythroughNo = -1 }
+            if episode == Game.playthroughNo { self.running.end() }
         }
     },
     /// Reviving: three times with snow, then a blow in the nostrils and a call.
     task reviveTuron() {
         let situation = self.situation
-        if self.currentPlaythroughNo == Game.playthroughNo or
+        if self.running.isGoingOn() or
             not situation or
             situation.currentMode != "isLying" { return }
-        let episode = (self.currentPlaythroughNo = Game.playthroughNo)
+        self.running.start()
+        let episode = Game.playthroughNo
         try {
             if situation.snowHandfulCount < 3 {
                 situation.snowHandfulCount += 1
-                wait for self.withLock(task () => {
+                wait for whileTomekIsHeld(task () => {
                     Arms.gesture("reachFor", 0.9, {
                         x: situation.snowHandfulCount % 2 ? 0.1 : -0.1,
                         y: -0.2,
@@ -514,7 +505,7 @@ const Turon = {
                 }
                 return
             }
-            wait for self.withLock(task () => {
+            wait for whileTomekIsHeld(task () => {
                 Arms.gesture("breathesOn", 1.7, {})
                 if Sound.on { play("breath", 0.9, { tempo: 1.05 }) }
                 wait 1.5
@@ -523,7 +514,7 @@ const Turon = {
             let shoutCall = wait for ask(Talks.turon.reviving.askHowToCall)
             wait for self.getsUp(shoutCall)
         } finally {
-            if episode == Game.playthroughNo { self.currentPlaythroughNo = -1 }
+            if episode == Game.playthroughNo { self.running.end() }
         }
     },
     /// The turoń gets up. Right after that Bolek runs up, who was supposed to be under the hide, and the turoń bows and leaves behind an empty
@@ -827,9 +818,9 @@ afterLoad(() => {
             not flags.turonAfterPasterka and
             not Game.camera and
             not Game.lock and
-            Turon.currentPlaythroughNo != Game.playthroughNo and
+            not Turon.running.isGoingOn() and
             playerDistance < 11 {
-            Turon.currentPlaythroughNo = Game.playthroughNo
+            Turon.running.start()
             let episode = Game.playthroughNo
             flags.turonAfterPasterka = 1
             save()
@@ -850,7 +841,7 @@ afterLoad(() => {
                             },
                         })
                     } finally {
-                        if episode == Game.playthroughNo { Turon.currentPlaythroughNo = -1 }
+                        if episode == Game.playthroughNo { Turon.running.end() }
                     }
                 }
             )()

@@ -58,7 +58,7 @@ const ShadowTheatre = {
     /// The show in progress (set up by openShow) or null.
     show: null,
     /// The number of the playthrough in which the lesson or torch play is going on, or -1.
-    ongoingInPlaythrough: -1,
+    running: oneAtATime(),
     /// Animal names in turn: button labels and at the same time the KSZTALTY keys.
     ANIMALS: Texts.shadowTheatre.animalNames.order,
     /// A layer with a canvas and buttons; creates it on first use.
@@ -457,7 +457,7 @@ const ShadowTheatre = {
     /// Choosing an animal and snapping. The function afterChange(animal, whether it snapped) is called on every change; true ends
     /// the play. `final` is the label of the button with which one can end it oneself.
     function chooseAnimals(show, afterChange, final) {
-        return new Promise((finish) => {
+        return promiseOfThisGame((finish) => {
             let shadowLayer = self.shadowLayer()
             let buttonBar = shadowLayer.querySelector("div")
             let picked = Math.max(0, self.ANIMALS.indexOf(show.chosenAnimal or show.tomekShadow.shape))
@@ -530,8 +530,10 @@ const ShadowTheatre = {
                 lastTurn = performance.now()
                 execute((picked + (incident.deltaY > 0 ? 1 : 3)) % 4)
             }
-            addEventListener("keydown", onKeyDown, true)
-            addEventListener("wheel", onScrollWheel, { passive: true })
+            let stopListening = startListening([
+                [none, "keydown", onKeyDown, true],
+                [none, "wheel", onScrollWheel, { passive: true }]
+            ])
             nextLine = snapping
             let watching = setInterval(
                 () => {
@@ -544,8 +546,7 @@ const ShadowTheatre = {
                 120
             )
             show.takeDown = () => {
-                removeEventListener("keydown", onKeyDown, true)
-                removeEventListener("wheel", onScrollWheel)
+                stopListening()
                 clearInterval(watching)
                 if nextLine == snapping { nextLine = null }
                 if self.show == show { element("shadows").className = "on" }
@@ -580,8 +581,9 @@ const ShadowTheatre = {
     },
     /// Mum shows a goose, a hare and a bird, Tomek repeats; at the end she tells about grandpa's hand.
     task candleLesson() {
-        if self.ongoingInPlaythrough == Game.playthroughNo { return }
-        let episode = (self.ongoingInPlaythrough = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         let isInterrupted = () => episode != Game.playthroughNo
         Game.lock += 1
@@ -668,8 +670,8 @@ const ShadowTheatre = {
             wait for actOut(Talks.shadowTheatre.candleLesson.lessonEnd)
         } finally {
             if show { self.closeShow(show) }
-            self.ongoingInPlaythrough = -1
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            self.running.end()
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
 
@@ -696,8 +698,9 @@ const ShadowTheatre = {
     /// Tomek shines alone: after three snaps the goose with a notch comes in from the right and one can answer it or switch off
     /// the torch.
     task torchShadows() {
-        if self.ongoingInPlaythrough == Game.playthroughNo { return }
-        let episode = (self.ongoingInPlaythrough = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         let isInterrupted = () => episode != Game.playthroughNo
         Game.lock += 1
@@ -794,8 +797,8 @@ const ShadowTheatre = {
             wait for actOut(Talks.shadowTheatre.torchShadows.emptyRoom)
         } finally {
             if show { self.closeShow(show) }
-            self.ongoingInPlaythrough = -1
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            self.running.end()
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
 }

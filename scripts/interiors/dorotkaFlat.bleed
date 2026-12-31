@@ -107,15 +107,6 @@ Object.assign(Cabinet, {
     },
 })
 
-/// The door frames of the four passages between rooms.
-function frameDorotkaDoors() {}
-
-/// Window frames, mullions and sills; the openings are cut by placeDorotkaWalls.
-function insertDorotkaPanes() {}
-
-/// Walls in wallpaper, tiles and oil paint, with openings for doors and windows.
-function placeDorotkaWalls() {}
-
 /// A bulb on a bare cable and lights that pretend it lights the whole flat.
 function hangDorotkaBulb(scene) {
     let [bulbX, bulbY, bulbZ] = Cabinet.BULB
@@ -137,10 +128,6 @@ function showDorotkaPaneView(scene) {
 
 /// The walls of flat number 6: floors, windows with a view of the estate from the other side and a bare bulb.
 Cabinet.house = (scene, geometry) => {
-    let roomHeight = 2.5
-    placeDorotkaWalls(geometry, roomHeight)
-    frameDorotkaDoors(geometry)
-    insertDorotkaPanes(geometry)
     showDorotkaPaneView(scene, geometry)
     hangDorotkaBulb(scene)
 }
@@ -213,7 +200,6 @@ function furnishDorotkaBathroom(scene, geometry, stage) {
 Cabinet.tracks = (scene, geometry) => {
     let stage = () => State.flags.stageInBlockG or 0
     let wallMark = Cabinet.trace
-    door(geometry, 0.06, 0, 0.85, "px", "drzwiA")
     addDorotkaDoors(scene, stage)
     tracesInHallway(scene, geometry, wallMark)
     tracesInDorotkaKitchen(scene, geometry, wallMark)
@@ -815,7 +801,6 @@ Cabinet.tenants = (scene) => {
 Cabinet.apartment = (scene, dt) => {
     let stage = State.flags.stageInBlockG or 0
     let household = Cabinet.household
-    let moment = Game.time
     Cabinet.anew()
     for [obstacle, fromStage] in scene.furnitureObstacles {
         obstacle.Y = obstacle.Y or [obstacle.y0, obstacle.y1]
@@ -919,25 +904,20 @@ scene("houseMove", (scene, geometry) => {
 Object.assign(Cabinet, {
     /// Tomek calls from the doorstep that they may come in; after the dimming the flat is already full of things.
     task theyCarryIn() {
-        Game.lock += 1
-        let episode = Game.playthroughNo
-        try {
+        wait for whileTomekIsHeld(task () => {
             wait for actOut(Talks.wardrobeOnLanding.tomekCallsFromDoorstep.callsItIsOk)
             State.flags.stageInBlockG = 1
             save()
             Game.brightness = 0
             Sequence.cue("wardrobeCarried")
             wait 1.6
-        } finally {
-            if episode == Game.playthroughNo { Game.lock -= 1 }
-        }
+        })
     },
     /// Supper on the wardrobe doors: Dorotka comes out of the furniture, and Tomek gets the plate for the unexpected guest.
     task supper() {
         if self.game { return }
         self.game = 1
         Game.lock += 1
-        let episode = Game.playthroughNo
         let setCamera = (x, y, z, goalX, targetY, goalZ, fov = 1.1) => {
             let dx = goalX - x
             let dy = targetY - y
@@ -1011,12 +991,10 @@ Object.assign(Cabinet, {
             Object.assign(Game.player, { x: 4.65, y: 0, z: 1.5, yaw: PI, pitch: -0.1 })
             wait for actOut(Talks.wardrobeOnLanding.supperOnDoor.dorotkaAtPane)
         } finally {
-            if episode == Game.playthroughNo {
-                self.game = 0
-                self.atTable = 0
-                Game.camera = null
-                Game.lock -= 1
-            }
+            self.game = 0
+            self.atTable = 0
+            Game.camera = null
+            Game.lock -= 1
         }
     },
     /// A talk with Dorotka by the window and a line on the wall; later Dorotka has only short answers.
@@ -1028,7 +1006,6 @@ Object.assign(Cabinet, {
             return
         }
         Game.lock += 1
-        let episode = Game.playthroughNo
         try {
             self.talkWithDorotka = 2
             wait for actOut(Talks.wardrobeOnLanding.dorotkaAtPane.showsYard)
@@ -1044,11 +1021,9 @@ Object.assign(Cabinet, {
             wait for fadeOut(0, 0.5)
             Director.changePhase("breath", 60)
         } finally {
-            if episode == Game.playthroughNo {
-                self.talkWithDorotka = 0
-                Game.camera = null
-                Game.lock -= 1
-            }
+            self.talkWithDorotka = 0
+            Game.camera = null
+            Game.lock -= 1
         }
     },
 })

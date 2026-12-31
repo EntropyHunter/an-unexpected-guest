@@ -6,44 +6,6 @@
 
 // Captions and pictures: signs, the eye chart, notes on the walls, envelopes, the ticket.
 {
-    texture("pr_szyld")
-    /// The eye chart: five rows, each smaller. The second version has “NIE MÓW HANI” in the last row.
-    let letterChart = (letterRows) => (canvasSurface) => {
-        rectangle(canvasSurface, "#f3f1e8")
-        rectangle(canvasSurface, "#cfcabb", 0, 0, 128, 2)
-        [
-            [26, 34],
-            [50, 22],
-            [70, 15],
-            [87, 11],
-            [108, 9.5]
-        ].forEach(
-            (
-                [y, letterHeight],
-                i
-            ) => textOnPoster(
-                canvasSurface,
-                letterRows[i],
-                64,
-                y - (i ? 0 : 4),
-                letterHeight,
-                "#1a1a1c",
-                116,
-                "Arial",
-                "900"
-            )
-        )
-        rectangle(canvasSurface, "#b03a30", 8, 96, 112, 1.2)
-    }
-    texture("pr_t1", letterChart(["E", "F  P", "T  O  Z", "L  P  E  D", "D E F P O T E C"]))
-    texture("pr_t2", letterChart(["E", "F  P", "T  O  Z", "L  P  E  D", Texts.clinic.misc.chartLastRow]))
-    /// Four notes in a 2×2 grid: rota, end of tickets, a poster about lungs, a note from the window.
-    texture("pr_kart")
-    /// A shelf with patient envelopes, labelled with letters of the alphabet.
-    texture("pr_polka")
-    texture("pr_rejt")
-    /// Ticket number twelve from 12 March, lies on the chair after the man in the flat cap.
-    texture("pr_num")
 }
 /// The district clinic: waiting room, reception window and the office where grandpa learned in March that he was dying.
 const Clinic = {
@@ -147,7 +109,7 @@ const Clinic = {
         if flags.clinicStage != 1 { return actOut(Talks.clinic.sitsAndWaits.noPointSitting) }
         if not flags.askedWhoIsLast { return actOut(Talks.clinic.sitsAndWaits.firstAskWhoIsLast) }
         if self.waitedInPlaythrough == Game.playthroughNo { return }
-        let playthroughNo = (self.waitedInPlaythrough = Game.playthroughNo)
+        self.waitedInPlaythrough = Game.playthroughNo
         let player = Game.player
         Game.lock += 1
         try {
@@ -155,21 +117,18 @@ const Clinic = {
             Game.camera = { x: 5.5, y: 1.02, z: 3.5, yaw: 0.55, pitch: 0.02, fov: 0.98, handheld: 1 }
             Object.assign(player, { x: 5.5, z: 3.05, yaw: 0.4 })
             wait for actOut(Talks.clinic.sitsAndWaits.waitDrags)
-            if playthroughNo != Game.playthroughNo { return }
             wait for Sequence.play("clinic-tubeStutters", { skippable: false })
             play("drzwi_otw", 0.7, { tempo: 0.82 })
             self.officeOpen = 1
             // it opens slowly for those who have waited their turn
             glide(Game.scene.officeDoor, { ry: 1.45 }, self.waitedInPlaythrough ? 2.5 : 0.5, "out")
             wait for Actions.turnCamera(1.0, 0.02, 0.9)
-            if playthroughNo != Game.playthroughNo { return }
             wait for actOut(Talks.clinic.sitsAndWaits.callingTwelfth)
             play("skrzyp_drewno", 0.5)
             wait 0.8
             // sight returns slowly, and the chair is already empty
             self.newspaperVanished = 1
             wait for Actions.turnCamera(-1.25, -0.42, 2.2, 0.72)
-            if playthroughNo != Game.playthroughNo { return }
             wait for actOut(Talks.clinic.sitsAndWaits.someoneRisesFromChair)
             self.tubeBrightness = 1
             play("fluorescent_start", 0.3)
@@ -178,15 +137,13 @@ const Clinic = {
             wait for actOut(Talks.clinic.sitsAndWaits.takesTicketTwelve)
             Director.changePhase("breath", 45)
         } finally {
-            if playthroughNo == Game.playthroughNo {
-                wait for fadeOut(1, 0.25)
-                Game.camera = null
-                Object.assign(player, { x: 5.5, z: 2.9, yaw: 0.9, pitch: 0 })
-                self.tubeBrightness = 1
-                Game.lock -= 1
-                wait for fadeOut(0, 0.35)
-                self.waitedInPlaythrough = 0
-            }
+            wait for fadeOut(1, 0.25)
+            Game.camera = null
+            Object.assign(player, { x: 5.5, z: 2.9, yaw: 0.9, pitch: 0 })
+            self.tubeBrightness = 1
+            Game.lock -= 1
+            wait for fadeOut(0, 0.35)
+            self.waitedInPlaythrough = 0
         }
     },
     /// The doctor first sends him to the chart, and after it tells about grandpa.
@@ -298,11 +255,8 @@ const Clinic = {
         let doctor = scene.characters.find((n) => n.id == "pr_doc")
         let angle = -0.75
         let [x, z] = scene.doctorChair
-        let playthroughNo = Game.playthroughNo
-        Game.lock += 1
-        try {
+        wait for whileTomekIsHeld(task () => {
             wait for fadeOut(1, 0.3)
-            if playthroughNo != Game.playthroughNo { return }
             play("skrobanie", 0.4, { tempo: 0.7, length: 0.6, decaying: 0.2 })
             self.doctorSitsBeside = 1
             Object.assign(doctor, {
@@ -318,9 +272,7 @@ const Clinic = {
             Object.assign(Game.player, { x: 9.05, z: 2.5, pitch: 0 })
             Game.player.yaw = Math.atan2(x - Game.player.x, -(z - Game.player.z))
             wait for fadeOut(0, 0.4)
-        } finally {
-            if playthroughNo == Game.playthroughNo { Game.lock -= 1 }
-        }
+        })
     },
     /// The most important talk in the clinic: what grandpa heard on 12 March and what he asked then.
     task talkAboutMarch() {

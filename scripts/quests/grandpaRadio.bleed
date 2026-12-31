@@ -477,14 +477,10 @@ const GrandpaRadio = {
     // ---------- picture ----------
     /// The screen with the radio; created at the first switching on.
     function overlay() {
-        let overlay = element("ripples")
-        if overlay { return overlay }
-        overlay = document.createElement("div")
-        overlay.id = "ripples"
-        overlay.innerHTML =
+        return overlayElement(
+            "ripples",
             "<canvas width=\"${self.WIDTH}\" height=\"${self.HEIGHT}\"></canvas><output></output><button type=\"button\">${Texts.grandpaRadio.turnKnob.switchOff}</button><p></p>"
-        document.body.append(overlay)
-        return overlay
+        )
     },
     /// A place on the dial 0..100 converted to pixels.
     onDial: (spot) => 30 + spot * 3.6,
@@ -605,29 +601,21 @@ const GrandpaRadio = {
             incident.stopPropagation()
             if incident.target.tagName == "BUTTON" or document.pointerLockElement { switchOff() }
         }
-        addEventListener("keydown", onKeyDown, true)
-        addEventListener("keyup", onKeyUp, true)
-        addEventListener("blur", releaseKeys)
-        document.addEventListener("mousemove", afterMouseMove)
-        overlay.addEventListener("wheel", onWheel, { passive: false })
-        overlay.addEventListener("touchstart", onTouch, { passive: false })
-        overlay.addEventListener("touchmove", onFingerMove, { passive: false })
-        overlay.addEventListener("mousedown", onClickDone)
-        let unplug = () => {
-            removeEventListener("blur", releaseKeys)
-            removeEventListener("keydown", onKeyDown, true)
-            removeEventListener("keyup", onKeyUp, true)
-            document.removeEventListener("mousemove", afterMouseMove)
-            overlay.removeEventListener("wheel", onWheel)
-            overlay.removeEventListener("touchstart", onTouch)
-            overlay.removeEventListener("touchmove", onFingerMove)
-            overlay.removeEventListener("mousedown", onClickDone)
-        }
-        return { pianoKeys, unplug }
+        let stopListening = startListening([
+            [none, "keydown", onKeyDown, true],
+            [none, "keyup", onKeyUp, true],
+            [none, "blur", releaseKeys],
+            [document, "mousemove", afterMouseMove],
+            [overlay, "wheel", onWheel, { passive: false }],
+            [overlay, "touchstart", onTouch, { passive: false }],
+            [overlay, "touchmove", onFingerMove, { passive: false }],
+            [overlay, "mousedown", onClickDone]
+        ])
+        return { pianoKeys, unplug: stopListening }
     },
     /// Turning the knob; the promise returns the list of stations heard for the first time.
     function turnKnob() {
-        return new Promise((resolve) => {
+        return promiseOfThisGame((resolve) => {
             let overlay = self.overlay()
             let canvasSurface = overlay.querySelector("canvas").getContext("2d")
             let stationLabel = overlay.querySelector("output")
@@ -713,14 +701,13 @@ const GrandpaRadio = {
     task turnOn() {
         if self.inProgress == Game.playthroughNo { return }
         if State.stage == 4 { return actOut(Talks.grandpaRadio.turnOn.withoutPower) }
-        let episode = (self.inProgress = Game.playthroughNo)
+        self.inProgress = Game.playthroughNo
         Game.lock += 1
         try {
             let newStations = wait for self.turnKnob()
-            if episode != Game.playthroughNo { return }
             if newStations.includes("num") {
                 wait for actOut(Talks.grandpaRadio.turnOn.afterDigits)
-                if episode == Game.playthroughNo { wait for Dial.saveNumbers("num") }
+                wait for Dial.saveNumbers("num")
             }
             if newStations.includes("odd") { wait for actOut(Talks.grandpaRadio.turnOn.afterMidnightSilence) }
             if newStations.includes("sto") and State.stage >= 3 and State.flags.toldMumAboutJanek {
@@ -728,7 +715,7 @@ const GrandpaRadio = {
             }
         } finally {
             self.inProgress = -1
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
 }

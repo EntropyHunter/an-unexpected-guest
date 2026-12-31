@@ -149,7 +149,7 @@ const Binoculars = {
     /// The looking in progress (set up by otworz) or null.
     openView: null,
     /// The number of the playthrough in which the whole adventure is going on, or -1.
-    lasts: -1,
+    running: oneAtATime(),
     WORLD_WIDTH: 1000,
     WORLD_HEIGHT: 430,
     /// The element with a canvas, description and buttons; creates it on first use.
@@ -668,22 +668,6 @@ const Binoculars = {
             drawInterior(small)
             small.restore()
         }
-        for apartment in self.FLATS {
-            windowPane(
-                self.INHABITED_BLOCK,
-                apartment[0],
-                apartment[1],
-                (paneCanvas) => apartment[3](paneCanvas, view.time)
-            )
-        }
-        if view.isBoyThere {
-            windowPane(
-                self.NEW_BLOCK,
-                self.BOY_WINDOW[0],
-                self.BOY_WINDOW[1],
-                (paneCanvas) => self.drawBoy(paneCanvas, view.time, view)
-            )
-        }
         small.setTransform(1, 0, 0, 1, 0, 0)
         canvasSurface.imageSmoothingEnabled = blurAmount > 1.6
         canvasSurface.drawImage(smallCanvas, 0, 0, width, height)
@@ -818,7 +802,7 @@ const Binoculars = {
     /// Looking until it works. Without waves: until the player gives back the binoculars (“koniec”) or hits the boy's window (“chlopak”). With waves:
     /// until he waves (“macha”) or waves(dt) returns true (“sam”).
     function watchUntilDone(view, waves) {
-        return new Promise((readyOnes) => {
+        return promiseOfThisGame((readyOnes) => {
             let overlay = self.binocularElement()
             let buttonBar = overlay.querySelector("div")
             buttonBar.innerHTML = ""
@@ -854,13 +838,15 @@ const Binoculars = {
             let onScrollWheel = (incident) => {
                 view.sharpness = clamp(view.sharpness - Math.sign(incident.deltaY) * 0.035, 0, 1)
             }
-            addEventListener("keydown", onKeyPress, true)
-            addEventListener("keyup", onKeyUp, true)
-            addEventListener("blur", onWindowBlur)
-            document.addEventListener("pointermove", onPointerMove)
-            overlay.addEventListener("pointerdown", onTouch)
-            addEventListener("pointerup", afterBreakingOff)
-            addEventListener("wheel", onScrollWheel, { passive: true })
+            let stopListening = startListening([
+                [none, "keydown", onKeyPress, true],
+                [none, "keyup", onKeyUp, true],
+                [none, "blur", onWindowBlur],
+                [document, "pointermove", onPointerMove],
+                [overlay, "pointerdown", onTouch],
+                [none, "pointerup", afterBreakingOff],
+                [none, "wheel", onScrollWheel, { passive: true }]
+            ])
             let afterAction = () => {
                 if waves { end("waves") }
             }
@@ -877,13 +863,7 @@ const Binoculars = {
             )
             self.setWatchStep(view, waves, end)
             view.takeDown = () => {
-                removeEventListener("keydown", onKeyPress, true)
-                removeEventListener("keyup", onKeyUp, true)
-                removeEventListener("blur", onWindowBlur)
-                document.removeEventListener("pointermove", onPointerMove)
-                overlay.removeEventListener("pointerdown", onTouch)
-                removeEventListener("pointerup", afterBreakingOff)
-                removeEventListener("wheel", onScrollWheel)
+                stopListening()
                 clearInterval(actionTimer)
                 if nextLine == afterAction { nextLine = null }
                 view.pianoKeys = {}
@@ -907,8 +887,9 @@ const Binoculars = {
     },
     /// The whole adventure at the market: the fee, looking at windows and meeting the boy from the new block.
     task lookThroughBinoculars() {
-        if self.lasts == Game.playthroughNo { return }
-        let episode = (self.lasts = Game.playthroughNo)
+        if self.running.isGoingOn() { return }
+        self.running.start()
+        let episode = Game.playthroughNo
         let flags = State.flags
         let isInterrupted = () => episode != Game.playthroughNo
         Game.lock += 1
@@ -998,8 +979,8 @@ const Binoculars = {
             wait for actOut(Talks.binoculars.binocularsMan.whoLivesThere)
         } finally {
             if view { self.closeIt(view) }
-            self.lasts = -1
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            self.running.end()
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
     /// In the evening, from the window by the bed: someone from the new block blinks with a torch.

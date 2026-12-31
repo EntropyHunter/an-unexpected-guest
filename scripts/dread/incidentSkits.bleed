@@ -305,6 +305,654 @@ generator dustsSelfOff(person, sine, cosine) {
     person.animation = none
 }
 
+/// Headlights, tail lights, exhaust smoke and, on the patrol car, the blue lamp.
+function lightCar(skit, car, halfLength, isPatrol) {
+    let headlights = [-1, 1].map(() => skit.halo([0.62, 0.52, 0.3], 1.5, 1))
+    let tailLights = [-1, 1].map(() => skit.halo([0.5, 0.05, 0.03], 0.55, 1))
+    headlights.forEach((light, i) => skit.ride(light, car, [halfLength + 0.1, 0.66, i ? 0.5 : -0.5]))
+    tailLights.forEach((light, i) => skit.ride(light, car, [-halfLength - 0.1, 0.68, i ? 0.5 : -0.5]))
+    if isPatrol {
+        skit.ride(skit.halo([0.08, 0.22, 0.95], 1.5, 1), car, [0, 1.62, 0]).rhythm = "beacon"
+    }
+    skit.emit(car, "carExhaust", 0.28, [-halfLength, 0.28, 0], [-0.4, 0.2, 0])
+}
+
+/// The driver honks; the first time Tomek is told to leave the road.
+function honkAtTomek(x, z0, direction, model) {
+    Incidents.dz(
+        x + direction * 2,
+        0.8,
+        z0,
+        (moment, exit, sources) => sources.playBack("horn", moment, exit, 1.1, {
+            tempo: model == "maluch" or model == "trabant" ? 1.12 : 0.95,
+        }),
+        50
+    )
+    if not State.flags.honkBehind {
+        State.flags.honkBehind = 1
+        subtitle(Texts.incidents.horn.leaveRoad, 2.5)
+    }
+}
+
+/// The talk with the driver; `startPushing` is called if Tomek agrees to help.
+function askToPush(startPushing) {
+    return task () => {
+        wait for actOut(Talks.incidents.pushedMaluch, {
+            urgesToPush: () => takeText(Texts.incidents.pushedMaluch.encouragement, "smallFiat"),
+            helpsPush: startPushing,
+        })
+    }
+}
+
+/// One push start: the starter, the bang if the engine catches and the smoke from behind.
+function tryToStartEngine(x, z, direction, willStart) {
+    Incidents.dz(
+        x,
+        0.5,
+        z,
+        (moment, exit, sources) => {
+            if not willStart {
+                return sources.playBack("maluch_start", moment, exit, 0.9)
+            }
+            sources.playBack("maluch_zapal", moment, exit, 1)
+            sources.playBack("firecracker", moment +
+                0.75, exit, 0.45, { tempo: 1.25, length: 0.7, decaying: 0.4 })
+        },
+        40
+    )
+    for let i = 0; i < (willStart ? 7 : 2); i += 1 {
+        Particles.release(
+            "engineStartSmoke", x - direction * 1.6, 0.3, z, {
+                motion: [-direction * Sound.randomly(0.4, 1.2), 0.3, Sound.randomly(-0.3, 0.3)],
+            })
+    }
+}
+
+/// The driver shouts thanks out of the window of the car that drives off.
+function driverShoutsFromMaluch(x, z) {
+    Incidents.speaks(
+        Texts.incidents.pushedMaluch.title,
+        Texts.incidents.pushedMaluch.waveOffMaluch,
+        x,
+        1.4,
+        z,
+        126,
+        9
+    )
+}
+
+/// The bus sighs and something knocks as it stops.
+function busPullsUp(x, z) {
+    Incidents.dz(
+        x,
+        0.6,
+        z,
+        (moment, exit, sources) => {
+            sources.playBack("ikarus_syk", moment, exit, 1)
+            sources.playBack("stuk_metal", moment + 1.4, exit, 0.5, { tempo: 0.7 })
+        },
+        50
+    )
+}
+
+/// The doors knock shut and the bus sighs before it starts.
+function busLeaves(x, z) {
+    Incidents.dz(
+        x,
+        0.6,
+        z,
+        (moment, exit, sources) => {
+            sources.playBack("stuk_metal", moment, exit, 0.5, { tempo: 0.7 })
+            sources.playBack("ikarus_syk", moment + 0.35, exit, 0.8)
+        },
+        50
+    )
+}
+
+/// The runners scrape the bare pavement.
+function sledScrapes(sled) {
+    Incidents.dz(
+        sled.x,
+        0.1,
+        sled.z,
+        (moment, exit, sources) => sources.playBack("sled", moment, exit, 0.3, {
+            tempo: 0.8,
+            length: 0.85,
+            fadeInTime: 0.15,
+            decaying: 0.2,
+        }),
+        14
+    )
+}
+
+/// The child sits on the sled and the two strings go from the sled to the hand of who pulls it.
+function pullChildOnSled(person, child, sled, leftString, rightString) {
+    Object.assign(child, {
+        x: sled.x - Math.sin(sled.ry) * 0.1,
+        z: sled.z - Math.cos(sled.ry) * 0.1,
+        yaw: sled.ry,
+        home: sled.ry,
+        headTilt: 0.4,
+    })
+    sled.runners = 1
+    sled.y = 0.02
+    Ruch.onSled(child, sled)
+    child.animation = "person-holdsChildOnSled"
+    child.look = false
+    person.animation = "person-pullsSled"
+    sledRope(
+        sled,
+        leftString,
+        rightString,
+        person.palmPosition[1] or
+            [
+                person.x - Math.sin(person.yaw) * 0.25 - Math.cos(person.yaw) * 0.24,
+                0.62,
+                person.z - Math.cos(person.yaw) * 0.25 + Math.sin(person.yaw) * 0.24
+            ]
+    )
+}
+
+/// The lady walks her way with the net bag until Tomek looks at her from near; then the bag bursts. Gives back the
+/// next point of her way and whether it burst.
+generator carryBagUntilTomekSees(lady, bag, path) {
+    let nextPoint = 1
+    while nextPoint < path.length {
+        let dt = yield
+        Object.assign(lady, { bag, animation: "person-carriesNetBag" })
+        let distanceTo = distance(lady.x - Game.player.x, lady.z - Game.player.z)
+        if Game.lock and distanceTo < 5 {
+            lady.pose = "standing"
+            continue
+        }
+        if distanceTo < 8 and angleTo(lady.x, lady.z) < 0.6 and nextPoint > 1 {
+            lady.animation = none
+            return { nextPoint, hasBurst: 1 }
+        }
+        if stride(lady, ..path[nextPoint], 1.2, dt) { nextPoint += 1 }
+    }
+    return { nextPoint, hasBurst: 0 }
+}
+
+/// She screams after her oranges.
+function ladyScreams(lady) {
+    Incidents.speaks(
+        "Pani od pomarańczy",
+        Texts.incidents.scatteredOranges.ladyScream,
+        lady.x,
+        1.5,
+        lady.z,
+        214,
+        9
+    )
+}
+
+/// Every orange that lies still can be picked up. `countOne` counts it and gives the number gathered. Gives back the
+/// function that takes these places away again, which also runs when the skit ends.
+function letOrangesBePickedUp(skit, scene, oranges, countOne) {
+    let interactions = oranges.map((orange) => {
+        let interaction = scene.addInteraction(
+            0,
+            0,
+            0,
+            Texts.incidents.scatteredOranges.orange,
+            () => {
+                if not orange.exists { return }
+                orange.exists = 0
+                orange.visible = 0
+                Sequence.cue("takeIt")
+                badge(insert(Texts.incidents.scatteredOranges.meterBox, { count: countOne() }))
+            },
+            { range: 1.8, condition: () => orange.exists and orange.visible and orange.isLyingDown }
+        )
+        return letFollow(interaction, orange, 0.08)
+    })
+    let removeInteractions = () => (
+        scene.items = scene.items.filter((otherOne) => not interactions.includes(otherOne))
+    )
+    skit.afterScene.push(removeInteractions)
+    return removeInteractions
+}
+
+/// A long smoke at the balcony rail; the end of the cigarette is flicked down into the snow.
+generator smokeOnBalcony(skit, person, ember, sine, cosine) {
+    let time = 0
+    let untilNoise = 0
+    person.animation = "person-smokesDeeply"
+    while time < 16 {
+        let dt = yield
+        time += dt
+        let drag = Math.max(0, Math.sin(time * 0.85))
+        let y = person.y + 1.1 + drag * 0.36
+        let x = person.x + sine * 0.3 + cosine * 0.14
+        let z = person.z + cosine * 0.3 - sine * 0.14
+        Object.assign(ember, {
+            x,
+            y,
+            z,
+            sizing: 0.09 + drag * 0.05,
+            color: [0.55 + drag * 0.45, 0.18 + drag * 0.1, 0.04],
+        })
+        untilNoise -= dt
+        if untilNoise < 0 and drag < 0.1 {
+            untilNoise = 1.2
+            for i in 0..2 {
+                Particles.release(
+                    "smokerPuff",
+                    person.x + sine * 0.3, person.y + 1.5, person.z + cosine * 0.3,
+                    { motion: [sine * 0.3, 0.35, cosine * 0.3] }
+                )
+            }
+        }
+    }
+    person.animation = "person-flicksButt"
+    Object.assign(ember, {
+        x: ember.x + sine * 0.3,
+        z: ember.z + cosine * 0.3,
+        sizing: 0.11,
+        color: [1, 0.32, 0.06],
+        matter: MatterData.cigaretteEnd,
+        vx: sine * 0.5,
+        vy: 0,
+        vz: cosine * 0.5,
+    })
+    // past the balconies below, down to the snow
+    while ember.y > 0.05 { Bodies.step(ember, skit.scene, yield, { ground: 0.05, boxes: [] }) }
+    Particles.release("snowUnderEmber", ember.x, 0.05, ember.z)
+    ember.visible = 0
+}
+
+/// The cat runs ahead and the dog after it, both from the same side; they vanish when the skit ends.
+function putCatAndDog(skit, cat, dog, x0, z0, direction) {
+    Object.assign(cat, {
+        x: x0,
+        y: 0,
+        z: z0,
+        rx: 0,
+        visible: 1,
+        pose: "isRunning",
+        yaw: direction + PI,
+    })
+    Object.assign(dog, {
+        x: x0 + Math.sin(direction) * 3,
+        y: 0,
+        z: z0 + Math.cos(direction) * 3,
+        visible: 1,
+        pose: "isRunning",
+        yaw: direction + PI,
+    })
+    skit.afterScene.push(() => {
+        cat.visible = (dog.visible = 0)
+    })
+}
+
+/// The cat runs to the tree (stage 0), climbs it (1) and stays there (2). Gives back the stage it is in now.
+function fleeUpTree(cat, tree, direction, escapeStage, dt) {
+    if escapeStage == 0 {
+        let catDistance = distance(tree[0] - cat.x, tree[1] - cat.z)
+        if catDistance < 0.5 {
+            escapeStage = 1
+            cat.x = tree[0] + Math.sin(direction) * 0.16
+            cat.z = tree[1] + Math.cos(direction) * 0.16
+        } else {
+            cat.x += ((tree[0] - cat.x) / catDistance) * 6 * dt
+            cat.z += ((tree[1] - cat.z) / catDistance) * 6 * dt
+        }
+    } else if escapeStage == 1 {
+        cat.rx = -1.3
+        cat.y += 3 * dt
+        if cat.y > 2.7 {
+            escapeStage = 2
+            cat.pose = "standing"
+            Particles.release("snowShakenByCat", tree[0], 3, tree[1])
+            Incidents.dz(
+                tree[0],
+                3,
+                tree[1],
+                (moment, exit, sources) => sources.playBack("kot_miau", moment, exit, 0.8, {
+                    tempo: 0.85,
+                }),
+                30
+            )
+        }
+    }
+    return escapeStage
+}
+
+/// The dog runs to the tree and sits under it looking up.
+function runToTree(dog, tree, dt) {
+    let dogDistance = distance(tree[0] - dog.x, tree[1] - dog.z)
+    if dogDistance > 0.95 {
+        dog.x += ((tree[0] - dog.x) / dogDistance) * 5.2 * dt
+        dog.z += ((tree[1] - dog.z) / dogDistance) * 5.2 * dt
+    } else {
+        dog.pose = "sits"
+        dog.headTilt = -0.5
+    }
+}
+
+/// The dog gives up and runs off to the side.
+function runAway(dog, direction, dt) {
+    dog.pose = "isRunning"
+    dog.headTilt = 0
+    let dogDirection = direction + 1.4
+    dog.yaw = dogDirection
+    dog.x += Math.sin(dogDirection) * 2.4 * dt * 2
+    dog.z += Math.cos(dogDirection) * 2.4 * dt * 2
+}
+
+/// A shoe scrapes on the ice.
+function shoeScrapes(person) {
+    Incidents.dz(
+        person.x,
+        0.1,
+        person.z,
+        (moment, exit, sources) => sources.playBack("skrobanie", moment, exit, 0.7, {
+            tempo: 1.5,
+            length: 0.5,
+            decaying: 0.2,
+        }),
+        30
+    )
+}
+
+/// A thud and snow all round.
+function bodyHitsSnow(person) {
+    Incidents.dz(
+        person.x,
+        0.1,
+        person.z,
+        (moment, exit, sources) => sources.playBack("upadek_snieg", moment, exit, 1.2),
+        34
+    )
+    Particles.release("snowFromFallingPerson", person.x, 0.08, person.z)
+}
+
+/// The one lying on the ice calls for help.
+function shoutForHelp(person, isLady, firstName) {
+    Incidents.speaks(
+        firstName,
+        takeText(
+            isLady ? Texts.incidents.iceFall.ladyShouts : Texts.incidents.iceFall.manShouts,
+            isLady ? "slk" : "slm"
+        ),
+        person.x,
+        0.8,
+        person.z,
+        isLady ? 216 : 126,
+        9
+    )
+}
+
+/// Three icicles break off the edge of the roof and fall to just above the ground.
+generator dropIcicles(skit, x, z) {
+    let icicles = [0, 1, 2].map(
+        (i) => skit.thing("icicle", IncidentThings.icicle, {
+            x: x + (i - 1) * 0.22,
+            y: 15.4,
+            z,
+            scaling: i == 1 ? 1.5 : 0.8,
+            ry: i,
+        })
+    )
+    Incidents.dz(
+        x,
+        8,
+        z,
+        (moment, exit, sources) => sources.playBack("step_ice", moment, exit, 1.1, { tempo: 1.5 }),
+        40
+    )
+    icicles.forEach(
+        (icicle, i) => Object.assign(icicle, {
+            y: 15.4 + (i - 1) * 0.3,
+            matter: MatterData.icicle,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+        })
+    )
+    yield ..Incidents.pause(0.42)
+    while icicles[1].y > 0.75 {
+        let dt = yield
+        icicles.forEach((icicle, i) => {
+            // past the edge of the roof and the balconies, straight down
+            Bodies.step(icicle, skit.scene, dt, { ground: 0.45, boxes: [] })
+            icicle.rz = Math.sin(icicle.y + i) * 0.06
+        })
+    }
+    return icicles
+}
+
+/// For a moment the snow slides over the edge of the roof in a wide band.
+generator slideSnowOffRoof(x, y, z, nx, nz, fallTime) {
+    let time = 0
+    while time < 0.9 {
+        let dt = yield
+        time += dt
+        Particles.release(
+            "snowSlidingOffRoof", x + nx * 0.3, y, z + nz * 0.3, {
+                // wide along the edge of the roof
+                spread: nx ? [0.4, 0.4, 4] : [4, 4, 0.4],
+                lasts: [1.8 * fallTime, 3.6 * fallTime],
+            })
+        if Math.random() < 0.3 {
+            Particles.release(
+                "roofSnowCloud",
+                x + (nx ? 0 : Sound.randomly(-2, 2)),
+                y - 1,
+                z + (nx ? Sound.randomly(-2, 2) : 0),
+                { lasts: fallTime + 0.8, motion: [nx * 0.3, (-y / fallTime) * 0.7, nz * 0.3] }
+            )
+        }
+    }
+}
+
+/// The heap where the snow landed, with a cloud over it.
+function leaveSnowHeap(skit, x, z, nx, nz) {
+    skit.thing("heap", IncidentThings.heap, {
+        x: x + nx * 0.8,
+        y: 0,
+        z: z + nz * 0.8,
+        ry: nx ? PI / 2 : 0,
+        scaling: 1,
+    })
+    for i in 0..8 {
+        Particles.release(
+            "snowHeapCloud",
+            x + nx * 0.8 + (nx ? 0 : Sound.randomly(-2, 2)),
+            0.4,
+            z + nz * 0.8 + (nx ? Sound.randomly(-2, 2) : 0),
+            { motion: [nx * 0.5 + Sound.randomly(-0.3, 0.3), 0.35, nz * 0.5] }
+        )
+    }
+}
+
+/// The sound of the runners, louder and higher the faster it goes.
+function sledRattles(sled, speed) {
+    Incidents.dz(
+        sled.x,
+        0.1,
+        sled.z,
+        (moment, exit, sources) => sources.playBack("sled", moment, exit, 0.7 *
+            clamp(speed / 4, 0.3, 1), {
+            tempo: 0.8 + speed * 0.05,
+            length: 0.75,
+            fadeInTime: 0.12,
+            decaying: 0.15,
+        }),
+        24
+    )
+}
+
+/// Jacek thanks Tomek, or says that the sled stopped by itself.
+function jacekSpeaks(person, hasTomekCaught) {
+    Incidents.speaks(
+        "Jacek",
+        hasTomekCaught
+            ? Texts.incidents.runawaySled.thanks
+            : Texts.incidents.runawaySled.caughtItself,
+        person.x,
+        1,
+        person.z,
+        340,
+        7
+    )
+}
+
+/// Jacek drags the sled back the way it came, for as long as Tomek can see him.
+generator pullSledAway(person, sled, direction) {
+    while Incidents.sees(person.x, person.z, 40, 0.9) {
+        let dt = yield
+        stride(person, -40 * direction, 11.9, 1.6, dt)
+        sled.x = person.x + direction * 1.1
+        sled.z = person.z
+        sled.ry = (-direction * PI) / 2
+    }
+}
+
+/// The points [x, z, height] from the door on the given floor down the stairs to the way out.
+function wayDownStairs(startFloorNo) {
+    let stairsFromFloor = (number) => {
+        let level = number * 2.8
+        return [
+            [2, 1.5, level],
+            [2, 4.9, level - 1.4],
+            [0.6, 5.1, level - 1.4],
+            [0.6, 1.7, level - 2.8],
+            [1.3, 1.3, level - 2.8]
+        ]
+    }
+    let points = []
+    for let number = startFloorNo; number >= 1; number -= 1 { points.push(..stairsFromFloor(number)) }
+    points.push([2, 1.5, 0], [2, 4.9, -1.4], [1.3, 5.75, -1.4])
+    return points
+}
+
+/// How fast the pushed car rolls now. It stops while Tomek talks beside it or stands in its way.
+function speedOfPushedMaluch(speed, dt, x, z, direction, isTomekPushing) {
+    let isTalking = Game.lock and distance(Game.player.x - x, Game.player.z - z) < 5
+    let ahead = (Game.player.x - x) * direction
+    let isBlocking = Math.abs(Game.player.z - z) < 1.3 and ahead > 0 and ahead < 4
+    let wanted = isTalking or isBlocking ? 0 : 1.25 + (isTomekPushing ? 0.5 : 0)
+    return speed + clamp(wanted - speed, -dt * 3, dt * 0.8)
+}
+
+/// The car is gone: the driver stops pushing, walks to the pavement and waits there until Tomek stops watching.
+generator walkAfterStartedMaluch(skit, driver, brotherInLaw) {
+    Incidents.car = null
+    driver.animation = (brotherInLaw.animation = none)
+    driver.chatter = task () => actOut(Talks.incidents.afterMaluchStarts.brotherInLawMustArrive)
+    yield ..Incidents.lead(skit, driver, [[driver.x, 11.9]], 1.1)
+    let waitTime = 0
+    while waitTime < 60 and
+        not (
+            waitTime > 6 and
+                (
+                    angleTo(driver.x, driver.z) > 1.1 or
+                        distance(driver.x - Game.player.x, driver.z - Game.player.z) > 45
+                )
+        ) {
+        waitTime += yield
+    }
+}
+
+/// The talk with the three kings: they introduce themselves, ask for money and are told to sing (`startSinging`).
+function talkWithCarolers(kings, startSinging) {
+    let hasIntroduced = 0
+    return task () => {
+        kings.forEach((person) => (person.looksAtPlayer = 6))
+        if State.flags.gaveToCarolers {
+            wait for actOut(Talks.incidents.carolers.hasAlreadyPaid)
+            return
+        }
+        if not hasIntroduced { wait for actOut(Talks.incidents.carolers.introduceThemselves) }
+        hasIntroduced = 1
+        // spare money: there has to be enough left for a battery and matches
+        let hasMoney = Machines.spareMoney() >= 500
+        let reply = wait for inquire(
+            "Król z puszką",
+            Texts.incidents.carolers.question,
+            hasMoney
+                ? Texts.incidents.carolers.repliesWithMoney
+                : Texts.incidents.carolers.repliesWithoutMoney
+        )
+        if reply == 0 and hasMoney {
+            wait for actOut(Talks.incidents.carolers.gotFiveHundredZlotys)
+        } else {
+            wait for actOut(Talks.incidents.carolers.singForFree)
+        }
+        startSinging()
+    }
+}
+
+/// The three stand still and sing one carol, looking at Tomek.
+generator singCarol(kings) {
+    let melody = SoundSources[takeText(
+        Texts.incidents.carolers.melodies,
+        "kolm"
+    )].slice(0, 12)
+    let singingTime = melody.reduce((sum, note) => sum + note[1], 0) * 0.46
+    Incidents.dz(
+        kings[1].x,
+        1.1,
+        kings[1].z,
+        (moment, exit, sources) => sources.choir(
+            moment,
+            exit,
+            melody,
+            0.46,
+            64,
+            0.9 / (sources.power[Game.scene.id] or 2),
+            [0, 0, 1]
+        ),
+        34
+    )
+    let singing = 0
+    while singing < singingTime {
+        singing += yield
+        kings.forEach((person) => {
+            person.pose = "standing"
+            person.looksAtPlayer = 1
+            person.talk = 0.1
+        })
+    }
+}
+
+/// One step of the three towards their places. Gives back how many are still walking.
+function stepCarolers(kings, goals, hasArrived, dt) {
+    let walkerCount = 0
+    kings.forEach((person, j) => {
+        if not hasArrived[j] { hasArrived[j] = stride(person, ..goals[j], 1.15, dt) ? 1 : 0 }
+        if not hasArrived[j] {
+            walkerCount += 1
+        } else {
+            person.pose = "standing"
+        }
+    })
+    return walkerCount
+}
+
+/// Arms windmilling and down on the backside; the cap flies off. Gives back the cap.
+generator slipAndFall(skit, isLady, person, sine, cosine) {
+    shoeScrapes(person)
+    // arms windmilling, legs higher than planned, and down on the backside
+    person.animation = "person-slipsOnIce"
+    glide(person, { x: person.x + sine * 0.37, z: person.z + cosine * 0.37 }, 0.62, "out")
+    yield ..Incidents.pause(0.62)
+    bodyHitsSnow(person)
+    let hat = capFalls(skit, isLady, person)
+    Object.assign(hat, { matter: MatterData.woolCap, vx: sine * 1.6, vy: 1.6, vz: cosine * 1.6, spin: 7 })
+    return hat
+}
+
+/// Tomek reaches out and holds the sled.
+function tomekStopsSled(sled) {
+    sled.vx = (sled.vz = 0)
+    subtitle(Texts.incidents.runawaySled.tomekCaught, 3.5)
+    State.flags.caughtRunawaySled = 1
+    Arms.gesture("reachFor", 0.7, { x: 0, y: -0.2, z: -0.4 })
+}
+
 /// All the skits. Fields: course – generator (yield gives back a frame and returns dt; "this" is the Incidents object),
 /// group – not two from the same group at once, stages – from which to which story stage (without the field: 1–3), weight – how much
 /// room it takes (at most 3 together), condition – whether it can start now. A final letter P in the name is basement,
@@ -329,14 +977,7 @@ const SCENES = {
                 buildCarWithLuggage(options, model, color, roof, geometry)
             })
             let halfLength = { maluch: 1.5, fiat: 2.1, polonez: 2.12, trabant: 1.75, syrena: 2 }[model]
-            let headlights = [-1, 1].map(() => skit.halo([0.62, 0.52, 0.3], 1.5, 1))
-            let tailLights = [-1, 1].map(() => skit.halo([0.5, 0.05, 0.03], 0.55, 1))
-            headlights.forEach((light, i) => skit.ride(light, car, [halfLength + 0.1, 0.66, i ? 0.5 : -0.5]))
-            tailLights.forEach((light, i) => skit.ride(light, car, [-halfLength - 0.1, 0.68, i ? 0.5 : -0.5]))
-            if options.isPatrol {
-                skit.ride(skit.halo([0.08, 0.22, 0.95], 1.5, 1), car, [0, 1.62, 0]).rhythm = "beacon"
-            }
-            skit.emit(car, "carExhaust", 0.28, [-halfLength, 0.28, 0], [-0.4, 0.2, 0])
+            lightCar(skit, car, halfLength, options.isPatrol)
             let obstacle = skit.lump(0, 0, 0, 0)
             let speed = options.speed or Sound.randomly(7, 9.5)
             let constantSpeed = speed
@@ -358,19 +999,7 @@ const SCENES = {
                 let targetSpeed = isBlocking ? 0 : constantSpeed
                 if isBlocking and dx < 7 and untilHonk <= 0 {
                     untilHonk = 2.6
-                    self.dz(
-                        x + direction * 2,
-                        0.8,
-                        z0,
-                        (moment, exit, sources) => sources.playBack("horn", moment, exit, 1.1, {
-                            tempo: model == "maluch" or model == "trabant" ? 1.12 : 0.95,
-                        }),
-                        50
-                    )
-                    if not State.flags.honkBehind {
-                        State.flags.honkBehind = 1
-                        subtitle(Texts.incidents.horn.leaveRoad, 2.5)
-                    }
+                    honkAtTomek(x, z0, direction, model)
                 }
                 untilHonk -= dt
                 if options.everyStairwell { options.everyStairwell(x) }
@@ -443,50 +1072,19 @@ const SCENES = {
             let isTomekPushing = 0
             for side in [-0.5, 0.5] { skit.ride(skit.halo([0.3, 0.25, 0.14], 0.8, 1), maluch, [1.6, 0.62, side]) }
             self.car = { skit: skit, x, z, speed: 0, engineTone: 0 }
-            driver.chatter = task () => {
-                wait for actOut(Talks.incidents.pushedMaluch, {
-                    urgesToPush: () => takeText(Texts.incidents.pushedMaluch.encouragement, "smallFiat"),
-                    helpsPush: () => {
-                        isTomekPushing = 1
-                    },
-                })
-            }
+            driver.chatter = askToPush(() => {
+                isTomekPushing = 1
+            })
             while true {
                 let dt = yield
                 time += dt
-                let isTalking = Game.lock and distance(Game.player.x - x, Game.player.z - z) < 5
-                let ahead = (Game.player.x - x) * direction
-                let isBlocking = Math.abs(Game.player.z - z) < 1.3 and ahead > 0 and ahead < 4
                 if not sinceIgnition {
-                    speed += clamp(
-                        (isTalking or isBlocking ? 0 : 1.25 + (isTomekPushing ? 0.5 : 0)) - speed,
-                        -dt * 3,
-                        dt * 0.8
-                    )
+                    speed = speedOfPushedMaluch(speed, dt, x, z, direction, isTomekPushing)
                     if speed > 1.1 and time > 4.5 {
                         attempts += 1
                         time = 0
                         let willStart = attempts >= (isTomekPushing ? 2 : 4)
-                        self.dz(
-                            x,
-                            0.5,
-                            z,
-                            (moment, exit, sources) => {
-                                if not willStart {
-                                    return sources.playBack("maluch_start", moment, exit, 0.9)
-                                }
-                                sources.playBack("maluch_zapal", moment, exit, 1)
-                                sources.playBack("firecracker", moment +
-                                    0.75, exit, 0.45, { tempo: 1.25, length: 0.7, decaying: 0.4 })
-                            },
-                            40
-                        )
-                        for let i = 0; i < (willStart ? 7 : 2); i += 1 {
-                            Particles.release(
-                                "engineStartSmoke", x - direction * 1.6, 0.3, z, {
-                                    motion: [-direction * Sound.randomly(0.4, 1.2), 0.3, Sound.randomly(-0.3, 0.3)],
-                                })
-                        }
+                        tryToStartEngine(x, z, direction, willStart)
                         if willStart {
                             sinceIgnition = 0.01
                             self.car.engineTone = 56
@@ -497,15 +1095,7 @@ const SCENES = {
                     sinceIgnition += dt
                     speed = Math.min(9, speed + dt * (sinceIgnition < 0.8 ? 0.4 : 2.6))
                     if sinceIgnition > 1 and sinceIgnition - dt <= 1 {
-                        self.speaks(
-                            Texts.incidents.pushedMaluch.title,
-                            Texts.incidents.pushedMaluch.waveOffMaluch,
-                            x,
-                            1.4,
-                            z,
-                            126,
-                            9
-                        )
+                        driverShoutsFromMaluch(x, z)
                     }
                 }
                 x += speed * direction * dt
@@ -521,21 +1111,7 @@ const SCENES = {
                     if x * direction > 130 { break }
                 }
             }
-            self.car = null
-            driver.animation = (brotherInLaw.animation = none)
-            driver.chatter = task () => actOut(Talks.incidents.afterMaluchStarts.brotherInLawMustArrive)
-            yield ..self.lead(skit, driver, [[driver.x, 11.9]], 1.1)
-            let waitTime = 0
-            while waitTime < 60 and
-                not (
-                    waitTime > 6 and
-                        (
-                            angleTo(driver.x, driver.z) > 1.1 or
-                                distance(driver.x - Game.player.x, driver.z - Game.player.z) > 45
-                        )
-                ) {
-                waitTime += yield
-            }
+            yield ..walkAfterStartedMaluch(skit, driver, brotherInLaw)
         },
     },
     /// Bus 114: pulls up, sighs, someone gets off.
@@ -571,16 +1147,7 @@ const SCENES = {
                         haltStage = 1
                         time = 0
                         speed = 0
-                        self.dz(
-                            x,
-                            0.6,
-                            z,
-                            (moment, exit, sources) => {
-                                sources.playBack("ikarus_syk", moment, exit, 1)
-                                sources.playBack("stuk_metal", moment + 1.4, exit, 0.5, { tempo: 0.7 })
-                            },
-                            50
-                        )
+                        busPullsUp(x, z)
                     }
                 }
                 if haltStage == 1 {
@@ -591,16 +1158,7 @@ const SCENES = {
                     }
                     if time > 7 {
                         haltStage = 2
-                        self.dz(
-                            x,
-                            0.6,
-                            z,
-                            (moment, exit, sources) => {
-                                sources.playBack("stuk_metal", moment, exit, 0.5, { tempo: 0.7 })
-                                sources.playBack("ikarus_syk", moment + 0.35, exit, 0.8)
-                            },
-                            50
-                        )
+                        busLeaves(x, z)
                     }
                 }
                 speed += clamp(targetSpeed - speed, -dt * 3.2, dt * 1.3)
@@ -735,32 +1293,9 @@ const SCENES = {
             skit.ride(skit.halo([0.45, 0.3, 0.1], 1.1, 1), star, [0, 0, 0])
             self.hatchLid(..path[0])
             let shouldSing = 0
-            let hasIntroduced = 0
-            let chatter = task () => {
-                kings.forEach((person) => (person.looksAtPlayer = 6))
-                if State.flags.gaveToCarolers {
-                    wait for actOut(Talks.incidents.carolers.hasAlreadyPaid)
-                    return
-                }
-                if not hasIntroduced { wait for actOut(Talks.incidents.carolers.introduceThemselves) }
-                hasIntroduced = 1
-                // spare money: there has to be enough left for a battery and matches
-                let hasMoney = Machines.spareMoney() >= 500
-                let reply = wait for inquire(
-                    "Król z puszką",
-                    Texts.incidents.carolers.question,
-                    hasMoney
-                        ? Texts.incidents.carolers.repliesWithMoney
-                        : Texts.incidents.carolers.repliesWithoutMoney
-                )
-                if reply == 0 and hasMoney {
-                    wait for actOut(Talks.incidents.carolers.gotFiveHundredZlotys)
-                } else {
-                    wait for actOut(Talks.incidents.carolers.singForFree)
-                }
+            kings[0].chatter = (kings[1].chatter = talkWithCarolers(kings, () => {
                 shouldSing = 1
-            }
-            kings[0].chatter = (kings[1].chatter = chatter)
+            }))
             let time = 0
             Object.assign(kings[0], { star, animation: "person-carriesStar" })
             let spotsBeside = (point) => kings.map(
@@ -787,46 +1322,10 @@ const SCENES = {
                         ) {
                         State.flags.carolersSang = 1
                         shouldSing = 0
-                        let melody = SoundSources[takeText(
-                            Texts.incidents.carolers.melodies,
-                            "kolm"
-                        )].slice(0, 12)
-                        let singingTime = melody.reduce((sum, note) => sum + note[1], 0) * 0.46
-                        self.dz(
-                            kings[1].x,
-                            1.1,
-                            kings[1].z,
-                            (moment, exit, sources) => sources.choir(
-                                moment,
-                                exit,
-                                melody,
-                                0.46,
-                                64,
-                                0.9 / (sources.power[Game.scene.id] or 2),
-                                [0, 0, 1]
-                            ),
-                            34
-                        )
-                        let singing = 0
-                        while singing < singingTime {
-                            singing += yield
-                            kings.forEach((person) => {
-                                person.pose = "standing"
-                                person.looksAtPlayer = 1
-                                person.talk = 0.1
-                            })
-                        }
+                        yield ..singCarol(kings)
                         continue
                     }
-                    walkerCount = 0
-                    kings.forEach((person, j) => {
-                        if not hasArrived[j] { hasArrived[j] = stride(person, ..goals[j], 1.15, dt) ? 1 : 0 }
-                        if not hasArrived[j] {
-                            walkerCount += 1
-                        } else {
-                            person.pose = "standing"
-                        }
-                    })
+                    walkerCount = stepCarolers(kings, goals, hasArrived, dt)
                     if time % 0.55 < dt { self.crunch(kings[Sound.rng("kk", 3)]) }
                 }
             }
@@ -958,45 +1457,11 @@ const SCENES = {
                             untilScrape = 0.7
                             if distanceTo < 3 and
                                 distance(sled.x - Game.player.x, sled.z - Game.player.z) < 12 {
-                                self.dz(
-                                    sled.x,
-                                    0.1,
-                                    sled.z,
-                                    (moment, exit, sources) => sources.playBack("sled", moment, exit, 0.3, {
-                                        tempo: 0.8,
-                                        length: 0.85,
-                                        fadeInTime: 0.15,
-                                        decaying: 0.2,
-                                    }),
-                                    14
-                                )
+                                sledScrapes(sled)
                             }
                         }
                     }
-                    Object.assign(child, {
-                        x: sled.x - Math.sin(sled.ry) * 0.1,
-                        z: sled.z - Math.cos(sled.ry) * 0.1,
-                        yaw: sled.ry,
-                        home: sled.ry,
-                        headTilt: 0.4,
-                    })
-                    sled.runners = 1
-                    sled.y = 0.02
-                    Ruch.onSled(child, sled)
-                    child.animation = "person-holdsChildOnSled"
-                    child.look = false
-                    person.animation = "person-pullsSled"
-                    sledRope(
-                        sled,
-                        leftString,
-                        rightString,
-                        person.palmPosition[1] or
-                            [
-                                person.x - Math.sin(person.yaw) * 0.25 - Math.cos(person.yaw) * 0.24,
-                                0.62,
-                                person.z - Math.cos(person.yaw) * 0.25 + Math.sin(person.yaw) * 0.24
-                            ]
-                    )
+                    pullChildOnSled(person, child, sled, leftString, rightString)
                 },
             })
             self.hatchLid(mum.x, mum.z)
@@ -1068,26 +1533,7 @@ const SCENES = {
             })
             let scene = skit.scene
             let bag = skit.thing("torbaP", IncidentThings.bag)
-            let i = 1
-            let hasBurst = 0
-            let carriesBag = (person) => {
-                Object.assign(person, { bag, animation: "person-carriesNetBag" })
-            }
-            while i < path.length and not hasBurst {
-                let dt = yield
-                carriesBag(lady)
-                let distanceTo = distance(lady.x - Game.player.x, lady.z - Game.player.z)
-                if Game.lock and distanceTo < 5 {
-                    lady.pose = "standing"
-                    continue
-                }
-                if distanceTo < 8 and angleTo(lady.x, lady.z) < 0.6 and i > 1 {
-                    hasBurst = 1
-                    lady.animation = none
-                    break
-                }
-                if stride(lady, ..path[i], 1.2, dt) { i += 1 }
-            }
+            let { nextPoint: i, hasBurst } = yield ..carryBagUntilTomekSees(lady, bag, path)
             if not hasBurst {
                 self.hatchLid(lady.x, lady.z)
                 return
@@ -1098,37 +1544,11 @@ const SCENES = {
             let gathered = 0
             lady.pose = "standing"
             lady.chatter = task () => actOut(Talks.incidents.scatteredOranges.despairs)
-            self.speaks(
-                "Pani od pomarańczy",
-                Texts.incidents.scatteredOranges.ladyScream,
-                lady.x,
-                1.5,
-                lady.z,
-                214,
-                9
-            )
-            let interactions = oranges.map((orange) => {
-                let interaction = scene.addInteraction(
-                    0,
-                    0,
-                    0,
-                    Texts.incidents.scatteredOranges.orange,
-                    () => {
-                        if not orange.exists { return }
-                        orange.exists = 0
-                        orange.visible = 0
-                        gathered += 1
-                        Sequence.cue("takeIt")
-                        badge(insert(Texts.incidents.scatteredOranges.meterBox, { count: gathered }))
-                    },
-                    { range: 1.8, condition: () => orange.exists and orange.visible and orange.isLyingDown }
-                )
-                return letFollow(interaction, orange, 0.08)
+            ladyScreams(lady)
+            let removeInteractions = letOrangesBePickedUp(skit, scene, oranges, () => {
+                gathered += 1
+                return gathered
             })
-            let removeInteractions = () => (
-                scene.items = scene.items.filter((otherOne) => not interactions.includes(otherOne))
-            )
-            skit.afterScene.push(removeInteractions)
             let time = 0
             while gathered < 6 and time < 90 {
                 let dt = yield
@@ -1387,48 +1807,7 @@ const SCENES = {
                 Object.assign(person, { tablecloth, animation: "person-shakesTablecloth" })
                 yield ..self.pause(9)
             } else {
-                person.animation = "person-smokesDeeply"
-                while time < 16 {
-                    let dt = yield
-                    time += dt
-                    let drag = Math.max(0, Math.sin(time * 0.85))
-                    let y = person.y + 1.1 + drag * 0.36
-                    let x = person.x + sine * 0.3 + cosine * 0.14
-                    let z = person.z + cosine * 0.3 - sine * 0.14
-                    Object.assign(ember, {
-                        x,
-                        y,
-                        z,
-                        sizing: 0.09 + drag * 0.05,
-                        color: [0.55 + drag * 0.45, 0.18 + drag * 0.1, 0.04],
-                    })
-                    untilNoise -= dt
-                    if untilNoise < 0 and drag < 0.1 {
-                        untilNoise = 1.2
-                        for i in 0..2 {
-                            Particles.release(
-                                "smokerPuff",
-                                person.x + sine * 0.3, person.y + 1.5, person.z + cosine * 0.3,
-                                { motion: [sine * 0.3, 0.35, cosine * 0.3] }
-                            )
-                        }
-                    }
-                }
-                person.animation = "person-flicksButt"
-                Object.assign(ember, {
-                    x: ember.x + sine * 0.3,
-                    z: ember.z + cosine * 0.3,
-                    sizing: 0.11,
-                    color: [1, 0.32, 0.06],
-                    matter: MatterData.cigaretteEnd,
-                    vx: sine * 0.5,
-                    vy: 0,
-                    vz: cosine * 0.5,
-                })
-                // past the balconies below, down to the snow
-                while ember.y > 0.05 { Bodies.step(ember, skit.scene, yield, { ground: 0.05, boxes: [] }) }
-                Particles.release("snowUnderEmber", ember.x, 0.05, ember.z)
-                ember.visible = 0
+                yield ..smokeOnBalcony(skit, person, ember, sine, cosine)
             }
             self.dz(
                 person.x,
@@ -1535,26 +1914,7 @@ const SCENES = {
             let direction = Sound.randomly(0, FULL_TURN)
             let x0 = tree[0] + Math.sin(direction) * 17
             let z0 = tree[1] + Math.cos(direction) * 17
-            Object.assign(cat, {
-                x: x0,
-                y: 0,
-                z: z0,
-                rx: 0,
-                visible: 1,
-                pose: "isRunning",
-                yaw: direction + PI,
-            })
-            Object.assign(dog, {
-                x: x0 + Math.sin(direction) * 3,
-                y: 0,
-                z: z0 + Math.cos(direction) * 3,
-                visible: 1,
-                pose: "isRunning",
-                yaw: direction + PI,
-            })
-            skit.afterScene.push(() => {
-                cat.visible = (dog.visible = 0)
-            })
+            putCatAndDog(skit, cat, dog, x0, z0, direction)
             let bark = () => self.dz(
                 dog.x,
                 0.4,
@@ -1575,49 +1935,10 @@ const SCENES = {
                     untilBark = Sound.randomly(0.8, 2)
                     bark()
                 }
-                if escapeStage == 0 {
-                    let catDistance = distance(tree[0] - cat.x, tree[1] - cat.z)
-                    if catDistance < 0.5 {
-                        escapeStage = 1
-                        cat.x = tree[0] + Math.sin(direction) * 0.16
-                        cat.z = tree[1] + Math.cos(direction) * 0.16
-                    } else {
-                        cat.x += ((tree[0] - cat.x) / catDistance) * 6 * dt
-                        cat.z += ((tree[1] - cat.z) / catDistance) * 6 * dt
-                    }
-                } else if escapeStage == 1 {
-                    cat.rx = -1.3
-                    cat.y += 3 * dt
-                    if cat.y > 2.7 {
-                        escapeStage = 2
-                        cat.pose = "standing"
-                        Particles.release("snowShakenByCat", tree[0], 3, tree[1])
-                        self.dz(
-                            tree[0],
-                            3,
-                            tree[1],
-                            (moment, exit, sources) => sources.playBack("kot_miau", moment, exit, 0.8, {
-                                tempo: 0.85,
-                            }),
-                            30
-                        )
-                    }
-                }
-                let dogDistance = distance(tree[0] - dog.x, tree[1] - dog.z)
-                if dogDistance > 0.95 {
-                    dog.x += ((tree[0] - dog.x) / dogDistance) * 5.2 * dt
-                    dog.z += ((tree[1] - dog.z) / dogDistance) * 5.2 * dt
-                } else {
-                    dog.pose = "sits"
-                    dog.headTilt = -0.5
-                }
+                escapeStage = fleeUpTree(cat, tree, direction, escapeStage, dt)
+                runToTree(dog, tree, dt)
                 if time > 13 {
-                    dog.pose = "isRunning"
-                    dog.headTilt = 0
-                    let dogDirection = direction + 1.4
-                    dog.yaw = dogDirection
-                    dog.x += Math.sin(dogDirection) * 2.4 * dt * 2
-                    dog.z += Math.cos(dogDirection) * 2.4 * dt * 2
+                    runAway(dog, direction, dt)
                     untilBark = 9
                 }
             }
@@ -1671,40 +1992,16 @@ const SCENES = {
             let direction = person.yaw
             let sine = Math.sin(direction)
             let cosine = Math.cos(direction)
-            self.dz(
-                person.x,
-                0.1,
-                person.z,
-                (moment, exit, sources) => sources.playBack("skrobanie", moment, exit, 0.7, {
-                    tempo: 1.5,
-                    length: 0.5,
-                    decaying: 0.2,
-                }),
-                30
-            )
-            // arms windmilling, legs higher than planned, and down on the backside
-            person.animation = "person-slipsOnIce"
-            glide(person, { x: person.x + sine * 0.37, z: person.z + cosine * 0.37 }, 0.62, "out")
-            yield ..self.pause(0.62)
-            self.dz(
-                person.x,
-                0.1,
-                person.z,
-                (moment, exit, sources) => sources.playBack("upadek_snieg", moment, exit, 1.2),
-                34
-            )
-            Particles.release("snowFromFallingPerson", person.x, 0.08, person.z)
-            let hat = capFalls(skit, isLady, person)
-            Object.assign(hat, { matter: MatterData.woolCap, vx: sine * 1.6, vy: 1.6, vz: cosine * 1.6, spin: 7 })
+            let hat = yield ..slipAndFall(skit, isLady, person, sine, cosine)
             let isTomekHelping = 0
             let hasShouted = 0
             person.title = Texts.incidents.iceFall.helpUp
             person.chatter = task () => {
                 if isTomekHelping { return }
                 isTomekHelping = 1
-                Game.lock += 1
-                wait 0.9
-                Game.lock -= 1
+                wait for whileTomekIsHeld(task () => {
+                    wait 0.9
+                })
             }
             person.animation = "person-sitsAndCallsForHelp"
             let time = 0
@@ -1718,18 +2015,7 @@ const SCENES = {
                     3 { time = Math.min(time, 2.5) }
                 if time > 1.2 and not hasShouted {
                     hasShouted = 1
-                    self.speaks(
-                        firstName,
-                        takeText(
-                            isLady ? Texts.incidents.iceFall.ladyShouts : Texts.incidents.iceFall.manShouts,
-                            isLady ? "slk" : "slm"
-                        ),
-                        person.x,
-                        0.8,
-                        person.z,
-                        isLady ? 216 : 126,
-                        9
-                    )
+                    shoutForHelp(person, isLady, firstName)
                 }
             }
             person.chatter = null
@@ -1767,40 +2053,7 @@ const SCENES = {
             let whichSide = Math.abs(gaze[0]) > 0.3 ? Math.sign(gaze[0]) : Math.random() < 0.5 ? -1 : 1
             let x = clamp(playerX + whichSide * distanceTo, isByOurBlock ? -36 : -38, isByOurBlock ? 36 : 38)
             let z = wall + (isByOurBlock ? Sound.randomly(0.25, 0.8) : -Sound.randomly(0.25, 0.8))
-            let icicles = [0, 1, 2].map(
-                (i) => skit.thing("icicle", IncidentThings.icicle, {
-                    x: x + (i - 1) * 0.22,
-                    y: 15.4,
-                    z,
-                    scaling: i == 1 ? 1.5 : 0.8,
-                    ry: i,
-                })
-            )
-            self.dz(
-                x,
-                8,
-                z,
-                (moment, exit, sources) => sources.playBack("step_ice", moment, exit, 1.1, { tempo: 1.5 }),
-                40
-            )
-            icicles.forEach(
-                (icicle, i) => Object.assign(icicle, {
-                    y: 15.4 + (i - 1) * 0.3,
-                    matter: MatterData.icicle,
-                    vx: 0,
-                    vy: 0,
-                    vz: 0,
-                })
-            )
-            yield ..self.pause(0.42)
-            while icicles[1].y > 0.75 {
-                let dt = yield
-                icicles.forEach((icicle, i) => {
-                    // past the edge of the roof and the balconies, straight down
-                    Bodies.step(icicle, skit.scene, dt, { ground: 0.45, boxes: [] })
-                    icicle.rz = Math.sin(icicle.y + i) * 0.06
-                })
-            }
+            let icicles = yield ..dropIcicles(skit, x, z)
             icicles.forEach((icicle) => (icicle.visible = 0))
             self.dz(x, 0.2, z, (moment, exit, sources) => sources.playBack("icicle", moment, exit, 1.4), 40)
             Particles.release("icicleShatters", x, 0.2, z)
@@ -1855,45 +2108,11 @@ const SCENES = {
                 }),
                 44
             )
-            let time = 0
             let fallTime = Math.sqrt((2 * y) / 9.8)
-            while time < 0.9 {
-                let dt = yield
-                time += dt
-                Particles.release(
-                    "snowSlidingOffRoof", x + nx * 0.3, y, z + nz * 0.3, {
-                        // wide along the edge of the roof
-                        spread: nx ? [0.4, 0.4, 4] : [4, 4, 0.4],
-                        lasts: [1.8 * fallTime, 3.6 * fallTime],
-                    })
-                if Math.random() < 0.3 {
-                    Particles.release(
-                        "roofSnowCloud",
-                        x + (nx ? 0 : Sound.randomly(-2, 2)),
-                        y - 1,
-                        z + (nx ? Sound.randomly(-2, 2) : 0),
-                        { lasts: fallTime + 0.8, motion: [nx * 0.3, (-y / fallTime) * 0.7, nz * 0.3] }
-                    )
-                }
-            }
+            yield ..slideSnowOffRoof(x, y, z, nx, nz, fallTime)
             yield ..self.pause(Math.max(0, fallTime - 0.9))
             self.dz(x, 0.2, z, (moment, exit) => Sequence.cue("roofSnowLands", { moment, output: exit }), 44)
-            skit.thing("heap", IncidentThings.heap, {
-                x: x + nx * 0.8,
-                y: 0,
-                z: z + nz * 0.8,
-                ry: nx ? PI / 2 : 0,
-                scaling: 1,
-            })
-            for i in 0..8 {
-                Particles.release(
-                    "snowHeapCloud",
-                    x + nx * 0.8 + (nx ? 0 : Sound.randomly(-2, 2)),
-                    0.4,
-                    z + nz * 0.8 + (nx ? Sound.randomly(-2, 2) : 0),
-                    { motion: [nx * 0.5 + Sound.randomly(-0.3, 0.3), 0.35, nz * 0.5] }
-                )
-            }
+            leaveSnowHeap(skit, x, z, nx, nz)
             if distance(player.x - x, player.z - z) < 12 { self.jolted(0.2) }
             yield ..self.pause(80)
         },
@@ -1943,29 +2162,15 @@ const SCENES = {
                 }
                 if untilNoise <= 0 and speed > 0.5 {
                     untilNoise = 0.6
-                    self.dz(
-                        sled.x,
-                        0.1,
-                        sled.z,
-                        (moment, exit, sources) => sources.playBack("sled", moment, exit, 0.7 *
-                            clamp(speed / 4, 0.3, 1), {
-                            tempo: 0.8 + speed * 0.05,
-                            length: 0.75,
-                            fadeInTime: 0.12,
-                            decaying: 0.15,
-                        }),
-                        24
-                    )
+                    sledRattles(sled, speed)
                 }
                 untilNoise -= dt
                 if not hasTomekCaught and
                     distance(sled.x - Game.player.x, sled.z - Game.player.z) < 0.95 and
                     speed > 0.8 {
-                    speed = (sled.vx = (sled.vz = 0))
+                    speed = 0
                     hasTomekCaught = 1
-                    subtitle(Texts.incidents.runawaySled.tomekCaught, 3.5)
-                    State.flags.caughtRunawaySled = 1
-                    Arms.gesture("reachFor", 0.7, { x: 0, y: -0.2, z: -0.4 })
+                    tomekStopsSled(sled)
                 }
                 if distance(person.x - sled.x, person.z - sled.z) > 0.7 {
                     stride(person, sled.x, sled.z, 3.4, dt)
@@ -1975,27 +2180,11 @@ const SCENES = {
                     if speed < 0.1 and not hasSpoken {
                         hasSpoken = 1
                         person.looksAtPlayer = 3
-                        self.speaks(
-                            "Jacek",
-                            hasTomekCaught
-                                ? Texts.incidents.runawaySled.thanks
-                                : Texts.incidents.runawaySled.caughtItself,
-                            person.x,
-                            1,
-                            person.z,
-                            340,
-                            7
-                        )
+                        jacekSpeaks(person, hasTomekCaught)
                     }
                 }
             }
-            while self.sees(person.x, person.z, 40, 0.9) {
-                let dt = yield
-                stride(person, -40 * direction, 11.9, 1.6, dt)
-                sled.x = person.x + direction * 1.1
-                sled.z = person.z
-                sled.ry = (-direction * PI) / 2
-            }
+            yield ..pullSledAway(person, sled, direction)
         },
     },
 
@@ -2030,19 +2219,7 @@ const SCENES = {
                 1,
                 (moment, exit, sources) => sources.playBack("drzwi_otw", moment, exit, 0.7)
             )
-            let stairsFromFloor = (number) => {
-                let level = number * 2.8
-                return [
-                    [2, 1.5, level],
-                    [2, 4.9, level - 1.4],
-                    [0.6, 5.1, level - 1.4],
-                    [0.6, 1.7, level - 2.8],
-                    [1.3, 1.3, level - 2.8]
-                ]
-            }
-            let points = []
-            for let number = startFloorNo; number >= 1; number -= 1 { points.push(..stairsFromFloor(number)) }
-            points.push([2, 1.5, 0], [2, 4.9, -1.4], [1.3, 5.75, -1.4])
+            let points = wayDownStairs(startFloorNo)
             yield ..walking(person, points, {
                 speed: 1.05,
                 turnSpeed: 7,

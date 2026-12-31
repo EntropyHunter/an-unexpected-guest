@@ -732,16 +732,12 @@ const Parcel = {
     /// An elbow ring at number eight: the Wiśniewskis open and the parcel lands on their table.
     task carryIntoFlat() {
         let flags = State.flags
-        let episode = Game.playthroughNo
         if Game.lock { return }
-        Game.lock += 1
-        try {
+        wait for whileTomekIsHeld(task () => {
             let isManOnStairs = Neighbors.skit == "zygmunt"
             play("dzwonek_drzwi", 0.7)
             wait 1.1
-            if episode != Game.playthroughNo { return }
             wait for actOut(Talks.parcelFromBochum.carryIntoFlat.doorsAreOpening, { isManOnStairs })
-            if episode != Game.playthroughNo { return }
             if isManOnStairs {
                 Neighbors.skit = null
                 if SceneList.stairwell.mrWisniewski { SceneList.stairwell.mrWisniewski.visible = 0 }
@@ -753,12 +749,10 @@ const Parcel = {
             flags.parcelSplit = {}
             delete flags.whereParcel
             self.fingerBar(0)
-        } finally {
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
-        }
+        })
         save()
         wait for goToScene("eighthNote", "door", "door")
-        if episode == Game.playthroughNo { wait for actOut(Talks.parcelFromBochum.carryIntoFlat.stringHint) }
+        wait for actOut(Talks.parcelFromBochum.carryIntoFlat.stringHint)
     },
     /// Ringing at number eight at various times; before the parcel and after it the ordinary talk through the door works.
     task flatEightDoor(previousDoor) {
@@ -772,7 +766,6 @@ const Parcel = {
     /// Unties the next knot, and after the third opens the lid and lays out the things one by one.
     task untieKnot() {
         let flags = State.flags
-        let episode = Game.playthroughNo
         if Game.lock { return }
         Game.lock += 1
         try {
@@ -784,32 +777,28 @@ const Parcel = {
             play("klucz_sznurek", 0.7, { tempo: 0.8 })
             play("skrobanie", 0.25, { length: 0.7, tempo: 1.6, fadeInTime: 0.1, decaying: 0.2 })
             wait 1.1
-            if episode != Game.playthroughNo { return }
             let knotCount = flags.parcelUnpacking or 0
             if knotCount < 3 {
                 flags.parcelUnpacking = knotCount + 1
                 save()
                 wait for dialog(Texts.parcelFromBochum.untieKnot.afterEachKnot[knotCount])
-                if knotCount < 2 or episode != Game.playthroughNo { return }
+                if knotCount < 2 { return }
             }
             Sound.backdrop("k_paczka", { volume: 0.9, fadeInTime: 1.5 })
             wait for actOut(Talks.parcelFromBochum.untieKnot.lidComesOff)
-            if episode != Game.playthroughNo { return }
             wait for UnsignedLetter.show("pc_letter")
-            if episode != Game.playthroughNo { return }
             flags.parcelUnpacking = 4
             for i in 0..8 {
                 self.laidOutCount = i + 1
                 play(["doorHandle", "paper", "stuk_tepy", "ubranie"][i % 4], 0.4, { tempo: 1.1 })
                 wait 0.28
-                if episode != Game.playthroughNo { return }
             }
             self.laidOutCount = 9
             save()
             wait for self.inspectSlippers()
         } finally {
             self.laidOutCount = 9
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
     /// At the bottom there are also slippers that nobody put in.
@@ -855,7 +844,6 @@ const Parcel = {
     task giveItem(toWhom) {
         let flags = State.flags
         let thing = self.inHands
-        let episode = Game.playthroughNo
         if not thing or Game.lock { return }
         if thing == "slippers" {
             if toWhom != "door" and toWhom != "krz" {
@@ -865,14 +853,11 @@ const Parcel = {
             flags.whereSlippers = toWhom == "door" ? 1 : 2
             play("step_carpet", 0.8, { tempo: 0.8 })
             save()
-            Game.lock += 1
-            try {
+            wait for whileTomekIsHeld(task () => {
                 wait for actOut(Talks.parcelFromBochum.giveItem.slippersPlaced, {
                     isAtDoor: toWhom == "door",
                 })
-            } finally {
-                if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
-            }
+            })
             return self.verdictQuestion()
         }
         if toWhom != "w" and toWhom != "g" and self.whatTheyHave(toWhom).length >= 4 {
@@ -886,13 +871,10 @@ const Parcel = {
             { tempo: 0.95 }
         )
         save()
-        Game.lock += 1
-        try {
+        wait for whileTomekIsHeld(task () => {
             wait for dialog(self.THINGS[thing].r[toWhom])
-        } finally {
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
-        }
-        if episode == Game.playthroughNo { wait for self.verdictQuestion() }
+        })
+        wait for self.verdictQuestion()
     },
     /// The item goes back where Tomek took it from.
     function putItemAside() {
@@ -914,9 +896,8 @@ const Parcel = {
     /// Once everything is handed out, Renia asks if the verdict is final.
     task verdictQuestion() {
         if not self.isDistributed() { return }
-        let episode = Game.playthroughNo
         let choice = wait for ask(Talks.parcelFromBochum.verdictQuestion.isFinalVerdict)
-        if choice == 0 and episode == Game.playthroughNo { wait for self.verdict() }
+        if choice == 0 { wait for self.verdict() }
     },
     /// Ending of the split: 1 to each according to need, 2 everything in the middle, 3 haggling, 4 someone got nothing (and who). With somebody's
     /// empty hands it is never „każdemu po trzeba”.
@@ -1053,29 +1034,24 @@ const Parcel = {
             let lastLines = dialogueLines.splice({ t: -2, m: -4, b: -3, r: -3 }[whoEmptyHanded] or -1)
             if whoEmptyHanded == "t" {
                 wait for speakWithCamera(dialogueLines.shift())
-                if episode != Game.playthroughNo { return }
                 wait for fadeOut(1, 0.35)
                 self.hasDadComeOut = 1
                 play("drzwi_otw", 0.6)
                 wait for fadeOut(0, 0.35)
-                if episode != Game.playthroughNo { return }
             }
             wait for speakWithCamera(..dialogueLines)
-            if episode != Game.playthroughNo { return }
             if ending > 2 {
                 wait for self.moveItems(flags, ending, whoEmptyHanded)
-                if episode != Game.playthroughNo { return }
             }
             wait for speakWithCamera(..lastLines)
-            if episode != Game.playthroughNo { return }
             flags.parcelStage = 3
             flags.splitResult = ending
             if whoEmptyHanded { flags.whoGotNothing = whoEmptyHanded }
             wait for actOut(Talks.parcelFromBochum.verdict.reniaSlowsDown)
-            if episode == Game.playthroughNo { wait for actOut(Talks.parcelFromBochum.verdict.judgeBadge) }
+            wait for actOut(Talks.parcelFromBochum.verdict.judgeBadge)
         } finally {
             self.hasDadComeOut = 0
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
+            Game.lock = Math.max(0, Game.lock - 1)
         }
     },
     /// Talk with someone in the flat; when Tomek is holding something, he gives it to that very person.
@@ -1116,9 +1092,9 @@ const Parcel = {
                 )
             if mum {
                 mum.looksAtPlayer = 5
-                Game.lock += 1
-                wait 0.7
-                Game.lock -= 1
+                wait for whileTomekIsHeld(task () => {
+                    wait 0.7
+                })
             }
             return say(
                 ..isSplit

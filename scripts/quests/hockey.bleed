@@ -5,33 +5,6 @@
 // Flags: hockeyPassed, matchScore (w / r / p), matchGoals (e.g. 3:2), canAfterMatch (1 in the pocket, 2 in the kitchen),
 // knowsRoomRule, leftMatch, canWasWarm, canRattledAtNight. A match in progress doesn't go into the save.
 
-
-// ---------- children's looks ----------
-personFace("gHokR", { hairColor: "#a8642a", freckles: 1, fringe: 42, eyes: 4, blush: 0.7 })
-personFace("gHokE", {
-    hairColor: "#3a2a1e",
-    isWoman: 1,
-    fringe: 50,
-    eyes: 4.4,
-    blush: 0.55,
-    irisColor: "#4a6a4a",
-})
-personFace("gHokP", { hairColor: "#c8a868", fringe: 40, eyes: 3.6, blush: 0.9 })
-personFace("gHokK", {
-    hairColor: "#7a4a24",
-    isWoman: 1,
-    glassesColor: "#5a3a2a",
-    fringe: 46,
-    eyes: 4,
-    blush: 0.5,
-})
-personFace("gHokM", { hairColor: "#d8bc80", fringe: 52, eyes: 4.8, blush: 0.8, irisColor: "#5a7a9a" })
-overcoat("hok_kr", "#b5702a", { quilted: 1, scarf: "#2f4a3a" })
-overcoat("hok_ke", "#5a3f6e", { buttonColor: "#e0d8c0", stripes: [[78, 8, "#c8b060"]] })
-overcoat("hok_kp", "#3a5a52", { quilted: 1, stripes: [[60, 12, "#c8c0a8"]], scarf: "#8a3a2a" })
-overcoat("hok_kk", "#a03a44", { buttonColor: "#2b1c16", pocket: 1 })
-overcoat("hok_km", "#c9a23a", { quilted: 1, scarf: "#3a4f7a" })
-
 // ---------- match ----------
 /// Counts down for each child the time to the next play, to a pass and since Tomek's call.
 function countDownPauses(dt, kids) {
@@ -210,7 +183,6 @@ const Hockey = {
     /// Talk across the whole rink: whoever stands too far for a normal shot has their own, so one sees who speaks.
     /// A line is [who speaks, text, who is seen]; '' in third place means Tomek's eyes.
     task talkScene(..dialogueLines) {
-        let episode = Game.playthroughNo
         let player = Game.player
         TalkCamera.previousEnd = performance.now()
         for line in dialogueLines { AdultVoices.getReady(line[0], line[1]) }
@@ -256,7 +228,6 @@ const Hockey = {
                     TalkCamera.previousEnd = performance.now()
                 }
             }
-            if episode != Game.playthroughNo { return }
         }
         TalkCamera.returnCamera(1)
     },
@@ -264,7 +235,6 @@ const Hockey = {
     task invite() {
         if self.on { return }
         let flags = State.flags
-        let episode = Game.playthroughNo
         let talkScene = (..dialogueLines) => self.talkScene(..dialogueLines)
         if flags.hockeyPassed { return self.afterGameEnd() }
         if not flags.leftMatch {
@@ -272,9 +242,7 @@ const Hockey = {
         } else {
             wait for talkScene(Texts.hockey.inviteToPlay.afterLeavingMatch)
         }
-        if episode != Game.playthroughNo { return }
         let reply = wait for ask(Talks.hockey.inviteToPlay.areYouPlaying)
-        if episode != Game.playthroughNo { return }
         if reply == 1 {
             wait for talkScene(
                 Texts.hockey.inviteToPlay.rafalReferee,
@@ -285,10 +253,8 @@ const Hockey = {
                 Texts.hockey.inviteToPlay.tomekAsksWhere,
                 Texts.hockey.inviteToPlay.edytaShowsRoom
             )
-            if episode != Game.playthroughNo { return }
             flags.knowsRoomRule = 1
             reply = wait for ask(Talks.hockey.inviteToPlay.playByRules) ? 2 : 0
-            if episode != Game.playthroughNo { return }
         }
         if reply == 2 { return actOut(Talks.hockey.inviteToPlay.refusal) }
         if not self.timeOfDay() { return }
@@ -1125,7 +1091,6 @@ const Hockey = {
     /// After a goal Rafał may argue: once about our third goal, and when Tomek gives in, he later gives him his own back.
     task afterGoal() {
         let matchGame = self.on
-        let episode = Game.playthroughNo
         let isLastCan = self.isLastCan
         element("hockeyScore").classList.remove("pigeon")
         let ours = self.whoScored == "my"
@@ -1133,7 +1098,7 @@ const Hockey = {
             self.wasThereDispute = 1
             self.situation = "isChattering"
             let reply = wait for ask(Talks.hockey.goalDispute.rafalDisallows)
-            if episode != Game.playthroughNo or self.on != matchGame { return }
+            if self.on != matchGame { return }
             if reply == 0 {
                 wait for self.talkScene(
                     Texts.hockey.talkAfterGoal.karolinaConfirms,
@@ -1149,7 +1114,7 @@ const Hockey = {
                     Texts.hockey.talkAfterGoal.kamilFromHalf
                 )
             }
-            if episode != Game.playthroughNo or self.on != matchGame { return }
+            if self.on != matchGame { return }
         } else if not ours and self.didWeConcedeGoal and not isLastCan {
             self.didWeConcedeGoal = 0
             self.situation = "isChattering"
@@ -1158,7 +1123,7 @@ const Hockey = {
                 Texts.hockey.talkAfterGoal.edytaBristles,
                 Texts.hockey.talkAfterGoal.rafalMustBeEven
             )
-            if episode != Game.playthroughNo or self.on != matchGame { return }
+            if self.on != matchGame { return }
             self.they -= 1
             self.showResult(1)
         }
@@ -1168,7 +1133,6 @@ const Hockey = {
     /// Talk at the end: depending on whether we won and whether time ran out. Tomek gets the can for the night.
     task finishPhase() {
         let matchGame = self.on
-        let episode = Game.playthroughNo
         let flags = State.flags
         let result = self.my > self.they ? "w" : self.my < self.they ? "p" : "r"
         let isTimeUp = self.my < 3 and self.they < 3
@@ -1207,7 +1171,7 @@ const Hockey = {
                 Texts.hockey.matchEnding.lossRafalShakesHands
             )
         }
-        if episode != Game.playthroughNo or self.on != matchGame { return }
+        if self.on != matchGame { return }
         wait for self.talkScene(
             Texts.hockey.matchEnding.rafalGivesCan,
             Texts.hockey.matchEnding.tomekAsksWhatInside,
@@ -1215,7 +1179,7 @@ const Hockey = {
             Texts.hockey.matchEnding.kamilInRoom,
             ["", Texts.hockey.matchEnding.canDescription, ""]
         )
-        if episode != Game.playthroughNo or self.on != matchGame { return }
+        if self.on != matchGame { return }
         flags.hockeyPassed = 1
         flags.matchScore = result
         flags.matchGoals = "${self.my}:${self.they}"

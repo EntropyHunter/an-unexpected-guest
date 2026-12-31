@@ -16,25 +16,19 @@ function brightenRemains(earth) {
     earth.globalCompositeOperation = "source-over"
 }
 
-/// Stops listening to the mouse, touch and keys.
-function detachControls(windowPane, mouseMotion, touchMotion, pianoKey) {
-    document.removeEventListener("mousemove", mouseMotion)
-    windowPane.removeEventListener("touchstart", touchMotion)
-    windowPane.removeEventListener("touchmove", touchMotion)
-    removeEventListener("keydown", pianoKey)
-    removeEventListener("keyup", pianoKey)
-}
-
-/// Shows the window with the hole and starts listening to the mouse, touch and keys.
+/// Shows the window with the hole, starts listening to the mouse, touch and keys, and gives back the function that
+/// stops listening.
 function attachControls(windowPane, caption, mouseMotion, touchMotion, pianoKey) {
-    document.addEventListener("mousemove", mouseMotion)
-    windowPane.addEventListener("touchstart", touchMotion, { passive: false })
-    windowPane.addEventListener("touchmove", touchMotion, { passive: false })
-    addEventListener("keydown", pianoKey)
-    addEventListener("keyup", pianoKey)
     windowPane.className = "on"
     caption.textContent =
         forTouch ? Texts.glassViews.brushSoilAway.touchPrompt : Texts.glassViews.brushSoilAway.keyboardHint
+    return startListening([
+        [document, "mousemove", mouseMotion],
+        [windowPane, "touchstart", touchMotion, { passive: false }],
+        [windowPane, "touchmove", touchMotion, { passive: false }],
+        [none, "keydown", pianoKey],
+        [none, "keyup", pianoKey]
+    ])
 }
 
 /// Six daisies with drops of water.
@@ -644,13 +638,7 @@ const GlassViews = {
     function brushSoilAway(which) {
         return new Promise((finish) => {
             self.prepareScreen()
-            let windowPane = document.getElementById("pit")
-            if not windowPane {
-                windowPane = document.createElement("div")
-                windowPane.id = "pit"
-                windowPane.innerHTML = "<canvas width=\"200\" height=\"200\"></canvas><p></p>"
-                document.body.append(windowPane)
-            }
+            let windowPane = overlayElement("pit", "<canvas width=\"200\" height=\"200\"></canvas><p></p>")
             let { paneCanvas, canvasSurface, caption, glassView } = self.prepareCanvases(which, windowPane)
             let { soilLayer, earth } = coverWithSoil(which)
             let episode = Game.playthroughNo
@@ -696,11 +684,11 @@ const GlassViews = {
             let isEnough = () => {
                 result = exposedAmount > 0.5
             }
-            attachControls(windowPane, caption, mouseMotion, touchMotion, pianoKey)
+            let stopListening = attachControls(windowPane, caption, mouseMotion, touchMotion, pianoKey)
             let end = (isVisible) => {
                 if isEnd { return }
                 isEnd = 1
-                detachControls(windowPane, mouseMotion, touchMotion, pianoKey)
+                stopListening()
                 if nextLine == isEnough { nextLine = null }
                 windowPane.className = ""
                 finish(isVisible)
@@ -778,7 +766,6 @@ const GlassViews = {
             } else {
                 wait for say("", Texts.glassViews.digUp.byHole[which])
             }
-            if episode != Game.playthroughNo { return }
             hasDugUp = wait for self.brushSoilAway(which)
         } finally {
             self.isDigging = 0
@@ -865,23 +852,6 @@ const GlassViews = {
 }
 
 // ---------- people seen through the green ----------
-
-personFace("wd_gH", {
-    hairColor: "#6a4022",
-    isWoman: 1,
-    blush: 0.7,
-    fringe: 48,
-    eyes: 4.4,
-    irisColor: "#4a6a4a",
-})
-personFace("wd_gJ", { hairColor: "#7a5030", blush: 0.8, fringe: 44, eyes: 4.6, freckles: 1 })
-overcoat("wd_suk", "#27407c", { buttonColor: "#e9e4d4", collarColor: "#e9e4d4", grain: 14 })
-overcoat("wd_kosz", "#d8cfb4", { buttonColor: "#6a5a3a", grain: 20 })
-overcoat("wd_nogi", "#d8a888", { grain: 6 })
-/// Nobody wears it, but the texture number is set by random draw, so without it all the following ones would look different.
-texture("wd_kropki")
-texture("wd_stopa")
-texture("wd_znak")
 
 {
     // what lies on the snow is made only after the snow is laid
@@ -1350,9 +1320,6 @@ appendToScene("yard", (scene) => {
     seatGrandpaOnBench(scene)
     addGrandpaSigns(scene)
 })
-texture("wd_ziemia")
-texture("wd_lisc")
-texture("tynk_d")
 
 /// In the flat, through the glass one can see that someone sits on the fourth chair.
 appendToScene("house", (scene) => {

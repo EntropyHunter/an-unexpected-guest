@@ -4,60 +4,6 @@
 // (that watch which doesn't go), cupGameRounds (rounds won), olympicBear (the teddy), sawThroughCupGame (the pea in my
 // pocket).
 // the coat lining: five rows of four watches; one (thisOneStands) is to stop forever
-texture("hd_zegarki")
-texture("hd_tabl")
-overcoat("hd_plaszcz", "#1f1a19", { collarColor: "#0e0b0b", buttonColor: "#6a6058", pocket: 1, grain: 9 })
-overcoat("hd_dres", "#24406f", {
-    collarColor: "#d9d4c6",
-    buttonColor: "#c9c4b6",
-    stripes: [[40, 5, "#e6e2d6"], [50, 5, "#a8302a"]],
-    grain: 14,
-})
-overcoat("hd_kufaj", "#5a5140", { quilted: 1, collarColor: "#33291f", buttonColor: "#2a231c", grain: 24 })
-personFace("gHdLeather", {
-    hairColor: "#17130f",
-    complexion: "#c99a78",
-    moustacheColor: "#17130f",
-    stubble: 1,
-    fringe: 32,
-    brows: "#120e0b",
-    browThickness: 4,
-    eyes: 2.6,
-    irisColor: "#2a2f33",
-    wrinkles: 1,
-})
-// a gold tooth: two rectangles drawn onto a finished face
-{
-    let entry = textureList[TEXTURE_INDEX.gHdLeather]
-    wrap entry.paint(canvasSurface) {
-        next(canvasSurface)
-        rectangle(canvasSurface, "#f0be3a", 67, 97, 4, 4)
-        rectangle(canvasSurface, "#fff0b8", 67, 97, 2, 1)
-    }
-}
-personFace("gHdLada", {
-    hairColor: "#8a5a34",
-    complexion: "#d08f72",
-    wrinkles: 1,
-    stubble: 1,
-    blush: 0.6,
-    nose: 1,
-    brows: "#6a4426",
-    browThickness: 5,
-    irisColor: "#6a8aa4",
-    eyes: 3,
-    fringe: 34,
-})
-personFace("gHdKubki", {
-    hairColor: "#b9945a",
-    complexion: "#d9ab8a",
-    freckles: 1,
-    fringe: 30,
-    brows: "#7a5a30",
-    eyes: 3.8,
-    irisColor: "#4a7a4a",
-    mouth: "#a8584a",
-})
 
 const Traders = {
     cartonX: 32.2,
@@ -65,7 +11,7 @@ const Traders = {
     cartonHeight: 0.36,
     cupSpacing: 0.15,
     stall: null,
-    ongoingInPlaythrough: -1,
+    running: oneAtATime(),
     coatOpening: 0,
     whichAnswer: 0,
     /// Close-up: the camera moves in, inProgress happens, and then the camera returns to the eyes.
@@ -176,12 +122,13 @@ const Traders = {
     task playCups() {
         let flags = State.flags
 
-        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        if self.running.isGoingOn() { return }
         if flags.sawThroughCupGame { return actOut(Talks.traders.cupGame.wontPlayAgain) }
         if wait for ask(Talks.traders.cupGame.willYouPlay) {
             return actOut(Talks.traders.cupGame.justWatching)
         }
-        let gameRun = (self.ongoingInPlaythrough = Game.playthroughNo)
+        self.running.start()
+        let gameRun = Game.playthroughNo
         try {
             wait for actOut(Talks.traders.cupGame.stake)
             wait for self.moveCameraCloser(
@@ -218,7 +165,7 @@ const Traders = {
                 }
             )
         } finally {
-            self.ongoingInPlaythrough = -1
+            self.running.end()
             if gameRun == Game.playthroughNo { self.arrangeCups() }
         }
     },
@@ -228,12 +175,13 @@ const Traders = {
         let flags = State.flags
         let speaker = Texts.traders.manInLeather.speaker
         let pan = self.stall.manInLeather
-        if self.ongoingInPlaythrough == Game.playthroughNo { return }
+        if self.running.isGoingOn() { return }
         if flags.oplatekForTrader {
             let answers = Texts.traders.manInLeather.successiveReplies
             return say(speaker, answers[self.whichAnswer++ % 3])
         }
-        let gameRun = (self.ongoingInPlaythrough = Game.playthroughNo)
+        self.running.start()
+        let gameRun = Game.playthroughNo
         /// 1 opens the coat, 0 buttons it.
         let openCoat = task (shouldOpenCoat) => {
             if Sound.on { play("ubranie", 0.5, { tempo: 0.8 }) }
@@ -257,7 +205,7 @@ const Traders = {
                 }
             )
         } finally {
-            self.ongoingInPlaythrough = -1
+            self.running.end()
             pan.turnWhileShowing = none
             if gameRun == Game.playthroughNo { self.coatOpening = 0 }
         }
@@ -282,7 +230,6 @@ const Traders = {
     /// The first approach to the bazaar: the men call to each other until they notice Tomek.
     task shoutOverEachOther() {
         let stall = self.stall
-        let episode = Game.playthroughNo
         State.flags.shoutAtBazaar = 1
         stall.manInLeather.home = Math.atan2(
             stall.shopCounter.x - stall.manInLeather.x,
@@ -294,7 +241,6 @@ const Traders = {
             stall.manInLeather
         )
         wait 3
-        if episode != Game.playthroughNo { return }
         if not Game.lock {
             self.callLoudly(
                 Texts.traders.menAtBazaar.manAtCounter,
@@ -303,7 +249,6 @@ const Traders = {
             )
         }
         wait 3.8
-        if episode != Game.playthroughNo { return }
         stall.manInLeather.home = stall.manInLeather.previousTurn
         stall.manInLeather.looksAtPlayer = (stall.shopCounter.looksAtPlayer = 4)
         if not Game.lock { wait for actOut(Talks.traders.menAtBazaar.spottedTomek) }

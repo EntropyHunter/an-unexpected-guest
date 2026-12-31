@@ -1438,33 +1438,6 @@ const TurboPictures = {
         return (TurboPictures.readyCards["h_" + third] = gpu)
     }
 
-    // ---------- the same in the world: four per texture ----------
-    for textureNo in 0..4 {
-        texture("ob_a" + textureNo)
-    }
-    /// The back of a picture: a red circle on paper.
-    let drawBackSide = (canvasSurface, leftSide, topPart) => {
-        rectangle(canvasSurface, "#e8dcc0", leftSide, topPart, 64, 64)
-        rectangle(canvasSurface, "#c8483a", leftSide + 3, topPart + 3, 58, 58)
-        rectangle(canvasSurface, "#e8dcc0", leftSide + 5, topPart + 5, 54, 54)
-        disc(canvasSurface, "#c8483a", leftSide + 32, topPart + 30, 19)
-        disc(canvasSurface, "#e8dcc0", leftSide + 32, topPart + 30, 12)
-        disc(canvasSurface, "#c8483a", leftSide + 32, topPart + 30, 5)
-        for i in 0..5 {
-            let angle = (i / 5) * FULL_TURN
-            textLine(
-                canvasSurface,
-                "#c8483a",
-                leftSide + 32,
-                topPart + 30,
-                leftSide + 32 + Math.cos(angle) * 14,
-                topPart + 30 + Math.sin(angle) * 14,
-                3
-            )
-        }
-    }
-    // reverse, volga, comic and gum wrapper on one texture
-    texture("ob_s")
     /// The texture and top left corner of the picture on it; „tyl” is the reverse, „kom” is the comic.
     let spotOnTexture = (picture) => (
         picture == "back"
@@ -1652,7 +1625,7 @@ const TurboPictures = {
     /// Opens a full-screen overlay and returns a promise that ends after `view.end` is called. The view provides:
     /// layout (card size for the window), drawFrame (one frame), confirmChoice (E or a tap), and if it wants, code (other keys)
     /// and tapped (a tap on a spot).
-    TurboPictures.openOverlayView = (view) => new Promise((resolve) => {
+    TurboPictures.openOverlayView = (view) => promiseOfThisGame((resolve) => {
         TurboPictures.addStyle()
         let overlay = element("gumOverlay")
         let overlayCanvas = overlay.querySelector("canvas")
@@ -1666,10 +1639,7 @@ const TurboPictures = {
         overlayCanvas.setAttribute("aria-label", view.description or "")
         let fitSize = TurboPictures.overlayFit(view, overlayCanvas)
         let removeHandlers = () => {
-            removeEventListener("keydown", onKeyDown, true)
-            document.removeEventListener("mousemove", afterMouseMove)
-            overlay.removeEventListener("mousedown", onClickDone)
-            overlay.removeEventListener("touchstart", onTouch)
+            stopListening()
             if nextLine == further { nextLine = null }
             overlay.className = ""
             if TurboPictures.openOverlay == cursor { TurboPictures.openOverlay = null }
@@ -1690,10 +1660,12 @@ const TurboPictures = {
             onClickDone,
             onTouch
         } = TurboPictures.overlayControls(view, cursor, overlayCanvas, further)
-        addEventListener("keydown", onKeyDown, true)
-        document.addEventListener("mousemove", afterMouseMove)
-        overlay.addEventListener("mousedown", onClickDone)
-        overlay.addEventListener("touchstart", onTouch, { passive: false })
+        let stopListening = startListening([
+            [none, "keydown", onKeyDown, true],
+            [document, "mousemove", afterMouseMove],
+            [overlay, "mousedown", onClickDone],
+            [overlay, "touchstart", onTouch, { passive: false }]
+        ])
         nextLine = further
         overlay.className = "on"
         let frame = () => {
@@ -1738,11 +1710,10 @@ const TurboPictures = {
         preview.style.width = preview.width * scaling + "px"
         preview.className = "on"
         playIfAudible("paper", 0.4, { tempo: 1.2 })
-        let episode = Game.playthroughNo
         try {
             wait for dialog(..dialogueLines)
         } finally {
-            if episode == Game.playthroughNo or not TurboPictures.openOverlay { preview.className = "" }
+            preview.className = ""
         }
     }
     /// Breaks text into lines that fit within the given width.
@@ -2197,7 +2168,6 @@ const TurboPictures = {
     /// The whole gum: three unwrapping moves, the picture and a bubble that has to be sucked in before it bursts.
     TurboPictures.unwrapGum = task (carMake) => {
         let flags = State.flags
-        let episode = Game.playthroughNo
         // stage: 0 = wrapper, 1 = picture, 2 = bubble; bubble phase: rosnie, schowany, pekl
         let chewingGum = {
             carMake,
@@ -2214,8 +2184,7 @@ const TurboPictures = {
         }
         TurboPictures.addPart(carMake)
         save()
-        Game.lock += 1
-        try {
+        wait for whileTomekIsHeld(task () => {
             wait for TurboPictures.openOverlayView({
                 description: Texts.turboPictures.unwrapGum.overlayDescription,
                 layout: (width, height) => (
@@ -2250,11 +2219,8 @@ const TurboPictures = {
                     canvasSurface.textAlign = "left"
                 },
             })
-            if episode != Game.playthroughNo { return }
             showPictureCount(flags)
-        } finally {
-            if episode == Game.playthroughNo { Game.lock = Math.max(0, Game.lock - 1) }
-        }
+        })
     }
 
     // ---------- the picture album ----------
@@ -2408,21 +2374,154 @@ const TurboPictures = {
         return i < 16 ? [x0 + (i % 4) * 78, y0 + (i >> 2) * 55] : [x0 + (i - 16) * 122, y0 + 4 * 55 + 4]
     }
 
+    /// The number of the album picture under a tap, or `none`.
+    function pictureAt(x, y, pictureCount, isWide) {
+        for let i = 0; i < pictureCount; i += 1 {
+            let [leftSide, topPart] = pictureSlot(i, isWide)
+            let width = i < 16 ? 74 : 114
+            if x > leftSide - 2 and x < leftSide + width and y > topPart - 2 and y < topPart + 53 { return i }
+        }
+        return none
+    }
+
+    /// The left page of the album: every picture pasted in, or its empty place, and a frame round the chosen one.
+    function drawAlbumGrid(canvasSurface, writeText, sidesList, chosen, exists, isWide) {
+        sidesList.forEach((picture, i) => {
+            let [x, y] = pictureSlot(i, isWide)
+            if i >= 16 {
+                drawPictureOutsideSeries(canvasSurface, picture, x, y)
+            } else if exists(picture) {
+                drawPastedPicture(
+                    canvasSurface,
+                    writeText,
+                    picture,
+                    x,
+                    y,
+                    TurboPictures.howManyIHave(picture)
+                )
+            } else {
+                drawEmptyAlbumSlot(canvasSurface, writeText, i, x, y)
+            }
+            if i == chosen {
+                canvasSurface.strokeStyle = "#c8382c"
+                canvasSurface.lineWidth = 2
+                canvasSurface.strokeRect(x - 2, y - 2, picture == "kom" ? 112 : 76, 54)
+            }
+        })
+    }
+
+    /// The right page: the chosen picture large, and under or beside it what it is, in handwriting. `wrapped` keeps the
+    /// lines split last time.
+    function drawChosenPage(canvasSurface, writeText, wrapped, page) {
+        let { width, isWide, chosen, whichSide, isSelectedOne } = page
+        let x = isWide ? 350 : 18
+        let y = isWide ? 40 : 34
+        let previewHeight = drawPreview(
+            canvasSurface,
+            writeText,
+            whichSide,
+            isSelectedOne,
+            x,
+            y,
+            width,
+            isWide
+        )
+        let description = describeAlbumPage(chosen, whichSide, isSelectedOne)
+        let descriptionLine = isWide ? Math.max(y + previewHeight + 26, 150) : 196
+        // on a narrow screen a missing picture has its number and sentence in one run, and the description at most two lines
+        let sentence = isWide or isSelectedOne ? description[1] : description.join(" ")
+        let magnitude = isWide ? 18 : 16
+        if isWide { writeText(description[0], x, descriptionLine, 20, "#7a2a26") }
+        canvasSurface.font = "600 ${magnitude}px Caveat, cursive"
+        let key = whichSide + sentence
+        if wrapped.key != key {
+            wrapped.lines = splitIntoLines(canvasSurface, sentence, isWide ? 204 : width - 36)
+            wrapped.key = key
+        }
+        if isWide {
+            wrapped.lines.forEach(
+                (row, i) => writeText(row, x, descriptionLine + 22 + i * 19, magnitude)
+            )
+        } else {
+            wrapped.lines.slice(
+                0,
+                2
+            ).forEach((row, i) => writeText(row, x, descriptionLine + i * 15, magnitude))
+        }
+    }
+
+    /// What Tomek has already seen, the album won't rustle about.
+    function noteSeenPage(whichSide) {
+        let flags = State.flags
+        if whichSide == "kom" and
+            State.stage >= 5 { flags.seenPanel = TurboPictures.whatsInThirdPanel() }
+        if whichSide ==
+            "wolga" { flags.viewedVolga = (flags.reportedVolga = TurboPictures.volgaState()) }
+    }
+
+    /// What the album shows and how it is leafed through: the chosen picture, the taps, the keys and the drawing.
+    function albumView(sidesList, firstChosen, exists) {
+        let chosen = firstChosen
+        let wrapped = { key: "", lines: null }
+        return {
+            description: Texts.turboPictures.pictureAlbum.overlayDescription,
+            layout: (width, height) => width > height ? [570, 322] : [332, 520],
+            function choose(i) {
+                if i < 0 or i >= sidesList.length or i == chosen { return }
+                chosen = i
+                playIfAudible("paper", 0.3, { tempo: 1.3 + (i % 3) * 0.1 })
+            },
+            function confirmChoice() {
+                self.end()
+            },
+            /// Arrows move over the grid, O and Escape close the album.
+            function codeList(pianoKey) {
+                let whereTo = albumTarget(pianoKey, chosen, sidesList.length)
+                if whereTo != none {
+                    self.choose(whereTo)
+                    return 1
+                }
+                if pianoKey == "KeyO" or pianoKey == "Escape" {
+                    self.end()
+                    return 1
+                }
+            },
+            function tapped(x, y) {
+                if x > self.width - 34 and y < 32 { return self.end() }
+                if x < 0 or y < 0 or x > self.width or y > self.height { return self.end() }
+                let i = pictureAt(x, y, sidesList.length, self.width > self.height)
+                if i != none { return self.choose(i) }
+            },
+            function drawFrame(canvasSurface) {
+                let { width, height } = self
+                let isWide = width > height
+                let whichSide = sidesList[chosen]
+                let writeText = (text, x, y, magnitude, color = "#23335f") => {
+                    canvasSurface.font = "600 ${magnitude}px Caveat, cursive"
+                    canvasSurface.fillStyle = color
+                    canvasSurface.fillText(text, x, y)
+                }
+                drawAlbumSheet(canvasSurface, width, height, isWide, writeText)
+                drawAlbumGrid(canvasSurface, writeText, sidesList, chosen, exists, isWide)
+                let isSelectedOne = exists(whichSide)
+                drawChosenPage(canvasSurface, writeText, wrapped, { width, isWide, chosen, whichSide, isSelectedOne })
+                noteSeenPage(whichSide)
+            },
+        }
+    }
+
     /// The picture album: the grid on the left, the selected picture with its description on the right (on a narrow screen at the top).
     TurboPictures.openAlbum = task () => {
         if not TurboPictures.areTherePictures() or
             TurboPictures.openOverlay or
             TurboPictures.slapGameRunning { return }
         let flags = State.flags
-        let episode = Game.playthroughNo
         // album pages: sixteen makes, and after them the comic („kom”) and the volga, if Tomek has them
         let sidesList = TurboData.cars.map((car) => car.make)
         if flags.foundComic { sidesList.push("kom") }
         if flags.volgaPicture { sidesList.push("wolga") }
         let firstOwned = sidesList.find((carMake) => TurboPictures.howManyIHave(carMake))
         let chosen = sidesList.indexOf(firstOwned or (flags.foundComic ? "kom" : "wolga"))
-        let descriptionLines = null
-        let descriptionKey = ""
         let exists = (whichSide) => (
             whichSide == "kom" or whichSide == "wolga" or TurboPictures.howManyIHave(whichSide) > 0
         )
@@ -2430,120 +2529,10 @@ const TurboPictures = {
         element("paperNote").classList.remove("on")
         playIfAudible("papier_stos", 0.4, { tempo: 1.3 })
         try {
-            wait for TurboPictures.openOverlayView({
-                description: Texts.turboPictures.pictureAlbum.overlayDescription,
-                layout: (width, height) => width > height ? [570, 322] : [332, 520],
-                function choose(i) {
-                    if i < 0 or i >= sidesList.length or i == chosen { return }
-                    chosen = i
-                    playIfAudible("paper", 0.3, { tempo: 1.3 + (i % 3) * 0.1 })
-                },
-                function confirmChoice() {
-                    self.end()
-                },
-                /// Arrows move over the grid, O and Escape close the album.
-                function codeList(pianoKey) {
-                    let whereTo = albumTarget(pianoKey, chosen, sidesList.length)
-                    if whereTo != none {
-                        self.choose(whereTo)
-                        return 1
-                    }
-                    if pianoKey == "KeyO" or pianoKey == "Escape" {
-                        self.end()
-                        return 1
-                    }
-                },
-                function tapped(x, y) {
-                    if x > self.width - 34 and y < 32 { return self.end() }
-                    if x < 0 or y < 0 or x > self.width or y > self.height { return self.end() }
-                    for let i = 0; i < sidesList.length; i += 1 {
-                        let [leftSide, topPart] = pictureSlot(i, self.width > self.height)
-                        let width = i < 16 ? 74 : 114
-                        if x > leftSide - 2 and
-                            x < leftSide + width and
-                            y > topPart - 2 and
-                            y < topPart + 53 { return self.choose(i) }
-                    }
-                },
-                function drawFrame(canvasSurface) {
-                    let { width, height } = self
-                    let isWide = width > height
-                    let whichSide = sidesList[chosen]
-                    let writeText = (text, x, y, magnitude, color = "#23335f") => {
-                        canvasSurface.font = "600 ${magnitude}px Caveat, cursive"
-                        canvasSurface.fillStyle = color
-                        canvasSurface.fillText(text, x, y)
-                    }
-                    drawAlbumSheet(canvasSurface, width, height, isWide, writeText)
-                    sidesList.forEach((picture, i) => {
-                        let [x, y] = pictureSlot(i, isWide)
-                        if i >= 16 {
-                            drawPictureOutsideSeries(canvasSurface, picture, x, y)
-                        } else if exists(picture) {
-                            drawPastedPicture(
-                                canvasSurface,
-                                writeText,
-                                picture,
-                                x,
-                                y,
-                                TurboPictures.howManyIHave(picture)
-                            )
-                        } else {
-                            drawEmptyAlbumSlot(canvasSurface, writeText, i, x, y)
-                        }
-                        if i == chosen {
-                            canvasSurface.strokeStyle = "#c8382c"
-                            canvasSurface.lineWidth = 2
-                            canvasSurface.strokeRect(x - 2, y - 2, picture == "kom" ? 112 : 76, 54)
-                        }
-                    })
-                    let x = isWide ? 350 : 18
-                    let y = isWide ? 40 : 34
-                    let isSelectedOne = exists(whichSide)
-                    let previewHeight = drawPreview(
-                        canvasSurface,
-                        writeText,
-                        whichSide,
-                        isSelectedOne,
-                        x,
-                        y,
-                        width,
-                        isWide
-                    )
-                    let description = describeAlbumPage(chosen, whichSide, isSelectedOne)
-                    let descriptionLine = isWide ? Math.max(y + previewHeight + 26, 150) : 196
-                    // on a narrow screen a missing picture has its number and sentence in one run, and the description at most two lines
-                    let sentence = isWide or isSelectedOne ? description[1] : description.join(" ")
-                    let magnitude = isWide ? 18 : 16
-                    if isWide { writeText(description[0], x, descriptionLine, 20, "#7a2a26") }
-                    canvasSurface.font = "600 ${magnitude}px Caveat, cursive"
-                    let key = whichSide + sentence
-                    if descriptionKey != key {
-                        descriptionLines = splitIntoLines(canvasSurface, sentence, isWide ? 204 : width - 36)
-                        descriptionKey = key
-                    }
-                    if isWide {
-                        descriptionLines.forEach(
-                            (row, i) => writeText(row, x, descriptionLine + 22 + i * 19, magnitude)
-                        )
-                    } else {
-                        descriptionLines.slice(
-                            0,
-                            2
-                        ).forEach((row, i) => writeText(row, x, descriptionLine + i * 15, magnitude))
-                    }
-                    // what he has already seen, the album won't rustle about
-                    if whichSide == "kom" and
-                        State.stage >= 5 { flags.seenPanel = TurboPictures.whatsInThirdPanel() }
-                    if whichSide ==
-                        "wolga" { flags.viewedVolga = (flags.reportedVolga = TurboPictures.volgaState()) }
-                },
-            })
+            wait for TurboPictures.openOverlayView(albumView(sidesList, chosen, exists))
         } finally {
-            if episode == Game.playthroughNo {
-                Game.lock = Math.max(0, Game.lock - 1)
-                save()
-            }
+            Game.lock = Math.max(0, Game.lock - 1)
+            save()
         }
     }
 
@@ -2714,10 +2703,8 @@ const TurboPictures = {
     // the gum Mrs Jadzia gives for matches
     wrap task Actions.jadzia() {
         let hadMatches = not not State.stuff.matchsticks
-        let episode = Game.playthroughNo
         let result = wait for next()
-        if episode == Game.playthroughNo and
-            not hadMatches and
+        if not hadMatches and
             State.stuff.matchsticks and
             not State.flags.gumFromJadzia {
             State.flags.gumFromJadzia = 1
@@ -2776,17 +2763,6 @@ const TurboPictures = {
         )
     })
 
-    // ---------- Grzesiek and Maciuś: brothers, by the sand box ----------
-    personFace("ob_gG", {
-        hairColor: "#3a2a1c",
-        blush: 0.7,
-        fringe: 40,
-        eyes: 3,
-        brows: "#241a10",
-        browThickness: 4,
-        freckles: 1,
-    })
-    personFace("ob_gM", { hairColor: "#d0a860", blush: 0.95, fringe: 48, eyes: 4.8, nose: 1 })
     let GRZESIEK = Texts.turboPictures.grzesiekName.grzesiek
     let MACIUS = Texts.turboPictures.maciusName.macius
     TurboPictures.boysPictures = () => State.flags.boysPictures or (State.flags.boysPictures = { ..TurboData.boysStock })
@@ -2876,6 +2852,73 @@ const TurboPictures = {
         }
         return picked
     }
+    /// Grzesiek shows what he has, three at a time, until Tomek points to one. Gives back its make, or `none` if
+    /// Tomek wants nothing.
+    task askWhichTheyGive(takeable) {
+        let chosen = null
+        let firstVisible = 0
+        while not chosen {
+            let visibleOnes = takeable.slice(firstVisible, firstVisible + 3)
+            let isMore = takeable.length > firstVisible + 3
+            let choice = wait for inquire(
+                GRZESIEK,
+                firstVisible
+                    ? Texts.turboPictures.exchangeSwap.iStillHaveThese
+                    : Texts.turboPictures.exchangeSwap.whatYouLack,
+                [
+                    ..visibleOnes.map((carMake) => TurboPictures.title(carMake)),
+                    ..isMore or firstVisible ? Texts.turboPictures.exchangeSwap.showOthers : [],
+                    Texts.turboPictures.exchangeSwap.wantsNothing
+                ]
+            )
+            if choice < visibleOnes.length {
+                chosen = visibleOnes[choice]
+            } else if (isMore or firstVisible) and choice == visibleOnes.length {
+                firstVisible = isMore ? firstVisible + 3 : 0
+            } else {
+                return none
+            }
+        }
+        return chosen
+    }
+
+    /// How Grzesiek haggles for this car: what is said first and the question what Tomek gives for it.
+    function haggleFor(chosen, isRare) {
+        let flags = State.flags
+        let haggle =
+            isRare
+                ? TurboData.rareHaggles[chosen]
+                : TurboData.haggles[(flags.haggleNo = (flags.haggleNo or 0) + 1; flags.haggleNo - 1) %
+                    TurboData.haggles.length]
+        let lines = haggle.lines.map(
+            (line) => typeof(line) == "string"
+                ? textOf(line)
+                : [line[0] == "grzesiek" ? GRZESIEK : MACIUS, textOf(line[1])]
+        )
+        let question = textOf(haggle.question)
+        return { lines, question }
+    }
+
+    /// Tomek has no pictures: the boys say so, a different way the second time.
+    function boysSeeNoPictures() {
+        return dialog(
+            ..takeText(
+                [
+                    [
+                        [GRZESIEK, Texts.turboPictures.talkWithBoys.noPicturesJustWatch],
+                        [MACIUS, Texts.turboPictures.talkWithBoys.gumIsAtKiosk]
+                    ],
+                    [
+                        [GRZESIEK, Texts.turboPictures.talkWithBoys.stillNothing],
+                        [MACIUS, Texts.turboPictures.talkWithBoys.lostByShop],
+                        [GRZESIEK, Texts.turboPictures.talkWithBoys.whichOne]
+                    ]
+                ],
+                "obBez"
+            )
+        )
+    }
+
     Object.assign(TurboPictures, {
         /// Trade: Tomek points to a picture, Grzesiek haggles, for a rare car he wants two.
         task exchangeSwap() {
@@ -2897,43 +2940,11 @@ const TurboPictures = {
                     ..Texts.turboPictures.exchangeSwap.toWatchFaces
                 )
             }
-            let chosen = null
-            let firstVisible = 0
-            while not chosen {
-                let visibleOnes = takeable.slice(firstVisible, firstVisible + 3)
-                let isMore = takeable.length > firstVisible + 3
-                let choice = wait for inquire(
-                    GRZESIEK,
-                    firstVisible
-                        ? Texts.turboPictures.exchangeSwap.iStillHaveThese
-                        : Texts.turboPictures.exchangeSwap.whatYouLack,
-                    [
-                        ..visibleOnes.map((carMake) => self.title(carMake)),
-                        ..isMore or firstVisible ? Texts.turboPictures.exchangeSwap.showOthers : [],
-                        Texts.turboPictures.exchangeSwap.wantsNothing
-                    ]
-                )
-                if choice < visibleOnes.length {
-                    chosen = visibleOnes[choice]
-                } else if (isMore or firstVisible) and choice == visibleOnes.length {
-                    firstVisible = isMore ? firstVisible + 3 : 0
-                } else {
-                    return
-                }
-            }
+            let chosen = wait for askWhichTheyGive(takeable)
+            if not chosen { return }
             let isRare = TurboData.rare.includes(chosen)
             let wantedCount = isRare ? 2 : 1
-            let haggle =
-                isRare
-                    ? TurboData.rareHaggles[chosen]
-                    : TurboData.haggles[(flags.haggleNo = (flags.haggleNo or 0) + 1; flags.haggleNo - 1) %
-                        TurboData.haggles.length]
-            let lines = haggle.lines.map(
-                (line) => typeof(line) == "string"
-                    ? textOf(line)
-                    : [line[0] == "grzesiek" ? GRZESIEK : MACIUS, textOf(line[1])]
-            )
-            let question = textOf(haggle.question)
+            let { lines, question } = haggleFor(chosen, isRare)
             if self.totalCount() < wantedCount {
                 return dialog(..lines, [
                     GRZESIEK,
@@ -3005,7 +3016,6 @@ const TurboPictures = {
         /// The talk by the chest (0: Grzesiek, 1: Maciuś): a greeting, and then the choice of trading or the slap game.
         task talkWithBoys(whoAsked) {
             let flags = State.flags
-            let episode = Game.playthroughNo
             if not flags.metGrzesiekAndMacius {
                 flags.metGrzesiekAndMacius = 1
                 save()
@@ -3014,25 +3024,9 @@ const TurboPictures = {
                     [MACIUS, Texts.turboPictures.talkWithBoys.weHaveTwoGolfs],
                     [GRZESIEK, Texts.turboPictures.talkWithBoys.dontSayHowMany]
                 )
-                if episode != Game.playthroughNo { return }
             }
             if not self.totalCount() and (not flags.volgaPicture or flags.showedVolgaToBoys) {
-                return dialog(
-                    ..takeText(
-                        [
-                            [
-                                [GRZESIEK, Texts.turboPictures.talkWithBoys.noPicturesJustWatch],
-                                [MACIUS, Texts.turboPictures.talkWithBoys.gumIsAtKiosk]
-                            ],
-                            [
-                                [GRZESIEK, Texts.turboPictures.talkWithBoys.stillNothing],
-                                [MACIUS, Texts.turboPictures.talkWithBoys.lostByShop],
-                                [GRZESIEK, Texts.turboPictures.talkWithBoys.whichOne]
-                            ]
-                        ],
-                        "obBez"
-                    )
-                )
+                return boysSeeNoPictures()
             }
             if not self.boysHoldCount() {
                 return dialog(
@@ -3066,8 +3060,7 @@ const TurboPictures = {
                         : takeText(Texts.turboPictures.talkWithBoys.grzesiekNagging, "obG_"),
                 answers
             )
-            if choice < consequences.length and
-                episode == Game.playthroughNo { wait for consequences[choice]() }
+            if choice < consequences.length { wait for consequences[choice]() }
         },
         /// The boys look at the picture without a number.
         task showBoysVolga() {
@@ -3443,13 +3436,13 @@ const TurboPictures = {
             incident.stopPropagation()
             slap()
         }
-        addEventListener("keydown", onKeyDown, true)
-        overlay.addEventListener("mousedown", onClickDone)
-        overlay.addEventListener("touchstart", onTouch, { passive: false })
+        let stopListening = startListening([
+            [none, "keydown", onKeyDown, true],
+            [overlay, "mousedown", onClickDone],
+            [overlay, "touchstart", onTouch, { passive: false }]
+        ])
         situation.removeHandlers = () => {
-            removeEventListener("keydown", onKeyDown, true)
-            overlay.removeEventListener("mousedown", onClickDone)
-            overlay.removeEventListener("touchstart", onTouch)
+            stopListening()
             if nextLine == slap { nextLine = null }
         }
     }
@@ -3551,6 +3544,31 @@ const TurboPictures = {
 
     /// One slap: hand down, paper up, turned-over pictures to the winnings pile.
     task hitPile(game, palm, isGrzesiek, strength) {
+    /// The pictures that turned over go onto the winner's pile.
+    task layOnWonPile(game, isGrzesiek, flipped, wins) {
+        let { animate, showResult } = game
+        let beforePuttingDown = flipped.map(({ u, v, h, ry }) => ({ u, v, h, ry }))
+        putOnWonPile(isGrzesiek, flipped, wins)
+        if flipped.length {
+            showResult()
+            playIfAudible("paper", 0.3, { tempo: 1.4 })
+            wait for animate(
+                0.3,
+                (progress) => flipped.forEach((picture, i) => {
+                    for cellArea in ["u", "v", "h", "ry"] {
+                        picture[cellArea] = lerp(
+                            beforePuttingDown[i][cellArea],
+                            picture.goal[cellArea],
+                            gently(progress)
+                        )
+                    }
+                    picture.h += Math.sin(progress * PI) * 0.03
+                    setCard(picture)
+                })
+            )
+        }
+    }
+
         let { situation, animate, isOngoing, showText, showResult } = game
         let littlePile = situation.littlePile
         let pileHeight = 0.004 + littlePile.length * 0.0045
@@ -3598,26 +3616,7 @@ const TurboPictures = {
         showResult()
         wait for animate(flippedCount ? 0.95 : 0.7, () => {})
         if not isOngoing() { return }
-        let beforePuttingDown = flipped.map(({ u, v, h, ry }) => ({ u, v, h, ry }))
-        putOnWonPile(isGrzesiek, flipped, wins)
-        if flippedCount {
-            showResult()
-            playIfAudible("paper", 0.3, { tempo: 1.4 })
-            wait for animate(
-                0.3,
-                (progress) => flipped.forEach((picture, i) => {
-                    for cellArea in ["u", "v", "h", "ry"] {
-                        picture[cellArea] = lerp(
-                            beforePuttingDown[i][cellArea],
-                            picture.goal[cellArea],
-                            gently(progress)
-                        )
-                    }
-                    picture.h += Math.sin(progress * PI) * 0.03
-                    setCard(picture)
-                })
-            )
-        }
+        wait for layOnWonPile(game, isGrzesiek, flipped, wins)
     }
 
     /// The second game: Grzesiek spits on his hand. Returns 1 if Tomek let him.
@@ -3745,6 +3744,86 @@ const TurboPictures = {
         }
     }
 
+    /// What Tomek can put into the pile: the answers to choose from and the pictures behind each.
+    function slapStakes() {
+        let maxCount = Math.min(3, TurboPictures.boysHoldCount(), TurboPictures.totalCount())
+        let listNames = (carMakes) => [..new Set(carMakes)].map((carMake) => {
+            let count = carMakes.filter((otherOne) => otherOne == carMake).length
+            return (
+                TurboPictures.title(carMake) +
+                (count > 1 ? " x" + count : "") +
+                (TurboPictures.howManyIHave(carMake) <= count ? count > 1 ? " (wszystkie)" : " (jedyny)" : "")
+            )
+        }).join(", ")
+        let answers = []
+        let stakes = []
+        for let count = 1; count <= maxCount; count += 1 {
+            let stake = TurboPictures.tomekStake(count)
+            if not stake { break }
+            stakes.push(stake)
+            answers.push(
+                insert(Texts.turboPictures.slapGame.stakeAfter, {
+                    x: ["jednym", "dwa", "trzy"][count - 1],
+                    zn: listNames(stake),
+                })
+            )
+        }
+        answers.push(Texts.turboPictures.slapGame.imNotPlaying)
+        return { answers, stakes }
+    }
+
+    /// What Grzesiek says about the pictures he lays down.
+    function announceStake(its) {
+        return dialog([
+            GRZESIEK,
+            its.some((carMake) => TurboData.rare.includes(carMake))
+                ? insert(Texts.turboPictures.slapGame.laysRare, {
+                    title: TurboPictures.title(its.find((carMake) => TurboData.rare.includes(carMake))),
+                })
+                : its.length > 1
+                    ? insert(Texts.turboPictures.slapGame.laysSeveral, {
+                        x: its.length > 2 ? "trzy" : "dwa",
+                    })
+                    : insert(Texts.turboPictures.slapGame.laysOne, { title: TurboPictures.title(its[0]) })
+        ])
+    }
+
+    /// One turn at the pile: the hand comes in, aims, hits and goes away, then it is the other one's turn.
+    task playSlapTurn(game, isHandWet) {
+        let { situation, animate, isOngoing } = game
+        situation.count += 1
+        let palm = situation.electionRound ? situation.on : situation.me
+        let preparation =
+            situation.electionRound
+                ? pointOnPlywood(-0.24, 0.07, 0.2)
+                : pointOnPlywood(0.05, -0.29, 0.16)
+        let puttingDown =
+            situation.electionRound
+                ? pointOnPlywood(-0.72, 0.12, 0.24)
+                : pointOnPlywood(0.09, -0.66, 0.16)
+        palm.visibility = 1
+        wait for animate(0.3, (progress) => {
+            palm.position = moveHand(puttingDown, preparation, gently(progress))
+            palm.rx = 0.28
+        })
+        if not isOngoing() { return }
+        let strength =
+            situation.electionRound
+                ? wait for grzesiekAims(game, palm, isHandWet)
+                : wait for tomekAims(game, palm)
+        if not isOngoing() { return }
+        wait for hitPile(game, palm, situation.electionRound, strength)
+        if not isOngoing() { return }
+        wait for animate(0.2, (progress) => {
+            palm.position = moveHand(preparation, puttingDown, gently(progress))
+        })
+        if not isOngoing() { return }
+        palm.visibility = 0
+        situation.barCenter = 0.28 + Math.random() * 0.44
+        setBarZones(game.overlayPart, situation)
+        situation.electionRound ^= 1
+    }
+
     Object.assign(TurboPictures, {
         /// What Tomek stakes: duplicates go first.
         function tomekStake(count) {
@@ -3784,7 +3863,6 @@ const TurboPictures = {
         /// The slap game from the rules through the stakes to splitting the pictures; the game itself is run by `playSlapGame`.
         task slapGame() {
             let flags = State.flags
-            let episode = Game.playthroughNo
             if not flags.knowsSlapGame {
                 flags.knowsSlapGame = 1
                 save()
@@ -3794,51 +3872,18 @@ const TurboPictures = {
                     [GRZESIEK, Texts.turboPictures.slapGame.nobodyLicks]
                 )
             }
-            let maxCount = Math.min(3, self.boysHoldCount(), self.totalCount())
-            let listNames = (carMakes) => [..new Set(carMakes)].map((carMake) => {
-                let count = carMakes.filter((otherOne) => otherOne == carMake).length
-                return (
-                    self.title(carMake) +
-                    (count > 1 ? " x" + count : "") +
-                    (self.howManyIHave(carMake) <= count ? count > 1 ? " (wszystkie)" : " (jedyny)" : "")
-                )
-            }).join(", ")
-            let answers = []
-            let stakes = []
-            for let count = 1; count <= maxCount; count += 1 {
-                let stake = self.tomekStake(count)
-                if not stake { break }
-                stakes.push(stake)
-                answers.push(
-                    insert(Texts.turboPictures.slapGame.stakeAfter, {
-                        x: ["jednym", "dwa", "trzy"][count - 1],
-                        zn: listNames(stake),
-                    })
-                )
-            }
-            answers.push(Texts.turboPictures.slapGame.imNotPlaying)
+            let { answers, stakes } = slapStakes()
             let choice = wait for inquire(
                 GRZESIEK,
                 takeText(Texts.turboPictures.slapGame.howManyEach, "obSt"),
                 answers
             )
-            if not (choice < stakes.length) or episode != Game.playthroughNo { return }
+            if not (choice < stakes.length) { return }
             let mine = stakes[choice]
             let its = self.grzesiekStake(mine.length)
-            wait for dialog([
-                GRZESIEK,
-                its.some((carMake) => TurboData.rare.includes(carMake))
-                    ? insert(Texts.turboPictures.slapGame.laysRare, {
-                        title: self.title(its.find((carMake) => TurboData.rare.includes(carMake))),
-                    })
-                    : its.length > 1
-                        ? insert(Texts.turboPictures.slapGame.laysSeveral, {
-                            x: its.length > 2 ? "trzy" : "dwa",
-                        })
-                        : insert(Texts.turboPictures.slapGame.laysOne, { title: self.title(its[0]) })
-            ])
+            wait for announceStake(its)
             let result = wait for self.playSlapGame(mine, its)
-            if episode != Game.playthroughNo or not result { return }
+            if not result { return }
             let taken = result.me
             let gain = taken.length - mine.length
             flags.slapGameCount = (flags.slapGameCount or 0) + 1
@@ -3850,7 +3895,7 @@ const TurboPictures = {
             save()
             refreshSheet()
             wait for commentSlapResult(gain)
-            if episode == Game.playthroughNo { wait for self.askForLastPicture() }
+            wait for self.askForLastPicture()
         },
         /// The slap game at the plywood: camera over the chest, turns of Tomek and Grzesiek, at the end a promise with the split of pictures. After
         /// the game is aborted the promise never resolves.
@@ -3883,38 +3928,9 @@ const TurboPictures = {
                 }
                 situation.electionRound = (State.flags.slapGameCount or 0) % 2
                 while situation.littlePile.length and isOngoing() and situation.count < 16 {
-                    situation.count += 1
-                    let palm = situation.electionRound ? situation.on : situation.me
-                    let preparation =
-                        situation.electionRound
-                            ? pointOnPlywood(-0.24, 0.07, 0.2)
-                            : pointOnPlywood(0.05, -0.29, 0.16)
-                    let puttingDown =
-                        situation.electionRound
-                            ? pointOnPlywood(-0.72, 0.12, 0.24)
-                            : pointOnPlywood(0.09, -0.66, 0.16)
-                    palm.visibility = 1
-                    wait for animate(0.3, (progress) => {
-                        palm.position = moveHand(puttingDown, preparation, gently(progress))
-                        palm.rx = 0.28
-                    })
-                    if not isOngoing() { return }
-                    let strength =
-                        situation.electionRound
-                            ? wait for grzesiekAims(game, palm, isHandWet)
-                            : wait for tomekAims(game, palm)
-                    if not isOngoing() { return }
-                    if situation.electionRound { isHandWet = 0 }
-                    wait for hitPile(game, palm, situation.electionRound, strength)
-                    if not isOngoing() { return }
-                    wait for animate(0.2, (progress) => {
-                        palm.position = moveHand(preparation, puttingDown, gently(progress))
-                    })
-                    if not isOngoing() { return }
-                    palm.visibility = 0
-                    situation.barCenter = 0.28 + Math.random() * 0.44
-                    setBarZones(game.overlayPart, situation)
-                    situation.electionRound ^= 1
+                    let isGrzesiek = situation.electionRound
+                    wait for playSlapTurn(game, isHandWet)
+                    if isGrzesiek { isHandWet = 0 }
                 }
                 if not isOngoing() { return }
                 summarizeSlapGame(game, mine)
