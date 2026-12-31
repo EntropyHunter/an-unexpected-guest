@@ -562,83 +562,33 @@ generator smokeOnBalcony(skit, person, ember, sine, cosine) {
     ember.visible = 0
 }
 
-/// The cat runs ahead and the dog after it, both from the same side; they vanish when the skit ends.
-function putCatAndDog(skit, cat, dog, x0, z0, direction) {
-    Object.assign(cat, {
-        x: x0,
-        y: 0,
-        z: z0,
-        rx: 0,
-        visible: 1,
-        pose: "isRunning",
-        yaw: direction + PI,
-    })
-    Object.assign(dog, {
-        x: x0 + Math.sin(direction) * 3,
-        y: 0,
-        z: z0 + Math.cos(direction) * 3,
-        visible: 1,
-        pose: "isRunning",
-        yaw: direction + PI,
-    })
-    skit.afterScene.push(() => {
-        cat.visible = (dog.visible = 0)
-    })
+/// Snow falls from the crown and the cat complains, when it gets to the top.
+function catShakesTree(tree) {
+    Particles.release("snowShakenByCat", tree[0], 3, tree[1])
+    Incidents.dz(
+        tree[0],
+        3,
+        tree[1],
+        (moment, exit, sources) => sources.playBack("kot_miau", moment, exit, 0.8, { tempo: 0.85 }),
+        30
+    )
 }
 
-/// The cat runs to the tree (stage 0), climbs it (1) and stays there (2). Gives back the stage it is in now.
-function fleeUpTree(cat, tree, direction, escapeStage, dt) {
-    if escapeStage == 0 {
-        let catDistance = distance(tree[0] - cat.x, tree[1] - cat.z)
-        if catDistance < 0.5 {
-            escapeStage = 1
-            cat.x = tree[0] + Math.sin(direction) * 0.16
-            cat.z = tree[1] + Math.cos(direction) * 0.16
-        } else {
-            cat.x += ((tree[0] - cat.x) / catDistance) * 6 * dt
-            cat.z += ((tree[1] - cat.z) / catDistance) * 6 * dt
-        }
-    } else if escapeStage == 1 {
-        cat.rx = -1.3
-        cat.y += 3 * dt
-        if cat.y > 2.7 {
-            escapeStage = 2
-            cat.pose = "standing"
-            Particles.release("snowShakenByCat", tree[0], 3, tree[1])
-            Incidents.dz(
-                tree[0],
-                3,
-                tree[1],
-                (moment, exit, sources) => sources.playBack("kot_miau", moment, exit, 0.8, {
-                    tempo: 0.85,
-                }),
-                30
-            )
-        }
+/// The cat flees up a tree and the dog comes after it (data/sequences/incidentSkits-catUpTree.json). Its keys are
+/// counted from the tree and from the side they come from: "at" is [0, height, metres from the trunk] towards
+/// `direction`, "turn" goes round the trunk and "yaw" is counted from `direction` too.
+function chaseToTree(cat, dog, tree, direction, time, since) {
+    let poses = Sequence.pose("incidentSkits-catUpTree", time, { since })
+    for [animal, key] in [[cat, poses.cat], [dog, poses.dog]] {
+        let { at, turn = 0, yaw, pitch = 0, ..others } = key
+        Object.assign(animal, others, {
+            x: tree[0] + Math.sin(direction + turn) * at[2],
+            y: at[1],
+            z: tree[1] + Math.cos(direction + turn) * at[2],
+            yaw: direction + yaw,
+            rx: pitch,
+        })
     }
-    return escapeStage
-}
-
-/// The dog runs to the tree and sits under it looking up.
-function runToTree(dog, tree, dt) {
-    let dogDistance = distance(tree[0] - dog.x, tree[1] - dog.z)
-    if dogDistance > 0.95 {
-        dog.x += ((tree[0] - dog.x) / dogDistance) * 5.2 * dt
-        dog.z += ((tree[1] - dog.z) / dogDistance) * 5.2 * dt
-    } else {
-        dog.pose = "sits"
-        dog.headTilt = -0.5
-    }
-}
-
-/// The dog gives up and runs off to the side.
-function runAway(dog, direction, dt) {
-    dog.pose = "isRunning"
-    dog.headTilt = 0
-    let dogDirection = direction + 1.4
-    dog.yaw = dogDirection
-    dog.x += Math.sin(dogDirection) * 2.4 * dt * 2
-    dog.z += Math.cos(dogDirection) * 2.4 * dt * 2
 }
 
 /// A shoe scrapes on the ice.
@@ -1912,9 +1862,12 @@ const SCENES = {
             let cat = scene.sceneCat
             let dog = scene.sceneDog
             let direction = Sound.randomly(0, FULL_TURN)
-            let x0 = tree[0] + Math.sin(direction) * 17
-            let z0 = tree[1] + Math.cos(direction) * 17
-            putCatAndDog(skit, cat, dog, x0, z0, direction)
+            Sequences.calls.catReachesTop = () => catShakesTree(tree)
+            cat.visible = 1
+            chaseToTree(cat, dog, tree, direction, 0)
+            skit.afterScene.push(() => {
+                cat.visible = (dog.visible = 0)
+            })
             let bark = () => self.dz(
                 dog.x,
                 0.4,
@@ -1924,23 +1877,17 @@ const SCENES = {
             )
             let time = 0
             let untilBark = 0
-            let escapeStage = 0
             // the cat doesn't vanish before your eyes: the skit waits until Tomek looks away from the tree
             while time < 24 or (time < 50 and angleTo(tree[0], tree[1]) < 1) {
                 let dt = yield
                 time += dt
                 untilBark -= dt
-                if time > 24 { dog.visible = 0 }
                 if untilBark < 0 {
                     untilBark = Sound.randomly(0.8, 2)
                     bark()
                 }
-                escapeStage = fleeUpTree(cat, tree, direction, escapeStage, dt)
-                runToTree(dog, tree, dt)
-                if time > 13 {
-                    runAway(dog, direction, dt)
-                    untilBark = 9
-                }
+                chaseToTree(cat, dog, tree, direction, time, time - dt)
+                if time > 13 { untilBark = 9 }
             }
         },
     },

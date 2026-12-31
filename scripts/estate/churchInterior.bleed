@@ -34,10 +34,6 @@ function seatManInPew(scene) {
 }
 
 /// Bellows with a lever that can be pumped. Returns the lever.
-function buildOrganBellows(scene, geometry, choirY, bellowsX) {
-    return scene.propItem(model("buildOrganBellows"), { x: bellowsX, y: choirY + 0.5, z: 0.82, rx: -0.12 })
-}
-
 /// Three people in the pews you don't talk to, but can take a close look at.
 function seatPraying(scene, foldHands) {
     let ladyInPew = scene.person("woman2", {})
@@ -159,17 +155,6 @@ function hangChandeliers(scene, geometry, naveAxis) {
     }
 }
 
-/// A revolving ring of figurines; it stops when there's no power.
-function buildCribCarousel(scene, cribX, cribZ) {
-    scene.propItem(model("buildCribCarousel"), {
-        x: cribX - 0.05,
-        y: 0.502,
-        z: cribZ - 0.55,
-        isPowered: () => scene.lampBrightness > 0.5 ? 1 : 0,
-        motion: [{ kind: "spin", field: "turnY", speed: 0.32, strength: "isPowered" }],
-    })
-}
-
 /// The altar boy: now and then he rings the bell for practice.
 function placeAltarBoy(scene, day) {
     let altarBoy = scene.person("altarBoy", {
@@ -208,8 +193,7 @@ function furnishChancel(scene) {
 }
 
 /// The lady with a rosary in the fourth pew. She isn't there when the whole estate goes to pasterka.
-function seatLadyWithRosary(scene, pewZ) {
-    let rosaryLadyX = 6.75
+function seatLadyWithRosary(scene) {
     let ladyWithRosary = scene.person("ladyWithRosary", {
         look: false,
         condition: () => State.stage != 5.5,
@@ -221,15 +205,8 @@ function seatLadyWithRosary(scene, pewZ) {
     ladyWithRosary.legsPair = [[-0.05, -0.05], [1.5, 1.5]]
     ladyWithRosary.pose = "sits"
     ladyWithRosary.animation = "person-praysRosary"
-    let rosary = scene.propItem(model("seatLadyWithRosary"), {
-        x: rosaryLadyX - 0.02,
-        y: 1.02,
-        z: pewZ(3) - 0.42,
-        condition: () => State.stage != 5.5,
-        motion: [{ kind: "sway", field: "turnZ", by: 0.07, speed: 1.3 }],
-    })
     ladyWithRosary.grip = {
-        thing: rosary,
+        thing: scene.movables.ladysRosary,
         hands: [[0.05, 0.02, 0], [-0.05, 0.02, 0]],
     }
 }
@@ -301,7 +278,7 @@ function placeAngelMoneybox(scene) {
 }
 
 /// The organist and the bellows: six pushes of the lever and the organ plays at full voice.
-function placeOrganistAndBellows(scene, choirY, bellowsX, bellowsLever) {
+function placeOrganistAndBellows(scene, choirY, bellowsX) {
     let organist = scene.person("organist", {
         look: false,
         action: task () => {
@@ -320,17 +297,18 @@ function placeOrganistAndBellows(scene, choirY, bellowsX, bellowsLever) {
             organist.headTurn = organist.talk > 0 ? 1 : 0
         }
     }
+    // every push of data/sequences/church-bellows.json sighs
+    Sequences.calls.bellowsPushed = () => Incidents.dz(
+        bellowsX,
+        choirY + 0.4,
+        1,
+        (moment, exit) => Sequence.cue("bellowsPush", { moment, output: exit })
+    )
     scene.spot(
         "miechOrganow",
         task () => {
             wait for whileTomekIsHeld(task () => {
-                for i in 0..6 {
-                    Incidents.dz(bellowsX, choirY + 0.4, 1, (moment, exit) => Sequence.cue("bellowsPush", { moment, output: exit }))
-                    glide(bellowsLever, { rx: 0.2 }, 0.3, "out")
-                    wait 0.42
-                    glide(bellowsLever, { rx: -0.12 }, 0.3, "out")
-                    wait 0.34
-                }
+                wait for Sequence.play("church-bellows", { skippable: false })
             })
             SoundSources.hit("pipeOrgan", "full")
             scene.organPlaysUntil = Game.time + 9
@@ -438,16 +416,6 @@ function furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY) {
         y: grandpasVotive[1],
         z: grandpasVotive[2],
     })
-    scene.propItem(model("smallFlame"), {
-        x: grandpasVotive[0],
-        y: grandpasVotive[1] + 0.035,
-        z: grandpasVotive[2],
-        condition: () => State.flags.candleForGrandpa,
-        motion: [
-            { kind: "sway", field: "size", by: 0.1, speed: 13 },
-            { kind: "sway", field: "size", by: 0.08, speed: 7.3 },
-        ],
-    })
     return { bellRope, candleStand, grandpasVotive }
 }
 
@@ -455,15 +423,15 @@ function furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY) {
 function buildChoirWithOrgan(scene, geometry, width, choirY) {
     let organX = 9.45
     let bellowsX = 6.28
-    let bellowsLever = buildOrganBellows(scene, geometry, choirY, bellowsX)
-    return { organX, bellowsX, bellowsLever }
+    return { organX, bellowsX }
 }
 
 /// The side altar, the nativity scene with its carousel of figurines and the angel with a money box.
 function buildCribAndSideAltar(scene, geometry) {
     let cribX = 15.6
     let cribZ = 23.2
-    buildCribCarousel(scene, cribX, cribZ)
+    // the ring of figurines stops when there's no power
+    scene.movables.cribCarousel.isPowered = () => scene.lampBrightness > 0.5 ? 1 : 0
     scene.halo(cribX + 0.02, 1.78, cribZ + 0.12, 1.1, [0.45, 0.3, 0.08], () => scene.lampBrightness > 0.5)
     let { angelX, angelZ } = placeAngelMoneybox(scene, geometry)
     return { cribX, cribZ, angelX, angelZ }
@@ -493,7 +461,7 @@ scene("church", (scene, geometry) => {
     geometry.fineness = 1.9
     scene.cellSide = 0.2
     let stoneTint = [0.72, 0.74, 0.8]
-    let { organX, bellowsX, bellowsLever } = buildChoirWithOrgan(scene, geometry, width, choirY, chairRandom)
+    let { organX, bellowsX } = buildChoirWithOrgan(scene, geometry, width, choirY, chairRandom)
     let {
         bellRope,
         candleStand,
@@ -514,11 +482,11 @@ scene("church", (scene, geometry) => {
 
     // ---------- who is here ----------
     let foldHands = (person) => (person.animation = "person-foldsHandsInPrayer")
-    seatLadyWithRosary(scene, pewZ)
+    seatLadyWithRosary(scene)
     seatPraying(scene, foldHands)
     seatManInPew(scene)
     placeSisterAndLamb(scene, day, pewZ, cribX, cribZ)
-    placeOrganistAndBellows(scene, choirY, bellowsX, bellowsLever)
+    placeOrganistAndBellows(scene, choirY, bellowsX)
     placeAltarBoy(scene, day)
     placeSacristan(scene, day)
     emitBreathSteam(scene)

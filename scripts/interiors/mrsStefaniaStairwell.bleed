@@ -158,6 +158,8 @@ StefaniaBlock.startLift = (scene, geometry) => {
         })
     )
     buildMovingShaft(scene, lift, worldOffset)
+    // the knock of each floor in the sequences of the rides
+    Sequences.calls.liftPassesFloor = () => SoundSources.hit("lift", "prg")
     scene.sceneStep = (dt) => {
         // someone quit to the menu in mid ride
         if scene.playthroughNo != Game.playthroughNo {
@@ -176,6 +178,7 @@ StefaniaBlock.startLift = (scene, geometry) => {
             lift.untilClose = isNear ? 3.5 : (lift.untilClose or 0) - dt
             if lift.untilClose <= 0 { StefaniaBlock.closeLift(scene) }
         }
+        if lift.riding { Camera.shaking("cableLift", lift.speed / 2.8) }
         fadeTimerLight(scene, dt)
         // in the dark the end of the corridor runs away
         if not Breath.corridor {
@@ -261,33 +264,6 @@ task exitBlock11Lift(scene, floorNo, lift, player, camera) {
     }
 }
 
-/// Moves the shaft to the given height: speeding up, braking and a knock at every floor.
-task driveLiftToHeight(lift, camera, targetHeight, braking) {
-    let direction = Math.sign(targetHeight - lift.y)
-    let previousMoment = Game.time
-    for ;; {
-        wait 0.016
-        let dt = Math.min(0.05, Game.time - previousMoment)
-        previousMoment = Game.time
-        let remainder = Math.abs(targetHeight - lift.y)
-        if remainder < 0.004 { break }
-        lift.speed = Math.min(2.85, lift.speed + 2.6 * dt, Math.sqrt(2 * braking * remainder) + 0.012)
-        let previousFloorNo = Math.floor(lift.y / 2.8 + 0.5)
-        lift.y += direction * Math.min(remainder, lift.speed * dt)
-        if Math.floor(lift.y / 2.8 + 0.5) != previousFloorNo {
-            lift.jolt = 1
-            SoundSources.hit("lift", "prg")
-        }
-        lift.jolt = Math.max(0, (lift.jolt or 0) - dt * 7)
-        camera.y = StefaniaBlock.EYE_HEIGHT + lift.jolt * 0.007
-        camera.roll = 0
-        Camera.shaking("cableLift", lift.speed / 2.8)
-        lift.light = 1 - lift.jolt * 0.12
-    }
-    lift.y = targetHeight
-    lift.speed = 0
-}
-
 /// The ride: the player stands in the cabin and the shaft moves. The first time going up, the lift stops between the sixth and seventh,
 /// by the chalk drawing.
 StefaniaBlock.rideLift = (scene, floorNo) => (task () => {
@@ -304,20 +280,14 @@ StefaniaBlock.rideLift = (scene, floorNo) => (task () => {
     if floorNo and not State.flags.doorlessLift {
         wait for actOut(Talks.mrsStefaniaBlock.rideLift.cabinHasNoDoor)
     }
-    let eighthHeight = 8 * StefaniaBlock.FLOOR_HEIGHT
-    let start = floorNo ? 0 : eighthHeight
-    let rideGoal = floorNo ? eighthHeight : 0
     let firstRide = floorNo and not State.flags.rodeBlock11Lift
-    Object.assign(lift, { y: start, riding: 1, speed: 0, opening: 0, light: 1 })
+    Object.assign(lift, { y: floorNo ? 0 : 8 * StefaniaBlock.FLOOR_HEIGHT, riding: 1, speed: 0, opening: 0, light: 1 })
     SoundSources.hit("lift", "drives", firstRide ? 7.3 : 9.2)
     if Pr.recipes.lift_shaft {
         play("lift_shaft", 0.3, { length: firstRide ? 7.2 : 9, fadeInTime: 0.6, decaying: 0.4 })
     }
-    let driveTo = task (targetHeight, braking) => {
-        wait for driveLiftToHeight(lift, camera, targetHeight, braking)
-    }
     if firstRide {
-        wait for driveTo(18.0 - 0.08, 11)
+        wait for Sequence.play("stefania-liftToChalk", { skippable: false })
         SoundSources.hit("lift", "staje")
         motionStart = Game.time
         if Pr.recipes.lift_chain { play("lift_chain", 0.5) }
@@ -340,7 +310,8 @@ StefaniaBlock.rideLift = (scene, floorNo) => (task () => {
             wait 0.016
         }
     }
-    wait for driveTo(rideGoal, 2.6)
+    let rest = firstRide ? "stefania-liftFromChalk" : floorNo ? "stefania-liftUp" : "stefania-liftDown"
+    wait for Sequence.play(rest, { skippable: false })
     if firstRide { camera.x = offset + 1.68 }
     wait for exitBlock11Lift(scene, floorNo, lift, player, camera)
 })

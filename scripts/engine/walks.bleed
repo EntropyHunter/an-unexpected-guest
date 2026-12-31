@@ -90,4 +90,71 @@ const Walks = {
         }
         return false
     },
+    /// One frame of walking a way found with `Ways.find` on `ground`: true once there. The points passed are taken off the way;
+    /// whoever gets stuck looks for a new one. `pushed(person)`, when given, is called after the step: `keepOut` and `giveWay`.
+    function along(person, ground, way, speed, dt, turnSpeed = 8, pushed = none) {
+        if not way or not way.length { return true }
+        let [nextX, nextZ] = way[0]
+        let { x, z } = person
+        stride(person, nextX, nextZ, speed, dt, turnSpeed)
+        if pushed { pushed(person) }
+        if distance(person.x - nextX, person.z - nextZ) < (way.length > 1 ? 0.28 : 0.13) {
+            way.shift()
+            person.stuckTime = 0
+            if not way.length { return true }
+        }
+        if distance(person.x - x, person.z - z) < speed * dt * 0.35 {
+            person.stuckTime = (person.stuckTime or 0) + dt
+            if person.stuckTime > 0.7 { self.lookAgain(person, ground, way) }
+        } else {
+            person.stuckTime = Math.max(0, (person.stuckTime or 0) - dt * 0.5)
+        }
+        return not way.length
+    },
+    /// A person who cannot get on: twice they look for another way, the third time they give the nearest point up.
+    function lookAgain(person, ground, way) {
+        person.stuckTime = 0
+        person.stuckCount = (person.stuckCount or 0) + 1
+        if person.stuckCount > 2 {
+            person.stuckCount = 0
+            way.shift()
+            return
+        }
+        let goal = way[way.length - 1]
+        way.splice(0, way.length, ..(Ways.find(ground, person.x, person.z, ..goal) or [goal]))
+    },
+    /// Pushes a person out of the obstacles of a ground made with `Ways.ground`.
+    function keepOut(person, ground, radius = 0.23) {
+        for box in ground.obstacles {
+            let x = clamp(person.x, box.x0, box.x1)
+            let z = clamp(person.z, box.z0, box.z1)
+            let away = distance(person.x - x, person.z - z)
+            if away >= radius { continue }
+            if away > 1e-5 {
+                person.x = x + ((person.x - x) / away) * radius
+                person.z = z + ((person.z - z) / away) * radius
+                continue
+            }
+            // inside: out through the nearest wall
+            let walls = [
+                [person.x - box.x0, -1, 0],
+                [box.x1 - person.x, 1, 0],
+                [person.z - box.z0, 0, -1],
+                [box.z1 - person.z, 0, 1]
+            ]
+            let [depth, outX, outZ] = walls.sort((a, b) => a[0] - b[0])[0]
+            person.x += outX * (depth + radius)
+            person.z += outZ * (depth + radius)
+        }
+    },
+    /// A person passes somebody standing at a place: a step back and to the side, when closer than `range`.
+    function giveWay(person, x, z, range) {
+        let dx = person.x - x
+        let dz = person.z - z
+        let away = distance(dx, dz)
+        if away >= range or away < 1e-4 { return }
+        let step = (range - away) * 0.5
+        person.x += (dx / away) * step - (dz / away) * step * 0.7
+        person.z += (dz / away) * step + (dx / away) * step * 0.7
+    },
 }

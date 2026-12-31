@@ -120,83 +120,6 @@ function drawFootprint(canvasSurface, LIGHT, SHADOW, kind) {
     }
 }
 
-/// A queue that always gives the cheapest entry first: the rows of `mound` are [score, cell].
-function cheapestFirst() {
-    let mound = []
-    let pushToHeap = (cellArea, score) => {
-        let i = mound.push([score, cellArea]) - 1
-        while i {
-            let parentPerson = (i - 1) >> 1
-            if mound[parentPerson][0] <= mound[i][0] { break }
-            [mound[parentPerson], mound[i]] = [mound[i], mound[parentPerson]]
-            i = parentPerson
-        }
-    }
-    let popFromHeap = () => {
-        let bestOne = mound[0]
-        let last = mound.pop()
-        if mound.length {
-            mound[0] = last
-            let i = 0
-            for ;; {
-                let smallest = i
-                for child in [2 * i + 1, 2 * i + 2] {
-                    if child < mound.length and mound[child][0] < mound[smallest][0] { smallest = child }
-                }
-                if smallest == i { break }
-                [mound[smallest], mound[i]] = [mound[i], mound[smallest]]
-                i = smallest
-            }
-        }
-        return bestOne
-    }
-    return { mound, pushToHeap, popFromHeap }
-}
-
-/// A* algorithm: for each cell it remembers from which neighbour it is cheapest to enter.
-function computeCheapestPaths(columns, rows, costs, start, finishLine) {
-    let pathCost = new Float32Array(columns * rows).fill(1e9)
-    let previousCell = new Int32Array(columns * rows).fill(-1)
-    let goalColumn = finishLine % columns
-    let goalRow = (finishLine / columns) | 0
-    let { mound, pushToHeap, popFromHeap } = cheapestFirst()
-    pathCost[start] = 0
-    pushToHeap(start, 0)
-    while mound.length {
-        let [_pomin, cellArea] = popFromHeap()
-        if cellArea == finishLine { break }
-        if pathCost[cellArea] < 0 { continue }
-        let costHere = pathCost[cellArea]
-        let i = cellArea % columns
-        let j = (cellArea / columns) | 0
-        pathCost[cellArea] = -1 - costHere
-        for direction in 0..8 {
-            let sideways = [1, -1, 0, 0, 1, 1, -1, -1][direction]
-            let inward = [0, 0, 1, -1, 1, -1, 1, -1][direction]
-            let nextColumn = i + sideways
-            let nextRow = j + inward
-            if nextColumn < 0 or nextRow < 0 or nextColumn >= columns or nextRow >= rows { continue }
-            let neighbor = nextRow * columns + nextColumn
-            if not costs[neighbor] or
-                pathCost[neighbor] < 0 or
-                (
-                    direction > 3 and
-                        (not costs[j * columns + nextColumn] or not costs[nextRow * columns + i])
-                ) {
-                continue
-            }
-            let neighborCost =
-                costHere + ((direction > 3 ? 1.414 : 1) * (costs[cellArea] + costs[neighbor])) / 2
-            if neighborCost < pathCost[neighbor] {
-                pathCost[neighbor] = neighborCost
-                previousCell[neighbor] = cellArea
-                pushToHeap(neighbor, neighborCost + distance(nextColumn - goalColumn, nextRow - goalRow))
-            }
-        }
-    }
-    return previousCell
-}
-
 /// Of a few directions close to the one walked, the one where the trodden path goes on furthest.
 function mostTroddenWay(person, walkAngle, isPacked) {
     let bestAngle = null
@@ -317,239 +240,53 @@ const HideAndSeek = {
 
     // ---------- grid and walking ----------
 
-    /// Grid of 40 × 40 cm cells with passing cost (deeper snow is dearer, 0 = can't enter). Computed once per
-    /// scene.
-    function yardMesh() {
-        let scene = self.scene
-        if scene.hideAndSeekGrid { return scene.hideAndSeekGrid }
-        let fieldSide = 0.4
-        let leftEdge = -58
-        let upperEdge = -40.6
-        let columns = 200
-        let rows = 72
-        let costs = new Float32Array(columns * rows)
-        let obstacles = scene.builder.obstacles.filter(
-            (miss) => (
-                miss.y1 > 0.32 and
-                miss.y0 < 1.3 and
-                miss.x1 > leftEdge - 1 and
-                miss.x0 < 23 and
-                miss.z1 > upperEdge - 1 and
-                miss.z0 < -10
-            )
-        )
-        for j in 0..rows {
-            for i in 0..columns {
-                let x = leftEdge + (i + 0.5) * fieldSide
-                let z = upperEdge + (j + 0.5) * fieldSide
-                let snowDepth = Snowdrifts.depth(x, z, scene)
-                if snowDepth > 0.74 or
-                    not scene.floorY(x, z, 0.3) or
-                    obstacles.some(
-                        (miss) => (
-                            x > miss.x0 - 0.3 and
-                            x < miss.x1 + 0.3 and
-                            z > miss.z0 - 0.3 and
-                            z < miss.z1 + 0.3
-                        )
-                    ) {
-                    continue
-                }
-                costs[j * columns + i] = 1 + snowDepth * 2.2
-            }
+    /// Where one can walk on the yard, in squares of 40 cm; computed once per scene. Deeper snow is dearer.
+    function yardGround() {
+        if not self.scene.hideAndSeekGround {
+            self.scene.hideAndSeekGround = Ways.ground(self.scene, HideData.ground.grid, HideData.ground.walker)
         }
-        return (
-            scene.hideAndSeekGrid = {
-                fieldSide,
-                X: leftEdge,
-                Z: upperEdge,
-                columns,
-                rows,
-                costs,
-                obstacles,
-            }
-        )
+        return self.scene.hideAndSeekGround
     },
-    /// Cost of passing through the cell the point lies on; 0 = can't enter.
-    function cellCost(x, z) {
-        let geometry = self.yardMesh()
-        let i = Math.floor((x - geometry.X) / geometry.fieldSide)
-        let j = Math.floor((z - geometry.Z) / geometry.fieldSide)
-        return (
-            i < 0 or j < 0 or i >= geometry.columns or j >= geometry.rows
-                ? 0
-                : geometry.costs[j * geometry.columns + i]
-        )
-    },
-    /// Whether one can walk in a straight line between two points over accessible cells.
-    function canGoStraight(fromX, fromZ, toX, toZ) {
-        let sampleCount = Math.ceil(distance(toX - fromX, toZ - fromZ) / 0.2) or 1
-        for i in 1..sampleCount {
-            if not self.cellCost(lerp(fromX, toX, i / sampleCount), lerp(fromZ, toZ, i / sampleCount)) {
-                return false
-            }
-        }
-        return true
-    },
-    /// Way over the grid avoiding obstacles; returns a list of points. When there is no way, leads straight to the goal.
+    /// What it costs to walk through a place; 0 = can't enter.
+    function groundCost(x, z) { return Ways.cost(self.yardGround(), x, z) },
+    /// Way over the yard avoiding obstacles; when there is none, straight to the goal.
     function plotPath(fromX, fromZ, toX, toZ) {
-        if distance(toX - fromX, toZ - fromZ) < 1.2 and
-            self.canGoStraight(fromX, fromZ, toX, toZ) { return [[toX, toZ]] }
-        let { fieldSide, X: leftEdge, Z: upperEdge, columns, rows, costs } = self.yardMesh()
-        let nearestCell = (x, z) => {
-            let column = clamp(Math.floor((x - leftEdge) / fieldSide), 0, columns - 1)
-            let row = clamp(Math.floor((z - upperEdge) / fieldSide), 0, rows - 1)
-            let bestOne = -1
-            let smallestDistance = 99
-            for let range = 0; range < 9 and bestOne < 0; range += 1 {
-                for let j = -range; j <= range; j += 1 {
-                    for let i = -range; i <= range; i += 1 {
-                        if Math.max(Math.abs(i), Math.abs(j)) != range { continue }
-                        let nextColumn = column + i
-                        let nextRow = row + j
-                        if nextColumn < 0 or
-                            nextRow < 0 or
-                            nextColumn >= columns or
-                            nextRow >= rows or
-                            not costs[nextRow * columns + nextColumn] {
-                            continue
-                        }
-                        let cellDistance = distance(
-                            leftEdge + (nextColumn + 0.5) * fieldSide - x,
-                            upperEdge + (nextRow + 0.5) * fieldSide - z
-                        )
-                        if cellDistance < smallestDistance {
-                            smallestDistance = cellDistance
-                            bestOne = nextRow * columns + nextColumn
-                        }
-                    }
-                }
-            }
-            return bestOne
-        }
-        let start = nearestCell(fromX, fromZ)
-        let finishLine = nearestCell(toX, toZ)
-        if start < 0 or finishLine < 0 { return [[toX, toZ]] }
-        let previousCell = computeCheapestPaths(columns, rows, costs, start, finishLine)
-        if finishLine != start and previousCell[finishLine] < 0 { return [[toX, toZ]] }
-        let points = []
-        for let cellArea = finishLine; cellArea != start; cellArea = previousCell[cellArea] {
-            points.unshift([
-                leftEdge + ((cellArea % columns) + 0.5) * fieldSide,
-                upperEdge + (((cellArea / columns) | 0) + 0.5) * fieldSide
-            ])
-        }
-        if self.cellCost(toX, toZ) { points.push([toX, toZ]) }
-        // straightens the way like a pulled string: as long as it can, goes straight ahead
-        let isStraightened = []
-        let fromHere = [fromX, fromZ]
-        let i = 0
-        while i < points.length {
-            let j = Math.min(points.length - 1, i + 22)
-            while j > i and not self.canGoStraight(fromHere[0], fromHere[1], ..points[j]) { j -= 1 }
-            isStraightened.push(points[j])
-            fromHere = points[j]
-            i = j + 1
-        }
-        return isStraightened
+        return Ways.find(self.yardGround(), fromX, fromZ, toX, toZ) or [[toX, toZ]]
     },
     /// Nobody walks into a bench or another person.
     function pushFromObstacles(person) {
-        let radius = 0.23
-        for miss in self.yardMesh().obstacles {
-            if miss.y1 < 0.32 { continue }
-            let nearestX = clamp(person.x, miss.x0, miss.x1)
-            let nearestZ = clamp(person.z, miss.z0, miss.z1)
-            let dx = person.x - nearestX
-            let dz = person.z - nearestZ
-            let distanceFromBox = distance(dx, dz)
-            if distanceFromBox >= radius { continue }
-            if distanceFromBox > 1e-5 {
-                person.x = nearestX + (dx / distanceFromBox) * radius
-                person.z = nearestZ + (dz / distanceFromBox) * radius
-            } else {
-                let exit =
-                    [
-                        [person.x - miss.x0, -1, 0],
-                        [miss.x1 - person.x, 1, 0],
-                        [person.z - miss.z0, 0, -1],
-                        [miss.z1 - person.z, 0, 1]
-                    ].sort((a, b) => a[0] - b[0])[0]
-                person.x += exit[1] * (exit[0] + radius)
-                person.z += exit[2] * (exit[0] + radius)
-            }
-        }
-        let player = Game.player
-        let pushAwayFrom = (x, z, range) => {
-            let dx = person.x - x
-            let dz = person.z - z
-            let distanceFromPerson = distance(dx, dz)
-            if distanceFromPerson >= range or distanceFromPerson < 1e-4 { return }
-            let shiftAmount = (range - distanceFromPerson) * 0.5
-            let sideX = -dz / distanceFromPerson
-            let sideZ = dx / distanceFromPerson
-            person.x += (dx / distanceFromPerson) * shiftAmount + sideX * shiftAmount * 0.7
-            person.z += (dz / distanceFromPerson) * shiftAmount + sideZ * shiftAmount * 0.7
-        }
-        for letter in Object.keys(self.characters ?? {}) {
-            let another = self.characters[letter]
+        Walks.keepOut(person, self.yardGround())
+        for another in Object.values(self.characters ?? {}) {
             if another != person and
                 another.visible != 0 and
-                not another.inBox { pushAwayFrom(another.x, another.z, 0.46) }
+                not another.inBox { Walks.giveWay(person, another.x, another.z, 0.46) }
         }
-        if not self.hidingPlace { pushAwayFrom(player.x, player.z, 0.5) }
+        if not self.hidingPlace { Walks.giveWay(person, Game.player.x, Game.player.z, 0.5) }
     },
-    /// A step along the plotted way; returns true when the person has arrived. When stuck, plots the way anew.
+    /// A step along the plotted way, slower in deep snow; returns true when the person has arrived.
     function followPath(person, route, speed, dt) {
-        if not route or not route.length { return true }
-        let nextPoint = route[0]
-        let x = person.x
-        let z = person.z
+        let { x, z } = person
         let speedInSnow = speed * (1 - 0.42 * clamp(Snowdrifts.depth(x, z) / 0.55, 0, 1))
-        stride(person, nextPoint[0], nextPoint[1], speedInSnow, dt, 8)
-        self.pushFromObstacles(person)
-        if distance(person.x - nextPoint[0], person.z - nextPoint[1]) < (route.length > 1 ? 0.28 : 0.13) {
-            route.shift()
-            person.stuckTime = 0
-            if not route.length { return true }
-        }
-        if distance(person.x - x, person.z - z) < speedInSnow * dt * 0.35 {
-            person.stuckTime = (person.stuckTime or 0) + dt
-            if person.stuckTime > 0.7 {
-                person.stuckTime = 0
-                person.stuckCount = (person.stuckCount or 0) + 1
-                if person.stuckCount > 2 {
-                    person.stuckCount = 0
-                    route.shift()
-                } else {
-                    let routeGoal = route[route.length - 1]
-                    let newRoute = self.plotPath(person.x, person.z, routeGoal[0], routeGoal[1])
-                    route.splice(0, route.length, ..newRoute)
-                }
-                if not route.length { return true }
-            }
-        } else {
-            person.stuckTime = Math.max(0, (person.stuckTime or 0) - dt * 0.5)
+        if Walks.along(person, self.yardGround(), route, speedInSnow, dt, 8, () => self.pushFromObstacles(person)) {
+            return true
         }
         person.stepNo = (person.stepNo or 0) + distance(person.x - x, person.z - z)
         if person.stepNo > 0.62 {
             person.stepNo = 0
-            let floorPanel = self.scene.floorY(person.x, person.z, 0.3)
-            let stepNoise = floorPanel and floorPanel.surface == "packed" ? "step_packed" : "step_snow"
-            Incidents.dz(
-                person.x,
-                0.1,
-                person.z,
-                (moment, exit, sounds) => sounds.playBack(
-                    stepNoise,
-                    moment,
-                    exit,
-                    person == self.characters.D ? 0.7 : 0.4
-                ),
-                15
-            )
+            self.stepSound(person)
         }
         return false
+    },
+    /// A step in the snow, heard from where the person is; Danka's are louder.
+    function stepSound(person) {
+        let floorPanel = self.scene.floorY(person.x, person.z, 0.3)
+        let stepNoise = floorPanel and floorPanel.surface == "packed" ? "step_packed" : "step_snow"
+        let loudness = person == self.characters.D ? 0.7 : 0.4
+        Incidents.dz(
+            person.x, 0.1, person.z,
+            (moment, exit, sounds) => sounds.playBack(stepNoise, moment, exit, loudness),
+            15
+        )
     },
 
     // ---------- tracks ----------
@@ -845,7 +582,7 @@ const HideAndSeek = {
             let dt = yield
             if stopCloserThan and
                 distance(person.x - x, person.z - z) < stopCloserThan and
-                self.canGoStraight(person.x, person.z, x, z) {
+                Ways.straight(self.yardGround(), person.x, person.z, x, z) {
                 break
             }
             if self.followPath(person, route, speed, dt) { break }
@@ -1222,7 +959,7 @@ const HideAndSeek = {
         let scene = self.scene
         let isPacked = (x, z) => {
             let floorPanel = scene.floorY(x, z, 0.3)
-            return floorPanel and floorPanel.surface == "packed" and self.cellCost(x, z)
+            return floorPanel and floorPanel.surface == "packed" and self.groundCost(x, z)
         }
         if cause == "swept" {
             return yield ..self.followSweptTrail(footprintNumber, trailDirection, isPacked)
@@ -1286,7 +1023,7 @@ const HideAndSeek = {
                 [1, -1].map((whichSide) => ({
                     x: sweptClean.x + Math.cos(trackDirection) * 0.72 * whichSide,
                     z: sweptClean.z + Math.sin(trackDirection) * 0.72 * whichSide,
-                })).find((point) => self.cellCost(point.x, point.z)) or
+                })).find((point) => self.groundCost(point.x, point.z)) or
                 sweptClean
             let arrivalTime = 0
             while distance(person.x - besideTrack.x, person.z - besideTrack.z) > 0.25 and
@@ -1376,7 +1113,7 @@ const HideAndSeek = {
         while distanceCovered < 6.4 {
             let nx = x + Math.sin(trailDirection) * 0.4
             let nz = z - Math.cos(trailDirection) * 0.4
-            if not self.cellCost(nx, nz) { break }
+            if not self.groundCost(nx, nz) { break }
             let onPath = isPacked(nx, nz)
             if pathCellCount and not onPath {
                 x = nx
@@ -1900,9 +1637,9 @@ const HideAndSeek = {
         for deviation in [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1] {
             let x = player.x + Math.sin(direction + deviation) * 3.3
             let z = player.z - Math.cos(direction + deviation) * 3.3
-            if (self.cellCost(x, z) and
-                self.cellCost(x, z) < 2.3 and
-                not self.yardMesh().obstacles.some(
+            if (self.groundCost(x, z) and
+                self.groundCost(x, z) < 2.3 and
+                not self.yardGround().obstacles.some(
                     (miss) => (
                         miss.y1 > 0.7 and
                         [0.3, 0.6, 0.9].some((progress) => {
@@ -2047,7 +1784,7 @@ const HideAndSeek = {
     function startRound(gameRound) {
         let scene = self.scene
         let characters = self.characters
-        self.yardMesh()
+        self.yardGround()
         self.collectOccluders()
         self.removeTracks(scene)
         self.lastHideout = null
