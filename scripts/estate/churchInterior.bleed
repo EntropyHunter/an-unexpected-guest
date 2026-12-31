@@ -2,24 +2,6 @@
 // and at the end the scene that calls them in turn. Textures and people come from the packs, and the walls with windows,
 // vaults and small props (ChurchModel, ChurchProps) in osiedle/gotykKosciola.js.
 
-/// Candle glows on both altars.
-function lightChurchCandles(scene, naveAxis) {
-    for whichSide in [-1, 1] {
-        for i in 0..3 {
-            scene.halo(
-                naveAxis + whichSide * (0.55 + i * 0.34),
-                2.53 + 0.3 - i * 0.05 + 0.02,
-                31.7,
-                0.4,
-                [0.42, 0.25, 0.08],
-                () => 1
-            )
-        }
-        scene.halo(naveAxis + whichSide * 1.05, 1.76, 27.6, 0.34, [0.4, 0.24, 0.08], () => 1)
-        scene.halo(2.35 + whichSide * 0.8, 1.92, 24, 0.34, [0.4, 0.24, 0.08], () => 1)
-    }
-}
-
 /// The man in the pew sleeps until you speak to him.
 function seatManInPew(scene) {
     let manInPew = scene.person("manInPew", {
@@ -112,15 +94,6 @@ function placeSisterAndLamb(scene, day, pewZ, cribX, cribZ) {
     })
     let sisterTells = inTurn(Talks.church.inChurch.sisterAboutCrib)
     let isLambLying = () => not State.stuff.lamb and not State.stuff.pinkOplatek
-    let lambZ = pewZ(5) + 0.1
-    scene.propItem(model("sheep"), {
-        x: 10.05,
-        y: 0.005,
-        z: lambZ,
-        ry: 2.2,
-        highlight: 0.22,
-        condition: isLambLying,
-    })
     scene.spot(
         "lamb",
         task () => {
@@ -128,31 +101,6 @@ function placeSisterAndLamb(scene, day, pewZ, cribX, cribZ) {
         },
         { range: 1.9, condition: isLambLying, priority: 1 }
     )
-    scene.propItem(model("sheep"), {
-        x: cribX - 0.45,
-        y: 0.5,
-        z: cribZ - 0.92,
-        ry: 2.6,
-        condition: () => State.stuff.pinkOplatek,
-    })
-}
-
-/// Consecration crosses: a small cross and a candle on the pillars; without power only they remain.
-function hangConsecrationCandles(scene, geometry, naveAxis, pillarsX) {
-    for x in pillarsX {
-        for z in [9.8, 14.7, 19.6] {
-            let whichSide = x < naveAxis ? 1 : -1
-            if x > 9 and z > 19 { continue }
-            scene.halo(x + whichSide * 0.82, 2.5, z, 0.42, [0.42, 0.24, 0.08], () => 1)
-        }
-    }
-}
-
-/// Weak chandeliers on long chains.
-function hangChandeliers(scene, geometry, naveAxis) {
-    for z in [9.8, 17.15] {
-        scene.halo(naveAxis, 5.72, z, 2.2, [0.24, 0.165, 0.075], () => scene.lampBrightness > 0.5)
-    }
 }
 
 /// The altar boy: now and then he rings the bell for practice.
@@ -161,34 +109,11 @@ function placeAltarBoy(scene, day) {
         condition: day,
         action: inTurn(Talks.church.inChurch.altarBoySpeaks),
     })
-    let handBells = scene.propItem(model("placeAltarBoy"), { condition: day })
-    altarBoy.handBells = handBells
+    altarBoy.handBells = scene.movables.handBells
     let previousUpdate = altarBoy.update.bind(altarBoy)
     altarBoy.update = (dt, player) => {
         previousUpdate(dt, player)
         altarBoy.animation = Game.time < (scene.handBellsUntil or 0) ? "person-ringsBells" : "person-holdsBells"
-    }
-}
-
-/// The sanctuary lamp on a long chain, Christmas trees with blinking lights and a lectern with a missal.
-function furnishChancel(scene) {
-    let isLit = () => scene.lampBrightness > 0.5
-    for [x, z, height] in [[6.55, 29.2, 3.6], [7.1, 28.2, 2.4], [11.5, 28.5, 3.4]] {
-        for i in 0..7 {
-            let progress = i / 7
-            let angle = i * 2.3
-            let radius = 0.5 * (1 - progress * 0.8) + 0.04
-            scene.halos.push({
-                x: x + Math.cos(angle) * radius,
-                y: 0.55 + progress * height * 0.85,
-                z: z - Math.abs(Math.sin(angle)) * radius - 0.04,
-                sizing: 0.22,
-                color: [[0.5, 0.12, 0.08], [0.12, 0.4, 0.14], [0.45, 0.34, 0.1], [0.12, 0.2, 0.5]][i % 4],
-                rhythm: "fairyLights",
-                number: i * 1.9 + x,
-                condition: isLit,
-            })
-        }
     }
 }
 
@@ -223,7 +148,6 @@ function placeSacristan(scene, day) {
         },
     })
     let sacristanTells = inTurn(Talks.church.inChurch.sacristanTells)
-    let candleLighter = scene.propItem(model("placeSacristan"), { condition: day })
     {
         let previousUpdate = sacristan.update.bind(sacristan)
         let route = [
@@ -241,7 +165,7 @@ function placeSacristan(scene, day) {
         let goal = 0
         let untilStopEnds = 3
         let toStep = 0
-        sacristan.pole = candleLighter
+        sacristan.pole = scene.movables.candleLighter
         sacristan.update = (dt, player) => {
             previousUpdate(dt, player)
             if sacristan.looksAtPlayer > 0 or
@@ -272,8 +196,7 @@ function placeSacristan(scene, day) {
 function placeAngelMoneybox(scene) {
     let angelX = 17.2
     let angelZ = 21.45
-    scene.propItem(model("placeAngelMoneybox"), { x: angelX, y: 0.85, z: angelZ + 0.03, ry: PI })
-    scene.angelHead = scene.propItem(model("placeAngelMoneybox-2"), { x: angelX, y: 1.04, z: angelZ + 0.02, ry: PI })
+    scene.angelHead = scene.movables.angelHead
     return { angelX, angelZ }
 }
 
@@ -389,11 +312,6 @@ function addChurchActions(scene, aisleKeystoneY, bellRope, grandpasVotive, angel
     )
 }
 
-/// The pulpit, banners, Stations of the Cross, speakers and consecration crosses.
-function hangNaveDecor(scene, geometry, width, naveAxis, pillarsX) {
-    hangConsecrationCandles(scene, geometry, naveAxis, pillarsX)
-}
-
 /// Everything at the back of the church: the porch under the choir loft, the bell rope, the confessional and the votive candle stand.
 function furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY) {
     let bellRope = hangBellRope(scene, geometry, aisleKeystoneY)
@@ -432,16 +350,8 @@ function buildCribAndSideAltar(scene, geometry) {
     let cribZ = 23.2
     // the ring of figurines stops when there's no power
     scene.movables.cribCarousel.isPowered = () => scene.lampBrightness > 0.5 ? 1 : 0
-    scene.halo(cribX + 0.02, 1.78, cribZ + 0.12, 1.1, [0.45, 0.3, 0.08], () => scene.lampBrightness > 0.5)
     let { angelX, angelZ } = placeAngelMoneybox(scene, geometry)
     return { cribX, cribZ, angelX, angelZ }
-}
-
-/// The high altar, the altar table, the altar rail, the beam with the cross and the Christmas trees.
-function buildAltarAndChancel(scene, geometry) {
-    let candleInCandlestick = (geometry, candlestickHeight, candleLength = 0.3) => {}
-    furnishChancel(scene, geometry)
-    return candleInCandlestick
 }
 
 // =================== THE WHOLE INTERIOR ===================
@@ -451,13 +361,13 @@ scene("church", (scene, geometry) => {
     let width = 18
     let naveAxis = 9
     let pillarsX = [5.2, 12.8]
-    let mainKeystoneY = 13.4
     let aisleKeystoneY = 7.6
     let choirY = 3.3
     let place = placer(geometry)
     let day = () => State.stage < 4
     let chairRandom = randomDraw(19)
     let pewZ = (i) => 6.4 + i * 1.2
+    TriggerChecks.churchLit = () => scene.lampBrightness > 0.5
     geometry.fineness = 1.9
     scene.cellSide = 0.2
     let stoneTint = [0.72, 0.74, 0.8]
@@ -467,18 +377,12 @@ scene("church", (scene, geometry) => {
         candleStand,
         grandpasVotive
     } = furnishEntranceAndConfessional(scene, geometry, aisleKeystoneY, place, stoneTint)
-    let candleInCandlestick = buildAltarAndChancel(scene, geometry, naveAxis)
-    hangNaveDecor(scene, geometry, width, naveAxis, pillarsX)
     let {
         cribX,
         cribZ,
         angelX,
         angelZ
-    } = buildCribAndSideAltar(scene, geometry, stoneTint, candleInCandlestick)
-    // light: weak chandeliers on long chains, cold from the windows, gold only by the altar
-    hangChandeliers(scene, geometry, naveAxis, mainKeystoneY)
-    scene.halo(candleStand[0] + 0.1, 1.05, candleStand[1], 1.6, [0.3, 0.13, 0.045], () => 1)
-    lightChurchCandles(scene, naveAxis)
+    } = buildCribAndSideAltar(scene, geometry, stoneTint)
 
     // ---------- who is here ----------
     let foldHands = (person) => (person.animation = "person-foldsHandsInPrayer")

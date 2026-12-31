@@ -313,23 +313,6 @@ Object.assign(Elections, {
         })
     },
 })
-/// Scraps under the pillar once three strips have come off.
-function layScrapsByPillar(scene, columnX, columnZ, tornCount, dx, dz) {
-    scene.propItem(model(
-        "layScrapsByPillar"
-    ), {
-        x: columnX + dx * 0.95,
-        y: 0.02,
-        z: columnZ + dz * 0.95,
-        condition: () => tornCount() >= 3 and State.stage < 7,
-    })
-}
-
-/// A scraper with a wooden handle; moveScraper() moves it.
-function giveManScraper(scene, day) {
-    return scene.propItem(model("giveManScraper"), { condition: day })
-}
-
 /// What can be done at the pillar: tear off layers, look at the hand, see the new poster.
 function addPillarActions(scene, tornCount, newPosterHangs, beforePole) {
     scene.addInteraction(
@@ -412,9 +395,7 @@ function placePosterMan(scene, columnX, columnZ, radius, day) {
             action: () => Elections.talkWithMan(),
         }
     )
-    let scraper = giveManScraper(scene, day)
-    moveScraper(columnX, columnZ, radius, person, scraper)
-    scene.propItem(model("placePosterMan"), { x: person.x - 0.5, y: 0, z: person.z - 0.35, condition: day })
+    moveScraper(columnX, columnZ, radius, person, scene.movables.posterScraper)
 }
 
 appendToScene("yard", (scene) => {
@@ -425,12 +406,9 @@ appendToScene("yard", (scene) => {
     let dx = Math.sin(posterAngle)
     let dz = Math.cos(posterAngle)
     let newPosterHangs = () => tornCount() >= 10 and State.stage >= 3 and State.stage < 7
-    scene.propItem(model("electionLeftovers"), {
-        x: columnX,
-        y: 0,
-        z: columnZ,
-        condition: () => tornCount() > 8,
-    })
+    TriggerChecks.threeLayersTorn = () => tornCount() >= 3
+    TriggerChecks.pillarStripped = () => tornCount() > 8
+    TriggerChecks.newPosterHangs = newPosterHangs
     Elections.LAYERS.forEach(
         (textureName, layer) => [0, 1].forEach((half) => {
             let stripeNumber = layer * 2 + half
@@ -461,13 +439,6 @@ appendToScene("yard", (scene) => {
             )
         })
     )
-    layScrapsByPillar(scene, columnX, columnZ, tornCount, dx, dz)
-    scene.propItem(model("electionLeftovers-2"), {
-        x: columnX,
-        y: 0,
-        z: columnZ,
-        condition: newPosterHangs,
-    })
     let beforePole = [columnX + dx * 0.74, columnZ + dz * 0.74]
     addPillarActions(scene, tornCount, newPosterHangs, beforePole)
     placePosterMan(scene, columnX, columnZ, radius, day)
@@ -492,28 +463,6 @@ Object.assign(Elections, {
         })
     },
 })
-/// An arrow up, turned down or only a lighter square, depending on Tomek's decision.
-function stickArrowOrMark(scene, arrowState, wallX, wallZ, arrowHeight) {
-    scene.propItem(model("stickArrowOrMark"), {
-        x: wallX,
-        y: arrowHeight,
-        z: wallZ,
-        condition: () => arrowState() != 1 and arrowState() != 3,
-    })
-    scene.propItem(model("stickArrowOrMark-2"), {
-        x: wallX,
-        y: arrowHeight,
-        z: wallZ,
-        condition: () => arrowState() == 3,
-    })
-    scene.propItem(model("stickArrowOrMark-3"), {
-        x: wallX,
-        y: arrowHeight,
-        z: wallZ,
-        condition: () => arrowState() == 1,
-    })
-}
-
 /// Two neighbours at odds; visible only in the little scene „wybory” (characters/neighbors.bleed).
 function placeNeighboursByArrow(scene, floorLevel) {
     let neighborWoman = scene.addCharacter("hm_slipper", 0.62, floorLevel, 5.42, PI - 0.7, {
@@ -533,17 +482,6 @@ function placeNeighboursByArrow(scene, floorLevel) {
     }
 }
 
-/// The arrow and the note „dziękuję” under it, which appears on Christmas Eve.
-function hangArrowInStairwell(scene, arrowState, wallX, wallZ, arrowHeight) {
-    stickArrowOrMark(scene, arrowState, wallX, wallZ, arrowHeight)
-    scene.propItem(model("hangArrowInStairwell"), {
-        x: wallX - 0.002,
-        y: arrowHeight - 0.4,
-        z: wallZ,
-        condition: () => State.stage >= 5 and not not arrowState(),
-    })
-}
-
 appendToScene("stairwell", (scene) => {
     let floorLevel = Neighbors.electionArrowLevel
     /// 0: nobody touched it, 1: taken down, 2: it stayed, 3: turned down.
@@ -551,7 +489,6 @@ appendToScene("stairwell", (scene) => {
     let wallX = 2.525
     let wallZ = 5.2
     let arrowHeight = floorLevel + 1.32
-    hangArrowInStairwell(scene, arrowState, wallX, wallZ, arrowHeight)
     scene.look(
         wallX - 0.07,
         arrowHeight,
