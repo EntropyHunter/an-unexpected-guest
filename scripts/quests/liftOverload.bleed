@@ -252,7 +252,10 @@ const Lift = {
         let episode = Game.playthroughNo
         let person = neighbor.character
         let name = file or (endRotation == none ? "liftOverload-walk" : "liftOverload-walkTurn")
-        let way = [[person.x + 0.001, person.z], ..points]
+        let way = Walks.strode([person.x, person.y, person.z], points, speed)
+        // the turn at the end began a frame after the walker was seen to have arrived: one more frame on the spot
+        let [endX, endY, endZ] = way[way.length - 1]
+        way.push([endX, endY + speed / 120, endZ], [endX, endY, endZ])
         z.walking = (z.walking or 0) + 1
         self.walks += 1
         let arrived = wait for Sequences.playWhile(
@@ -260,7 +263,7 @@ const Lift = {
             () => episode == Game.playthroughNo and self.z == z,
             {
                 cast: { walker: person },
-                points: { way, facing: [(endRotation or 0) * 180 / PI] },
+                points: { way, goal: self.spotAt(person, points[points.length - 1]), facing: [(endRotation or 0) * 180 / PI] },
             },
             { as: "liftWalk ${self.walks}" }
         )
@@ -269,7 +272,22 @@ const Lift = {
         z.walking -= 1
         person.pose = "standing"
     },
-    /// Tomek steps aside by himself along the points;    /// Tomek steps aside by himself along the points; `sight` = what to look at meanwhile, or nothing
+    /// A point of a walk on the floor the walker stands on.
+    spotAt: (person, point) => [point[0], person.y, point[1]],
+    /// The ways of the man in the hat into the car: each starts where the one before it ends.
+    function wayIntoCar(person) {
+        let y = person.y
+        return {
+            way1: Walks.strode([person.x, y, person.z], [[1.55, 5.35]], 1.1),
+            way2: Walks.strode([1.55, y, 5.35], [[1.9, 5.7], [1.92, 6.35], [1.62, 6.84]], 1.05),
+            way3: Walks.strode([1.62, y, 6.84], [[1.87, 7.13]], 0.8),
+            goal1: [1.55, y, 5.35],
+            goal2: [1.62, y, 6.84],
+            goal3: [1.87, y, 7.13],
+            sight: [1.95, 1.2, 7.05],
+        }
+    },
+    /// Tomek steps aside by himself along the points; `sight` = what to look at meanwhile, or nothing
     /// (data/sequences/liftOverload-stepAside.json and -stepAsideLooking.json).
     function stepAside(points, sight) {
         let player = Game.player
@@ -278,7 +296,7 @@ const Lift = {
         return Sequences.playWhile(
             sight ? "liftOverload-stepAsideLooking" : "liftOverload-stepAside",
             () => episode == Game.playthroughNo and self.z == z,
-            { points: { way: [[player.x, player.z], ..points], sight } }
+            { points: { way: Walks.crept([[player.x, player.z], ..points]), sight } }
         )
     },
     /// Tomek turns his head to the given place (data/sequences/liftOverload-glance05.json, -glance09.json).
@@ -778,7 +796,7 @@ const Lift = {
             let person = manInHat.character
             let boarded = wait for Sequences.playWhile("liftOverload-manInHatBoards", isOngoing, {
                 cast: { walker: person },
-                points: { way1: [[person.x + 0.001, person.z], [1.55, 5.35]], sight: [1.95, 1.2, 7.05] },
+                points: self.wayIntoCar(person),
                 calls: {
                     manSlips: () => {
                         self.adjustHat(manInHat)
@@ -1142,7 +1160,7 @@ const Lift = {
             let cast = { z, lift, lump: self.highRise().invisibleSolid }
             if choice == 0 {
                 let asked = wait for Sequences.playWhile("liftOverload-askFloor", isOngoing, {
-                    points: { toSpeaker: [[player.x, player.z], [1.9, 5.35]] },
+                    points: { toSpeaker: Walks.crept([[player.x, player.z], [1.9, 5.35]]) },
                     cast,
                     calls: {
                         asks: () => actOut(Talks.liftOverload.emptyCar.tomekAsks),
@@ -1152,10 +1170,11 @@ const Lift = {
                 if not asked { return }
             }
             if not isOngoing() { return }
+            let toButtons = Walks.crept([[player.x, player.z], [1.72, 5.84]])
             let sent = wait for Sequences.playWhile("liftOverload-sendEmpty", isOngoing, {
                 points: {
-                    toButtons: [[player.x, player.z], [1.72, 5.84]],
-                    out: [[1.72, 5.84], [2.02, 4.4], [2.05, 3.5]],
+                    toButtons,
+                    out: Walks.crept([toButtons[1], [2.02, 4.4], [2.05, 3.5]]),
                 },
                 cast,
                 calls: { wellWait: () => actOut(Talks.liftOverload.emptyCar.wellWait) },
@@ -1220,7 +1239,11 @@ const Lift = {
             () => episode == Game.playthroughNo and self.z == z,
             {
                 cast: { walker: person },
-                points: { way: [[person.x + 0.001, person.z], [2.5, 2.4], [2.5, 0.5]], facing: [180] },
+                points: {
+                    way: Walks.strode([person.x, person.y, person.z], [[2.5, 2.4], [2.5, 0.5]], 1.2),
+                    goal: [2.5, person.y, 0.5],
+                    facing: [180],
+                },
             },
             { as: "liftWalk ${self.walks}" }
         )
@@ -1248,7 +1271,12 @@ const Lift = {
                 {
                     cast: { walker: person },
                     points: {
-                        way: [[person.x + 0.001, person.z], [41.92, 6.3], [41.9, 5.3], FLAT_DOORS[neighbor.who][0]],
+                        way: Walks.strode(
+                            [person.x, person.y, person.z],
+                            [[41.92, 6.3], [41.9, 5.3], FLAT_DOORS[neighbor.who][0]],
+                            1.2
+                        ),
+                        goal: self.spotAt(person, FLAT_DOORS[neighbor.who][0]),
                         facing: [neighbor.who == "lady" ? 180 : 0],
                     },
                 },

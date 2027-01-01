@@ -50,6 +50,40 @@ const Walks = {
             self.going.push({ course: walking(person, points, options), arrived })
         })
     },
+    /// Tomek's own steps as points for a walk along them: 2.5 cm a frame (60 frames a second), and a point counts as
+    /// reached as soon as less than 1.5 cm is left to it.
+    function crept(points) {
+        let [x, z] = points[0]
+        let way = [[x, z]]
+        for [goalX, goalZ] in points.slice(1) {
+            let away = distance(goalX - x, goalZ - z)
+            if away >= 0.015 {
+                let gone = Math.min(away, (Math.floor((away - 0.015) / 0.025) + 1) * 0.025)
+                x += (goalX - x) / away * gone
+                z += (goalZ - z) / away * gone
+            }
+            way.push([x, z])
+        }
+        return way
+    },
+    /// The way `stride` walks at 60 frames a second, as points for a walk along them: every leg ends the first time less
+    /// than 10 cm is left, and the frame in which the walker sees that is spent standing (a hop of half a step up and down).
+    function strode(from, points, speed) {
+        let step = speed / 60
+        let [x, y, z] = from
+        let way = [[x, y, z]]
+        for [goalX, goalZ] in points {
+            let away = distance(goalX - x, goalZ - z)
+            if away >= 0.1 {
+                let gone = (Math.floor((away - 0.1) / step) + 1) * step
+                x += (goalX - x) / away * gone
+                z += (goalZ - z) / away * gone
+                way.push([x, y, z])
+            }
+            way.push([x, y + step / 2, z], [x, y, z])
+        }
+        return way
+    },
     /// Every frame of the game that is not paused.
     function step(dt) {
         for one in self.going.slice() {

@@ -719,7 +719,9 @@ generator walkCarolers(skit, kings, goals, creaks, halts) {
     let names = ["kingOne", "kingTwo", "kingThree"]
     for j in 0..3 {
         let king = kings[j]
-        points[names[j]] = [[king.x, king.y, king.z], [goals[j][0] + 0.001, king.y, goals[j][1]]]
+        // the sequence's end is noticed a frame later, which stands for the frame `stride` spent arriving
+        let way = Walks.strode([king.x, king.y, king.z], [goals[j]], 1.15)
+        points[names[j]] = way.length > 3 ? way.slice(0, -2) : way
     }
     let cast = { kingOne: kings[0], kingTwo: kings[1], kingThree: kings[2] }
     let last = kings.map((king) => [king.x, king.z])
@@ -1275,10 +1277,12 @@ const SCENES = {
             pan.chatter = inTurn(Talks.incidents.manInSlippers.addressedMan)
             pan.bucket = bucket
             let spill = () => [pan.x + Math.sin(pan.yaw) * 0.6, 0.9, pan.z + Math.cos(pan.yaw) * 0.6]
+            let emptying = Walks.strode([pan.x, 0, pan.z], path, 1.7)
             yield ..self.lead(skit, pan, path, none, {
                 file: "incidentSkits-litter",
                 points: {
-                    back: path.slice().reverse().concat([[18, 0.35]]).map((point) => [point[0], 0, point[1]]),
+                    way: emptying,
+                    back: Walks.strode(emptying[emptying.length - 1], path.slice(0, -1).reverse().concat([[18, 0.35]]), 2.1),
                     door: [18, 1.2, 0.5],
                     spill,
                     bin: () => [pan.x, 1, pan.z],
@@ -1970,6 +1974,7 @@ const SCENES = {
             )
             let points = wayDownStairs(startFloorNo)
             yield ..self.lead(skit, person, points, 1.05, {
+                file: "incidentSkits-neighborK",
                 floor: scene,
                 waits: (person) => (
                     person.talk > 0 or
