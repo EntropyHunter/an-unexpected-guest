@@ -38,7 +38,7 @@ cd an-unexpected-guest
 python3 -m http.server 8000 --directory dist
 ```
 
-Open <http://localhost:8000>. The first visit fetches about 110 MB in the background; after that the game works without
+Open <http://localhost:8000>. The first visit fetches about 115 MB in the background; after that the game works without
 a network. It needs a browser with WebGL 2, a keyboard and a mouse, and it is best with headphones.
 
 | Key | |
@@ -54,14 +54,14 @@ a network. It needs a browser with WebGL 2, a keyboard and a mouse, and it is be
 
 ## Change it
 
-The game runs on [BleedEngine](https://github.com/EntropyHunter/BleedEngine), a small engine with its own editor. The editor
-is built beside the game: open <http://localhost:8000/editor.html>, change a scene, a talk or a script, and press F5 to
-play from there. **File → Save files to a folder…** writes the changes back into this repository. See
-[the guide to the editor](https://github.com/EntropyHunter/BleedEngine/blob/main/docs/EDITOR.md).
+The game runs on [BleedEngine](https://github.com/EntropyHunter/BleedEngine), a small engine with its own editor. The
+editor is built beside the game: open <http://localhost:8000/editor.html>, change a scene, a movement, a talk or a
+script, and press F5 to play from there. **File → Save files to a folder…** writes the changes back into this
+repository. See [the guide to the editor](https://github.com/EntropyHunter/BleedEngine/blob/main/docs/EDITOR.md).
 
 | Folder | Contents |
 |---|---|
-| `data/` | scenes, talks, texts, the story, movements and cut scenes, as JSON |
+| `data/` | scenes with everything that stands and shines in them, talks, texts, the story, movements, sound cues and cut scenes, as JSON |
 | `scripts/` | what cannot be said by data, in the Bleed language |
 | `packs/` | recordings, music and textures in containers; `sh engine/tools/pack-game.sh . --unpack <folder>` takes them out |
 | `page/` | the page: menu, dialogue, styles, fonts |
