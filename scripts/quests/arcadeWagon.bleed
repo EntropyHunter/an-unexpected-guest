@@ -7,30 +7,8 @@ const ARCADE_ENTRANCE = { x: 7.05, z: 79.7 }
 /// Until the power is cut (stage 4) the arcade is open.
 const arcadeOpen = () => State.stage < 4
 TriggerChecks.isArcadeOpen = arcadeOpen
-
-/// Bulb spots: around the sign (in order, so the light runs), along the roof edge and by the door.
-function layOutSignBulbs(wagonX, wagonZ, halfWidth, bulbs, signFront, signCenter) {
-    for let i = 0; i <= 16; i += 1 {
-        let x = signCenter - 2.02 + i * 0.2525
-        bulbs.push([x, 3.65, signFront], [x, 2.76, signFront])
-    }
-    for y in [2.97, 3.18, 3.39] {
-        bulbs.push([signCenter - 2.05, y, signFront], [signCenter + 2.05, y, signFront])
-    }
-    bulbs.sort(
-        (one, secondOne) => (
-            Math.atan2(one[1] - 3.18, (one[0] - signCenter) * 0.3) -
-            Math.atan2(secondOne[1] - 3.18, (secondOne[0] - signCenter) * 0.3)
-        )
-    )
-    for i in 0..13 {
-        let x = wagonX + 1.15 + i * 0.225
-        bulbs.push([x, 2.56 - Math.sin((i / 12) * PI) * 0.12, wagonZ - halfWidth - 0.16])
-    }
-    for i in 0..10 {
-        bulbs.push([wagonX + 1.3 + (i < 5 ? 0 : 1), 0.95 + (i % 5) * 0.36, wagonZ - halfWidth - 0.06])
-    }
-}
+/// The glows round the running bulbs (data/scenes/yard.json) need the arcade open and enough power.
+TriggerChecks.areArcadeBulbsLit = () => arcadeOpen() and Game.electricity > 0.5
 
 /// Backlit sign board; almost goes dark after the power is cut.
 function placeGlowingSign(scene) {
@@ -42,67 +20,18 @@ appendToScene("yard", (scene, geometry) => {
     let { x: wagonX, z: wagonZ } = ARCADE_ENTRANCE
     let halfWidth = 1.3
 
-    // bulbs: three circuits, running around the sign and along the roof edge
-    let bulbs = []
-    let signFront = wagonZ - halfWidth - 0.2
-    let signCenter = wagonX - 1.75
-    let signDepth = wagonZ - halfWidth - 0.16
-    let bulbColors = [[1.7, 0.5, 0.34], [1.65, 1.2, 0.5], [0.5, 1.35, 0.6]]
-    layOutSignBulbs(wagonX, wagonZ, halfWidth, bulbs, signFront, signCenter)
-    placeGlowingSign(scene, signCenter, signDepth)
+    placeGlowingSign(scene)
+    // bulbs: three circuits, running around the sign and along the roof edge; they stand in data/scenes/yard.json
     for circuit in 0..3 {
-        scene.propItem(
-            (geometry) => {
-                bulbs.forEach(([x, y, z], i) => {
-                    if i % 3 == circuit {
-                        geometry.at(
-                            x,
-                            y,
-                            z,
-                            0,
-                            (geometry) => geometry.lathe(
-                                [
-                                    { y: -0.04, radius: 0.012 },
-                                    { y: -0.015, radius: 0.036 },
-                                    { y: 0.015, radius: 0.036 },
-                                    { y: 0.04, radius: 0.012 }
-                                ],
-                                6,
-                                "whiteness",
-                                { color: bulbColors[circuit], glowing: 1, lid: true }
-                            )
-                        )
-                    }
-                })
-            },
-            {
-                large: 1,
-                x: 0,
-                z: 0,
-                // a faint glow of the glass stays when the circuit is off
-                glowing: {
-                    base: 0.1,
-                    tint: [0.9, 0.9, 0.9],
-                    rhythm: "bulbChase",
-                    number: circuit,
-                    power: () => arcadeOpen() ? Game.electricity : 0,
-                },
-            }
-        )
+        // a faint glow of the glass stays when the circuit is off
+        scene.movables["arcadeBulbs${circuit}"].glowing = {
+            base: 0.1,
+            tint: [0.9, 0.9, 0.9],
+            rhythm: "bulbChase",
+            number: circuit,
+            power: () => arcadeOpen() ? Game.electricity : 0,
+        }
     }
-    bulbs.forEach(([x, y, z], i) => {
-        if (i % 2 and i < 40) or i > 55 { return }
-        let circuit = i % 3
-        scene.halo(
-            x,
-            y,
-            z - 0.02,
-            0.42,
-            bulbColors[circuit].map((component) => component * 0.34),
-            () => arcadeOpen() and Game.electricity > 0.5
-        )
-        Object.assign(scene.halos[scene.halos.length - 1], { rhythm: "bulbGlow", number: circuit })
-    })
     scene.spawnPoints.arcadeMachines = [wagonX + 1.8, 0, wagonZ - halfWidth - 1.5, 0.5]
     scene.addInteraction(
         wagonX + 1.8,

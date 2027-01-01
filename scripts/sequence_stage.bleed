@@ -98,7 +98,6 @@ const Sequences = {
     function load(name, data, values) {
         Sequences.loaded[name] = true
         Sequences.options[name] = data.shot
-        if data.rest { Sequences.rests[name] = data.rest }
         Sequences.endWhen[name] = data.endWhen
         if (data.dials and not values) or data.paced { Sequences.files[name] = data }
         Sequences.lengths[name] = Sequence.load(name, data, values)
@@ -824,23 +823,13 @@ const Sequences = {
         Sequences.watched.push({ name: options.as or name, holds })
         return Sequence.play(name, { skippable: false, given, ..options })
     },
-    /// A file with `loop` and `rest`, round after round while `holds`: a playing sequence does not go round by itself,
-    /// so the pause before the next round is waited here.
-    task rounds(name, holds, given = {}) {
+    /// A file with `loop` that is asked for again and again (every frame): played round after round while `holds`, once.
+    function rounds(name, holds, given = {}) {
         if Sequences.going[name] { return }
         Sequences.going[name] = true
-        try {
-            while holds() {
-                if not wait for Sequences.playWhile(name, holds, given) { return }
-                wait Sound.randomly(..Sequences.rests[name])
-            }
-        } finally {
-            delete Sequences.going[name]
-        }
+        Sequences.playWhile(name, holds, given).then(() => delete Sequences.going[name])
     },
     going: {},
-    /// The pause between rounds of the files that have one.
-    rests: {},
     /// Those played with `playWhile`, and what has to hold for each.
     watched: [],
     /// The sequence a shot is running, and that shot.

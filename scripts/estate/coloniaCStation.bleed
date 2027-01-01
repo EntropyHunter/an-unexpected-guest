@@ -54,12 +54,12 @@ function setFreightCars(freightTrain, locomotive, freightCars) {
         Object.assign(locomotive, {
             x: freightTrain.x,
             y: consistHeight(freightTrain.x),
-            z: 140.95,
+            z: Scenes.railStation.trackLine.rails[0],
             ry: (direction * PI) / 2,
         })
         freightCars.forEach((wagon, i) => {
             let x = freightTrain.x - direction * (12.2 + i * 11.9)
-            Object.assign(wagon, { x, y: consistHeight(x), z: 140.95, ry: (direction * PI) / 2 })
+            Object.assign(wagon, { x, y: consistHeight(x), z: Scenes.railStation.trackLine.rails[0], ry: (direction * PI) / 2 })
         })
     }
 }
@@ -109,7 +109,7 @@ function lightPlatformFromTrain(scene, train) {
 
 /// Walls that can't be seen: the estate borders and the way to the tracks.
 function boundColoniaC(scene) {
-    scene.rails = [140.95, 140.95]
+    scene.rails = Scenes.railStation.trackLine.rails
 }
 
 /// Flash at the blast spot; it goes out together with ColoniaC.firecrackerFlash.
@@ -253,21 +253,12 @@ function furnishColoniaCYard(scene, place, onGround) {
 }
 
 /// You can peek through the hole in the building site fence.
-function addFenceHole(scene) {
-    scene.addInteraction(
-        scene.hole[0],
-        1.1,
-        37.5,
-        Texts.coloniaC.atStation.fenceHole,
-        task () => {
-            wait for actOut(Talks.coloniaC.siteFenceHole, {
-                scareTomek: () => {
-                    Breath.fear = Math.max(Breath.fear or 0, 0.5)
-                },
-            })
+TriggerFunctions.peekThroughFence = task () => {
+    wait for actOut(Talks.coloniaC.siteFenceHole, {
+        scareTomek: () => {
+            Breath.fear = Math.max(Breath.fear or 0, 0.5)
         },
-        { range: 2 }
-    )
+    })
 }
 
 /// Each unit stands on two bogies, so it turns and tilts with the track.
@@ -322,13 +313,6 @@ function setUnitsOnTrack(train, wagons, silhouette, capInHand) {
     }
 }
 
-/// The fence itself stands in data/scenes/railStation.json; here only the hole one can look through is told.
-function fenceSite(scene, pickRandom) {
-    // the draws that once shaped its 85 bays stay, for what follows
-    for i in 0..340 { pickRandom() }
-    scene.hole = [258.2 + 4 * ((313 - 258.2) / 23) + 1.2, 37.4]
-}
-
 /// Two locomotive headlights, at the front on the side it is heading.
 function lightFreightHeadlights(scene, freightTrain) {
     let floodlight = (aboveRails, sizing, color) => ({
@@ -338,7 +322,7 @@ function lightFreightHeadlights(scene, freightTrain) {
         prop y {
             return ColoniaC.embankmentHeight(freightTrain.x) + aboveRails
         },
-        z: 140.95,
+        z: Scenes.railStation.trackLine.rails[0],
         sizing,
         alwaysOn: 1,
         w: 1,
@@ -623,17 +607,14 @@ function buildBlocksWithIntercoms(scene, geometry) {
 /// Halt building with lamps, a bench, a sled and a bike.
 function buildStopBuilding(scene, geometry, place, onGround) {
     
-    onGround(243.8, 122.5, 0.1, (geometry) => Props.sled(geometry))
 }
 
 /// Yard in front of the blocks and a fenced building site with a hole in the fence.
-function furnishYardAndSite(scene, geometry, place, pickRandom, onGround, look) {
+function furnishYardAndSite(scene, geometry, place, onGround, look) {
     furnishColoniaCYard(scene, place, onGround)
 
     // The building site has stood since 1981, because the money ran out, and then the political system.
-    fenceSite(scene, pickRandom)
     lightWatchmansCigarette(scene)
-    addFenceHole(scene)
     // the whole yard, the skeleton and flat 27 are in interiors/unfinishedSiteGrounds.bleed
     Construction.buildSite(scene, geometry, { place, onGround, look })
 }
@@ -683,7 +664,6 @@ scene("railStation", (scene, geometry) => {
         direction: { facing: MOON_DIRECTION, tint: [0.22, 0.2, 0.24] },
     }
     let place = placer(geometry)
-    let pickRandom = randomDraw(1415)
     let onGround = (x, z, rotation, construct, scaling) => geometry.at(x, 0, z, rotation, construct, scaling)
     let look = (
         x,
@@ -709,7 +689,7 @@ scene("railStation", (scene, geometry) => {
 
     buildBlocksWithIntercoms(scene, geometry)
 
-    furnishYardAndSite(scene, geometry, place, pickRandom, onGround, look)
+    furnishYardAndSite(scene, geometry, place, onGround, look)
 
     // CPN: there is petrol, only the man is missing.
     buildCpnAndBuyback(scene, geometry, place, onGround, layPavements, layPath)

@@ -8,11 +8,13 @@
 /// zaklady, petla and odjezdzanie (halts), the rest are names passed to firstTime.
 const Sixteen = {
     /// Radius of the loop arcs in metres.
-    loopRadius: 14,
+    /// The line of the track is written once, in data/scenes/sixteen.json: the length of the straight from Colonia B to
+    /// the loop, the radius of the loop and how far apart the two tracks are.
+    prop straightLength { return Scenes.sixteen.trackLine.straightLength },
+    prop loopRadius { return Scenes.sixteen.trackLine.loopRadius },
     /// The angle by which the track veers right before the loop and after it.
-    loopEntryAngle: Math.acos((3.4 / 14 + 2) / 4),
-    /// Length of the straight from Colonia B to the loop.
-    straightLength: 420,
+    prop loopEntryAngle { return Math.acos((self.trackLine.tracksApart / self.loopRadius + 2) / 4) },
+    prop trackLine { return Scenes.sixteen.trackLine },
     /// The route metre with the stop by the works.
     worksMetre: 214,
     /// The route metre with the gap in the wire.
@@ -373,43 +375,6 @@ const Sixteen = {
 
 // ---------- the world outside the windows ----------
 
-/// Concrete street lamps along the tracks, with an arm towards the track.
-function placeTrackLamps(streetlamps, withLight, geometry) {
-    for [x, z] in streetlamps {
-        let whichSide = x < 0 ? 1 : -1
-        geometry.box(
-            x - 0.08,
-            0,
-            z - 0.08,
-            x + 0.08,
-            7,
-            z + 0.08,
-            "concrete",
-            withLight([0.34, 0.3, 0.27], { meters: 3 })
-        )
-        geometry.box(
-            x - 0.06,
-            6.9,
-            z - 0.05,
-            x + whichSide * 1.5,
-            7,
-            z + 0.05,
-            "concrete",
-            withLight([0.3, 0.27, 0.25])
-        )
-        geometry.box(
-            x + whichSide * 1.1 - 0.2,
-            6.78,
-            z - 0.12,
-            x + whichSide * 1.1 + 0.25,
-            6.9,
-            z + 0.12,
-            "lamp",
-            withLight([1.6, 1.15, 0.6])
-        )
-    }
-}
-
 TriggerChecks.isTicketLying = () => Sixteen.ticketState == 1 and not State.flags.oldTicketFromSeat
 
 /// An old ticket that appears on the seat during the halt at the loop.
@@ -425,105 +390,9 @@ function layOldTicketOnSeat(scene, fromSeat) {
     )
 }
 
-/// Snow and asphalt along the route; lighter under the lamps.
-function laySnowAlongTracks(straightLength, withLight, snowTint, geometry) {
-    let sheetPatch = (
-        x0,
-        z0,
-        x1,
-        z1,
-        y,
-        picture,
-        tint,
-        metresPerImage = 5
-    ) => geometry.quad(
-        [x0, y, z1],
-        [x1, y, z1],
-        [x1, y, z0],
-        [x0, y, z0],
-        picture,
-        withLight(tint, { meters: metresPerImage })
-    )
-    for let z = -60; z < straightLength + 100; z += 4 {
-        for let x = -22; x < 30; x += 4 {
-            let isAsphalt = x == -6 and z < straightLength - 8
-            sheetPatch(
-                x,
-                z,
-                x + 4,
-                z + 4,
-                isAsphalt ? -0.03 : -0.04,
-                isAsphalt ? "asfalt" : "snow",
-                snowTint(x + 2, z + 2, isAsphalt ? 0.8 : 1)
-            )
-        }
-    }
-    sheetPatch(-160, -60, -22, straightLength + 160, -0.06, "snow", [0.12, 0.14, 0.215], 14)
-    sheetPatch(30, -60, 170, straightLength + 160, -0.06, "snow", [0.12, 0.14, 0.215], 14)
-    sheetPatch(-22, straightLength + 100, 30, straightLength + 160, -0.06, "snow", [0.12, 0.14, 0.215], 14)
-}
-
-/// The dispatch office at the loop, next to the track.
-function buildDispatchAtLoop(straightLength, withLight, geometry) {
-    geometry.box(
-        -1.5,
-        0,
-        straightLength + 42,
-        3.5,
-        3,
-        straightLength + 45.5,
-        "syl_m",
-        withLight([0.55, 0.55, 0.6], { meters: 24 })
-    )
-    geometry.box(
-        0.2,
-        1.1,
-        straightLength + 41.93,
-        1.7,
-        2.2,
-        straightLength + 41.98,
-        "lamp",
-        withLight([1.05, 0.7, 0.34])
-    )
-    geometry.box(
-        -1.7,
-        3,
-        straightLength + 41.8,
-        3.7,
-        3.2,
-        straightLength + 45.7,
-        "snow",
-        withLight([0.3, 0.3, 0.36])
-    )
-}
-
 /// Walls, seats and spots by the door through which the player cannot pass; returns the door positions.
 function placeTramObstacles() {
     return [5.35, 1.8, -1.8, -5.35]
-}
-
-/// The platform and stop board by the works.
-function buildWorksStop(withLight, geometry) {
-    geometry.box(-3.1, 0, 196, -1.55, 0.16, 226, "concrete", withLight([0.36, 0.34, 0.36], { meters: 2 }))
-    geometry.tube([-2.7, 0.1, 219], [-2.7, 2.9, 219], 0.035, "metal", withLight([0.4, 0.4, 0.4], { sides: 5 }))
-    geometry.at(-2.62, 2.5, 219, PI / 2, (builder) => {
-        for angle in [0, PI] {
-            builder.at(
-                0,
-                0,
-                0,
-                angle,
-                (geometry) => geometry.quad(
-                    [-0.35, -0.35, 0.02],
-                    [0.35, -0.35, 0.02],
-                    [0.35, 0.35, 0.02],
-                    [-0.35, 0.35, 0.02],
-                    "sz_tab",
-                    withLight([0.8, 0.75, 0.66])
-                )
-            )
-        }
-    })
 }
 
 /// Spots by the windows where Tomek says what can be seen in the glass.
@@ -575,136 +444,6 @@ function addWipedCircle(scene) {
     )
 }
 
-/// Allotments beyond the wire gap: fence and bushes; further on only trees.
-function placeAllotmentsByTracks(pickRandom, straightLength, geometry) {
-    for let z = 306; z < straightLength - 10; z += 6 {
-        for x in [-12.5, 17] {
-            geometry.quad(
-                [x, 0, z],
-                [x, 0, z + 6],
-                [x, 1.7, z + 6],
-                [x, 1.7, z],
-                "meshObj",
-                {
-                    glowing: 1,
-                    color: [0.5, 0.5, 0.56],
-                    repeats: [4, 1.2],
-                    pieceSide: 99,
-                    flipNormal: 1,
-                }
-            )
-            geometry.quad(
-                [x, 0, z + 6],
-                [x, 0, z],
-                [x, 1.7, z],
-                [x, 1.7, z + 6],
-                "meshObj",
-                {
-                    glowing: 1,
-                    color: [0.5, 0.5, 0.56],
-                    repeats: [4, 1.2],
-                    pieceSide: 99,
-                }
-            )
-        }
-    }
-    let bushes = [
-        [-2, straightLength + 16],
-        [4.5, straightLength + 19],
-        [2, straightLength + 26],
-        [-4, straightLength + 27],
-        [8, straightLength + 26],
-        [4, straightLength + 30]
-    ]
-    for i in 0..90 {
-        let z = 300 + pickRandom() * 175
-        let x = (pickRandom() < 0.5 ? -1 : 1) * (15 + pickRandom() * 22) + 1.7
-        if not (z < straightLength - 6 or Math.abs(x - 1.7) > 20 or z > straightLength + 48) { continue }
-        bushes.push([x, z])
-    }
-    for [x, z] in bushes {
-        let height = 3 + pickRandom() * 5
-        geometry.cross(x, 0, z, height *
-            0.8, height, "krzak", { sides: 2, glowing: 1, color: [0.55, 0.55, 0.62] })
-    }
-}
-
-/// Rails on the straight and on the loop, catenary poles and the wire.
-function layRailsAndPoles(straightLength, withLight, geometry) {
-    for x in [-0.72, 0.72, 2.68, 4.12] {
-        for let z = -40; z < straightLength; z += 30 {
-            geometry.quad(
-                [x - 0.05, 0.0, z + 30],
-                [x + 0.05, 0.0, z + 30],
-                [x + 0.05, 0.0, z],
-                [x - 0.05, 0.0, z],
-                "metal",
-                withLight([0.4, 0.4, 0.44])
-            )
-        }
-    }
-    {
-        let previousPoint = null
-        for let meterUnit = straightLength; meterUnit <=
-            straightLength + Sixteen.loopLength() + 0.5; meterUnit += 2 {
-            let point = Sixteen.positionOnTrack(meterUnit)
-
-            if previousPoint {
-                for busLine in [-0.72, 0.72] {
-                    let railEdge = (spot, offset) => [
-                        spot.x + (busLine + offset) * Math.cos(spot.angle),
-                        0.0,
-                        spot.z - (busLine + offset) * Math.sin(spot.angle)
-                    ]
-                    geometry.quad(
-                        railEdge(previousPoint, -0.05),
-                        railEdge(previousPoint, 0.05),
-                        railEdge(point, 0.05),
-                        railEdge(point, -0.05),
-                        "metal",
-                        withLight([0.4, 0.4, 0.44], { flipNormal: 0 })
-                    )
-                    geometry.quad(
-                        railEdge(point, -0.05),
-                        railEdge(point, 0.05),
-                        railEdge(previousPoint, 0.05),
-                        railEdge(previousPoint, -0.05),
-                        "metal",
-                        withLight([0.4, 0.4, 0.44])
-                    )
-                }
-            }
-            previousPoint = point
-        }
-    }
-    // catenary poles with a crossbar for the wire
-    for let z = -12; z < straightLength - 4; z += 34 {
-        geometry.box(
-            1.62,
-            0,
-            z - 0.08,
-            1.78,
-            6.6,
-            z + 0.08,
-            "concrete",
-            withLight([0.3, 0.29, 0.3], { meters: 3 })
-        )
-        geometry.box(-0.1, 5.9, z - 0.03, 3.5, 5.97, z + 0.03, "rdza", withLight([0.2, 0.18, 0.18]))
-    }
-    for x in [0, 3.4] {
-        geometry.box(
-            x - 0.012,
-            5.4,
-            -50,
-            x + 0.012,
-            5.424,
-            straightLength,
-            "shoes",
-            withLight([0.1, 0.1, 0.13], { meters: 40 })
-        )
-    }
-}
-
 /// All the straps hang and sway with the car, except the one someone is holding.
 function hangTramStraps(scene) {
     for side in ["Left", "Right"] {
@@ -742,85 +481,6 @@ function swayTramStrap(holder, along, aside) {
 }
 
 /// Blocks on both sides of the tracks, with randomly lit windows.
-function buildBlocksByTracks(pickRandom, straightLength, withLight, geometry) {
-    let windows = (corners, width, floorLevels) => {
-        let uAtStart = Math.floor(pickRandom() * 8) / 8
-        let vAtStart = Math.floor(pickRandom() * 8) / 8
-        let windowCount = Math.max(1, Math.round(width / 3))
-        geometry.quad(..corners, "syl_o" + Math.floor(pickRandom() * 3), {
-            uv: [uAtStart, vAtStart, uAtStart + windowCount / 8, vAtStart + floorLevels / 8],
-            glowing: 1,
-            pieceSide: 99,
-        })
-    }
-    let blockOfFlats = (x0, z0, x1, z1, floorLevels) => {
-        let height = floorLevels * 2.8 + 1.4
-        geometry.box(x0, 0, z0, x1, height, z1, "syl_m", withLight([0.42, 0.46, 0.6], { meters: 24 }))
-        geometry.quad(
-            [x0, height + 0.02, z1],
-            [x1, height + 0.02, z1],
-            [x1, height + 0.02, z0],
-            [x0, height + 0.02, z0],
-            "snow",
-            withLight([0.12, 0.14, 0.2], { meters: 9 })
-        )
-        let windowsX = x0 > 0 ? x0 - 0.06 : x1 + 0.06
-        let windowCorners =
-            x0 > 0
-                ? [
-                    [windowsX, 1.4, z0],
-                    [windowsX, 1.4, z1],
-                    [windowsX, height - 0.3, z1],
-                    [windowsX, height - 0.3, z0]
-                ]
-                : [
-                    [windowsX, 1.4, z1],
-                    [windowsX, 1.4, z0],
-                    [windowsX, height - 0.3, z0],
-                    [windowsX, height - 0.3, z1]
-                ]
-        windows(windowCorners, z1 - z0, floorLevels)
-        windows(
-            [
-                [x1, 1.4, z0 - 0.06],
-                [x0, 1.4, z0 - 0.06],
-                [x0, height - 0.3, z0 - 0.06],
-                [x1, height - 0.3, z0 - 0.06]
-            ],
-            x1 - x0,
-            floorLevels
-        )
-        windows(
-            [
-                [x0, 1.4, z1 + 0.06],
-                [x1, 1.4, z1 + 0.06],
-                [x1, height - 0.3, z1 + 0.06],
-                [x0, height - 0.3, z1 + 0.06]
-            ],
-            x1 - x0,
-            floorLevels
-        )
-    }
-    for [x0, z0, x1, z1, floorLevels] in [
-        [-36, -40, -24, 24, 5],
-        [-60, 34, -26, 45, 11],
-        [-38, 58, -26, 118, 5],
-        [-62, 128, -28, 139, 5],
-        [-40, 150, -27, 196, 11],
-        [26, -30, 38, 38, 5],
-        [24, 52, 62, 64, 11],
-        [30, 78, 42, 132, 5],
-        [28, 142, 74, 153, 5],
-        [-70, 226, -58, 300, 11],
-        [-96, 320, -84, 396, 11],
-        [-64, straightLength + 62, -10, straightLength + 74, 11],
-        [8, straightLength + 76, 52, straightLength + 88, 11],
-        [48, straightLength - 26, 60, straightLength + 44, 5],
-        [-52, straightLength - 30, -40, straightLength + 34, 5]
-    ] {
-        blockOfFlats(x0, z0, x1, z1, floorLevels)
-    }
-}
 
 /// The tram driver and four passengers; what they say depends on the place on the route.
 function seatTramPassengers(fromSeat, seat, isAtLoop) {
@@ -890,99 +550,6 @@ function seatTramPassengers(fromSeat, seat, isAtLoop) {
                 ? Texts.tramSixteen.passengers.grandmaReturning
                 : Texts.tramSixteen.passengers.grandmaEnRoute
         )
-    )
-}
-
-/// A wall, a gate with a board, a sawtooth-roofed hall, a chimney without smoke and a porter's lodge with one little lamp.
-function buildWorksByTracks(withLight, geometry) {
-    let brickTint = [0.36, 0.27, 0.24]
-    geometry.box(17, 0, 168, 17.4, 2.6, 206, "brick", withLight(brickTint, { meters: 2.4 }))
-    geometry.box(17, 0, 222, 17.4, 2.6, 292, "brick", withLight(brickTint, { meters: 2.4 }))
-    for z in [206, 221.4] {
-        geometry.box(16.7, 0, z, 17.7, 4.2, z + 0.8, "brick", withLight([0.44, 0.32, 0.28], { meters: 2 }))
-    }
-    for let z = 207; z < 221.4; z += 0.42 {
-        geometry.box(17.16, 0.1, z, 17.22, 2.5, z + 0.05, "rdza", withLight([0.3, 0.26, 0.25]))
-    }
-    for y in [
-        0.5,
-        2.3
-    ] { geometry.box(17.15, y, 206.8, 17.23, y + 0.08, 221.4, "rdza", withLight([0.3, 0.26, 0.25])) }
-    geometry.box(17.1, 4.2, 206, 17.4, 5.6, 222.2, "metal", withLight([0.26, 0.28, 0.34], { meters: 3 }))
-    geometry.at(
-        17.04,
-        4.9,
-        214.1,
-        -PI / 2,
-        (geometry) => geometry.quad(
-            [-1.2, -1.2, 0],
-            [1.2, -1.2, 0],
-            [1.2, 1.2, 0],
-            [-1.2, 1.2, 0],
-            "sz_tab",
-            withLight([0.55, 0.5, 0.46])
-        )
-    )
-    for i in 0..9 {
-        let z = 172 + i * 13
-        geometry.box(34, 0, z, 66, 7, z + 13, "syl_m", withLight([0.34, 0.34, 0.42], { meters: 24 }))
-        geometry.quad(
-            [34, 7, z],
-            [34, 7, z + 13],
-            [34, 11, z + 13],
-            [34, 11, z + 12.9],
-            "syl_m",
-            withLight([0.3, 0.32, 0.4], { meters: 24 })
-        )
-        geometry.quad(
-            [34, 7, z + 13],
-            [66, 7, z + 13],
-            [66, 11, z + 13],
-            [34, 11, z + 13],
-            "paneC",
-            withLight([0.3, 0.34, 0.42], { repeats: [14, 1] })
-        )
-        geometry.quad(
-            [66, 7, z],
-            [34, 7, z],
-            [34, 11, z + 13],
-            [66, 11, z + 13],
-            "snow",
-            withLight([0.12, 0.14, 0.2], { meters: 6 })
-        )
-    }
-    geometry.at(
-        74,
-        0,
-        232,
-        0,
-        (geometry) => geometry.lathe(
-            [{ y: 0, radius: 2.6 }, { y: 44, radius: 1.5 }],
-            10,
-            "brick",
-            { glowing: 1, color: [0.24, 0.19, 0.19], repeatsU: 6, repeatsV: 18 }
-        )
-    )
-    for [y, chimneyRadius] in [[30, 1.36], [43, 1.12]] {
-        geometry.box(
-            73.86 - chimneyRadius,
-            y,
-            231.86 - chimneyRadius,
-            74.16 - chimneyRadius,
-            y + 0.5,
-            232.16 - chimneyRadius,
-            "lamp",
-            withLight([1.6, 0.15, 0.1])
-        )
-    }
-    // porter's lodge: one little lamp
-    geometry.box(18, 0, 223, 21, 3, 227, "syl_m", withLight([0.42, 0.42, 0.5], { meters: 24 }))
-    geometry.at(
-        17.42,
-        2.86,
-        225,
-        0,
-        (geometry) => geometry.box(-0.6, 0, -1, -0.45, 0.8, 0.6, "lamp", withLight([1.1, 0.72, 0.32]))
     )
 }
 
@@ -1270,62 +837,39 @@ function reflectPassengers(reflectInGlass, fromSeat) {
     })
 }
 
-/// The route from Colonia B to the loop in Colonia D: snow, tracks, lamps, blocks, works and allotments.
-function buildWorldOutsideTram(scene, movingWorldPiece) {
-    let streetlamps = []
-    for let z = -30; z < Sixteen.straightLength + 10; z += 32 { streetlamps.push([-8.6, z], [12.4, z + 16]) }
-    for [x, z] in [
-        [-14, Sixteen.straightLength + 36],
-        [20, Sixteen.straightLength + 40],
-        [3, Sixteen.straightLength + 20]
-    ] {
-        streetlamps.push([x, z])
+/// The route from Colonia B to the loop in Colonia D stands in data/scenes/sixteen.json on the map of the line; here it
+/// is turned and shifted as the car goes, and every street lamp takes its glow with it.
+function moveWorldOutsideTram(scene) {
+    let glowing = () => {
+        let brightness = 1 + (1 - Sixteen.wirePower) * 0.8
+        return [brightness, brightness, brightness]
     }
-    let pickRandom = randomDraw(1609)
-    let straightLength = Sixteen.straightLength
-    let withLight = (tint, options) => ({ glowing: 1, color: tint, pieceSide: 99, ..options })
-    /// How much street lamp light falls on this piece of snow.
-    let streetlampLight = (x, z) => {
-        let sum = 0
-        for [lampPostX, lampPostZ] in streetlamps {
-            let distanceToLamp = distance(lampPostX - x, lampPostZ - z)
-            if distanceToLamp < 13 { sum += (1 - distanceToLamp / 13) ** 2 }
-        }
-        return sum
-    }
-    let snowTint = (x, z, factor = 1) => {
-        let brightness = streetlampLight(x, z) * 0.75
-        return [
-            (0.13 + brightness) * factor,
-            (0.15 + brightness * 0.66) * factor,
-            (0.23 + brightness * 0.3) * factor
-        ]
-    }
-    movingWorldPiece((geometry) => {
-        laySnowAlongTracks(straightLength, withLight, snowTint, geometry)
-        layRailsAndPoles(straightLength, withLight, geometry)
-        placeTrackLamps(streetlamps, withLight, geometry)
-        buildBlocksByTracks(pickRandom, straightLength, withLight, geometry)
-        buildWorksByTracks(withLight, geometry)
-        buildWorksStop(withLight, geometry)
-        placeAllotmentsByTracks(pickRandom, straightLength, geometry)
-        buildDispatchAtLoop(straightLength, withLight, geometry)
+    Object.assign(scene.movables.tramRoute, {
+        glowing,
+        refresh: (thing) => {
+            let [x, z] = Sixteen.fromMapToCar(0, 0)
+            thing.x = x
+            thing.z = z
+            thing.ry = -Sixteen.position.angle
+        },
     })
-    for [x, z] in streetlamps {
-        scene.halo(0, 6.8, 0, 2.6, [0.62, 0.4, 0.16], () => 1, 1)
+    for id in Object.keys(scene.movables).filter((name) => name.startsWith("trackLamp")) {
+        let lamp = scene.movables[id]
+        let { x, z, ry, light } = lamp
+        scene.halo(0, light.up, 0, light.size, light.tint, () => 1, 1)
         let afterglow = scene.halos[scene.halos.length - 1]
-        let jib = x < 0 ? 1.1 : -1.1
-        scene.propItem(
-            () => {},
-            {
-                large: 1,
-                refresh: () => {
-                    let [carX, carZ] = Sixteen.fromMapToCar(x + jib, z)
-                    afterglow.x = carX
-                    afterglow.z = carZ
-                },
-            }
-        )
+        Object.assign(lamp, {
+            glowing,
+            refresh: (thing) => {
+                let [carX, carZ] = Sixteen.fromMapToCar(x, z)
+                thing.x = carX
+                thing.z = carZ
+                thing.ry = ry - Sixteen.position.angle
+                let [glowX, glowZ] = Sixteen.fromMapToCar(x + Math.cos(ry) * light.arm, z - Math.sin(ry) * light.arm)
+                afterglow.x = glowX
+                afterglow.z = glowZ
+            },
+        })
     }
 }
 
@@ -1336,21 +880,7 @@ function buildWorldOutsideTram(scene, movingWorldPiece) {
 scene("sixteen", (scene, geometry) => {
     geometry.fineness = 1.2
     let carDoor = placeTramObstacles(geometry)
-    /// A thing placed on the route map; every frame it recomputes its place relative to the car.
-    let movingWorldPiece = (buildIt) => scene.propItem(buildIt, {
-        large: 1,
-        glowing: () => {
-            let brightness = 1 + (1 - Sixteen.wirePower) * 0.8
-            return [brightness, brightness, brightness]
-        },
-        refresh: (thing) => {
-            let [x, z] = Sixteen.fromMapToCar(0, 0)
-            thing.x = x
-            thing.z = z
-            thing.ry = -Sixteen.position.angle
-        },
-    })
-    buildWorldOutsideTram(scene, movingWorldPiece)
+    moveWorldOutsideTram(scene)
 
     buildSecondCarAndPassing(scene)
     // reflections: the same car on the other side of the glass
