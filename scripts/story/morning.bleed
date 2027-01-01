@@ -126,7 +126,6 @@ function splitGround(vertices) {
     let PER_TRIANGLE = FLOATS_PER_VERTEX * 3
     let triangleCount = vertices.length / PER_TRIANGLE
     let onGround = new Uint8Array(triangleCount)
-    let groundCount = 0
     for i in 0..triangleCount {
         let first = i * PER_TRIANGLE
         if vertices[first + 10] > 0.9 and
@@ -134,23 +133,9 @@ function splitGround(vertices) {
             vertices[first + FLOATS_PER_VERTEX + 1] < 0.075 and
             vertices[first + FLOATS_PER_VERTEX * 2 + 1] < 0.075 {
             onGround[i] = 1
-            groundCount += 1
         }
     }
-    let earth = new Float32Array(groundCount * PER_TRIANGLE)
-    let rest = new Float32Array((triangleCount - groundCount) * PER_TRIANGLE)
-    let groundOffset = 0
-    let restOffset = 0
-    for i in 0..triangleCount {
-        let triangle = vertices.subarray(i * PER_TRIANGLE, (i + 1) * PER_TRIANGLE)
-        if onGround[i] {
-            earth.set(triangle, groundOffset)
-            groundOffset += PER_TRIANGLE
-        } else {
-            rest.set(triangle, restOffset)
-            restOffset += PER_TRIANGLE
-        }
-    }
+    let [earth, rest] = Geo.split(vertices, onGround, PER_TRIANGLE)
     return { earth, rest }
 }
 
@@ -210,106 +195,107 @@ const Morning = {
         }
         return (masks[texture] = result)
     },
-    /// Casts every triangle's shadow onto the ground along the sun's rays and writes it in a map, 8 pixels per metre.
-    function toss(vertices, townMap) {
-        let { x0, z0, nx, nz, pixelsPerMetre: perMetre, y0 } = townMap
-        let shaded = new Uint8Array(nx * nz)
+    /// Casts every triangle's shadow onto the ground along the sun's rays and writes it in each map, 8 pixels per metre.
+    function toss(vertices, maps) {
+        for townMap in maps { townMap.shaded = new Uint8Array(townMap.nx * townMap.nz) }
         let sunshine = self.sunDirection
         let offsetX = sunshine[0] / sunshine[1]
         let offsetZ = sunshine[2] / sunshine[1]
         let amount = vertices.length
-        let prg = townMap.prg or 0.13
         for let i = 0; i < amount; i += FLOATS_PER_VERTEX * 3 {
-            let first = i
-            let second = i + FLOATS_PER_VERTEX
-            let third = second + FLOATS_PER_VERTEX
-            let firstY = vertices[first + 1] - y0
-            let secondY = vertices[second + 1] - y0
-            let thirdY = vertices[third + 1] - y0
-            if (firstY < prg and secondY < prg and thirdY < prg) or
-                firstY < -0.3 or
-                secondY < -0.3 or
-                thirdY < -0.3 {
-                continue
-            }
-            let firstX = (vertices[first] - offsetX * firstY - x0) * perMetre
-            let firstZ = (vertices[first + 2] - offsetZ * firstY - z0) * perMetre
-            let secondX = (vertices[second] - offsetX * secondY - x0) * perMetre
-            let secondZ = (vertices[second + 2] - offsetZ * secondY - z0) * perMetre
-            let thirdX = (vertices[third] - offsetX * thirdY - x0) * perMetre
-            let thirdZ = (vertices[third + 2] - offsetZ * thirdY - z0) * perMetre
-            let fromLeft = Math.max(0, Math.floor(Math.min(firstX, secondX, thirdX)))
-            let toRight = Math.min(nx - 1, Math.ceil(Math.max(firstX, secondX, thirdX)))
-            let fromBack = Math.max(0, Math.floor(Math.min(firstZ, secondZ, thirdZ)))
-            let forward = Math.min(nz - 1, Math.ceil(Math.max(firstZ, secondZ, thirdZ)))
-            if fromLeft > toRight or fromBack > forward { continue }
-            let doubleArea = (secondX - firstX) * (thirdZ - firstZ) - (thirdX - firstX) * (secondZ - firstZ)
-            let longestSide = Math.max(
-                distance(secondX - firstX, secondZ - firstZ),
-                distance(thirdX - firstX, thirdZ - firstZ),
-                distance(thirdX - secondX, thirdZ - secondZ)
-            )
-            let mask = self.mask(vertices[first + 5])
-            // wire and pipe: at least a stroke
-            if Math.abs(doubleArea) < longestSide * 0.9 {
-                if mask or longestSide < 0.7 { continue }
-                let brink =
-                    [
-                        [firstX, firstZ, secondX, secondZ],
-                        [secondX, secondZ, thirdX, thirdZ]
-                    ].sort(
-                        (firstOne, secondOne) => (
-                            distance(secondOne[2] - secondOne[0], secondOne[3] - secondOne[1]) -
-                            distance(firstOne[2] - firstOne[0], firstOne[3] - firstOne[1])
-                        )
-                    )[0]
-                let steps = Math.ceil(distance(brink[2] - brink[0], brink[3] - brink[1])) or 1
-                for let j = 0; j <= steps; j += 1 {
-                    let x = Math.floor(lerp(brink[0], brink[2], j / steps))
-                    let z = Math.floor(lerp(brink[1], brink[3], j / steps))
-                    if x >= 0 and z >= 0 and x < nx and z < nz { shaded[x + nx * z] = 1 }
+            for townMap in maps {
+                let { x0, z0, nx, nz, pixelsPerMetre: perMetre, y0, shaded } = townMap
+                let prg = townMap.prg or 0.13
+                let first = i
+                let second = i + FLOATS_PER_VERTEX
+                let third = second + FLOATS_PER_VERTEX
+                let firstY = vertices[first + 1] - y0
+                let secondY = vertices[second + 1] - y0
+                let thirdY = vertices[third + 1] - y0
+                if (firstY < prg and secondY < prg and thirdY < prg) or
+                    firstY < -0.3 or
+                    secondY < -0.3 or
+                    thirdY < -0.3 {
+                    continue
                 }
-                continue
-            }
-            let firstU = vertices[first + 3]
-            let firstV = vertices[first + 4]
-            let secondDu = vertices[second + 3] - firstU
-            let secondDv = vertices[second + 4] - firstV
-            let thirdDu = vertices[third + 3] - firstU
-            let thirdDv = vertices[third + 4] - firstV
-            let inverseArea = 1 / doubleArea
-            let secondIncrement = (thirdZ - firstZ) * inverseArea
-            let thirdIncrement = -(secondZ - firstZ) * inverseArea
-            for let z = fromBack; z <= forward; z += 1 {
-                let secondShare =
-                    ((fromLeft + 0.5 - firstX) * (thirdZ - firstZ) - (thirdX - firstX) * (z + 0.5 - firstZ)) *
-                    inverseArea
-                let thirdShare =
-                    (
-                        (secondX - firstX) * (z + 0.5 - firstZ) -
-                            (fromLeft + 0.5 - firstX) * (secondZ - firstZ)
-                    ) *
-                    inverseArea
-                let j = fromLeft + nx * z
-                for let x = fromLeft; x <=
-                    toRight; (x += 1; secondShare += secondIncrement; thirdShare += thirdIncrement; j += 1) {
-                    if secondShare < 0 or thirdShare < 0 or secondShare + thirdShare > 1 or shaded[j] {
-                        continue
+                let firstX = (vertices[first] - offsetX * firstY - x0) * perMetre
+                let firstZ = (vertices[first + 2] - offsetZ * firstY - z0) * perMetre
+                let secondX = (vertices[second] - offsetX * secondY - x0) * perMetre
+                let secondZ = (vertices[second + 2] - offsetZ * secondY - z0) * perMetre
+                let thirdX = (vertices[third] - offsetX * thirdY - x0) * perMetre
+                let thirdZ = (vertices[third + 2] - offsetZ * thirdY - z0) * perMetre
+                let fromLeft = Math.max(0, Math.floor(Math.min(firstX, secondX, thirdX)))
+                let toRight = Math.min(nx - 1, Math.ceil(Math.max(firstX, secondX, thirdX)))
+                let fromBack = Math.max(0, Math.floor(Math.min(firstZ, secondZ, thirdZ)))
+                let forward = Math.min(nz - 1, Math.ceil(Math.max(firstZ, secondZ, thirdZ)))
+                if fromLeft > toRight or fromBack > forward { continue }
+                let doubleArea = (secondX - firstX) * (thirdZ - firstZ) - (thirdX - firstX) * (secondZ - firstZ)
+                let longestSide = Math.max(
+                    distance(secondX - firstX, secondZ - firstZ),
+                    distance(thirdX - firstX, thirdZ - firstZ),
+                    distance(thirdX - secondX, thirdZ - secondZ)
+                )
+                let mask = self.mask(vertices[first + 5])
+                // wire and pipe: at least a stroke
+                if Math.abs(doubleArea) < longestSide * 0.9 {
+                    if mask or longestSide < 0.7 { continue }
+                    let brink =
+                        [
+                            [firstX, firstZ, secondX, secondZ],
+                            [secondX, secondZ, thirdX, thirdZ]
+                        ].sort(
+                            (firstOne, secondOne) => (
+                                distance(secondOne[2] - secondOne[0], secondOne[3] - secondOne[1]) -
+                                distance(firstOne[2] - firstOne[0], firstOne[3] - firstOne[1])
+                            )
+                        )[0]
+                    let steps = Math.ceil(distance(brink[2] - brink[0], brink[3] - brink[1])) or 1
+                    for let j = 0; j <= steps; j += 1 {
+                        let x = Math.floor(lerp(brink[0], brink[2], j / steps))
+                        let z = Math.floor(lerp(brink[1], brink[3], j / steps))
+                        if x >= 0 and z >= 0 and x < nx and z < nz { shaded[x + nx * z] = 1 }
                     }
-                    if mask {
-                        let pixelU = firstU + secondShare * secondDu + thirdShare * thirdDu
-                        let pixelV = firstV + secondShare * secondDv + thirdShare * thirdDv
-                        if not mask[(((pixelU - Math.floor(pixelU)) * 128) & 127) +
-                            128 * (((pixelV - Math.floor(pixelV)) * 128) & 127)] {
+                    continue
+                }
+                let firstU = vertices[first + 3]
+                let firstV = vertices[first + 4]
+                let secondDu = vertices[second + 3] - firstU
+                let secondDv = vertices[second + 4] - firstV
+                let thirdDu = vertices[third + 3] - firstU
+                let thirdDv = vertices[third + 4] - firstV
+                let inverseArea = 1 / doubleArea
+                let secondIncrement = (thirdZ - firstZ) * inverseArea
+                let thirdIncrement = -(secondZ - firstZ) * inverseArea
+                for let z = fromBack; z <= forward; z += 1 {
+                    let secondShare =
+                        ((fromLeft + 0.5 - firstX) * (thirdZ - firstZ) - (thirdX - firstX) * (z + 0.5 - firstZ)) *
+                        inverseArea
+                    let thirdShare =
+                        (
+                            (secondX - firstX) * (z + 0.5 - firstZ) -
+                                (fromLeft + 0.5 - firstX) * (secondZ - firstZ)
+                        ) *
+                        inverseArea
+                    let j = fromLeft + nx * z
+                    for let x = fromLeft; x <=
+                        toRight; (x += 1; secondShare += secondIncrement; thirdShare += thirdIncrement; j += 1) {
+                        if secondShare < 0 or thirdShare < 0 or secondShare + thirdShare > 1 or shaded[j] {
                             continue
                         }
+                        if mask {
+                            let pixelU = firstU + secondShare * secondDu + thirdShare * thirdDu
+                            let pixelV = firstV + secondShare * secondDv + thirdShare * thirdDv
+                            if not mask[(((pixelU - Math.floor(pixelU)) * 128) & 127) +
+                                128 * (((pixelV - Math.floor(pixelV)) * 128) & 127)] {
+                                continue
+                            }
+                        }
+                        shaded[j] = 1
                     }
-                    shaded[j] = 1
                 }
             }
         }
-        townMap.shaded = shaded
-        return townMap
+        return maps
     },
     /// Cuts maps into tiles: one own texture array and mesh only where there really is shadow.
     function wallTiles(maps) {
@@ -419,20 +405,15 @@ const Morning = {
         let lightCells = scene.lightCells
         let cellsWithoutRoad = Object.create(lightCells, { path: { value: () => 1 } })
         let options = { isOutdoors: 1, ambientStrength: 0.8, core: scene.core, range: 1.7 }
-        // packed while they wait, because together they take three times as much as the estate itself
-        let whole = Geo.fold(vertices, true)
-        let ground = Geo.fold(earth, true)
-        let others = Geo.fold(rest, true)
         let groundPieces = Graphics.bakedPieces(
-            ground, [], self.ambientLight, [], { ..options, lightCells: cellsWithoutRoad }
+            earth, [], self.ambientLight, [], { ..options, lightCells: cellsWithoutRoad }
         )
         let restPieces = Graphics.bakedPieces(
-            others, [], self.ambientLight, scene.builder.occluders, { ..options, lightCells }
+            rest, [], self.ambientLight, scene.builder.occluders, { ..options, lightCells }
         )
         self.meshPieces = groundPieces.concat(restPieces)
         let maps = self.MAPS[district]()
-        vertices = Geo.unfold(whole)
-        for townMap in maps { self.toss(vertices, townMap) }
+        self.toss(vertices, maps)
         self.shadowOnGround = maps[0]
         self.shadowMap = self.wallTiles(maps)
         self.distantView = (self.FAR_VIEWS[district] or self.viewFromYard).call(self)
